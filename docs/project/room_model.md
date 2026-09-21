@@ -1,13 +1,13 @@
 # Stateful Room Editing
 
-> The filename is retained for existing links. This is not a second map or project type: it is an
-> in-place evolution of the existing `.smedit` project schema and `RoomEdits` model.
+This is the one room model used by native `.smedit` projects. The schema grew in place during beta;
+there is no separate V1/V2 room type for callers or users to select.
 
 ## Goal
 
 Make rooms, runtime room states, shared resources, and newly created rooms first-class project data.
-ROM addresses are build output, not project identity. V2 must preserve vanilla behavior, surface
-unsupported custom behavior explicitly, and reject unsafe builds rather than guessing.
+ROM addresses are build output, not project identity. The model must preserve standard game behavior,
+surface unsupported custom behavior explicitly, and reject unsafe builds rather than guessing.
 
 This work is intentionally staged: read and explain state logic first, then persist state-scoped
 changes, then author selectors and new rooms.
@@ -21,8 +21,8 @@ copy-on-write, selector-graph relocation, transactional export, validation, and 
 
 The following are intentionally separate future features rather than incomplete parts of this
 milestone: explicit re-linking of resources after copy-on-write, actions that mutate persistent
-state during gameplay, separate-background authoring, opaque/custom room-code authoring, automatic
-materialization of early development-only project formats, and creation of entirely new rooms.
+state during gameplay, separate-background authoring, opaque/custom room-code authoring, and
+creation of entirely new rooms.
 
 ## Verified Runtime Model
 
@@ -45,8 +45,9 @@ Verified inputs:
 - All 263 cataloged vanilla rooms: 324 state records, each ending in one default state.
 - Existing parser format tests for Landing Site, Bomb Torizo, Mother Brain, and other multi-state
   rooms.
-- The reviewed expanded project ROM: all 297 XML rooms and all 371 ROM states are now discovered
-  with zero state-parse issues. `$E60F` support recovers the previously omitted Elevator to Hell
+- The reviewed expanded project ROM: all 297 discovered room headers and all 371 ROM states are
+  parsed from the built ROM with zero state-parse issues. `$E60F` support recovers the previously
+  omitted Elevator to Hell
   room and produces the ordered logic: incoming door, never, Speed Booster, default. Supporting
   the engine's area `$07` debug/unused slot recovers the project's Debug Room; that slot has load
   stations but no normal pause-map area.
@@ -61,8 +62,7 @@ is conventionally used as an always-false selector that skips its state pointer.
 
 The project remains a set of deltas keyed by an existing physical room-header address. `RoomEdits`
 now optionally contains an ordered manifest of stable `RoomStateEdits` identities and explicit
-resource links. Existing room-wide deltas remain valid common edits while older projects are
-upgraded.
+resource links. Top-level room-wide deltas remain valid common edits that apply across states.
 
 Selected-state tiles, PLMs, enemies, scrolls, tileset/music/Layer 2 motion, and FX are now persisted
 and exported against that state. Both the default FX entry and existing incoming-door-specific FX
@@ -83,50 +83,44 @@ The room-state simulator now accepts only inputs used by the current graph and s
 that would win plus later branches that also match. A duplicated state copies the selected state's
 effective project deltas; unedited ROM resources stay linked and later state-local edits use
 copy-on-write. Explicit re-linking, state-triggered actions, separate-background/custom-code
-authoring, legacy behavioral materialization, and new-room creation are deferred extensions outside
-the completed existing-room milestone.
+authoring and new-room creation are deferred extensions outside the completed existing-room
+milestone.
 
-## Proposed Project Model
-
-Names are illustrative; the serialized schema should be finalized with round-trip fixtures before
-shipping it.
+## Current Project Representation
 
 ```text
-existing RoomEdits
-  origin: Existing(room header source) | New
-  header: shared room header fields
-  doors: ordered door definitions
+SmEditProject.rooms[room-header ID] -> RoomEdits
+  common room operations / PLM / enemy / scroll / FX edits
+  optional shared room-header changes
   states: ordered RoomStateEdits list
 
 RoomStateEdits
   id: stable project ID
+  source/template state identity
   condition: typed selector condition
-  level: ResourceRef<LevelData>
-  tileset / music
-  fx: ResourceRef<FxTable>
-  enemies: ResourceRef<EnemyPopulation>
-  enemyGfx: ResourceRef<EnemyGfxSet>
-  scrolling: ResourceRef<ScrollData>
-  plms: ResourceRef<PlmSet>
-  background: ResourceRef<BackgroundProgram>
-  mainAsm / setupAsm: CodeRef
-  specialXrayBlocks: ResourceRef<SpecialXrayBlockTable>?
+  resources: explicit level / FX / enemy / enemy-GFX / scroll / PLM / background / X-Ray links
+  state-specific operations and property changes
 ```
 
-Stable IDs are not SNES addresses. New content has no address until the build planner allocates
-it, and existing content can move during copy-on-write or ROM expansion.
+State IDs and resource-link IDs are project identities, not SNES addresses. Existing ROM addresses
+remain source locations and can change during copy-on-write relocation.
 
-`ResourceRef` makes sharing explicit. The default state can share a level with several conditional
-states while each state owns different enemies or PLMs. Editing a linked resource should offer:
+Resource links make sharing explicit. The default state can share a level with several conditional
+states while each state owns different enemies or PLMs. The current state-local edit path safely
+forks a shared resource on write. A future explicit link editor should offer both choices:
 
 - Edit the shared resource and affect every linked state.
 - Make this state independent, copy the resource, and edit only that copy.
 
 The safe default for an edit initiated from one state is copy-on-write.
 
+New-room creation will extend this representation with a stable room identity, an origin of
+`Existing` or `New`, a complete shared header, and ordered door definitions. New content has no ROM
+address until the build planner allocates it.
+
 ## Conditions
 
-Known conditions should be typed rather than exposed only as routine addresses:
+Conditions are typed rather than exposed only as routine addresses. The engine-native baseline is:
 
 - Default
 - Incoming door
@@ -139,7 +133,7 @@ Known conditions should be typed rather than exposed only as routine addresses:
 - At least one Power Bomb collected
 - Speed Booster collected
 
-The order is semantic. V2 validation requires exactly one default, requires it to be last, detects
+The order is semantic. Validation requires exactly one default, requires it to be last, detects
 duplicate or shadowed predicates where possible, and preserves unknown custom selectors as opaque
 code only when their encoded argument layout is known. It must never guess an unknown selector's
 entry size.
@@ -186,28 +180,21 @@ produce the same semantic model.
 At build time, the planner allocates the room header, selector list, state records, and referenced
 resources in their required banks, then resolves door destinations and code symbols transactionally.
 
-## Project Versioning And Migration
+## Project Schema During Beta
 
-Project schema versioning must use a new `projectFormatVersion`. The existing `versionMajor` and
-`versionMinor` fields control exported ROM filenames and are not schema versions.
+`projectFormatVersion` is an internal serialization-safety marker. It does not select a room model,
+a ROM layout, or an export mode. The existing `versionMajor` and `versionMinor` fields only label
+exported ROM builds.
 
-Load behavior:
+New projects and checked-in beta projects use the current schema. Markerless early beta files can
+still be read; if saving would cross a schema boundary, SMEDIT writes one untouched pre-upgrade
+backup first. We do not maintain parallel public room models during beta. A future incompatible
+schema change must ship with a tested, one-way migration into this model and must never silently
+downgrade a project.
 
-1. A missing `projectFormatVersion` means legacy format 1.
-2. The application offers an explicit format-1 upgrade only for legacy projects.
-3. The original project is backed up before writing the current format.
-4. New projects use the current format by default.
-5. Legacy loading can be removed after the migration window; current projects must never silently downgrade.
-
-The safest migration of old room-wide state behavior is behavioral materialization:
-
-1. Build the V1 project onto a copy of its base ROM using the existing exporter.
-2. Parse each affected room and its complete state/resource graph from that result into the current schema.
-3. Preserve sharing by grouping identical resulting pointers/resources.
-4. Copy non-room project features through their typed migration paths.
-
-This preserves what V1 actually exported—including its room-wide multi-state behavior—instead of
-reimplementing that behavior and risking a subtly different conversion.
+Top-level room edit lists remain intentional common edits: they apply across the room's states.
+Entries inside `RoomStateEdits` are state-specific. This is an overlay distinction in one model,
+not old-versus-new storage.
 
 ## Build Invariants
 
@@ -226,7 +213,7 @@ reimplementing that behavior and risking a subtly different conversion.
 ### 0. Inspection and truthfulness — complete
 
 - Structured parser result with exact selector arguments and diagnostics.
-- Full vanilla-ROM regression scan plus synthetic malformed/extended-selector tests.
+- Full standard-ROM regression scan plus synthetic malformed/extended-selector tests.
 - Ordered GUI state logic, resource-sharing display, and selected-state comparison against Default.
 - Complete selected-state rendering for layout, PLMs, enemy actors, scrolls, Layer 2 background,
   Layer 3 FX/liquids, tileset, and the preserved special X-Ray block-table field.
@@ -235,10 +222,10 @@ reimplementing that behavior and risking a subtly different conversion.
 ### 1. Schema and project format — complete for current-format projects
 
 - Serializable room/state/resource identities are implemented inside the existing `RoomEdits`.
-- Explicit `projectFormatVersion` and legacy-format detection are implemented.
+- Explicit `projectFormatVersion` and markerless beta-file detection are implemented.
 - A one-time pre-upgrade backup is implemented.
-- Automated behavioral materialization of early development-only projects is deferred; it is not a
-  blocker for current-format projects.
+- Checked-in beta projects are normalized to the current schema; markerless external beta files
+  remain readable.
 - Serialization and byte/semantic equivalence tests cover current-format round trips.
 
 ### 2. State-scoped editing — complete for the current milestone
@@ -281,6 +268,6 @@ round-trip, and instruction-level predicate/interpreter tests.
 The following remain acceptance requirements for their corresponding future features, not for the
 completed state editor:
 
-- V1 migration tests comparing old exported behavior with V2 output.
+- Migration tests for any future incompatible project-schema change.
 - New-room round trip: model -> ROM -> parser -> equivalent model.
 - Emulator smoke tests for event, boss, equipment, incoming-door, and default branches.
