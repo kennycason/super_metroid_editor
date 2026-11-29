@@ -222,6 +222,13 @@ class EnvironmentalDamageEditorTest {
         assertTrue(payload.windowed(3).any {
             it == listOf(
                 0xA2,
+                EnvironmentalTemperatureMenuPatch.LANGUAGE_VALUE_TILEMAP_OFFSET and 0xFF,
+                EnvironmentalTemperatureMenuPatch.LANGUAGE_VALUE_TILEMAP_OFFSET ushr 8 and 0xFF,
+            )
+        }, "The language value must render on the relocated LANGUAGE row")
+        assertTrue(payload.windowed(3).any {
+            it == listOf(
+                0xA2,
                 EnvironmentalTemperatureMenuPatch.CONTROLLER_ROW_TILEMAP_OFFSET and 0xFF,
                 EnvironmentalTemperatureMenuPatch.CONTROLLER_ROW_TILEMAP_OFFSET ushr 8 and 0xFF,
             )
@@ -248,6 +255,18 @@ class EnvironmentalDamageEditorTest {
                     EnvironmentalTemperatureMenuPatch.CONTROLLER_ROW_TILEMAP_OFFSET,
             ),
             "Every option label must begin four tilemap rows below the previous one",
+        )
+        assertEquals(
+            0x1A,
+            EnvironmentalTemperatureMenuPatch.TEMPERATURE_VALUE_TILEMAP_OFFSET -
+                EnvironmentalTemperatureMenuPatch.TEMPERATURE_ROW_TILEMAP_OFFSET,
+            "The temperature label and value must share a tilemap row",
+        )
+        assertEquals(
+            0x1A,
+            EnvironmentalTemperatureMenuPatch.LANGUAGE_VALUE_TILEMAP_OFFSET -
+                EnvironmentalTemperatureMenuPatch.LANGUAGE_ROW_TILEMAP_OFFSET,
+            "The language label and value must share a tilemap row",
         )
         assertEquals(List(installation.payloadSize) { 0xFF }, installation.writes.last().expectedBytes)
         assertTrue(damageWrites.take(3).all { it.bytes.take(1) == listOf(0x22) })

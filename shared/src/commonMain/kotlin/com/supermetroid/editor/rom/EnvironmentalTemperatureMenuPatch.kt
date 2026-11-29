@@ -27,7 +27,9 @@ object EnvironmentalTemperatureMenuPatch {
     // defaults, keeping community patches such as Enable Moonwalk composable.
     const val NEW_GAME_DEFAULTS_HOOK_PC = 0x00B36C
     const val TEMPERATURE_ROW_TILEMAP_OFFSET = 0x0288
+    const val TEMPERATURE_VALUE_TILEMAP_OFFSET = 0x02A2
     const val LANGUAGE_ROW_TILEMAP_OFFSET = 0x0388
+    const val LANGUAGE_VALUE_TILEMAP_OFFSET = 0x03A2
     const val CONTROLLER_ROW_TILEMAP_OFFSET = 0x0488
     const val SPECIAL_ROW_TILEMAP_OFFSET = 0x0588
 
@@ -275,11 +277,19 @@ object EnvironmentalTemperatureMenuPatch {
         drawMenuText("specialTemplate", SPECIAL_ROW_TILEMAP_OFFSET)
         assembler.emit(0x68, 0x0A, 0xAA)                               // Preset index -> pointer index
         assembler.absolute(0xBD, "temperaturePointers")                // LDA table,X
-        assembler.emit(0xA8, 0xA9, 0x0B, 0x00, 0xA2, 0xA2, 0x02)       // TAY / count / dest
+        assembler.emit(
+            0xA8, 0xA9, 0x0B, 0x00, 0xA2,
+            TEMPERATURE_VALUE_TILEMAP_OFFSET and 0xFF,
+            TEMPERATURE_VALUE_TILEMAP_OFFSET ushr 8 and 0xFF,
+        )                                                               // TAY / count / destination
         assembler.jsr("drawText")
         assembler.emit(0xAD, 0xE2, 0x09, 0x29, 0x01, 0x00, 0x0A, 0xAA)
         assembler.absolute(0xBD, "languagePointers")
-        assembler.emit(0xA8, 0xA9, 0x0C, 0x00, 0xA2, 0x62, 0x03)
+        assembler.emit(
+            0xA8, 0xA9, 0x0C, 0x00, 0xA2,
+            LANGUAGE_VALUE_TILEMAP_OFFSET and 0xFF,
+            LANGUAGE_VALUE_TILEMAP_OFFSET ushr 8 and 0xFF,
+        )
         assembler.jsr("drawText")
         assembler.emit(0x28, 0x60)                                     // PLP / RTS
 
