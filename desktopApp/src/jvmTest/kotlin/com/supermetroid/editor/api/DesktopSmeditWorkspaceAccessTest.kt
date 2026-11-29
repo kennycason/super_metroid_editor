@@ -7,6 +7,7 @@ import com.supermetroid.editor.data.RoomInfo
 import com.supermetroid.editor.rom.RomParser
 import com.supermetroid.editor.rom.LZ5Compressor
 import com.supermetroid.editor.rom.TileGraphics
+import com.supermetroid.editor.rom.TestRomHelper
 import com.supermetroid.editor.rom.SourceFxResource
 import com.supermetroid.editor.rom.emptyDefaultFxEntry
 import com.supermetroid.editor.rom.ensureStateManifest
@@ -17,6 +18,29 @@ import kotlin.test.assertTrue
 import kotlin.test.assertEquals
 
 class DesktopSmeditWorkspaceAccessTest {
+    @Test
+    fun `music catalog exposes stable ids and bounded channel local note handles`() {
+        val parser = TestRomHelper.requireRomParser()
+        val access = DesktopSmeditWorkspaceAccess(
+            editorState = EditorState(),
+            asmWorkspaceState = AsmWorkspaceState(),
+            parser = { parser },
+            roomInfos = { emptyList() },
+            selectedRoom = { null },
+        )
+
+        val tracks = access.musicTracks()
+        val title = tracks.single { it.id == "03:05" }
+        assertTrue(title.noteCount > 0)
+        assertTrue(title.activeChannels.isNotEmpty())
+        val detail = access.musicTrack("03:05", channel = title.activeChannels.first(), 0, 80001, 1, 1)!!
+        val selected = detail.channels.single()
+        assertEquals(1, selected.notes.size)
+        assertTrue(selected.notes.first().noteName.matches(Regex("[A-G](#)?[1-6]")))
+        assertTrue(selected.notes.first().index >= 0)
+        assertTrue(selected.notesTruncated || selected.noteCount == 1)
+    }
+
     @Test
     fun `room details expose every state and ordered effective FX records`() {
         val rom = objectSourceTestRom()

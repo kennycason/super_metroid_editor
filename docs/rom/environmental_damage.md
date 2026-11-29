@@ -83,12 +83,18 @@ matching routines in the local Super Metroid disassembly:
 
 ## Per-area rates
 
-Enable **Per-Area Rates** to replace the three global controls with a nine-row
-Crateria/Brinstar/Upper Norfair/Lower Norfair/Wrecked Ship/Maridia/Tourian/Ceres/Debug
-table. Every row has independent Heat, Lava, and Acid values. Missing area values
-independently inherit the corresponding global/source value. Upper and Lower
-Norfair never inherit from one another, so editing either row leaves the other
-unchanged.
+Enable **Per-Area Rates** to replace the three global controls with a ten-row
+Crateria/Brinstar/Kraid's Lair/Upper Norfair/Lower Norfair/Wrecked
+Ship/Maridia/Tourian/Ceres/Debug table. Every row has independent Heat, Lava, and
+Acid values. Missing area values independently inherit the corresponding
+global/source value. Kraid's Lair and the two Norfair rows never inherit from
+their neighboring rows, so editing any one leaves the others unchanged.
+
+Kraid's Lair shares native area index 1 with Brinstar. SMEDIT classifies the
+complete connected cluster explicitly: Warehouse/Kraid room indexes `$2A-$2F`,
+Kraid refill `$32`, and the gauntlet entrance, Varia, and save rooms `$34-$36`.
+Red Tower refill (`$31`), the Crateria statue rooms, and ordinary Brinstar retain
+their native rows.
 
 The engine exposes only one Norfair area index, so the runtime additionally reads
 `RoomIndex` at `$7E:079D`. Lava Dive (`$25`) remains Upper Norfair. The Lower
@@ -107,16 +113,69 @@ the two safety exclusions below. Native suit checks and liquid movement remain
 outside the new hooks.
 
 At runtime, three checked 19-byte accumulator blocks call compact routines in
-vanilla free space at `$DF:FE00`. The routines use the current engine
+vanilla free space at `$DF:FE00`. The generated rate tables occupy a separate
+checked block beginning at `$DF:F800`. The routines use the current engine
 `AreaIndex` at `$7E:079F` and `RoomIndex` at `$7E:079D` to select 16.16 values from
-three nine-entry region tables. The generated routines, shared region classifier,
-and tables occupy 236 bytes and end before the separate per-area heat helper at
-`$DF:FF00`. When any regional heat value is positive, compiler/native-resolved
+three ten-entry region tables. The generated routines and shared region classifier
+end before the separate per-area heat helper at `$DF:FF00`. When any regional heat
+value is positive, compiler/native-resolved
 room-load calls use that helper to run the native FX loader and add the heat object
 only in regions with positive heat, subject to Tourian's exclusions. The
 heat-palette suit synchronization helper
 uses the preceding checked range at `$DF:FD80`; it does not overlap the per-area
 runtime at `$DF:FE00`. Invalid area indexes safely use Crateria's entry.
+
+## In-game temperature menu
+
+With **Per-Area Rates** enabled, the optional **In-Game Temperature Menu** adds
+`TEMPERATURE` immediately above the single `LANGUAGE` row on the native option
+screen. It deliberately keeps the native five-item cursor layout:
+
+```text
+START GAME
+TEMPERATURE   < HOT >
+LANGUAGE      < ENGLISH >
+CONTROLLER SETTING MODE
+SPECIAL SETTING MODE
+```
+
+Left/right or A/Start cycles eight per-save presets: `ZERO`, `VANILLA`, `WARM`,
+`WARMER`, `HOT`, `HOTTER`, `HOTTEST`, and `HELL`. `HOT` is the exact authored
+per-area table, including exact inherited 16.16 words. The initial derived table
+uses 50%, 75%, 100%, 125%, 150%, and 200% of HOT for WARM through HELL. Scaling
+is applied to fixed-point increments, so a HOT rate of 1/sec can become 0.5/sec.
+Crateria and Brinstar are capped at their HOT heat/lava/acid rates for every
+hotter preset.
+
+`ZERO` makes heat, lava, and acid harmless. `VANILLA` uses the native 15/30/90
+rates and native room scope. WARM and above add the native heat object throughout
+all regions, while preserving the same Tourian safety exclusions and duplicate
+object check as ordinary per-area heat.
+
+The selection and a magic/version word occupy unused bytes `$7E:09EC-$09EF`,
+inside the native per-save `$09A2-$0A01` block. New games initialize HOT. Old saves
+or invalid indexes also migrate to HOT instead of interpreting their zero-filled
+unused byte as ZERO. Changing TEMPERATURE immediately runs the native save routine
+for the selected slot, including its normal checksum update, so resetting before a
+save station cannot lose the choice. The main title-screen file selector displays
+the centered preset name (`ZERO` through `HELL`) below each populated slot's time;
+empty slots remain unchanged. The new-game hook runs after the native language,
+Moonwalk, and icon defaults, so the bundled **Enable Moonwalk** patch remains
+composable.
+
+The managed menu code uses checked vanilla bank-$82 free space beginning at
+`$82:F70F` and ending before the existing bytes at `$82:FE7C`. Its eight
+10-region × 3-hazard fixed-point tables live in the checked `$DF:F800-$DF:FBFF`
+data block shared with ordinary per-area rate tables. Checked hooks cover the
+options handler, dynamic row rendering, new-save defaults, and the native
+file-select time renderer. The original compressed options tilemap is not
+expanded; the display routine rewrites only the two repurposed text rows in WRAM.
+
+This option currently targets managed patched-ROM/full-ROM builds. Patch-only
+headless builds reject it because they cannot verify the options screen and free
+space; ASM-project builds reject it rather than mixing fixed native menu hooks with
+source-owned bank `$82`. The underlying per-area patch continues to support both
+of those modes when the in-game menu is disabled.
 
 ## Headless configuration
 
@@ -161,10 +220,36 @@ form `<hazard>_<region>_per_second`, for example:
 }
 ```
 
-Supported region names are `crateria`, `brinstar`, `norfair` (Upper Norfair),
-`lower_norfair`, `wrecked_ship`, `maridia`, `tourian`, `ceres`, and `debug`.
+Supported region names are `crateria`, `brinstar`, `kraid`, `norfair` (Upper
+Norfair), `lower_norfair`, `wrecked_ship`, `maridia`, `tourian`, `ceres`, and `debug`.
 Per-area mode supports patched-ROM, patch-only, and compiler-checked ASM-source
 builds.
+
+`temperature_menu_enabled` accepts `0` or `1`, defaults to `0`, and requires
+`per_area_rates: 1`. It requires a ROM-backed managed build for the checked menu
+hooks described above.
+
+The visual editor exposes the complete table used by every preset. `ZERO` and
+`VANILLA` are fixed definitions. `WARM`, `WARMER`, `HOT`, `HOTTER`, `HOTTEST`,
+and `HELL` can override any region/hazard cell with two decimal places. Missing
+overrides retain the normal HOT-derived scaling, so existing projects preserve
+their behavior. Crateria and ordinary Brinstar remain capped at HOT on the three
+hotter presets.
+
+Headless overrides use
+`temperature_<preset>_<hazard>_<region>_per_second_x100`; the stored integer is
+hundredths of energy per second. For example, `475` means `4.75 energy/sec`:
+
+```json
+{
+  "temperature_hottest_heat_norfair_per_second_x100": 475,
+  "temperature_warm_lava_kraid_per_second_x100": 325
+}
+```
+
+Omit an override (or use **Use defaults** in the editor) to resume deriving that
+cell from HOT. A customized HOT cell becomes the baseline for any uncustomized
+WARM/WARMER/HOTTER/HOTTEST/HELL cells.
 
 ### Tourian heat safety
 

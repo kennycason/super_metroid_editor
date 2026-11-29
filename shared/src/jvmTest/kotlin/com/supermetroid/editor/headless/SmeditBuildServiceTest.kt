@@ -9,6 +9,7 @@ import com.supermetroid.editor.data.ProjectCreditsGroup
 import com.supermetroid.editor.data.SmEditProject
 import com.supermetroid.editor.data.SmPatch
 import com.supermetroid.editor.rom.EnvironmentalDamagePatch
+import com.supermetroid.editor.rom.EnvironmentalTemperatureMenuPatch
 import com.supermetroid.editor.rom.BabyMetroidPatch
 import com.supermetroid.editor.rom.LZ5Compressor
 import com.supermetroid.editor.rom.MinimapData
@@ -333,6 +334,51 @@ class SmeditBuildServiceTest {
             )
         }
         assertTrue(result.report.warnings.any { it.contains("cannot verify the target ROM bytes") })
+    }
+
+    @Test
+    fun `temperature menu requires a ROM and installs checked managed code`() {
+        val config = mapOf(
+            EnvironmentalDamagePatch.PER_AREA_RATES_KEY to 1,
+            EnvironmentalDamagePatch.TEMPERATURE_MENU_ENABLED_KEY to 1,
+            EnvironmentalDamagePatch.areaRateKey("norfair", EnvironmentalDamagePatch.HEAT_KEY) to 3,
+            EnvironmentalDamagePatch.temperatureRateKey(
+                "hottest",
+                "norfair",
+                EnvironmentalDamagePatch.HEAT_KEY,
+            ) to 475,
+        )
+        val request = SmeditBuildRequest(
+            patches = mapOf(
+                EnvironmentalDamagePatch.CONFIG_TYPE to SmeditPatchRequest(config = config),
+            ),
+        )
+        val patchOnlyError = assertFailsWith<IllegalArgumentException> {
+            SmeditBuildService().buildPatch(request)
+        }
+        assertTrue(patchOnlyError.message.orEmpty().contains("requires --rom"))
+
+        val original = TestRomHelper.requireRomBytes()
+        val result = SmeditBuildService().build(original, request)
+        val installation = EnvironmentalTemperatureMenuPatch.build(config)
+        installation.writes.forEach { write ->
+            assertEquals(
+                write.bytes,
+                result.romBytes.copyOfRange(write.pcOffset, write.pcOffset + write.bytes.size)
+                    .map { it.toInt() and 0xFF },
+            )
+        }
+        assertEquals(
+            475,
+            installation.presetTables.rate(
+                EnvironmentalTemperatureMenuPatch.Preset.HOTTEST,
+                EnvironmentalDamagePatch.HEAT_KEY,
+                EnvironmentalDamagePatch.NORFAIR_AREA_INDEX,
+            ).let { EnvironmentalDamagePatch.decodeScaledEnergyPerSecond(it.lowWord, it.highWord) },
+        )
+        assertTrue(result.report.writePlan!!.resources.any {
+            it.namespace == "wram" && it.start == EnvironmentalTemperatureMenuPatch.TEMPERATURE_WORD
+        })
     }
 
     @Test
@@ -1371,10 +1417,21 @@ class SmeditBuildServiceTest {
         }
         assertEquals(0, perAreaRates.defaultValue)
         assertEquals(listOf("Disabled", "Enabled"), perAreaRates.choices.map { it.label })
+        val temperatureMenu = environmentalDamage.fields.first {
+            it.key == EnvironmentalDamagePatch.TEMPERATURE_MENU_ENABLED_KEY
+        }
+        assertEquals(0, temperatureMenu.defaultValue)
+        assertEquals(listOf("Disabled", "Enabled"), temperatureMenu.choices.map { it.label })
         assertEquals(
-            27,
+            30,
             environmentalDamage.fields.count { field ->
                 EnvironmentalDamagePatch.AREA_RATE_FIELDS.any { it.key == field.key }
+            },
+        )
+        assertEquals(
+            EnvironmentalDamagePatch.TEMPERATURE_RATE_PRESET_KEYS.size * 30,
+            environmentalDamage.fields.count { field ->
+                EnvironmentalDamagePatch.TEMPERATURE_RATE_FIELDS.any { it.key == field.key }
             },
         )
         assertTrue(environmentalDamage.fields.any {

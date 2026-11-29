@@ -119,6 +119,24 @@ data class StoredAiRoomTilesMutationPlan(
 )
 
 @Serializable
+data class StoredAiMusicMutationPlan(
+    val operation: String,
+    val sourceTrackId: String? = null,
+    val sourceTrackName: String? = null,
+    val targetTrackId: String,
+    val targetTrackName: String,
+    val bankName: String,
+    val beforeTempo: Int? = null,
+    val afterTempo: Int,
+    val addedNotes: Int = 0,
+    val updatedNotes: Int = 0,
+    val deletedNotes: Int = 0,
+    val totalNotesAfter: Int,
+    val projectTrackCreated: Boolean = false,
+    val independentBankCreated: Boolean = false,
+)
+
+@Serializable
 data class StoredAiMutationPlan(
     val id: String,
     val toolName: String,
@@ -140,6 +158,7 @@ data class StoredAiMutationPlan(
     val palette: StoredAiPaletteMutationPlan? = null,
     val item: StoredAiItemMutationPlan? = null,
     val roomTiles: StoredAiRoomTilesMutationPlan? = null,
+    val music: StoredAiMusicMutationPlan? = null,
 )
 
 @Serializable

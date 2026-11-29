@@ -76,6 +76,7 @@ import com.supermetroid.editor.ai.StoredAiPaletteTargetMutationPlan
 import com.supermetroid.editor.ai.StoredAiItemMutationPlan
 import com.supermetroid.editor.ai.StoredAiRoomTileChangePlan
 import com.supermetroid.editor.ai.StoredAiRoomTilesMutationPlan
+import com.supermetroid.editor.ai.StoredAiMusicMutationPlan
 import com.supermetroid.editor.api.SmeditToolRegistry
 import com.supermetroid.editor.api.SmeditToolEffect
 import com.supermetroid.editor.api.SmeditToolResult
@@ -93,6 +94,7 @@ import com.supermetroid.editor.api.SmeditPaletteTargetMutationPlan
 import com.supermetroid.editor.api.SmeditItemMutationPlan
 import com.supermetroid.editor.api.SmeditRoomTileChangePlan
 import com.supermetroid.editor.api.SmeditRoomTilesMutationPlan
+import com.supermetroid.editor.api.SmeditMusicMutationPlan
 import com.supermetroid.editor.data.AppConfig
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
@@ -534,6 +536,24 @@ class AiWorkspaceState(
                 },
             )
         },
+        music = music?.let { music ->
+            StoredAiMusicMutationPlan(
+                operation = music.operation,
+                sourceTrackId = music.sourceTrackId,
+                sourceTrackName = music.sourceTrackName,
+                targetTrackId = music.targetTrackId,
+                targetTrackName = music.targetTrackName,
+                bankName = music.bankName,
+                beforeTempo = music.beforeTempo,
+                afterTempo = music.afterTempo,
+                addedNotes = music.addedNotes,
+                updatedNotes = music.updatedNotes,
+                deletedNotes = music.deletedNotes,
+                totalNotesAfter = music.totalNotesAfter,
+                projectTrackCreated = music.projectTrackCreated,
+                independentBankCreated = music.independentBankCreated,
+            )
+        },
     )
 
     private fun StoredAiMutationPlan.toRuntime() = SmeditMutationPlan(
@@ -655,6 +675,24 @@ class AiWorkspaceState(
                         afterBtsHex = change.afterBtsHex,
                     )
                 },
+            )
+        },
+        music = music?.let { music ->
+            SmeditMusicMutationPlan(
+                operation = music.operation,
+                sourceTrackId = music.sourceTrackId,
+                sourceTrackName = music.sourceTrackName,
+                targetTrackId = music.targetTrackId,
+                targetTrackName = music.targetTrackName,
+                bankName = music.bankName,
+                beforeTempo = music.beforeTempo,
+                afterTempo = music.afterTempo,
+                addedNotes = music.addedNotes,
+                updatedNotes = music.updatedNotes,
+                deletedNotes = music.deletedNotes,
+                totalNotesAfter = music.totalNotesAfter,
+                projectTrackCreated = music.projectTrackCreated,
+                independentBankCreated = music.independentBankCreated,
             )
         },
     )
@@ -1414,7 +1452,7 @@ fun AiWorkspaceCanvas(
                     if (conversationItems.isEmpty()) {
                         item {
                             Text(
-                                "Ask about the project, rooms, patches, palettes, items, settings, or loaded ASM source. You can also request music, FX, patch, palette, and item changes; SMEDIT will preview the exact scope for approval.",
+                                "Ask about the project, rooms, music tracks, patches, palettes, items, settings, or loaded ASM source. You can also request room music, song arrangement/note, FX, patch, palette, and item changes; SMEDIT will preview the exact scope for approval.",
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 fontSize = fs.body,
                             )
@@ -1924,6 +1962,40 @@ private fun AiMutationApprovalCard(
                     }
                     if (tiles.changes.size > 20) {
                         Text("…and ${tiles.changes.size - 20} more previewed change(s)", fontSize = fs.detail)
+                    }
+                }
+                SmeditMutationPlanKind.MUSIC -> plan.music?.let { music ->
+                    Text(
+                        "${music.targetTrackName} · ${music.targetTrackId} · ${music.bankName}",
+                        fontSize = fs.detail,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    music.sourceTrackId?.let { sourceId ->
+                        Text(
+                            "Source: ${music.sourceTrackName ?: sourceId} · $sourceId",
+                            fontSize = fs.detail,
+                        )
+                    }
+                    if (music.beforeTempo != null && music.beforeTempo != music.afterTempo) {
+                        Text("Tempo: ${music.beforeTempo} → ${music.afterTempo}", fontSize = fs.detail)
+                    } else {
+                        Text("Tempo: ${music.afterTempo}", fontSize = fs.detail)
+                    }
+                    if (music.operation == "edit") {
+                        Text(
+                            "Notes: +${music.addedNotes} · ${music.updatedNotes} updated · ${music.deletedNotes} deleted · " +
+                                "${music.totalNotesAfter} total",
+                            fontSize = fs.detail,
+                        )
+                    } else {
+                        Text("${music.totalNotesAfter} notes in the staged arrangement", fontSize = fs.detail)
+                    }
+                    if (music.projectTrackCreated) {
+                        Text(
+                            if (music.independentBankCreated) "Creates a new track and independent sound bank"
+                            else "Creates a new track in the existing sound bank",
+                            fontSize = fs.detail,
+                        )
                     }
                 }
             }

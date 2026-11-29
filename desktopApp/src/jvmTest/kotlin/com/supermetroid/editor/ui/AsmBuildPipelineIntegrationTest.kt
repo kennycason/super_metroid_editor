@@ -553,19 +553,16 @@ class AsmBuildPipelineIntegrationTest {
         val editor = EditorState().apply { testMode = true; initForProject(fixture.projectFile, project) }
         editor.bindRoomSources(AsmPlmSourceCatalog.load(fixture.workspace.originalDirectory, parser), workspace)
         val model = com.supermetroid.editor.rom.EnvironmentalDamagePatch
-        project.patches += SmPatch(
-            id = "tourian-heat",
-            name = "Regional Heat",
-            enabled = true,
-            configType = model.CONFIG_TYPE,
+        val patch = editor.findOrCreateConfigPatch(model.CONFIG_TYPE).apply {
+            enabled = true
             configData = mutableMapOf(
                 model.PER_AREA_RATES_KEY to 1,
                 model.areaRateKey("tourian", model.HEAT_KEY) to 20,
                 model.TOURIAN_NO_HEAT_BABY_TO_MB_KEY to 1,
                 model.TOURIAN_NO_HEAT_ESCAPE_KEY to 1,
                 model.LEGACY_ALL_ROOMS_HEATED_KEY to 1,
-            ),
-        )
+            )
+        }
         assertTrue(workspace.saveAllSources(), workspace.error)
         val logs = mutableListOf<String>()
         val result = assertNotNull(
@@ -573,9 +570,9 @@ class AsmBuildPipelineIntegrationTest {
             logs.joinToString("\n"),
         )
 
-        val expected = model.perAreaCheckedWrites(project.patches.last().configData!!) +
+        val expected = model.perAreaCheckedWrites(patch.configData!!) +
             model.perAreaHeatCheckedWrites(
-                heatedRegionIndexes = model.heatedRateRegionIndexes(project.patches.last().configData.orEmpty()),
+                heatedRegionIndexes = model.heatedRateRegionIndexes(patch.configData.orEmpty()),
                 noHeatDuringEscape = true,
             )
         expected.forEach { write ->

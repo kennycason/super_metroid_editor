@@ -2,6 +2,12 @@ package com.supermetroid.editor.api
 
 import com.supermetroid.editor.data.ProjectRomBuildMode
 import com.supermetroid.editor.data.FxChange
+import com.supermetroid.editor.data.MusicChannelEdit
+import com.supermetroid.editor.data.MusicCommandEdit
+import com.supermetroid.editor.data.MusicNativeBaselineEdit
+import com.supermetroid.editor.data.MusicNoteEdit
+import com.supermetroid.editor.data.MusicTrackDefinition
+import com.supermetroid.editor.data.MusicTrackEdit
 import com.supermetroid.editor.data.PlmChange
 import com.supermetroid.editor.data.ProjectRoomStateConditionKind
 import com.supermetroid.editor.data.RoomStateEdits
@@ -12,10 +18,12 @@ import com.supermetroid.editor.rom.EnvironmentalDamagePatch
 import com.supermetroid.editor.rom.LZ5Compressor
 import com.supermetroid.editor.rom.NativeLiquidOptions
 import com.supermetroid.editor.rom.RomParser
+import com.supermetroid.editor.rom.TestRomHelper
 import com.supermetroid.editor.rom.ensureStateManifest
 import com.supermetroid.editor.rom.projectRoomStateCondition
 import com.supermetroid.editor.asm.objectSourceTestRom
 import com.supermetroid.editor.ui.EditorState
+import com.supermetroid.editor.ui.MusicAiSupport
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -31,6 +39,187 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 
 class SmeditMutationControllerTest {
+    @Test
+    fun `project owned note edits apply undo redo and reject stale handles without ROM fixtures`() {
+        val editor = editor().also(::installProjectMusicFixtures)
+        val parser = RomParser(objectSourceTestRom())
+        var validations = 0
+        val controller = DesktopSmeditMutationController(
+            editor,
+            FakeWorkspace(),
+            parser = { parser },
+            musicProjectValidator = { _, project ->
+                validations++
+                val edit = project.musicEdits.getValue("03:07")
+                com.supermetroid.editor.rom.NspcSequence.encodedSequenceSize(
+                    com.supermetroid.editor.ui.MusicEditConversion.toSong(edit),
+                )
+            },
+        )
+        val stale = controller.plan("edit_music_track", buildJsonObject {
+            put("track", "03:07")
+            put("note_operations", JsonArray(listOf(buildJsonObject {
+                put("operation", "update")
+                put("channel", 0)
+                put("note_index", 0)
+                put("expected_tick", 1)
+                put("expected_note_value", 0x90)
+                put("note_value", 0x91)
+            })))
+        })
+        assertEquals("stale_music_note", stale.errorCode())
+
+        val planning = controller.plan("edit_music_track", buildJsonObject {
+            put("track", "03:07")
+            put("expected_tempo", 36)
+            put("tempo", 40)
+            put("note_operations", JsonArray(listOf(
+                buildJsonObject {
+                    put("operation", "update")
+                    put("channel", 0)
+                    put("note_index", 0)
+                    put("expected_tick", 0)
+                    put("expected_note_value", 0x90)
+                    put("note_value", 0x91)
+                },
+                buildJsonObject {
+                    put("operation", "add")
+                    put("channel", 0)
+                    put("tick", 48)
+                    put("duration", 24)
+                    put("note_value", 0x92)
+                    put("instrument", 2)
+                },
+            )))
+        })
+        assertFalse(planning.result.isError, planning.result.output.toString())
+        assertEquals(1, validations)
+        assertTrue(editor.project.musicEdits.isEmpty())
+
+        controller.approve(planning.plan!!.id)
+        assertEquals(40, editor.project.musicEdits.getValue("03:07").tempo)
+        assertEquals(listOf(0x91, 0x92), editor.project.musicEdits.getValue("03:07").channels[0].notes.map { it.noteValue })
+        assertEquals(listOf(40), editor.project.musicEdits.getValue("03:07").channels[0].commands.single().params)
+        controller.undo()
+        assertTrue(editor.project.musicEdits.isEmpty())
+        controller.redo()
+        assertEquals(40, editor.project.musicEdits.getValue("03:07").tempo)
+    }
+
+    @Test
+    fun `same bank arrangement replacement preserves target identity and is undoable`() {
+        val editor = editor().also(::installProjectMusicFixtures)
+        val parser = RomParser(objectSourceTestRom())
+        val controller = DesktopSmeditMutationController(
+            editor,
+            FakeWorkspace(),
+            parser = { parser },
+            musicProjectValidator = { _, project ->
+                assertEquals(0x90, project.musicEdits.getValue("03:08").channels[0].notes.single().noteValue)
+            },
+        )
+
+        val planning = controller.plan("replace_music_track", buildJsonObject {
+            put("source_track", "03:07")
+            put("target_track", "03:08")
+        })
+
+        assertFalse(planning.result.isError, planning.result.output.toString())
+        assertEquals("03:08", planning.plan?.music?.targetTrackId)
+        assertTrue(editor.project.musicEdits.isEmpty())
+        controller.approve(planning.plan!!.id)
+        assertEquals("AI Fixture B", editor.project.musicEdits.getValue("03:08").trackName)
+        assertEquals(0x90, editor.project.musicEdits.getValue("03:08").channels[0].notes.single().noteValue)
+        controller.undo()
+        assertTrue(editor.project.musicEdits.isEmpty())
+    }
+
+    @Test
+    fun `music clone is approval backed and undo redo restore the catalog`() {
+        val parser = TestRomHelper.requireRomParser()
+        val editor = editor()
+        val controller = DesktopSmeditMutationController(editor, FakeWorkspace(), parser = { parser })
+        val planning = controller.plan("clone_music_track", buildJsonObject {
+            put("source_track", "03:05")
+            put("name", "AI Title Copy")
+            put("bank_mode", "same_bank")
+        })
+
+        assertFalse(planning.result.isError, planning.result.output.toString())
+        assertEquals(SmeditMutationPlanKind.MUSIC, planning.plan?.kind)
+        assertTrue(editor.project.musicTracks.isEmpty(), "Planning must not create a track")
+        val targetId = planning.plan!!.music!!.targetTrackId
+
+        controller.approve(planning.plan!!.id)
+        assertTrue(targetId in editor.project.musicTracks)
+        assertTrue(editor.dirty)
+
+        controller.undo()
+        assertFalse(targetId in editor.project.musicTracks)
+        controller.redo()
+        assertTrue(targetId in editor.project.musicTracks)
+    }
+
+    @Test
+    fun `music note edits require inspected expected values and preserve approval atomicity`() {
+        val parser = TestRomHelper.requireRomParser()
+        val editor = editor()
+        val controller = DesktopSmeditMutationController(editor, FakeWorkspace(), parser = { parser })
+        val source = MusicAiSupport.track(parser, editor.project, "03:05")!!
+        val channel = source.song.channels.indices.first { source.song.channels[it].notes.isNotEmpty() }
+        val inspected = source.song.channels[channel].notes.first()
+        val stale = controller.plan("edit_music_track", buildJsonObject {
+            put("track", "03:05")
+            put("note_operations", JsonArray(listOf(buildJsonObject {
+                put("operation", "delete")
+                put("channel", channel)
+                put("note_index", 0)
+                put("expected_tick", inspected.tick + 1)
+                put("expected_note_value", inspected.noteValue)
+            })))
+        })
+        assertEquals("stale_music_note", stale.errorCode())
+        assertTrue(editor.project.musicEdits.isEmpty())
+
+        val endTick = source.song.channels[channel].totalTicks
+        val newTempo = if (source.song.tempo == 255) 254 else source.song.tempo + 1
+        val planning = controller.plan("edit_music_track", buildJsonObject {
+            put("track", "03:05")
+            put("expected_tempo", source.song.tempo)
+            put("tempo", newTempo)
+            put("note_operations", JsonArray(listOf(buildJsonObject {
+                put("operation", "add")
+                put("channel", channel)
+                put("tick", endTick)
+                put("duration", 24)
+                put("note_value", 0xA4)
+                put("instrument", inspected.instrument)
+            })))
+        })
+        assertFalse(planning.result.isError, planning.result.output.toString())
+        assertTrue(editor.project.musicEdits.isEmpty(), "Planning must not save the arrangement")
+
+        controller.approve(planning.plan!!.id)
+        val edit = editor.project.musicEdits.getValue("03:05")
+        assertEquals(newTempo, edit.tempo)
+        assertEquals(source.song.channels.sumOf { it.notes.size } + 1, edit.channels.sumOf { it.notes.size })
+        controller.undo()
+        assertTrue(editor.project.musicEdits.isEmpty())
+    }
+
+    @Test
+    fun `arrangement replacement rejects cross bank instrument ambiguity`() {
+        val parser = TestRomHelper.requireRomParser()
+        val controller = DesktopSmeditMutationController(editor(), FakeWorkspace(), parser = { parser })
+
+        val result = controller.plan("replace_music_track", buildJsonObject {
+            put("source_track", "03:05")
+            put("target_track", "0C:05")
+        })
+
+        assertEquals("incompatible_sound_banks", result.errorCode())
+    }
+
     @Test
     fun `planning resolves exclusions and counts without changing the project`() {
         val editor = editor()
@@ -1015,6 +1204,26 @@ class SmeditMutationControllerTest {
     }
 
     private fun editor() = EditorState()
+
+    private fun installProjectMusicFixtures(editor: EditorState) {
+        fun baseline(pitch: Int) = MusicNativeBaselineEdit(
+            tempo = 36,
+            channels = MutableList(8) { channel ->
+                MusicChannelEdit(
+                    notes = if (channel == 0) {
+                        mutableListOf(MusicNoteEdit(0, 48, pitch, instrument = 2))
+                    } else mutableListOf(),
+                    commands = if (channel == 0) {
+                        mutableListOf(MusicCommandEdit(0, 0xE7, listOf(36)))
+                    } else mutableListOf(),
+                )
+            },
+        )
+        editor.project.musicTracks[MusicTrackEdit.key(0x03, 0x07)] =
+            MusicTrackDefinition(0x03, 0x07, "AI Fixture A", baseline(0x90))
+        editor.project.musicTracks[MusicTrackEdit.key(0x03, 0x08)] =
+            MusicTrackDefinition(0x03, 0x08, "AI Fixture B", baseline(0x94))
+    }
 
     private fun state(id: String, change: StateDataChange) = RoomStateEdits(
         id = id,

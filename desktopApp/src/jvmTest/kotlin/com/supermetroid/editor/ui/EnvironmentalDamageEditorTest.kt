@@ -1,7 +1,10 @@
 package com.supermetroid.editor.ui
 
 import com.supermetroid.editor.data.SmEditProject
+import com.supermetroid.editor.data.PatchWrite
+import com.supermetroid.editor.data.SmPatch
 import com.supermetroid.editor.rom.EnvironmentalDamagePatch
+import com.supermetroid.editor.rom.EnvironmentalTemperatureMenuPatch
 import com.supermetroid.editor.rom.RomParser
 import com.supermetroid.editor.rom.TestRomHelper
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -24,6 +27,244 @@ class EnvironmentalDamageEditorTest {
         assertEquals(15, EnvironmentalDamagePatch.decodeEnergyPerSecond(0x4000, 0x0000))
         assertEquals(30, EnvironmentalDamagePatch.decodeEnergyPerSecond(0x8000, 0x0000))
         assertEquals(90, EnvironmentalDamagePatch.decodeEnergyPerSecond(0x8000, 0x0001))
+        assertEquals(
+            375,
+            EnvironmentalDamagePatch.encodeScaledEnergyPerSecond(375).let {
+                EnvironmentalDamagePatch.decodeScaledEnergyPerSecond(it.lowWord, it.highWord)
+            },
+        )
+    }
+
+    @Test
+    fun `temperature presets preserve HOT scale fixed point and cap early areas`() {
+        val heat = EnvironmentalDamagePatch.FIELDS.single { it.key == EnvironmentalDamagePatch.HEAT_KEY }
+        val crateria = EnvironmentalDamagePatch.RATE_REGIONS.single { it.key == "crateria" }
+        val brinstar = EnvironmentalDamagePatch.RATE_REGIONS.single { it.key == "brinstar" }
+        val kraid = EnvironmentalDamagePatch.RATE_REGIONS.single { it.key == "kraid" }
+        val norfair = EnvironmentalDamagePatch.RATE_REGIONS.single { it.key == "norfair" }
+        val config = mapOf(
+            EnvironmentalDamagePatch.PER_AREA_RATES_KEY to 1,
+            EnvironmentalDamagePatch.areaRateKey(crateria, heat) to 1,
+            EnvironmentalDamagePatch.areaRateKey(brinstar, heat) to 2,
+            EnvironmentalDamagePatch.areaRateKey(kraid, heat) to 2,
+            EnvironmentalDamagePatch.areaRateKey(norfair, heat) to 3,
+        )
+
+        val tables = EnvironmentalTemperatureMenuPatch.presetTables(config)
+
+        assertEquals(0, tables.rate(EnvironmentalTemperatureMenuPatch.Preset.ZERO, heat.key, norfair.index).raw)
+        assertEquals(
+            EnvironmentalDamagePatch.encodeEnergyPerSecond(heat.defaultEnergyPerSecond),
+            tables.rate(EnvironmentalTemperatureMenuPatch.Preset.VANILLA, heat.key, norfair.index),
+        )
+        assertEquals(
+            EnvironmentalDamagePatch.encodeEnergyPerSecond(3),
+            tables.rate(EnvironmentalTemperatureMenuPatch.Preset.HOT, heat.key, norfair.index),
+            "HOT must preserve the authored table exactly",
+        )
+        assertEquals(
+            EnvironmentalDamagePatch.encodeEnergyPerSecond(1).raw / 2,
+            tables.rate(EnvironmentalTemperatureMenuPatch.Preset.WARM, heat.key, crateria.index).raw,
+            "Scaling happens on fixed-point increments, so 1/sec can become 0.5/sec",
+        )
+        assertEquals(
+            tables.rate(EnvironmentalTemperatureMenuPatch.Preset.HOT, heat.key, crateria.index),
+            tables.rate(EnvironmentalTemperatureMenuPatch.Preset.HELL, heat.key, crateria.index),
+        )
+        assertEquals(
+            tables.rate(EnvironmentalTemperatureMenuPatch.Preset.HOT, heat.key, brinstar.index),
+            tables.rate(EnvironmentalTemperatureMenuPatch.Preset.HOTTEST, heat.key, brinstar.index),
+        )
+        assertEquals(
+            (tables.rate(EnvironmentalTemperatureMenuPatch.Preset.HOT, heat.key, kraid.index).raw * 3 + 1) / 2,
+            tables.rate(EnvironmentalTemperatureMenuPatch.Preset.HOTTEST, heat.key, kraid.index).raw,
+            "Kraid is a distinct post-Brinstar region and is not capped above HOT",
+        )
+        assertEquals(
+            EnvironmentalDamagePatch.encodeEnergyPerSecond(3).raw * 2,
+            tables.rate(EnvironmentalTemperatureMenuPatch.Preset.HELL, heat.key, norfair.index).raw,
+        )
+    }
+
+    @Test
+    fun `temperature preset overrides author exact displayed rates and retain early caps`() {
+        val heat = EnvironmentalDamagePatch.FIELDS.single { it.key == EnvironmentalDamagePatch.HEAT_KEY }
+        val brinstar = EnvironmentalDamagePatch.RATE_REGIONS.single { it.key == "brinstar" }
+        val kraid = EnvironmentalDamagePatch.RATE_REGIONS.single { it.key == "kraid" }
+        val norfair = EnvironmentalDamagePatch.RATE_REGIONS.single { it.key == "norfair" }
+        val config = mapOf(
+            EnvironmentalDamagePatch.areaRateKey(brinstar, heat) to 1,
+            EnvironmentalDamagePatch.areaRateKey(kraid, heat) to 2,
+            EnvironmentalDamagePatch.areaRateKey(norfair, heat) to 3,
+            EnvironmentalDamagePatch.temperatureRateKey("hot", norfair, heat) to 350,
+            EnvironmentalDamagePatch.temperatureRateKey("hottest", kraid, heat) to 275,
+            EnvironmentalDamagePatch.temperatureRateKey("hottest", brinstar, heat) to 999_900,
+        )
+
+        val tables = EnvironmentalTemperatureMenuPatch.presetTables(config)
+        fun displayed(preset: EnvironmentalTemperatureMenuPatch.Preset, region: EnvironmentalDamagePatch.RateRegion): Int =
+            tables.rate(preset, heat.key, region.index).let {
+                EnvironmentalDamagePatch.decodeScaledEnergyPerSecond(it.lowWord, it.highWord)
+            }
+
+        assertEquals(350, displayed(EnvironmentalTemperatureMenuPatch.Preset.HOT, norfair))
+        assertEquals(700, displayed(EnvironmentalTemperatureMenuPatch.Preset.HELL, norfair),
+            "Uncustomized presets scale the customized HOT table")
+        assertEquals(275, displayed(EnvironmentalTemperatureMenuPatch.Preset.HOTTEST, kraid))
+        assertEquals(100, displayed(EnvironmentalTemperatureMenuPatch.Preset.HOTTEST, brinstar),
+            "Crateria and ordinary Brinstar remain capped at HOT even if stale override data exists")
+        assertEquals("3.75", formatEnvironmentalTemperatureRate(375))
+        assertEquals(375, parseEnvironmentalTemperatureRate("3.75"))
+        assertEquals(50, parseEnvironmentalTemperatureRate(".5"))
+        assertEquals(null, parseEnvironmentalTemperatureRate("10000"))
+    }
+
+    @Test
+    fun `temperature menu installs checked hooks persistence and runtime tables`() {
+        val config = mapOf(
+            EnvironmentalDamagePatch.PER_AREA_RATES_KEY to 1,
+            EnvironmentalDamagePatch.TEMPERATURE_MENU_ENABLED_KEY to 1,
+            EnvironmentalDamagePatch.areaRateKey("norfair", EnvironmentalDamagePatch.HEAT_KEY) to 3,
+        )
+        val installation = EnvironmentalTemperatureMenuPatch.build(config)
+        val runtime = EnvironmentalDamagePatch.temperatureRuntime(
+            installation.tableSnesByHazard,
+            installation.temperatureIndexRoutineSnes,
+        )
+        val damageWrites = EnvironmentalDamagePatch.perAreaCheckedWrites(
+            config = config,
+            temperatureRuntime = runtime,
+        )
+        val heatWrites = EnvironmentalDamagePatch.perAreaHeatCheckedWrites(
+            heatedRegionIndexes = emptySet(),
+            temperatureRuntime = runtime,
+        )
+
+        assertEquals(
+            EnvironmentalTemperatureMenuPatch.DEFAULT_PRESET_INDEX,
+            EnvironmentalTemperatureMenuPatch.validatedPresetIndex(0, 0),
+            "An old zero-filled save must migrate to HOT rather than ZERO",
+        )
+        assertEquals(
+            EnvironmentalTemperatureMenuPatch.DEFAULT_PRESET_INDEX,
+            EnvironmentalTemperatureMenuPatch.validatedPresetIndex(
+                EnvironmentalTemperatureMenuPatch.MAGIC_VALUE,
+                99,
+            ),
+        )
+        assertTrue(!EnvironmentalTemperatureMenuPatch.addsRegionalHeat(
+            EnvironmentalTemperatureMenuPatch.MAGIC_VALUE,
+            EnvironmentalTemperatureMenuPatch.Preset.VANILLA.ordinal,
+        ))
+        assertTrue(EnvironmentalTemperatureMenuPatch.addsRegionalHeat(
+            EnvironmentalTemperatureMenuPatch.MAGIC_VALUE,
+            EnvironmentalTemperatureMenuPatch.Preset.WARM.ordinal,
+        ))
+        assertEquals(6 + EnvironmentalTemperatureMenuPatch.OPTIONS_CURSOR_SPACING_WRITES.size, installation.writes.size)
+        assertTrue(installation.payloadSize <=
+            EnvironmentalTemperatureMenuPatch.CODE_END_EXCLUSIVE_PC - EnvironmentalTemperatureMenuPatch.CODE_PC)
+        assertEquals(listOf(0x5C), installation.writes[0].bytes.take(1), "Options handler uses a checked JML")
+        assertEquals(listOf(0x5C), installation.writes[1].bytes.take(1), "Display hook uses a checked JML")
+        assertEquals(
+            listOf(0x22),
+            installation.writes[2].bytes.take(1),
+            "New-game initialization preserves the original loop registers through a checked JSL",
+        )
+        assertEquals(
+            listOf(0x22),
+            installation.writes[3].bytes.take(1),
+            "File-select temperature labels use a checked JSL",
+        )
+        assertEquals(EnvironmentalDamagePatch.PER_AREA_TABLES_PC, installation.writes[4].pcOffset)
+        assertEquals(
+            EnvironmentalTemperatureMenuPatch.PRESETS.size * EnvironmentalDamagePatch.RATE_REGIONS.size * 4 *
+                EnvironmentalDamagePatch.FIELDS.size,
+            installation.tablePayloadSize,
+        )
+        val payload = installation.writes.last().bytes
+        assertTrue(payload.windowed(18).any {
+            it == listOf(
+                0xA2, 0x00, 0x00,
+                0xA9, EnvironmentalTemperatureMenuPatch.DEFAULT_PRESET_INDEX, 0x00, 0x8D, 0xEC, 0x09,
+                0xA9, 0x4D, 0x54, 0x8D, 0xEE, 0x09,
+                0xA9, 0x00, 0x00,
+            )
+        }, "New games must initialize HOT with the version magic and restore the native zero accumulator")
+        assertTrue(payload.windowed(7).any {
+            it == listOf(0xAD, 0x52, 0x09, 0x22, 0x00, 0x80, 0x81)
+        }, "Changing TEMPERATURE must immediately save the selected slot with the native checksum routine")
+        assertTrue(payload.windowed(14).any {
+            it == listOf(
+                0x7F, 0x20, 0x6A, 0x20, 0x77, 0x20, 0x72, 0x20,
+                0x75, 0x20, 0x75, 0x20, 0x6A, 0x20,
+            )
+        }, "The title-screen table must contain the full seven-character VANILLA label")
+        assertTrue(payload.windowed(14).any {
+            it == listOf(
+                0x2D, 0x3E, 0x0A, 0x1A, 0x27, 0x37, 0x22, 0x11,
+                0x25, 0x35, 0x25, 0x35, 0x0A, 0x1A,
+            )
+        }, "The options-screen VANILLA label must use the full-height uppercase V")
+        assertTrue(payload.windowed(3).any {
+            it == listOf(
+                0xA2,
+                EnvironmentalTemperatureMenuPatch.TEMPERATURE_ROW_TILEMAP_OFFSET and 0xFF,
+                EnvironmentalTemperatureMenuPatch.TEMPERATURE_ROW_TILEMAP_OFFSET ushr 8 and 0xFF,
+            )
+        })
+        assertTrue(payload.windowed(3).any {
+            it == listOf(
+                0xA2,
+                EnvironmentalTemperatureMenuPatch.LANGUAGE_ROW_TILEMAP_OFFSET and 0xFF,
+                EnvironmentalTemperatureMenuPatch.LANGUAGE_ROW_TILEMAP_OFFSET ushr 8 and 0xFF,
+            )
+        }, "LANGUAGE must move down to an evenly spaced row")
+        assertTrue(payload.windowed(3).any {
+            it == listOf(
+                0xA2,
+                EnvironmentalTemperatureMenuPatch.CONTROLLER_ROW_TILEMAP_OFFSET and 0xFF,
+                EnvironmentalTemperatureMenuPatch.CONTROLLER_ROW_TILEMAP_OFFSET ushr 8 and 0xFF,
+            )
+        })
+        assertTrue(payload.windowed(3).any {
+            it == listOf(
+                0xA2,
+                EnvironmentalTemperatureMenuPatch.SPECIAL_ROW_TILEMAP_OFFSET and 0xFF,
+                EnvironmentalTemperatureMenuPatch.SPECIAL_ROW_TILEMAP_OFFSET ushr 8 and 0xFF,
+            )
+        })
+        assertEquals(
+            listOf(listOf(0x78, 0x00), listOf(0x98, 0x00), listOf(0xB8, 0x00)),
+            EnvironmentalTemperatureMenuPatch.OPTIONS_CURSOR_SPACING_WRITES.map { it.bytes },
+        )
+        assertEquals(
+            listOf(0x100, 0x100, 0x100),
+            listOf(
+                EnvironmentalTemperatureMenuPatch.LANGUAGE_ROW_TILEMAP_OFFSET -
+                    EnvironmentalTemperatureMenuPatch.TEMPERATURE_ROW_TILEMAP_OFFSET,
+                EnvironmentalTemperatureMenuPatch.CONTROLLER_ROW_TILEMAP_OFFSET -
+                    EnvironmentalTemperatureMenuPatch.LANGUAGE_ROW_TILEMAP_OFFSET,
+                EnvironmentalTemperatureMenuPatch.SPECIAL_ROW_TILEMAP_OFFSET -
+                    EnvironmentalTemperatureMenuPatch.CONTROLLER_ROW_TILEMAP_OFFSET,
+            ),
+            "Every option label must begin four tilemap rows below the previous one",
+        )
+        assertEquals(List(installation.payloadSize) { 0xFF }, installation.writes.last().expectedBytes)
+        assertTrue(damageWrites.take(3).all { it.bytes.take(1) == listOf(0x22) })
+        assertTrue(
+            heatWrites.last().bytes.windowed(7).any {
+                it == listOf(
+                    0x22,
+                    installation.temperatureIndexRoutineSnes and 0xFF,
+                    installation.temperatureIndexRoutineSnes ushr 8 and 0xFF,
+                    installation.temperatureIndexRoutineSnes ushr 16 and 0xFF,
+                    0xC9,
+                    EnvironmentalTemperatureMenuPatch.FIRST_HEATED_PRESET_INDEX,
+                    0x00,
+                )
+            },
+            "ZERO and VANILLA must retain native heat scope; WARM+ may add regional heat",
+        )
     }
 
     @Test
@@ -32,36 +273,44 @@ class EnvironmentalDamageEditorTest {
             EnvironmentalDamagePatch.PER_AREA_RATES_KEY to 1,
             EnvironmentalDamagePatch.areaRateKey("norfair", EnvironmentalDamagePatch.HEAT_KEY) to 60,
             EnvironmentalDamagePatch.areaRateKey("lower_norfair", EnvironmentalDamagePatch.HEAT_KEY) to 120,
+            EnvironmentalDamagePatch.areaRateKey("kraid", EnvironmentalDamagePatch.HEAT_KEY) to 2,
             EnvironmentalDamagePatch.areaRateKey("maridia", EnvironmentalDamagePatch.LAVA_KEY) to 12,
             EnvironmentalDamagePatch.areaRateKey("tourian", EnvironmentalDamagePatch.ACID_KEY) to 0,
         )
 
         val writes = EnvironmentalDamagePatch.perAreaCheckedWrites(config)
 
-        assertEquals(4, writes.size)
+        assertEquals(5, writes.size)
         assertEquals(listOf(0x22, 0x00, 0xFE, 0xDF), writes[0].bytes.take(4))
         assertEquals(listOf(0x22, 0x1E, 0xFE, 0xDF), writes[1].bytes.take(4))
         assertEquals(listOf(0x22, 0x3C, 0xFE, 0xDF), writes[2].bytes.take(4))
         assertTrue(writes.take(3).all { it.bytes.size == 19 && it.bytes.drop(4).all { byte -> byte == 0xEA } })
         val payload = writes.last()
         assertEquals(EnvironmentalDamagePatch.PER_AREA_CODE_PC, payload.pcOffset)
-        assertEquals(236, payload.bytes.size)
-        assertEquals(List(236) { 0xFF }, payload.expectedBytes)
+        assertTrue(payload.bytes.size < EnvironmentalDamagePatch.PER_AREA_HEAT_HELPER_PC - EnvironmentalDamagePatch.PER_AREA_CODE_PC)
+        assertEquals(List(payload.bytes.size) { 0xFF }, payload.expectedBytes)
+        val tables = writes.single { it.pcOffset == EnvironmentalDamagePatch.PER_AREA_TABLES_PC }
+        assertEquals(
+            EnvironmentalDamagePatch.RATE_REGIONS.size * 4 * EnvironmentalDamagePatch.FIELDS.size,
+            tables.bytes.size,
+        )
 
-        val tableStart = 30 * 3 + 38
+        val tableStart = 0
         val norfairHeat = tableStart + 2 * 4
-        assertEquals(listOf(0x00, 0x00, 0x01, 0x00), payload.bytes.subList(norfairHeat, norfairHeat + 4))
+        assertEquals(listOf(0x00, 0x00, 0x01, 0x00), tables.bytes.subList(norfairHeat, norfairHeat + 4))
         val lowerNorfairHeat = tableStart + EnvironmentalDamagePatch.LOWER_NORFAIR_REGION_INDEX * 4
         assertEquals(listOf(0x00, 0x00, 0x02, 0x00),
-            payload.bytes.subList(lowerNorfairHeat, lowerNorfairHeat + 4))
+            tables.bytes.subList(lowerNorfairHeat, lowerNorfairHeat + 4))
+        val kraidHeat = tableStart + EnvironmentalDamagePatch.KRAID_REGION_INDEX * 4
+        assertEquals(listOf(0x89, 0x08, 0x00, 0x00), tables.bytes.subList(kraidHeat, kraidHeat + 4))
         val tableSize = EnvironmentalDamagePatch.RATE_REGIONS.size * 4
         val maridiaLava = tableStart + tableSize + 4 * 4
-        assertEquals(listOf(0x33, 0x33, 0x00, 0x00), payload.bytes.subList(maridiaLava, maridiaLava + 4))
+        assertEquals(listOf(0x33, 0x33, 0x00, 0x00), tables.bytes.subList(maridiaLava, maridiaLava + 4))
         val tourianAcid = tableStart + tableSize * 2 + 5 * 4
-        assertEquals(listOf(0, 0, 0, 0), payload.bytes.subList(tourianAcid, tourianAcid + 4))
-        assertEquals(27, EnvironmentalDamagePatch.AREA_RATE_FIELDS.map { it.key }.distinct().size)
+        assertEquals(listOf(0, 0, 0, 0), tables.bytes.subList(tourianAcid, tourianAcid + 4))
+        assertEquals(30, EnvironmentalDamagePatch.AREA_RATE_FIELDS.map { it.key }.distinct().size)
         assertEquals(
-            listOf("crateria", "brinstar", "norfair", "lower_norfair", "wrecked_ship", "maridia", "tourian", "ceres", "debug"),
+            listOf("crateria", "brinstar", "kraid", "norfair", "lower_norfair", "wrecked_ship", "maridia", "tourian", "ceres", "debug"),
             EnvironmentalDamagePatch.DISPLAY_RATE_REGIONS.map { it.key },
         )
 
@@ -70,7 +319,7 @@ class EnvironmentalDamageEditorTest {
             fallbackFixedRates = mapOf(
                 EnvironmentalDamagePatch.HEAT_KEY to EnvironmentalDamagePatch.FixedRate(0x1234, 0x0002),
             ),
-        ).last().bytes
+        ).single { it.pcOffset == EnvironmentalDamagePatch.PER_AREA_TABLES_PC }.bytes
         EnvironmentalDamagePatch.RATE_REGIONS.indices.forEach { areaIndex ->
             val at = tableStart + areaIndex * 4
             assertEquals(listOf(0x34, 0x12, 0x02, 0x00), exactFallback.subList(at, at + 4))
@@ -82,7 +331,7 @@ class EnvironmentalDamageEditorTest {
                 EnvironmentalDamagePatch.HEAT_KEY to 30,
                 EnvironmentalDamagePatch.areaRateKey("norfair", EnvironmentalDamagePatch.HEAT_KEY) to 60,
             ),
-        ).last().bytes
+        ).single { it.pcOffset == EnvironmentalDamagePatch.PER_AREA_TABLES_PC }.bytes
         assertEquals(listOf(0x00, 0x80, 0x00, 0x00),
             independentLowerNorfair.subList(lowerNorfairHeat, lowerNorfairHeat + 4),
             "Lower Norfair inherits only the global heat rate, not Upper Norfair")
@@ -95,11 +344,12 @@ class EnvironmentalDamageEditorTest {
             hazard = EnvironmentalDamagePatch.FIELDS.single { it.key == EnvironmentalDamagePatch.HEAT_KEY },
         ))
         assertEquals(
-            setOf(0, 1, 2, 4, 8),
+            setOf(0, 1, 2, 4, 8, 9),
             EnvironmentalDamagePatch.heatedRateRegionIndexes(mapOf(
                 EnvironmentalDamagePatch.HEAT_KEY to 0,
                 EnvironmentalDamagePatch.areaRateKey("crateria", EnvironmentalDamagePatch.HEAT_KEY) to 1,
                 EnvironmentalDamagePatch.areaRateKey("brinstar", EnvironmentalDamagePatch.HEAT_KEY) to 2,
+                EnvironmentalDamagePatch.areaRateKey("kraid", EnvironmentalDamagePatch.HEAT_KEY) to 2,
                 EnvironmentalDamagePatch.areaRateKey("norfair", EnvironmentalDamagePatch.HEAT_KEY) to 3,
                 EnvironmentalDamagePatch.areaRateKey("lower_norfair", EnvironmentalDamagePatch.HEAT_KEY) to 6,
                 EnvironmentalDamagePatch.areaRateKey("maridia", EnvironmentalDamagePatch.HEAT_KEY) to 5,
@@ -110,7 +360,21 @@ class EnvironmentalDamageEditorTest {
     }
 
     @Test
-    fun `per-area region lookup separates Upper and Lower Norfair after Lava Dive`() {
+    fun `per-area region lookup separates Kraid and Lower Norfair room clusters`() {
+        (0x2A..0x2F).plus(0x32).plus(0x34..0x36).forEach { roomIndex ->
+            assertEquals(
+                EnvironmentalDamagePatch.KRAID_REGION_INDEX,
+                EnvironmentalDamagePatch.rateRegionIndex(EnvironmentalDamagePatch.BRINSTAR_AREA_INDEX, roomIndex),
+                "Brinstar room ${roomIndex.toString(16)} belongs to Kraid's Lair",
+            )
+        }
+        listOf(0x29, 0x30, 0x31, 0x33, 0x37).forEach { roomIndex ->
+            assertEquals(
+                EnvironmentalDamagePatch.BRINSTAR_AREA_INDEX,
+                EnvironmentalDamagePatch.rateRegionIndex(EnvironmentalDamagePatch.BRINSTAR_AREA_INDEX, roomIndex),
+                "Brinstar room ${roomIndex.toString(16)} must not be classified as Kraid's Lair",
+            )
+        }
         assertEquals(EnvironmentalDamagePatch.NORFAIR_AREA_INDEX,
             EnvironmentalDamagePatch.rateRegionIndex(2, 0x25), "Lava Dive remains Upper Norfair")
         assertEquals(EnvironmentalDamagePatch.LOWER_NORFAIR_REGION_INDEX,
@@ -267,6 +531,17 @@ class EnvironmentalDamageEditorTest {
         )
         val project = SmEditProject(input.absolutePath).apply {
             patches += ENVIRONMENTAL_DAMAGE_PATCH.copy(enabled = true, configData = config)
+            patches += SmPatch(
+                id = "test_enable_moonwalk",
+                name = "Enable Moonwalk",
+                enabled = true,
+                writes = mutableListOf(
+                    PatchWrite(
+                        offset = 0x00B35D,
+                        bytes = listOf(0x9C, 0xEA, 0x09, 0xA9, 0x01, 0x00, 0x8D, 0xE4, 0x09),
+                    ),
+                ),
+            )
         }
 
         val built = kotlin.test.assertNotNull(RomExporter(project, RomParser(original!!)).build()).resultRom
@@ -282,6 +557,75 @@ class EnvironmentalDamageEditorTest {
             )
         }
         assertEquals(0x21, built[0x06E37D].toInt() and 0xFF, "The native Varia/Gravity heat check remains outside the hook")
+    }
+
+    @Test
+    fun `desktop export installs the managed temperature menu without ASM conversion`() {
+        val original = TestRomHelper.loadRomBytes()
+        assumeTrue(original != null, "Test ROM not found")
+        val input = File(tempDir, "environmental-temperature-menu.smc").apply { writeBytes(original!!) }
+        val config = mutableMapOf(
+            EnvironmentalDamagePatch.PER_AREA_RATES_KEY to 1,
+            EnvironmentalDamagePatch.TEMPERATURE_MENU_ENABLED_KEY to 1,
+            EnvironmentalDamagePatch.areaRateKey("crateria", EnvironmentalDamagePatch.HEAT_KEY) to 1,
+            EnvironmentalDamagePatch.areaRateKey("norfair", EnvironmentalDamagePatch.HEAT_KEY) to 3,
+            EnvironmentalDamagePatch.areaRateKey("lower_norfair", EnvironmentalDamagePatch.LAVA_KEY) to 60,
+        )
+        val project = SmEditProject(input.absolutePath).apply {
+            patches += ENVIRONMENTAL_DAMAGE_PATCH.copy(enabled = true, configData = config)
+            patches += SmPatch(
+                id = "test_enable_moonwalk_with_temperature",
+                name = "Enable Moonwalk",
+                enabled = true,
+                writes = mutableListOf(
+                    PatchWrite(
+                        offset = 0x00B35D,
+                        bytes = listOf(0x9C, 0xEA, 0x09, 0xA9, 0x01, 0x00, 0x8D, 0xE4, 0x09),
+                    ),
+                ),
+            )
+        }
+
+        val built = kotlin.test.assertNotNull(RomExporter(project, RomParser(original!!)).build()).resultRom
+        val installation = EnvironmentalTemperatureMenuPatch.build(config)
+
+        installation.writes.forEach { write ->
+            assertEquals(
+                write.bytes,
+                built.copyOfRange(write.pcOffset, write.pcOffset + write.bytes.size)
+                    .map { it.toInt() and 0xFF },
+            )
+        }
+        assertEquals(
+            listOf(0x22),
+            built.copyOfRange(
+                EnvironmentalDamagePatch.NATIVE_DAMAGE_HOOKS.first().pcOffset,
+                EnvironmentalDamagePatch.NATIVE_DAMAGE_HOOKS.first().pcOffset + 1,
+            ).map { it.toInt() and 0xFF },
+            "The generated menu drives the existing managed per-area damage hook",
+        )
+        assertEquals(
+            listOf(0x9C, 0xEA, 0x09, 0xA9, 0x01, 0x00, 0x8D, 0xE4, 0x09),
+            built.copyOfRange(0x00B35D, 0x00B366).map { it.toInt() and 0xFF },
+            "Temperature defaults must compose with the bundled Enable Moonwalk new-save patch",
+        )
+        val header = ByteArray(512) { 0x5A }
+        val headeredInput = File(tempDir, "environmental-temperature-menu-headered.smc")
+            .apply { writeBytes(header + original) }
+        val headeredProject = SmEditProject(headeredInput.absolutePath).apply {
+            patches += ENVIRONMENTAL_DAMAGE_PATCH.copy(enabled = true, configData = config.toMutableMap())
+            patches += project.patches.last().copy(writes = project.patches.last().writes.toMutableList())
+        }
+        val headeredBuilt = kotlin.test.assertNotNull(
+            RomExporter(headeredProject, RomParser(header + original)).build(),
+        ).resultRom
+        kotlin.test.assertContentEquals(header, headeredBuilt.copyOfRange(0, 512))
+        kotlin.test.assertContentEquals(built, headeredBuilt.copyOfRange(512, headeredBuilt.size))
+        kotlin.test.assertContentEquals(
+            original,
+            input.readBytes(),
+            "Export must not convert or overwrite the project source ROM",
+        )
     }
 
     private fun ByteArray.readWord(offset: Int): Int =

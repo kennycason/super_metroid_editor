@@ -25,7 +25,9 @@ class SmeditToolRegistryTest {
                 "list_room_fx", "get_editor_settings", "search_docs", "read_doc", "search_asm",
                 "list_palettes", "get_palette", "list_item_types", "list_room_items",
                 "inspect_room_tiles", "find_room_tiles", "get_tileset_metatile",
+                "list_music_tracks", "get_music_track",
                 "set_room_music", "set_room_state_fields", "configure_patch", "set_room_fx", "set_palette_colors", "place_item", "set_room_tiles",
+                "clone_music_track", "replace_music_track", "edit_music_track",
             ),
             registry.definitions.mapTo(mutableSetOf(), SmeditToolDefinition::name),
         )
@@ -36,6 +38,9 @@ class SmeditToolRegistryTest {
         assertEquals(SmeditToolEffect.MUTATION, registry.definition("set_palette_colors")?.effect)
         assertEquals(SmeditToolEffect.MUTATION, registry.definition("place_item")?.effect)
         assertEquals(SmeditToolEffect.MUTATION, registry.definition("set_room_tiles")?.effect)
+        assertEquals(SmeditToolEffect.MUTATION, registry.definition("clone_music_track")?.effect)
+        assertEquals(SmeditToolEffect.MUTATION, registry.definition("replace_music_track")?.effect)
+        assertEquals(SmeditToolEffect.MUTATION, registry.definition("edit_music_track")?.effect)
         assertTrue(registry.definition("set_room_tiles")!!.description.contains("lossless donor-tile copy"))
         assertTrue(
             registry.definition("set_room_tiles")!!.inputSchema.getValue("properties").jsonObject
@@ -68,7 +73,10 @@ class SmeditToolRegistryTest {
         )
         assertTrue(
             registry.definitions.filterNot {
-                it.name in setOf("set_room_music", "set_room_state_fields", "configure_patch", "set_room_fx", "set_palette_colors", "place_item", "set_room_tiles")
+                it.name in setOf(
+                    "set_room_music", "set_room_state_fields", "configure_patch", "set_room_fx", "set_palette_colors",
+                    "place_item", "set_room_tiles", "clone_music_track", "replace_music_track", "edit_music_track",
+                )
             }
                 .all { it.effect == SmeditToolEffect.READ_ONLY },
         )
@@ -157,6 +165,29 @@ class SmeditToolRegistryTest {
 
         val invalid = registry.execute("inspect_room_tiles", Json.parseToJsonElement(
             """{"room_id":"91F8","coordinates":[{"x":4,"y":5,"pixel_x":2}]}""",
+        ).jsonObject)
+        assertTrue(invalid.isError)
+        assertEquals("invalid_arguments", invalid.errorCode())
+    }
+
+    @Test
+    fun `music tools filter stable ids and bound event inspection`() {
+        val listed = registry.execute("list_music_tracks", Json.parseToJsonElement(
+            """{"query":"crateria","song_set":12}""",
+        ).jsonObject)
+        assertFalse(listed.isError)
+        assertEquals("0C:05", listed.output.getValue("data").jsonArray.single().jsonObject.getValue("id").jsonPrimitive.content)
+
+        val detail = registry.execute("get_music_track", Json.parseToJsonElement(
+            """{"track":"0C:05","channel":0,"start_tick":0,"end_tick":96,"note_limit":1}""",
+        ).jsonObject)
+        assertFalse(detail.isError)
+        val channel = detail.output.getValue("data").jsonObject.getValue("channels").jsonArray.single().jsonObject
+        assertEquals("C4", channel.getValue("notes").jsonArray.single().jsonObject.getValue("noteName").jsonPrimitive.content)
+        assertTrue(channel.getValue("notesTruncated").jsonPrimitive.content.toBoolean())
+
+        val invalid = registry.execute("get_music_track", Json.parseToJsonElement(
+            """{"track":"0C:05","start_tick":100,"end_tick":50}""",
         ).jsonObject)
         assertTrue(invalid.isError)
         assertEquals("invalid_arguments", invalid.errorCode())
@@ -282,6 +313,68 @@ class SmeditToolRegistryTest {
                                 paletteBlend = 0,
                             ),
                         ),
+                    ),
+                ),
+            )
+        } else null
+
+        override fun musicTracks() = listOf(
+            SmeditMusicTrackSummary(
+                id = "0C:05",
+                name = "Crateria Surface",
+                songSet = 0x0C,
+                playIndex = 5,
+                bankName = "Crateria Surface",
+                category = "Crateria",
+                tempo = 36,
+                durationTicks = 192,
+                noteCount = 2,
+                commandCount = 1,
+                activeChannels = listOf(0),
+            ),
+        )
+
+        override fun musicTrack(
+            identifier: String,
+            channel: Int?,
+            startTick: Int,
+            endTickExclusive: Int,
+            noteLimit: Int,
+            commandLimit: Int,
+        ): SmeditMusicTrackDetails? = if (identifier.equals("0C:05", ignoreCase = true)) {
+            val allNotes = listOf(
+                SmeditMusicNoteDetails(0, 0, 48, 0xA4, "C4", 15, 7, 4),
+                SmeditMusicNoteDetails(1, 48, 48, 0xA6, "D4", 15, 7, 4),
+            )
+            val returned = allNotes.filter { it.tick in startTick until endTickExclusive }.take(noteLimit)
+            SmeditMusicTrackDetails(
+                id = "0C:05",
+                name = "Crateria Surface",
+                songSet = 0x0C,
+                playIndex = 5,
+                bankName = "Crateria Surface",
+                category = "Crateria",
+                tempo = 36,
+                durationTicks = 192,
+                noteCount = 2,
+                commandCount = 1,
+                edited = false,
+                projectOwned = false,
+                imported = false,
+                tickRangeStart = startTick,
+                tickRangeEndExclusive = endTickExclusive,
+                channels = listOf(
+                    SmeditMusicChannelDetails(
+                        channel = channel ?: 0,
+                        durationTicks = 192,
+                        noteCount = 2,
+                        commandCount = 1,
+                        instruments = listOf(4),
+                        returnedNoteCount = returned.size,
+                        returnedCommandCount = 0,
+                        notesTruncated = returned.size < allNotes.count { it.tick in startTick until endTickExclusive },
+                        commandsTruncated = false,
+                        notes = returned,
                     ),
                 ),
             )

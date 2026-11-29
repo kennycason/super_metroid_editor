@@ -467,11 +467,11 @@ val SAMUS_PHYSICS_PATCH = SmPatch(
     configType = "samus_physics"
 )
 
-/** Config patch: global or per-region heated-room, lava, and acid base damage rates. */
+/** Config patch: global, per-region, or per-temperature heated-room, lava, and acid damage rates. */
 val ENVIRONMENTAL_DAMAGE_PATCH = SmPatch(
     id = "config_environmental_damage",
     name = "Environmental Damage",
-    description = "Set global or per-region heated-room, lava, and acid damage rates, including separate Upper and Lower Norfair values.",
+    description = "Set global, per-region, or per-temperature heated-room, lava, and acid damage rates, including separate Kraid and Upper/Lower Norfair values.",
     enabled = false,
     writes = mutableListOf(),
     configType = EnvironmentalDamagePatch.CONFIG_TYPE,

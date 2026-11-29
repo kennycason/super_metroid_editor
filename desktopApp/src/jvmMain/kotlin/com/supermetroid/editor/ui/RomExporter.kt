@@ -15,6 +15,7 @@ import com.supermetroid.editor.rom.BossSpriteExportSafety
 import com.supermetroid.editor.rom.BabyMetroidPatch
 import com.supermetroid.editor.rom.CommunitySamusSourceCodec
 import com.supermetroid.editor.rom.EnvironmentalDamagePatch
+import com.supermetroid.editor.rom.EnvironmentalTemperatureMenuPatch
 import com.supermetroid.editor.rom.SuitPatches
 import com.supermetroid.editor.rom.LZ5Compressor
 import com.supermetroid.editor.rom.ProjectRoomExportException
@@ -1388,6 +1389,18 @@ internal class RomExporter(
                     data[EnvironmentalDamagePatch.PER_AREA_RATES_KEY] ?: 0,
                     0..1,
                 ) == 1
+                val temperatureMenu = requireConfigRange(
+                    patch,
+                    EnvironmentalDamagePatch.TEMPERATURE_MENU_ENABLED_KEY,
+                    data[EnvironmentalDamagePatch.TEMPERATURE_MENU_ENABLED_KEY] ?: 0,
+                    0..1,
+                ) == 1
+                require(!temperatureMenu || perAreaRates) {
+                    "${patch.name}: the in-game temperature menu requires Per-Area Rates."
+                }
+                require(!temperatureMenu || compiledAsmBase == null) {
+                    "${patch.name}: the in-game temperature menu is currently supported in managed patched-ROM mode, not ASM workspace mode."
+                }
                 for ((key, value) in data) {
                     if (key in EnvironmentalDamagePatch.FIELDS.map { it.key } ||
                         key in EnvironmentalDamagePatch.AREA_RATE_FIELDS.map { it.key }) {
@@ -1397,7 +1410,15 @@ internal class RomExporter(
                             value,
                             EnvironmentalDamagePatch.MIN_ENERGY_PER_SECOND..EnvironmentalDamagePatch.MAX_ENERGY_PER_SECOND,
                         )
-                    } else if (key == EnvironmentalDamagePatch.TOURIAN_NO_HEAT_BABY_TO_MB_KEY ||
+                    } else if (key in EnvironmentalDamagePatch.TEMPERATURE_RATE_FIELDS.map { it.key }) {
+                        requireConfigRange(
+                            patch,
+                            key,
+                            value,
+                            0..EnvironmentalDamagePatch.MAX_SCALED_ENERGY_PER_SECOND,
+                        )
+                    } else if (key == EnvironmentalDamagePatch.TEMPERATURE_MENU_ENABLED_KEY ||
+                        key == EnvironmentalDamagePatch.TOURIAN_NO_HEAT_BABY_TO_MB_KEY ||
                         key == EnvironmentalDamagePatch.TOURIAN_NO_HEAT_ESCAPE_KEY) {
                         requireConfigRange(patch, key, value, 0..1)
                     }
@@ -1428,6 +1449,17 @@ internal class RomExporter(
                     val fallbackRates = fallbackFixedRates.mapValues { (_, fixed) ->
                         EnvironmentalDamagePatch.decodeEnergyPerSecond(fixed.lowWord, fixed.highWord)
                     }
+                    val temperatureInstallation = if (temperatureMenu) {
+                        EnvironmentalTemperatureMenuPatch.build(data, fallbackFixedRates)
+                    } else {
+                        null
+                    }
+                    val temperatureRuntime = temperatureInstallation?.let { installation ->
+                        EnvironmentalDamagePatch.temperatureRuntime(
+                            tableSnesByHazard = installation.tableSnesByHazard,
+                            temperatureIndexRoutineSnes = installation.temperatureIndexRoutineSnes,
+                        )
+                    }
                     val hooks = EnvironmentalDamagePatch.NATIVE_DAMAGE_HOOKS.map { native ->
                         val pc = if (compiledAsmBase == null) {
                             native.pcOffset
@@ -1455,6 +1487,7 @@ internal class RomExporter(
                             fallbackRates = fallbackRates,
                             hooks = hooks,
                             fallbackFixedRates = fallbackFixedRates,
+                            temperatureRuntime = temperatureRuntime,
                         )) {
                         writePlan.add(
                             owner = "patch:${patch.id}",
@@ -1466,11 +1499,33 @@ internal class RomExporter(
                             overlapPolicy = RomOverlapPolicy.ALLOW_SAME_OWNER,
                         )
                     }
+                    temperatureInstallation?.let { installation ->
+                        writePlan.claimResource(
+                            RomResourceClaim(
+                                owner = "patch:${patch.id}",
+                                namespace = "wram",
+                                start = EnvironmentalTemperatureMenuPatch.TEMPERATURE_WORD,
+                                endInclusive = EnvironmentalTemperatureMenuPatch.MAGIC_WORD + 1,
+                                label = "Per-save environmental temperature and version",
+                            )
+                        )
+                        for (write in installation.writes) {
+                            writePlan.add(
+                                owner = "patch:${patch.id}",
+                                label = "${patch.name} · in-game temperature menu",
+                                offset = write.pcOffset,
+                                bytes = write.bytes,
+                                kind = RomWriteKind.CONFIG,
+                                expectedBefore = write.expectedBytes,
+                                overlapPolicy = RomOverlapPolicy.ALLOW_SAME_OWNER,
+                            )
+                        }
+                    }
                     val heatedRegionIndexes = EnvironmentalDamagePatch.heatedRateRegionIndexes(
                         config = data,
                         fallbackRates = fallbackRates,
                     )
-                    if (heatedRegionIndexes.isNotEmpty()) {
+                    if (heatedRegionIndexes.isNotEmpty() || temperatureRuntime != null) {
                         val runtimeParser = RomParser(romData)
                         fun compiledRuntimePc(key: String): Int = requireNotNull(
                             compiledAsmBase?.patchDataLocations?.get(
@@ -1523,6 +1578,7 @@ internal class RomExporter(
                             nativeFxLoaderSnes = fxLoaderSnes,
                             paletteFxSpawnerSnes = paletteFxSpawnerSnes,
                             heatObjectId = heatObjectId,
+                            temperatureRuntime = temperatureRuntime,
                         )) {
                             writePlan.add(
                                 owner = "patch:${patch.id}",
@@ -1534,10 +1590,14 @@ internal class RomExporter(
                                 overlapPolicy = RomOverlapPolicy.ALLOW_SAME_OWNER,
                             )
                         }
-                        val heatedLabels = EnvironmentalDamagePatch.RATE_REGIONS
-                            .filter { it.index in heatedRegionIndexes }
-                            .joinToString { it.label }
-                        onLog("[EXPORT]   Environmental damage: room-wide heat enabled in $heatedLabels")
+                        if (temperatureRuntime != null) {
+                            onLog("[EXPORT]   Environmental damage: TEMPERATURE menu installed; WARM through HELL heat all regions")
+                        } else {
+                            val heatedLabels = EnvironmentalDamagePatch.RATE_REGIONS
+                                .filter { it.index in heatedRegionIndexes }
+                                .joinToString { it.label }
+                            onLog("[EXPORT]   Environmental damage: room-wide heat enabled in $heatedLabels")
+                        }
                     }
                     modCount = EnvironmentalDamagePatch.AREA_RATE_FIELDS.size
                 } else {

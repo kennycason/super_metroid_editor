@@ -14,6 +14,7 @@ object EnvironmentalDamagePatch {
     const val LAVA_KEY = "lava_per_second"
     const val ACID_KEY = "acid_per_second"
     const val PER_AREA_RATES_KEY = "per_area_rates"
+    const val TEMPERATURE_MENU_ENABLED_KEY = "temperature_menu_enabled"
     const val TOURIAN_NO_HEAT_BABY_TO_MB_KEY = "tourian_no_heat_baby_to_mb"
     const val TOURIAN_NO_HEAT_ESCAPE_KEY = "tourian_no_heat_during_escape"
     const val LEGACY_ALL_ROOMS_HEATED_KEY = "all_rooms_heated"
@@ -23,10 +24,19 @@ object EnvironmentalDamagePatch {
 
     const val MIN_ENERGY_PER_SECOND = 0
     const val MAX_ENERGY_PER_SECOND = 9999
+    const val TEMPERATURE_RATE_SCALE = 100
+    const val MAX_SCALED_ENERGY_PER_SECOND = MAX_ENERGY_PER_SECOND * TEMPERATURE_RATE_SCALE
     const val FRAMES_PER_SECOND = 60
     const val TOURIAN_AREA_INDEX = 5
+    const val BRINSTAR_AREA_INDEX = 1
     const val NORFAIR_AREA_INDEX = 2
     const val LOWER_NORFAIR_REGION_INDEX = 8
+    const val KRAID_REGION_INDEX = 9
+    const val KRAID_FIRST_WAREHOUSE_ROOM_INDEX = 0x2A
+    const val KRAID_LAST_WAREHOUSE_ROOM_INDEX = 0x2F
+    const val KRAID_REFILL_ROOM_INDEX = 0x32
+    const val KRAID_GAUNTLET_FIRST_ROOM_INDEX = 0x34
+    const val KRAID_GAUNTLET_LAST_ROOM_INDEX = 0x36
     const val LOWER_NORFAIR_ELEVATOR_ROOM_INDEX = 0x26
     const val LOWER_NORFAIR_MAIN_ROOM_INDEX = 0x34
     const val TOURIAN_UNSAFE_HEAT_FIRST_ROOM_INDEX = 0x07
@@ -53,6 +63,9 @@ object EnvironmentalDamagePatch {
 
     const val PER_AREA_HEAT_HELPER_PC = 0x2FFF00
     const val PER_AREA_HEAT_HELPER_SNES = 0xDFFF00
+    const val PER_AREA_TABLES_PC = 0x2FF800
+    const val PER_AREA_TABLES_SNES = 0xDFF800
+    const val PER_AREA_TABLES_END_EXCLUSIVE_PC = 0x2FFC00
     const val REGION_INDEX_ROUTINE_SNES = 0xDFFE5A
     const val NATIVE_FX_LOADER_SNES = 0x89AB82
     const val NATIVE_PALETTE_FX_SPAWNER_SNES = 0x8DC4E9
@@ -99,10 +112,11 @@ object EnvironmentalDamagePatch {
         nativeFxLoaderSnes: Int = NATIVE_FX_LOADER_SNES,
         paletteFxSpawnerSnes: Int = NATIVE_PALETTE_FX_SPAWNER_SNES,
         heatObjectId: Int = NATIVE_HEAT_OBJECT_ID,
+        temperatureRuntime: TemperatureRuntime? = null,
     ): List<CheckedWrite> {
-        require(heatedRegionIndexes.isNotEmpty() && heatedRegionIndexes.all { index ->
+        require((temperatureRuntime != null || heatedRegionIndexes.isNotEmpty()) && heatedRegionIndexes.all { index ->
             RATE_REGIONS.any { it.index == index }
-        }) { "Per-area heat requires at least one valid heated region." }
+        }) { "Per-area heat requires valid heated regions or a temperature runtime." }
         require(hooks.size == 2 && hooks.all { it.expectedBytes.size == 4 }) {
             "Per-area heat requires two checked four-byte room-load hooks."
         }
@@ -116,35 +130,49 @@ object EnvironmentalDamagePatch {
             emit(0x08)                                               // PHP
             emit(0xC2, 0x30)                                         // REP #$30
             emit(0x48, 0xDA, 0x5A)                                   // PHA / PHX / PHY
+            if (temperatureRuntime != null) {
+                emit(0x22, *longAddress(temperatureRuntime.temperatureIndexRoutineSnes).toIntArray())
+                emit(0xC9, EnvironmentalTemperatureMenuPatch.FIRST_HEATED_PRESET_INDEX, 0x00)
+                branch(0x90, "done")                                // ZERO / VANILLA keep native heat scope
+            }
             emit(
                 0x20,
-                REGION_INDEX_ROUTINE_SNES and 0xFF,
-                REGION_INDEX_ROUTINE_SNES ushr 8 and 0xFF,
+                (temperatureRuntime?.regionRoutineSnes ?: REGION_INDEX_ROUTINE_SNES) and 0xFF,
+                (temperatureRuntime?.regionRoutineSnes ?: REGION_INDEX_ROUTINE_SNES) ushr 8 and 0xFF,
             ) // JSR region index
 
-            val tourianNeedsSafety = TOURIAN_AREA_INDEX in heatedRegionIndexes &&
+            val tourianIsHeated = temperatureRuntime != null || TOURIAN_AREA_INDEX in heatedRegionIndexes
+            val tourianNeedsSafety = tourianIsHeated &&
                 (noHeatBabyToMotherBrain || noHeatDuringEscape)
-            heatedRegionIndexes.sorted().forEach { regionIndex ->
-                emit(0xC9, regionIndex, 0x00)                          // CMP #region
-                branch(0xF0, if (regionIndex == TOURIAN_AREA_INDEX && tourianNeedsSafety) {
-                    "tourianSafety"
-                } else {
-                    "scan"
-                })
+            if (temperatureRuntime != null) {
+                if (tourianNeedsSafety) {
+                    emit(0xC9, TOURIAN_AREA_INDEX, 0x00)               // CMP #Tourian
+                    branch(0xF0, "tourianSafety")
+                }
+                branch(0x80, "scan")                                 // WARM+ heats every region
+            } else {
+                heatedRegionIndexes.sorted().forEach { regionIndex ->
+                    emit(0xC9, regionIndex, 0x00)                      // CMP #region
+                    branch(0xF0, if (regionIndex == TOURIAN_AREA_INDEX && tourianNeedsSafety) {
+                        "tourianSafety"
+                    } else {
+                        "scan"
+                    })
+                }
+                branch(0x80, "done")                                 // Unheated region
             }
-            branch(0x80, "done")                                    // Unheated region
 
             if (tourianNeedsSafety) {
                 label("tourianSafety")
                 emit(0xAD, 0x9D, 0x07)                               // LDA $079D (RoomIndex)
             }
-            if (TOURIAN_AREA_INDEX in heatedRegionIndexes && noHeatBabyToMotherBrain) {
+            if (tourianIsHeated && noHeatBabyToMotherBrain) {
                 emit(0xC9, TOURIAN_UNSAFE_HEAT_FIRST_ROOM_INDEX, 0x00)
                 branch(0x90, "scan")                                // Before Big Boy / Baby Metroid
                 emit(0xC9, TOURIAN_UNSAFE_HEAT_END_ROOM_INDEX, 0x00)
                 branch(0x90, "done")                                // Big Boy through Rinka Shaft
             }
-            if (TOURIAN_AREA_INDEX in heatedRegionIndexes && noHeatDuringEscape) {
+            if (tourianIsHeated && noHeatDuringEscape) {
                 emit(0xC9, TOURIAN_ESCAPE_FIRST_ROOM_INDEX, 0x00)
                 branch(0x90, "scan")                                // Lower save / earlier rooms
                 emit(0xC9, TOURIAN_ESCAPE_END_ROOM_INDEX, 0x00)
@@ -240,7 +268,10 @@ object EnvironmentalDamagePatch {
     )
 
     /**
-     * Damage tables use the eight native areas plus a logical Lower Norfair row.
+     * Damage tables use the eight native areas plus logical Kraid and Lower
+     * Norfair rows. Kraid's lair shares native area 1 with Brinstar, so its
+     * explicit room-index set is classified separately at runtime.
+     *
      * Norfair's native room indexes are not contiguous: Lava Dive is $25, the
      * Lower Norfair elevator is $26, Upper Norfair continues at $27-$33, and the
      * remaining Lower Norfair rooms begin at $34.
@@ -255,10 +286,14 @@ object EnvironmentalDamagePatch {
         index = LOWER_NORFAIR_REGION_INDEX,
         key = "lower_norfair",
         label = "Lower Norfair",
+    ) + RateRegion(
+        index = KRAID_REGION_INDEX,
+        key = "kraid",
+        label = "Kraid's Lair",
     )
 
-    /** Human-facing order keeps the two Norfair regions adjacent. */
-    val DISPLAY_RATE_REGIONS: List<RateRegion> = listOf(0, 1, 2, 8, 3, 4, 5, 6, 7).map { index ->
+    /** Human-facing order keeps Kraid beside Brinstar and the two Norfair rows adjacent. */
+    val DISPLAY_RATE_REGIONS: List<RateRegion> = listOf(0, 1, 9, 2, 8, 3, 4, 5, 6, 7).map { index ->
         RATE_REGIONS.single { it.index == index }
     }
 
@@ -272,12 +307,34 @@ object EnvironmentalDamagePatch {
         FIELDS.map { hazard -> AreaRateField(area, hazard) }
     }
 
+    /**
+     * Temperature tables store optional hundredths-of-energy overrides so the
+     * editor can author the fractional rates used by WARM/WARMER/HOTTER/HOTTEST.
+     * ZERO and VANILLA remain fixed definitions rather than project settings.
+     */
+    val TEMPERATURE_RATE_PRESET_KEYS = listOf("warm", "warmer", "hot", "hotter", "hottest", "hell")
+
+    data class TemperatureRateField(
+        val presetKey: String,
+        val area: RateRegion,
+        val hazard: Field,
+        val key: String = temperatureRateKey(presetKey, area, hazard),
+    )
+
+    val TEMPERATURE_RATE_FIELDS: List<TemperatureRateField> = TEMPERATURE_RATE_PRESET_KEYS.flatMap { presetKey ->
+        DISPLAY_RATE_REGIONS.flatMap { area ->
+            FIELDS.map { hazard -> TemperatureRateField(presetKey, area, hazard) }
+        }
+    }
+
     val CONFIG_KEYS: Set<String> = buildSet {
         addAll(FIELDS.map { it.key })
         add(PER_AREA_RATES_KEY)
+        add(TEMPERATURE_MENU_ENABLED_KEY)
         add(TOURIAN_NO_HEAT_BABY_TO_MB_KEY)
         add(TOURIAN_NO_HEAT_ESCAPE_KEY)
         addAll(AREA_RATE_FIELDS.map { it.key })
+        addAll(TEMPERATURE_RATE_FIELDS.map { it.key })
     }
 
     /** Accepted only so projects saved before the Tourian model do not fail validation. */
@@ -292,7 +349,21 @@ object EnvironmentalDamagePatch {
         return areaRateKey(area, hazard)
     }
 
+    fun temperatureRateKey(presetKey: String, area: RateRegion, hazard: Field): String {
+        require(presetKey in TEMPERATURE_RATE_PRESET_KEYS) { "Unknown temperature preset: $presetKey" }
+        return "temperature_${presetKey}_${areaRateKey(area, hazard)}_x$TEMPERATURE_RATE_SCALE"
+    }
+
+    fun temperatureRateKey(presetKey: String, areaKey: String, hazardKey: String): String {
+        val area = RATE_REGIONS.single { it.key == areaKey }
+        val hazard = FIELDS.single { it.key == hazardKey }
+        return temperatureRateKey(presetKey, area, hazard)
+    }
+
     fun perAreaRatesEnabled(config: Map<String, Int>): Boolean = config[PER_AREA_RATES_KEY] == 1
+
+    fun temperatureMenuEnabled(config: Map<String, Int>): Boolean =
+        config[TEMPERATURE_MENU_ENABLED_KEY] == 1
 
     fun resolvedAreaRate(
         config: Map<String, Int>,
@@ -314,8 +385,14 @@ object EnvironmentalDamagePatch {
         }.mapTo(linkedSetOf()) { it.index }
     }
 
+    fun isKraidRoomIndex(roomIndex: Int): Boolean =
+        roomIndex in KRAID_FIRST_WAREHOUSE_ROOM_INDEX..KRAID_LAST_WAREHOUSE_ROOM_INDEX ||
+            roomIndex == KRAID_REFILL_ROOM_INDEX ||
+            roomIndex in KRAID_GAUNTLET_FIRST_ROOM_INDEX..KRAID_GAUNTLET_LAST_ROOM_INDEX
+
     fun rateRegionIndex(areaIndex: Int, roomIndex: Int): Int = when {
         areaIndex !in AREAS.indices -> 0
+        areaIndex == BRINSTAR_AREA_INDEX && isKraidRoomIndex(roomIndex) -> KRAID_REGION_INDEX
         areaIndex == NORFAIR_AREA_INDEX &&
             (roomIndex == LOWER_NORFAIR_ELEVATOR_ROOM_INDEX || roomIndex >= LOWER_NORFAIR_MAIN_ROOM_INDEX) ->
             LOWER_NORFAIR_REGION_INDEX
@@ -408,24 +485,105 @@ object EnvironmentalDamagePatch {
         add(0x6B)                        // RTL
     }
 
-    private fun regionIndexRoutine(): List<Int> = listOf(
-        0xAD, 0x9F, 0x07,       // LDA $079F (AreaIndex)
-        0xC9, 0x02, 0x00,       // CMP #$0002 (Norfair)
-        0xD0, 0x15,             // BNE nativeArea
-        0xAD, 0x9D, 0x07,       // LDA $079D (RoomIndex)
-        0xC9, 0x26, 0x00,       // CMP #$0026 (Lower Norfair elevator)
-        0xF0, 0x09,             // BEQ lowerNorfair
-        0xC9, 0x34, 0x00,       // CMP #$0034 (remaining Lower Norfair rooms)
-        0xB0, 0x04,             // BCS lowerNorfair
-        0xA9, 0x02, 0x00,       // LDA #$0002 (Upper Norfair)
-        0x60,                   // RTS
-        0xA9, 0x08, 0x00,       // lowerNorfair: LDA #$0008
-        0x60,                   // RTS
-        0xC9, 0x08, 0x00,       // nativeArea: CMP #$0008
-        0x90, 0x03,             // BCC valid
-        0xA9, 0x00, 0x00,       // Invalid index safely uses Crateria
-        0x60,                   // valid: RTS
+    data class TemperatureRuntime(
+        val tableSnesByHazard: Map<String, Int>,
+        val temperatureIndexRoutineSnes: Int,
+        val regionRoutineSnes: Int,
+        val presetOffsetsSnes: Int,
     )
+
+    private fun temperatureAreaRoutine(
+        tableSnes: Int,
+        regionRoutineSnes: Int,
+        temperatureIndexRoutineSnes: Int,
+        presetOffsetsSnes: Int,
+    ): List<Int> = buildList {
+        add(0xDA)                         // PHX
+        add(0x20)                         // JSR regionIndexRoutine
+        addAll(listOf(regionRoutineSnes and 0xFF, regionRoutineSnes ushr 8 and 0xFF))
+        add(0x0A)                         // ASL (four bytes per region)
+        add(0x0A)                         // ASL
+        add(0x48)                         // PHA
+        add(0x22)                         // JSL validated temperature index
+        addAll(longAddress(temperatureIndexRoutineSnes))
+        add(0x0A)                         // ASL (word offset into preset-offset table)
+        add(0xAA)                         // TAX
+        add(0x68)                         // PLA (region offset)
+        add(0x18)                         // CLC
+        add(0x7F)                         // ADC.l presetOffsets,X
+        addAll(longAddress(presetOffsetsSnes))
+        add(0xAA)                         // TAX (preset offset + region offset)
+        addAll(listOf(0xAD, 0x4E, 0x0A)) // LDA PeriodicSubDamage
+        add(0x18)                         // CLC
+        add(0x7F)                         // ADC.l table,X
+        addAll(longAddress(tableSnes))
+        addAll(listOf(0x8D, 0x4E, 0x0A)) // STA PeriodicSubDamage
+        addAll(listOf(0xAD, 0x50, 0x0A)) // LDA PeriodicDamage
+        add(0x7F)                         // ADC.l table+2,X (carry is retained)
+        addAll(longAddress(tableSnes + 2))
+        addAll(listOf(0x8D, 0x50, 0x0A)) // STA PeriodicDamage
+        add(0xFA)                         // PLX
+        add(0x6B)                         // RTL
+    }
+
+    fun temperatureRuntime(
+        tableSnesByHazard: Map<String, Int>,
+        temperatureIndexRoutineSnes: Int,
+    ): TemperatureRuntime {
+        require(tableSnesByHazard.keys == FIELDS.mapTo(linkedSetOf()) { it.key }) {
+            "Temperature damage needs one table per environmental hazard."
+        }
+        val placeholder = temperatureAreaRoutine(0, 0, temperatureIndexRoutineSnes, 0)
+        val regionRoutineSnes = PER_AREA_CODE_SNES + placeholder.size * FIELDS.size
+        val presetOffsetsSnes = regionRoutineSnes + regionIndexRoutine().size
+        return TemperatureRuntime(
+            tableSnesByHazard = tableSnesByHazard,
+            temperatureIndexRoutineSnes = temperatureIndexRoutineSnes,
+            regionRoutineSnes = regionRoutineSnes,
+            presetOffsetsSnes = presetOffsetsSnes,
+        )
+    }
+
+    private fun regionIndexRoutine(): List<Int> = BranchBuilder().apply {
+        emit(0xAD, 0x9F, 0x07)                                         // LDA $079F (AreaIndex)
+        emit(0xC9, BRINSTAR_AREA_INDEX, 0x00)
+        branch(0xF0, "brinstarRooms")                                 // BEQ
+        emit(0xC9, NORFAIR_AREA_INDEX, 0x00)
+        branch(0xD0, "nativeArea")                                    // BNE
+
+        emit(0xAD, 0x9D, 0x07)                                         // Norfair: LDA RoomIndex
+        emit(0xC9, LOWER_NORFAIR_ELEVATOR_ROOM_INDEX, 0x00)
+        branch(0xF0, "lowerNorfair")
+        emit(0xC9, LOWER_NORFAIR_MAIN_ROOM_INDEX, 0x00)
+        branch(0xB0, "lowerNorfair")                                  // BCS
+        emit(0xA9, NORFAIR_AREA_INDEX, 0x00, 0x60)                     // Upper Norfair / RTS
+        label("lowerNorfair")
+        emit(0xA9, LOWER_NORFAIR_REGION_INDEX, 0x00, 0x60)
+
+        label("brinstarRooms")
+        emit(0xAD, 0x9D, 0x07)                                         // LDA $079D (RoomIndex)
+        emit(0xC9, KRAID_FIRST_WAREHOUSE_ROOM_INDEX, 0x00)
+        branch(0x90, "ordinaryBrinstar")                              // Before $2A
+        emit(0xC9, KRAID_LAST_WAREHOUSE_ROOM_INDEX + 1, 0x00)
+        branch(0x90, "kraid")                                         // $2A-$2F
+        emit(0xC9, KRAID_REFILL_ROOM_INDEX, 0x00)
+        branch(0xF0, "kraid")
+        emit(0xC9, KRAID_GAUNTLET_FIRST_ROOM_INDEX, 0x00)
+        branch(0x90, "ordinaryBrinstar")                              // $30, $31, $33
+        emit(0xC9, KRAID_GAUNTLET_LAST_ROOM_INDEX + 1, 0x00)
+        branch(0x90, "kraid")                                         // $34-$36
+        label("ordinaryBrinstar")
+        emit(0xA9, BRINSTAR_AREA_INDEX, 0x00, 0x60)
+        label("kraid")
+        emit(0xA9, KRAID_REGION_INDEX, 0x00, 0x60)
+
+        label("nativeArea")
+        emit(0xC9, 0x08, 0x00)
+        branch(0x90, "valid")                                         // Native area 0-7
+        emit(0xA9, 0x00, 0x00)                                         // Invalid uses Crateria
+        label("valid")
+        emit(0x60)
+    }.finish()
 
     private fun fixedRateBytes(fixed: FixedRate): List<Int> = listOf(
         fixed.lowWord and 0xFF,
@@ -446,6 +604,7 @@ object EnvironmentalDamagePatch {
         fallbackRates: Map<String, Int> = FIELDS.associate { it.key to it.defaultEnergyPerSecond },
         hooks: List<DamageHook> = NATIVE_DAMAGE_HOOKS,
         fallbackFixedRates: Map<String, FixedRate> = emptyMap(),
+        temperatureRuntime: TemperatureRuntime? = null,
     ): List<CheckedWrite> {
         require(perAreaRatesEnabled(config)) { "Per-area environmental rates are not enabled." }
         require(hooks.map { it.key }.toSet() == FIELDS.map { it.key }.toSet() &&
@@ -453,28 +612,53 @@ object EnvironmentalDamagePatch {
             "Per-area environmental damage requires one checked 19-byte hook per hazard."
         }
 
-        val placeholderRoutine = areaRoutine(0, 0)
+        val placeholderRoutine = if (temperatureRuntime == null) {
+            areaRoutine(0, 0)
+        } else {
+            temperatureAreaRoutine(0, 0, temperatureRuntime.temperatureIndexRoutineSnes, 0)
+        }
         val routineAddresses = FIELDS.mapIndexed { index, field ->
             field.key to (PER_AREA_CODE_SNES + index * placeholderRoutine.size)
         }.toMap()
         val regionRoutine = regionIndexRoutine()
         val regionRoutineAddress = PER_AREA_CODE_SNES + placeholderRoutine.size * FIELDS.size
-        require(regionRoutineAddress == REGION_INDEX_ROUTINE_SNES) {
+        require(temperatureRuntime != null || regionRoutineAddress == REGION_INDEX_ROUTINE_SNES) {
             "Per-area region classifier moved without updating its room-load caller."
         }
-        val tableStart = regionRoutineAddress + regionRoutine.size
-        val tableAddresses = FIELDS.mapIndexed { index, field ->
+        val tableStart = PER_AREA_TABLES_SNES
+        val tableAddresses = temperatureRuntime?.tableSnesByHazard ?: FIELDS.mapIndexed { index, field ->
             field.key to (tableStart + index * RATE_REGIONS.size * 4)
         }.toMap()
         val payload = buildList {
             FIELDS.forEach { field ->
-                addAll(areaRoutine(tableAddresses.getValue(field.key), regionRoutineAddress))
+                addAll(if (temperatureRuntime == null) {
+                    areaRoutine(tableAddresses.getValue(field.key), regionRoutineAddress)
+                } else {
+                    temperatureAreaRoutine(
+                        tableSnes = tableAddresses.getValue(field.key),
+                        regionRoutineSnes = regionRoutineAddress,
+                        temperatureIndexRoutineSnes = temperatureRuntime.temperatureIndexRoutineSnes,
+                        presetOffsetsSnes = temperatureRuntime.presetOffsetsSnes,
+                    )
+                })
             }
             addAll(regionRoutine)
+            if (temperatureRuntime != null) {
+                require(regionRoutineAddress == temperatureRuntime.regionRoutineSnes &&
+                    regionRoutineAddress + regionRoutine.size == temperatureRuntime.presetOffsetsSnes) {
+                    "Temperature runtime addresses moved after the damage routines were planned."
+                }
+                repeat(EnvironmentalTemperatureMenuPatch.PRESETS.size) { presetIndex ->
+                    val offset = presetIndex * RATE_REGIONS.size * 4
+                    add(offset and 0xFF)
+                    add(offset ushr 8 and 0xFF)
+                }
+            }
+        }
+        val tablePayload = if (temperatureRuntime == null) buildList {
             FIELDS.forEach { field ->
                 RATE_REGIONS.forEach { area ->
-                    val configured = config[areaRateKey(area, field)]
-                        ?: config[field.key]
+                    val configured = config[areaRateKey(area, field)] ?: config[field.key]
                     addAll(if (configured != null) {
                         rateBytes(configured)
                     } else {
@@ -485,22 +669,35 @@ object EnvironmentalDamagePatch {
                     })
                 }
             }
+        } else {
+            emptyList()
         }
         require(PER_AREA_CODE_PC + payload.size <= PER_AREA_HEAT_HELPER_PC) {
             "Per-area environmental code overlaps the heat helper."
         }
+        require(PER_AREA_TABLES_PC + tablePayload.size <= PER_AREA_TABLES_END_EXCLUSIVE_PC) {
+            "Per-area environmental tables exceed their checked bank-DF free-space envelope."
+        }
 
-        return hooks.map { hook ->
+        val hookWrites = hooks.map { hook ->
             val routine = routineAddresses.getValue(hook.key)
             CheckedWrite(
                 pcOffset = hook.pcOffset,
                 bytes = listOf(0x22) + longAddress(routine) + List(DAMAGE_BLOCK_SIZE - 4) { 0xEA },
                 expectedBytes = hook.expectedBytes,
             )
-        } + CheckedWrite(
-            pcOffset = PER_AREA_CODE_PC,
-            bytes = payload,
-            expectedBytes = List(payload.size) { 0xFF },
+        }
+        val tableWrites = if (tablePayload.isEmpty()) emptyList() else listOf(CheckedWrite(
+            pcOffset = PER_AREA_TABLES_PC,
+            bytes = tablePayload,
+            expectedBytes = List(tablePayload.size) { 0xFF },
+        ))
+        return hookWrites + tableWrites + listOf(
+            CheckedWrite(
+                pcOffset = PER_AREA_CODE_PC,
+                bytes = payload,
+                expectedBytes = List(payload.size) { 0xFF },
+            )
         )
     }
 
@@ -517,10 +714,27 @@ object EnvironmentalDamagePatch {
         )
     }
 
+    fun encodeScaledEnergyPerSecond(scaledEnergyPerSecond: Int): FixedRate {
+        val safeRate = scaledEnergyPerSecond.coerceIn(0, MAX_SCALED_ENERGY_PER_SECOND)
+        val divisor = FRAMES_PER_SECOND.toLong() * TEMPERATURE_RATE_SCALE
+        val raw = (safeRate.toLong() * FIXED_ONE + divisor / 2) / divisor
+        return FixedRate(
+            lowWord = (raw and 0xFFFF).toInt(),
+            highWord = ((raw ushr 16) and 0xFFFF).toInt(),
+        )
+    }
+
     fun decodeEnergyPerSecond(lowWord: Int, highWord: Int): Int {
         val raw = (lowWord.toLong() and 0xFFFF) or ((highWord.toLong() and 0xFFFF) shl 16)
         return ((raw * FRAMES_PER_SECOND + FIXED_ONE / 2) / FIXED_ONE)
             .toInt()
             .coerceIn(MIN_ENERGY_PER_SECOND, MAX_ENERGY_PER_SECOND)
+    }
+
+    fun decodeScaledEnergyPerSecond(lowWord: Int, highWord: Int): Int {
+        val raw = (lowWord.toLong() and 0xFFFF) or ((highWord.toLong() and 0xFFFF) shl 16)
+        return ((raw * FRAMES_PER_SECOND * TEMPERATURE_RATE_SCALE + FIXED_ONE / 2) / FIXED_ONE)
+            .toInt()
+            .coerceIn(0, MAX_SCALED_ENERGY_PER_SECOND)
     }
 }

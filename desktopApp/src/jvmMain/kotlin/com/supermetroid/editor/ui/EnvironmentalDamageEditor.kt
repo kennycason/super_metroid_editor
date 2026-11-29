@@ -5,6 +5,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -47,6 +48,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.supermetroid.editor.data.SmPatch
 import com.supermetroid.editor.rom.EnvironmentalDamagePatch
+import com.supermetroid.editor.rom.EnvironmentalTemperatureMenuPatch
 import com.supermetroid.editor.rom.RomParser
 
 private var environmentalSelection by mutableStateOf<Pair<String?, Int>>(null to 0)
@@ -78,6 +80,34 @@ private fun ByteArray.readEnvironmentalWord(offset: Int): Int? =
         null
     }
 
+internal fun formatEnvironmentalTemperatureRate(scaledRate: Int): String {
+    val safe = scaledRate.coerceIn(0, EnvironmentalDamagePatch.MAX_SCALED_ENERGY_PER_SECOND)
+    val whole = safe / EnvironmentalDamagePatch.TEMPERATURE_RATE_SCALE
+    val fraction = safe % EnvironmentalDamagePatch.TEMPERATURE_RATE_SCALE
+    return when {
+        fraction == 0 -> whole.toString()
+        fraction % 10 == 0 -> "$whole.${fraction / 10}"
+        else -> "$whole.${fraction.toString().padStart(2, '0')}"
+    }
+}
+
+internal fun parseEnvironmentalTemperatureRate(value: String): Int? {
+    if (value.isBlank() || value.count { it == '.' } > 1) return null
+    val parts = value.split('.', limit = 2)
+    val wholeText = parts[0].ifEmpty { "0" }
+    if (wholeText.length > 4 || wholeText.any { !it.isDigit() }) return null
+    val fractionText = parts.getOrNull(1).orEmpty()
+    if (fractionText.length > 2 || fractionText.any { !it.isDigit() }) return null
+    val whole = wholeText.toIntOrNull() ?: return null
+    val fraction = when (fractionText.length) {
+        0 -> 0
+        1 -> fractionText.toInt() * 10
+        else -> fractionText.toInt()
+    }
+    return (whole * EnvironmentalDamagePatch.TEMPERATURE_RATE_SCALE + fraction)
+        .takeIf { it <= EnvironmentalDamagePatch.MAX_SCALED_ENERGY_PER_SECOND }
+}
+
 @Composable
 fun EnvironmentalDamageEditor(
     patch: SmPatch,
@@ -92,6 +122,10 @@ fun EnvironmentalDamageEditor(
     val romRates = remember(romParser) { readEnvironmentalDamageRomRates(romParser) }
     @Suppress("UNUSED_VARIABLE") val patchVersion = editorState.patchVersion
     val perAreaRates = patch.configData?.get(EnvironmentalDamagePatch.PER_AREA_RATES_KEY) == 1
+    val temperatureMenu = EnvironmentalDamagePatch.temperatureMenuEnabled(patch.configData.orEmpty())
+    var selectedTemperaturePreset by remember(patch.id) {
+        mutableStateOf(EnvironmentalTemperatureMenuPatch.Preset.HOT)
+    }
     val sourceViews = if (sourceMode) EnvironmentalDamagePatch.FIELDS.associate { field ->
         field.key to (bridge?.value(patch, field.key)
             ?: com.supermetroid.editor.asm.AsmEnvironmentalDamageView(null, "—", "Wait for environmental source indexing."))
@@ -123,6 +157,20 @@ fun EnvironmentalDamageEditor(
             EnvironmentalDamagePatch.PER_AREA_RATES_KEY,
             if (enabled) 1 else 0,
         )
+        if (!enabled && temperatureMenu) {
+            editorState.setPatchConfigData(
+                patch.id,
+                EnvironmentalDamagePatch.TEMPERATURE_MENU_ENABLED_KEY,
+                0,
+            )
+        }
+    }
+    fun applyTemperatureMenu(enabled: Boolean) {
+        editorState.setPatchConfigData(
+            patch.id,
+            EnvironmentalDamagePatch.TEMPERATURE_MENU_ENABLED_KEY,
+            if (enabled) 1 else 0,
+        )
     }
     fun scalarDisplay(field: EnvironmentalDamagePatch.Field): String =
         if (sourceMode) sourceViews[field.key]?.display ?: "—" else currentValue(field.key).toString()
@@ -132,6 +180,41 @@ fun EnvironmentalDamageEditor(
     fun applyArea(area: EnvironmentalDamagePatch.RateRegion, field: EnvironmentalDamagePatch.Field, value: Int) {
         apply(EnvironmentalDamagePatch.areaRateKey(area, field), value)
     }
+    val temperatureTables = EnvironmentalTemperatureMenuPatch.presetTables(
+        config = patch.configData.orEmpty(),
+        fallbackFixedRates = romRates.mapValues { (_, value) ->
+            EnvironmentalDamagePatch.encodeEnergyPerSecond(value)
+        },
+    )
+    fun presetDisplay(
+        preset: EnvironmentalTemperatureMenuPatch.Preset,
+        area: EnvironmentalDamagePatch.RateRegion,
+        field: EnvironmentalDamagePatch.Field,
+    ): String {
+        val fixed = temperatureTables.rate(preset, field.key, area.index)
+        return formatEnvironmentalTemperatureRate(
+            EnvironmentalDamagePatch.decodeScaledEnergyPerSecond(fixed.lowWord, fixed.highWord),
+        )
+    }
+    fun applyPresetArea(
+        preset: EnvironmentalTemperatureMenuPatch.Preset,
+        area: EnvironmentalDamagePatch.RateRegion,
+        field: EnvironmentalDamagePatch.Field,
+        scaledValue: Int,
+    ) {
+        val presetKey = preset.configKey ?: return
+        editorState.setPatchConfigData(
+            patch.id,
+            EnvironmentalDamagePatch.temperatureRateKey(presetKey, area, field),
+            scaledValue.coerceIn(0, EnvironmentalDamagePatch.MAX_SCALED_ENERGY_PER_SECOND),
+        )
+    }
+    fun presetCellEditable(
+        preset: EnvironmentalTemperatureMenuPatch.Preset,
+        area: EnvironmentalDamagePatch.RateRegion,
+    ): Boolean = preset.configKey != null &&
+        !(area.index <= EnvironmentalDamagePatch.BRINSTAR_AREA_INDEX &&
+            preset.ordinal > EnvironmentalTemperatureMenuPatch.Preset.HOT.ordinal)
     fun openSource(key: String? = null) {
         if (editorState.openEnvironmentalDamageSource(key)) onNavigateToAsm?.invoke()
     }
@@ -165,7 +248,12 @@ fun EnvironmentalDamageEditor(
                     else EnvironmentalDamagePatch.FIELDS.forEach { field ->
                         apply(field.key, field.defaultEnergyPerSecond)
                     }
+                    editorState.clearPatchConfigData(
+                        patch.id,
+                        EnvironmentalDamagePatch.TEMPERATURE_RATE_FIELDS.map { it.key },
+                    )
                     applyPerAreaRates(false)
+                    applyTemperatureMenu(false)
                     applyTourianOption(
                         EnvironmentalDamagePatch.TOURIAN_NO_HEAT_BABY_TO_MB_KEY,
                         EnvironmentalDamagePatch.DEFAULT_TOURIAN_NO_HEAT_BABY_TO_MB,
@@ -198,7 +286,7 @@ fun EnvironmentalDamageEditor(
                 Column(Modifier.weight(1f)) {
                     Text("Per-Area Rates", fontWeight = FontWeight.SemiBold)
                     Text(
-                        "Give each game region its own heat, lava, and acid rate. A positive heat rate automatically heats that region while preserving its existing room FX.",
+                        "Give each region its own heat, lava, and acid rate, including separate Kraid's Lair and Upper/Lower Norfair rows. Positive heat applies throughout that region.",
                         fontSize = LocalEditorTheme.current.fontSize.value.body,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -207,6 +295,47 @@ fun EnvironmentalDamageEditor(
                     checked = perAreaRates,
                     onCheckedChange = ::applyPerAreaRates,
                     modifier = Modifier.testTag("environmental-per-area-rates"),
+                )
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(8.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("In-Game Temperature Menu", fontWeight = FontWeight.SemiBold)
+                    Text(
+                        if (sourceMode) {
+                            "Available for managed patched-ROM builds. ASM-project support can be added separately."
+                        } else {
+                            "Adds a per-save TEMPERATURE above LANGUAGE and shows its preset on each title-screen save slot. Changes save immediately. Each preset's actual per-region values are shown and editable below."
+                        },
+                        fontSize = LocalEditorTheme.current.fontSize.value.body,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (!perAreaRates) {
+                        Text(
+                            "Enable Per-Area Rates first.",
+                            fontSize = LocalEditorTheme.current.fontSize.value.detail,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                Switch(
+                    checked = temperatureMenu,
+                    onCheckedChange = ::applyTemperatureMenu,
+                    enabled = perAreaRates && !sourceMode,
+                    modifier = Modifier.testTag("environmental-temperature-menu"),
                 )
             }
         }
@@ -249,6 +378,87 @@ fun EnvironmentalDamageEditor(
                 }
             }
         } else {
+            if (temperatureMenu) {
+                val selectedPresetKey = selectedTemperaturePreset.configKey
+                val selectedOverrideKeys = if (selectedPresetKey == null) emptyList() else {
+                    EnvironmentalDamagePatch.TEMPERATURE_RATE_FIELDS
+                        .filter { it.presetKey == selectedPresetKey }
+                        .map { it.key }
+                }
+                val hasSelectedOverrides = selectedOverrideKeys.any { it in patch.configData.orEmpty() }
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                        Text("Temperature Preset Rates", fontWeight = FontWeight.SemiBold)
+                        Text(
+                            "Select a preset to view the exact rates used in game. WARM through HELL are editable; ZERO and VANILLA keep their fixed meanings.",
+                            fontSize = LocalEditorTheme.current.fontSize.value.body,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            EnvironmentalTemperatureMenuPatch.PRESETS.forEach { preset ->
+                                val select = { selectedTemperaturePreset = preset }
+                                if (preset == selectedTemperaturePreset) {
+                                    Button(
+                                        onClick = select,
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 3.dp),
+                                        modifier = Modifier.height(30.dp).testTag("environmental-preset-${preset.name.lowercase()}"),
+                                    ) {
+                                        Text(preset.menuText, fontSize = LocalEditorTheme.current.fontSize.value.body)
+                                    }
+                                } else {
+                                    OutlinedButton(
+                                        onClick = select,
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 3.dp),
+                                        modifier = Modifier.height(30.dp).testTag("environmental-preset-${preset.name.lowercase()}"),
+                                    ) {
+                                        Text(preset.menuText, fontSize = LocalEditorTheme.current.fontSize.value.body)
+                                    }
+                                }
+                            }
+                        }
+                        if (selectedPresetKey != null) {
+                            Spacer(Modifier.height(6.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    when {
+                                        selectedTemperaturePreset == EnvironmentalTemperatureMenuPatch.Preset.HOT ->
+                                            "HOT inherits the authored regional table until a value is customized."
+                                        selectedTemperaturePreset.ordinal > EnvironmentalTemperatureMenuPatch.Preset.HOT.ordinal ->
+                                            "Crateria and Brinstar remain capped at HOT for early-game safety."
+                                        else -> "Unchanged values follow this preset's default HOT scaling."
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                    fontSize = LocalEditorTheme.current.fontSize.value.detail,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                OutlinedButton(
+                                    onClick = { editorState.clearPatchConfigData(patch.id, selectedOverrideKeys) },
+                                    enabled = hasSelectedOverrides,
+                                    contentPadding = PaddingValues(horizontal = 9.dp, vertical = 2.dp),
+                                    modifier = Modifier.height(28.dp).testTag("environmental-preset-reset"),
+                                ) {
+                                    Text("Use defaults", fontSize = LocalEditorTheme.current.fontSize.value.detail)
+                                }
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+            }
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(8.dp),
@@ -256,6 +466,13 @@ fun EnvironmentalDamageEditor(
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
             ) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (temperatureMenu) {
+                        Text(
+                            "${selectedTemperaturePreset.menuText} · actual energy/second",
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
                     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Text("Region", modifier = Modifier.width(116.dp), fontWeight = FontWeight.SemiBold)
                         EnvironmentalDamagePatch.FIELDS.forEach { field ->
@@ -277,13 +494,25 @@ fun EnvironmentalDamageEditor(
                             Text(area.label, modifier = Modifier.width(116.dp), fontSize = LocalEditorTheme.current.fontSize.value.body)
                             EnvironmentalDamagePatch.FIELDS.forEach { field ->
                                 Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                                    DamageRateInput(
-                                        display = areaDisplay(area, field),
-                                        enabled = true,
-                                        onChange = { applyArea(area, field, it) },
-                                        modifier = Modifier.testTag("environmental-area-${area.key}-${field.key}"),
-                                        fieldWidth = 82.dp,
-                                    )
+                                    if (temperatureMenu) {
+                                        TemperatureDamageRateInput(
+                                            display = presetDisplay(selectedTemperaturePreset, area, field),
+                                            enabled = presetCellEditable(selectedTemperaturePreset, area),
+                                            onChange = { applyPresetArea(selectedTemperaturePreset, area, field, it) },
+                                            modifier = Modifier.testTag(
+                                                "environmental-preset-${selectedTemperaturePreset.name.lowercase()}-${area.key}-${field.key}",
+                                            ),
+                                            fieldWidth = 82.dp,
+                                        )
+                                    } else {
+                                        DamageRateInput(
+                                            display = areaDisplay(area, field),
+                                            enabled = true,
+                                            onChange = { applyArea(area, field, it) },
+                                            modifier = Modifier.testTag("environmental-area-${area.key}-${field.key}"),
+                                            fieldWidth = 82.dp,
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -447,6 +676,51 @@ private fun DamageRateInput(
             val filtered = candidate.filter(Char::isDigit).take(4)
             text = filtered
             filtered.toIntOrNull()?.let { onChange(it) }
+        },
+        enabled = enabled,
+        singleLine = true,
+        textStyle = TextStyle(
+            fontSize = LocalEditorTheme.current.fontSize.value.heading,
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else 0.45f),
+            textAlign = TextAlign.Center,
+        ),
+        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+        modifier = modifier.width(fieldWidth),
+        decorationBox = { inner ->
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(5.dp))
+                    .padding(horizontal = 6.dp, vertical = 6.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                inner()
+            }
+        },
+    )
+}
+
+@Composable
+private fun TemperatureDamageRateInput(
+    display: String,
+    enabled: Boolean,
+    onChange: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+    fieldWidth: Dp = 96.dp,
+) {
+    var text by remember(display, enabled) { mutableStateOf(display) }
+    BasicTextField(
+        value = text,
+        onValueChange = { candidate ->
+            val filtered = candidate.filter { it.isDigit() || it == '.' }
+            val parts = filtered.split('.', limit = 3)
+            if (parts.size > 2 || parts[0].length > 4 || parts.getOrNull(1).orEmpty().length > 2) {
+                return@BasicTextField
+            }
+            text = filtered
+            if (!filtered.endsWith('.')) {
+                parseEnvironmentalTemperatureRate(filtered)?.let(onChange)
+            }
         },
         enabled = enabled,
         singleLine = true,

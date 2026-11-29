@@ -11,6 +11,7 @@ import com.supermetroid.editor.data.RoomEdits
 import com.supermetroid.editor.data.RoomInfo
 import com.supermetroid.editor.data.SmEditProject
 import com.supermetroid.editor.data.SmPatch
+import com.supermetroid.editor.data.MusicTrackEdit
 import com.supermetroid.editor.headless.SmeditPatchCatalog
 import com.supermetroid.editor.rom.RomParser
 import com.supermetroid.editor.rom.NativeLiquidOptions
@@ -25,6 +26,8 @@ import com.supermetroid.editor.rom.ensureStateManifest
 import com.supermetroid.editor.rom.withFxChange
 import com.supermetroid.editor.asm.snapshotRoomForResize
 import com.supermetroid.editor.ui.EditorState
+import com.supermetroid.editor.ui.MusicAiSupport
+import com.supermetroid.editor.ui.MusicCatalog
 import java.io.File
 
 internal class DesktopSmeditWorkspaceAccess(
@@ -125,6 +128,126 @@ internal class DesktopSmeditWorkspaceAccess(
             hasDistinctSourceMusic = sourceStateMusic.map { it.musicData to it.musicTrack }.distinct().size > 1,
             hasStateMusicEdits = hasStateMusicEdits,
             states = states,
+        )
+    }
+
+    override fun musicTracks(): List<SmeditMusicTrackSummary> {
+        val currentParser = parser() ?: return emptyList()
+        val project = editorState.project
+        return MusicAiSupport.tracks(currentParser, project).map { resolved ->
+            val song = resolved.song
+            SmeditMusicTrackSummary(
+                id = MusicAiSupport.trackId(resolved.info.songSet, resolved.info.playIndex),
+                name = resolved.info.name,
+                songSet = resolved.info.songSet,
+                playIndex = resolved.info.playIndex,
+                bankName = MusicCatalog.bankName(project, resolved.info.songSet),
+                category = resolved.info.area.takeIf(String::isNotBlank),
+                tempo = song.tempo,
+                durationTicks = song.totalTicks,
+                noteCount = song.channels.sumOf { it.notes.size },
+                commandCount = song.channels.sumOf { it.commands.size },
+                activeChannels = song.channels.indices.filter { channel ->
+                    song.channels[channel].notes.isNotEmpty() || song.channels[channel].commands.isNotEmpty()
+                },
+                edited = resolved.edited,
+                projectOwned = resolved.projectOwned,
+                imported = resolved.imported,
+            )
+        }
+    }
+
+    override fun musicTrack(
+        identifier: String,
+        channel: Int?,
+        startTick: Int,
+        endTickExclusive: Int,
+        noteLimit: Int,
+        commandLimit: Int,
+    ): SmeditMusicTrackDetails? {
+        val currentParser = parser() ?: return null
+        val project = editorState.project
+        val resolved = MusicAiSupport.track(currentParser, project, identifier) ?: return null
+        val song = resolved.song
+        val selectedChannels = channel?.let(::listOf) ?: song.channels.indices.toList()
+        data class NoteRef(val channel: Int, val detail: SmeditMusicNoteDetails)
+        data class CommandRef(val channel: Int, val detail: SmeditMusicCommandDetails)
+        val matchingNotes = selectedChannels.flatMap { channelIndex ->
+            song.channels[channelIndex].notes.mapIndexedNotNull { index, note ->
+                if (note.tick !in startTick until endTickExclusive) return@mapIndexedNotNull null
+                val instrumentName = project.musicInstrumentNames[
+                    MusicTrackEdit.key(resolved.info.songSet, note.instrument)
+                ]
+                NoteRef(
+                    channelIndex,
+                    SmeditMusicNoteDetails(
+                        index = index,
+                        tick = note.tick,
+                        duration = note.duration,
+                        noteValue = note.noteValue,
+                        noteName = com.supermetroid.editor.rom.NspcSequence.noteToName(note.noteValue),
+                        velocity = note.velocity,
+                        quantize = note.quantize,
+                        instrument = note.instrument,
+                        instrumentName = instrumentName,
+                    ),
+                )
+            }
+        }.sortedWith(compareBy<NoteRef> { it.detail.tick }.thenBy { it.channel }.thenBy { it.detail.index })
+        val matchingCommands = selectedChannels.flatMap { channelIndex ->
+            song.channels[channelIndex].commands.mapIndexedNotNull { index, command ->
+                if (command.tick !in startTick until endTickExclusive) return@mapIndexedNotNull null
+                CommandRef(
+                    channelIndex,
+                    SmeditMusicCommandDetails(
+                        index = index,
+                        tick = command.tick,
+                        command = command.command,
+                        commandHex = formatByte(command.command),
+                        params = command.params.toList(),
+                    ),
+                )
+            }
+        }.sortedWith(compareBy<CommandRef> { it.detail.tick }.thenBy { it.channel }.thenBy { it.detail.index })
+        val returnedNotes = matchingNotes.take(noteLimit).groupBy(NoteRef::channel)
+        val returnedCommands = matchingCommands.take(commandLimit).groupBy(CommandRef::channel)
+        val matchingNoteCounts = matchingNotes.groupingBy(NoteRef::channel).eachCount()
+        val matchingCommandCounts = matchingCommands.groupingBy(CommandRef::channel).eachCount()
+        val channels = selectedChannels.map { channelIndex ->
+            val source = song.channels[channelIndex]
+            val notes = returnedNotes[channelIndex].orEmpty().map(NoteRef::detail)
+            val commands = returnedCommands[channelIndex].orEmpty().map(CommandRef::detail)
+            SmeditMusicChannelDetails(
+                channel = channelIndex,
+                durationTicks = maxOf(source.totalTicks, source.commands.maxOfOrNull { it.tick } ?: 0),
+                noteCount = source.notes.size,
+                commandCount = source.commands.size,
+                instruments = source.notes.map { it.instrument }.distinct().sorted(),
+                returnedNoteCount = notes.size,
+                returnedCommandCount = commands.size,
+                notesTruncated = notes.size < matchingNoteCounts.getOrDefault(channelIndex, 0),
+                commandsTruncated = commands.size < matchingCommandCounts.getOrDefault(channelIndex, 0),
+                notes = notes,
+                commands = commands,
+            )
+        }
+        return SmeditMusicTrackDetails(
+            id = MusicAiSupport.trackId(resolved.info.songSet, resolved.info.playIndex),
+            name = resolved.info.name,
+            songSet = resolved.info.songSet,
+            playIndex = resolved.info.playIndex,
+            bankName = MusicCatalog.bankName(project, resolved.info.songSet),
+            category = resolved.info.area.takeIf(String::isNotBlank),
+            tempo = song.tempo,
+            durationTicks = song.totalTicks,
+            noteCount = song.channels.sumOf { it.notes.size },
+            commandCount = song.channels.sumOf { it.commands.size },
+            edited = resolved.edited,
+            projectOwned = resolved.projectOwned,
+            imported = resolved.imported,
+            tickRangeStart = startTick,
+            tickRangeEndExclusive = endTickExclusive,
+            channels = channels,
         )
     }
 

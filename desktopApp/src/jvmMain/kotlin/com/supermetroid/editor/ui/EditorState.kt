@@ -4885,6 +4885,14 @@ class EditorState(
         musicEditVersion++; musicInstrumentNameVersion++; musicSampleNameVersion++; dirty = true
     }
 
+    /** Atomic semantic-music transition used by approval-backed tools and their private undo history. */
+    internal fun replaceMusicCatalog(expected: SmEditProject, replacement: SmEditProject) {
+        require(MusicCreation.sameMusic(project, expected)) {
+            "Music changed after the AI plan was created. Nothing was changed."
+        }
+        restoreMusicCatalog(replacement)
+    }
+
     private fun restoreMusicCreation(operation: EditOperation, undo: Boolean): Boolean {
         val (before, after) = musicCreationHistory.getValue(operation)
         return try {
@@ -5260,6 +5268,16 @@ class EditorState(
         patch.configData = data
         if (patch.configType != null) setPatchEnabled(patch, true)
         dirty = true; patchVersion++
+    }
+
+    fun clearPatchConfigData(id: String, keys: Collection<String>) {
+        val patch = project.patches.find { it.id == id } ?: return
+        val data = patch.configData ?: return
+        if (!keys.any(data::containsKey)) return
+        keys.forEach(data::remove)
+        patch.configData = data.takeIf { it.isNotEmpty() }
+        dirty = true
+        patchVersion++
     }
 
     internal fun setNativePatchValues(id: String, requested: Map<String, Int>) {

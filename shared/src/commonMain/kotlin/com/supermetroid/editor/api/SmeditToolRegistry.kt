@@ -162,6 +162,83 @@ data class SmeditRoomDetails(
 )
 
 @Serializable
+data class SmeditMusicTrackSummary(
+    /** Stable song-set/play-index identity, such as 0C:05. */
+    val id: String,
+    val name: String,
+    val songSet: Int,
+    val playIndex: Int,
+    val bankName: String,
+    val category: String? = null,
+    val tempo: Int,
+    val durationTicks: Int,
+    val noteCount: Int,
+    val commandCount: Int,
+    val activeChannels: List<Int> = emptyList(),
+    val edited: Boolean = false,
+    val projectOwned: Boolean = false,
+    val imported: Boolean = false,
+)
+
+@Serializable
+data class SmeditMusicNoteDetails(
+    /** Stable only while this track remains unchanged; use with expectedTick/expectedNoteValue when editing. */
+    val index: Int,
+    val tick: Int,
+    val duration: Int,
+    val noteValue: Int,
+    val noteName: String,
+    val velocity: Int,
+    val quantize: Int,
+    val instrument: Int,
+    val instrumentName: String? = null,
+)
+
+@Serializable
+data class SmeditMusicCommandDetails(
+    val index: Int,
+    val tick: Int,
+    val command: Int,
+    val commandHex: String,
+    val params: List<Int> = emptyList(),
+)
+
+@Serializable
+data class SmeditMusicChannelDetails(
+    val channel: Int,
+    val durationTicks: Int,
+    val noteCount: Int,
+    val commandCount: Int,
+    val instruments: List<Int> = emptyList(),
+    val returnedNoteCount: Int,
+    val returnedCommandCount: Int,
+    val notesTruncated: Boolean,
+    val commandsTruncated: Boolean,
+    val notes: List<SmeditMusicNoteDetails> = emptyList(),
+    val commands: List<SmeditMusicCommandDetails> = emptyList(),
+)
+
+@Serializable
+data class SmeditMusicTrackDetails(
+    val id: String,
+    val name: String,
+    val songSet: Int,
+    val playIndex: Int,
+    val bankName: String,
+    val category: String? = null,
+    val tempo: Int,
+    val durationTicks: Int,
+    val noteCount: Int,
+    val commandCount: Int,
+    val edited: Boolean,
+    val projectOwned: Boolean,
+    val imported: Boolean,
+    val tickRangeStart: Int,
+    val tickRangeEndExclusive: Int,
+    val channels: List<SmeditMusicChannelDetails> = emptyList(),
+)
+
+@Serializable
 data class SmeditPatchSummary(
     val id: String,
     val name: String,
@@ -456,6 +533,15 @@ interface SmeditWorkspaceAccess {
     fun workspaceSummary(): SmeditWorkspaceSummary
     fun rooms(): List<SmeditRoomSummary>
     fun room(roomId: Int): SmeditRoomDetails?
+    fun musicTracks(): List<SmeditMusicTrackSummary> = emptyList()
+    fun musicTrack(
+        identifier: String,
+        channel: Int?,
+        startTick: Int,
+        endTickExclusive: Int,
+        noteLimit: Int,
+        commandLimit: Int,
+    ): SmeditMusicTrackDetails? = null
     fun patches(): List<SmeditPatchSummary>
     fun patch(identifier: String): SmeditPatchDetails?
     fun palettes(): List<SmeditPaletteSummary> = emptyList()
@@ -516,6 +602,34 @@ class SmeditToolRegistry(private val access: SmeditWorkspaceAccess) {
             inputSchema = objectSchema(
                 properties = mapOf("room_id" to stringSchema("Room id in hexadecimal, such as 91F8, 0x91F8, or \$91F8.")),
                 required = listOf("room_id"),
+            ),
+            effect = SmeditToolEffect.READ_ONLY,
+        ),
+        SmeditToolDefinition(
+            name = "list_music_tracks",
+            description = "List editable Super Metroid music arrangements with stable song-set/play-index ids, sound-bank identity, tempo, duration, and event counts. Use get_music_track before replacing or editing notes.",
+            inputSchema = objectSchema(
+                properties = mapOf(
+                    "query" to stringSchema("Optional case-insensitive track id, name, bank, or category filter."),
+                    "song_set" to integerSchema("Optional song-set/sound-bank byte from 0 through 255.", 0, 255),
+                    "limit" to integerSchema("Maximum tracks to return, from 1 through 100."),
+                ),
+            ),
+            effect = SmeditToolEffect.READ_ONLY,
+        ),
+        SmeditToolDefinition(
+            name = "get_music_track",
+            description = "Inspect one effective music arrangement. Returns channel-local note and command indices, exact timing, pitches, instruments, and bounded tick ranges. Note indices are compare-and-set handles: inspect again after any track edit.",
+            inputSchema = objectSchema(
+                properties = mapOf(
+                    "track" to stringSchema("Stable track id such as 0C:05, or an exact unique track name."),
+                    "channel" to integerSchema("Optional zero-based channel from 0 through 7. Omit for all eight channels.", 0, 7),
+                    "start_tick" to integerSchema("Inclusive first tick to return. Defaults to 0.", 0, 80000),
+                    "end_tick" to integerSchema("Exclusive last tick to return. Defaults to 80001.", 1, 80001),
+                    "note_limit" to integerSchema("Maximum notes returned across all selected channels, from 1 through 500.", 1, 500),
+                    "command_limit" to integerSchema("Maximum commands returned across all selected channels, from 1 through 500.", 1, 500),
+                ),
+                required = listOf("track"),
             ),
             effect = SmeditToolEffect.READ_ONLY,
         ),
@@ -824,6 +938,46 @@ class SmeditToolRegistry(private val access: SmeditWorkspaceAccess) {
             ),
             effect = SmeditToolEffect.MUTATION,
         ),
+        SmeditToolDefinition(
+            name = "clone_music_track",
+            description = "Stage creation of a new editable track copied from an inspected source arrangement. same_bank shares instruments and samples with the source bank; independent_bank copies the bank palette into a new bank. The full SPC/ROM exporter is validated before approval.",
+            inputSchema = objectSchema(
+                properties = mapOf(
+                    "source_track" to stringSchema("Stable source track id from list_music_tracks."),
+                    "name" to stringSchema("Name for the new track, from 1 through 80 characters."),
+                    "bank_mode" to enumSchema("Whether to share or independently copy the source sound bank.", listOf("same_bank", "independent_bank")),
+                    "new_bank_name" to stringSchema("Optional name for the copied bank. Used only with independent_bank."),
+                ),
+                required = listOf("source_track", "name", "bank_mode"),
+            ),
+            effect = SmeditToolEffect.MUTATION,
+        ),
+        SmeditToolDefinition(
+            name = "replace_music_track",
+            description = "Stage copying one inspected arrangement over an existing target track while preserving the target identity. Source and target must currently use the same sound bank so instrument/sample meanings remain correct.",
+            inputSchema = objectSchema(
+                properties = mapOf(
+                    "source_track" to stringSchema("Stable source track id from list_music_tracks."),
+                    "target_track" to stringSchema("Stable target track id from list_music_tracks."),
+                ),
+                required = listOf("source_track", "target_track"),
+            ),
+            effect = SmeditToolEffect.MUTATION,
+        ),
+        SmeditToolDefinition(
+            name = "edit_music_track",
+            description = "Stage bounded tempo and note edits to one inspected track. Update/delete operations require channel-local note_index plus expected_tick and expected_note_value from get_music_track, preventing stale-index edits. Existing control commands are preserved.",
+            inputSchema = objectSchema(
+                properties = mapOf(
+                    "track" to stringSchema("Stable target track id from list_music_tracks."),
+                    "expected_tempo" to integerSchema("Optional compare-and-set current tempo from 1 through 255.", 1, 255),
+                    "tempo" to integerSchema("Optional replacement tempo from 1 through 255.", 1, 255),
+                    "note_operations" to musicNoteOperationsSchema(),
+                ),
+                required = listOf("track"),
+            ),
+            effect = SmeditToolEffect.MUTATION,
+        ),
     )
 
     private val definitionsByName = definitions.associateBy(SmeditToolDefinition::name)
@@ -858,6 +1012,40 @@ class SmeditToolRegistry(private val access: SmeditWorkspaceAccess) {
                     val room = access.room(roomId)
                         ?: return failure("room_not_found", "No readable room exists at ${formatRoomId(roomId)}.")
                     success(json.encodeToJsonElement(SmeditRoomDetails.serializer(), room))
+                }
+                "list_music_tracks" -> {
+                    val query = arguments.string("query")?.trim().orEmpty()
+                    val requestedSongSet = arguments.optionalInt("song_set")
+                    if ("song_set" in arguments && requestedSongSet !in 0..255) {
+                        return failure("invalid_arguments", "song_set must be an integer from 0 through 255.")
+                    }
+                    val tracks = access.musicTracks().asSequence().filter { track ->
+                        (requestedSongSet == null || track.songSet == requestedSongSet) &&
+                            (query.isEmpty() || listOf(track.id, track.name, track.bankName, track.category.orEmpty()).any {
+                                it.contains(query, ignoreCase = true)
+                            })
+                    }.take(arguments.limit(default = 100)).toList()
+                    success(json.encodeToJsonElement(kotlinx.serialization.builtins.ListSerializer(SmeditMusicTrackSummary.serializer()), tracks))
+                }
+                "get_music_track" -> {
+                    val identifier = arguments.string("track")?.trim()?.takeIf(String::isNotEmpty)
+                        ?: return failure("invalid_arguments", "track is required.")
+                    val channel = arguments.optionalInt("channel")
+                    if ("channel" in arguments && channel !in 0..7) {
+                        return failure("invalid_arguments", "channel must be an integer from 0 through 7.")
+                    }
+                    val startTick = arguments.boundedInt("start_tick", default = 0, minimum = 0, maximum = 80000)
+                        ?: return failure("invalid_arguments", "start_tick must be an integer from 0 through 80000.")
+                    val endTick = arguments.boundedInt("end_tick", default = 80001, minimum = 1, maximum = 80001)
+                        ?: return failure("invalid_arguments", "end_tick must be an integer from 1 through 80001.")
+                    if (endTick <= startTick) return failure("invalid_arguments", "end_tick must be greater than start_tick.")
+                    val noteLimit = arguments.boundedInt("note_limit", default = 200, minimum = 1, maximum = 500)
+                        ?: return failure("invalid_arguments", "note_limit must be an integer from 1 through 500.")
+                    val commandLimit = arguments.boundedInt("command_limit", default = 100, minimum = 1, maximum = 500)
+                        ?: return failure("invalid_arguments", "command_limit must be an integer from 1 through 500.")
+                    val track = access.musicTrack(identifier, channel, startTick, endTick, noteLimit, commandLimit)
+                        ?: return failure("music_track_not_found", "No music track uniquely matches '$identifier'.")
+                    success(json.encodeToJsonElement(SmeditMusicTrackDetails.serializer(), track))
                 }
                 "list_room_fx" -> {
                     val query = arguments.string("query")?.trim().orEmpty()
@@ -1081,6 +1269,11 @@ class SmeditToolRegistry(private val access: SmeditWorkspaceAccess) {
         return (value as? JsonPrimitive)?.intOrNull?.takeIf { it in 1..maximum }
     }
 
+    private fun JsonObject.boundedInt(name: String, default: Int, minimum: Int, maximum: Int): Int? {
+        val value = get(name) ?: return default
+        return (value as? JsonPrimitive)?.intOrNull?.takeIf { it in minimum..maximum }
+    }
+
     private fun JsonObject.optionalInt(name: String): Int? =
         (get(name) as? JsonPrimitive)?.intOrNull
 
@@ -1211,6 +1404,30 @@ class SmeditToolRegistry(private val access: SmeditWorkspaceAccess) {
                     put("v_flip", booleanSchema("Optional room-block vertical flip."))
                 })
                 put("required", JsonArray(listOf("x", "y").map(::JsonPrimitive)))
+                put("additionalProperties", false)
+            })
+        }
+
+        private fun musicNoteOperationsSchema() = buildJsonObject {
+            put("type", "array")
+            put("description", "Zero through 128 note operations. add requires tick, duration, note_value, and channel. update/delete require note_index, expected_tick, and expected_note_value from get_music_track. update supplies only fields to change.")
+            put("maxItems", 128)
+            put("items", buildJsonObject {
+                put("type", "object")
+                put("properties", buildJsonObject {
+                    put("operation", enumSchema("Note operation.", listOf("add", "update", "delete")))
+                    put("channel", integerSchema("Zero-based music channel.", 0, 7))
+                    put("note_index", integerSchema("Channel-local index returned by get_music_track; required for update/delete.", 0, 9999))
+                    put("expected_tick", integerSchema("Expected current tick; required for update/delete.", 0, 80000))
+                    put("expected_note_value", integerSchema("Expected current native pitch; required for update/delete.", 0x80, 0xC7))
+                    put("tick", integerSchema("New start tick.", 0, 80000))
+                    put("duration", integerSchema("Positive duration in ticks.", 1, 80000))
+                    put("note_value", integerSchema("Native pitch from 128 (C1) through 199 (B6).", 0x80, 0xC7))
+                    put("velocity", integerSchema("Velocity from 0 through 15.", 0, 15))
+                    put("quantize", integerSchema("Quantize/gate value from 0 through 7.", 0, 7))
+                    put("instrument", integerSchema("Sound-bank instrument index from 0 through 41.", 0, 41))
+                })
+                put("required", JsonArray(listOf("operation", "channel").map(::JsonPrimitive)))
                 put("additionalProperties", false)
             })
         }

@@ -8,6 +8,7 @@ import com.supermetroid.editor.data.PlmChange
 import com.supermetroid.editor.data.RoomEdits
 import com.supermetroid.editor.data.RoomStateEdits
 import com.supermetroid.editor.data.SmPatch
+import com.supermetroid.editor.data.SmEditProject
 import com.supermetroid.editor.data.StateDataChange
 import com.supermetroid.editor.data.TILE_EDIT_LAYER_1
 import com.supermetroid.editor.data.TILE_EDIT_LAYER_2
@@ -26,6 +27,7 @@ import com.supermetroid.editor.headless.ZEBES_ESCAPE_CONFIG_TYPE
 import com.supermetroid.editor.rom.RomValidator
 import com.supermetroid.editor.rom.NativeLiquidOptions
 import com.supermetroid.editor.rom.RomParser
+import com.supermetroid.editor.rom.NspcSequence
 import com.supermetroid.editor.rom.baseSourceStateIndex
 import com.supermetroid.editor.rom.emptyDefaultFxEntry
 import com.supermetroid.editor.rom.ensureStateManifest
@@ -34,6 +36,12 @@ import com.supermetroid.editor.rom.withFxChange
 import com.supermetroid.editor.asm.snapshotRoomForResize
 import com.supermetroid.editor.ui.EditorState
 import com.supermetroid.editor.ui.AiPaletteMutation
+import com.supermetroid.editor.ui.MusicAiSupport
+import com.supermetroid.editor.ui.MusicBankTransitions
+import com.supermetroid.editor.ui.MusicCatalog
+import com.supermetroid.editor.ui.MusicCreation
+import com.supermetroid.editor.ui.MusicEditConversion
+import com.supermetroid.editor.ui.MusicRomExporter
 import java.util.UUID
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -44,7 +52,7 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.put
 
-enum class SmeditMutationPlanKind { ROOM_MUSIC, ROOM_STATE_FIELDS, PATCH, ROOM_FX, PALETTE, ITEM, ROOM_TILES }
+enum class SmeditMutationPlanKind { ROOM_MUSIC, ROOM_STATE_FIELDS, PATCH, ROOM_FX, PALETTE, ITEM, ROOM_TILES, MUSIC }
 
 data class SmeditRoomStateFieldChange(
     val field: String,
@@ -145,6 +153,23 @@ data class SmeditRoomTilesMutationPlan(
     val changes: List<SmeditRoomTileChangePlan>,
 )
 
+data class SmeditMusicMutationPlan(
+    val operation: String,
+    val sourceTrackId: String? = null,
+    val sourceTrackName: String? = null,
+    val targetTrackId: String,
+    val targetTrackName: String,
+    val bankName: String,
+    val beforeTempo: Int? = null,
+    val afterTempo: Int,
+    val addedNotes: Int = 0,
+    val updatedNotes: Int = 0,
+    val deletedNotes: Int = 0,
+    val totalNotesAfter: Int,
+    val projectTrackCreated: Boolean = false,
+    val independentBankCreated: Boolean = false,
+)
+
 data class SmeditMutationPlan(
     val id: String,
     val toolName: String,
@@ -166,6 +191,7 @@ data class SmeditMutationPlan(
     val palette: SmeditPaletteMutationPlan? = null,
     val item: SmeditItemMutationPlan? = null,
     val roomTiles: SmeditRoomTilesMutationPlan? = null,
+    val music: SmeditMusicMutationPlan? = null,
 )
 
 data class SmeditMutationPlanningResult(
@@ -195,6 +221,7 @@ interface SmeditMutationController {
 internal class DesktopSmeditMutationController(
     private val editorState: EditorState,
     private val workspace: SmeditWorkspaceAccess,
+    private val musicProjectValidator: ((RomParser, SmEditProject) -> Unit)? = null,
     private val parser: () -> RomParser? = { editorState.roomSourceParser },
 ) : SmeditMutationController {
     private sealed interface PendingPlan {
@@ -337,6 +364,20 @@ internal class DesktopSmeditMutationController(
         override val projectId: String get() = plan.projectId
     }
 
+    private data class MusicCatalogPlan(
+        override val presentation: SmeditMutationPlan,
+        override val projectId: String,
+        val before: SmEditProject,
+        val after: SmEditProject,
+    ) : PendingPlan
+
+    private data class AppliedMusicCatalogAction(
+        val plan: MusicCatalogPlan,
+    ) : AppliedAction {
+        override val presentation: SmeditMutationPlan get() = plan.presentation
+        override val projectId: String get() = plan.projectId
+    }
+
     private var pending: PendingPlan? = null
     private val undoStack = mutableListOf<AppliedAction>()
     private val redoStack = mutableListOf<AppliedAction>()
@@ -354,6 +395,9 @@ internal class DesktopSmeditMutationController(
             SET_PALETTE_COLORS -> planPalette(arguments)
             PLACE_ITEM -> planItem(arguments)
             SET_ROOM_TILES -> planRoomTiles(arguments)
+            CLONE_MUSIC_TRACK -> planCloneMusicTrack(arguments)
+            REPLACE_MUSIC_TRACK -> planReplaceMusicTrack(arguments)
+            EDIT_MUSIC_TRACK -> planEditMusicTrack(arguments)
             else -> failure("unknown_mutation", "SMEDIT does not expose a mutation named '$toolName'.")
         }
     }
@@ -1925,6 +1969,348 @@ internal class DesktopSmeditMutationController(
         return data.getOrNull(2 + layer1Size + y * width + x)?.toInt()?.and(0xFF)
     }
 
+    private fun planCloneMusicTrack(arguments: JsonObject): SmeditMutationPlanningResult {
+        return try {
+            val currentParser = musicParser()
+                ?: return failure("workspace_unavailable", "Open a project or editable ROM before changing music.")
+            val project = editorState.project
+            val sourceId = arguments.string("source_track")?.trim()?.takeIf(String::isNotEmpty)
+                ?: return failure("invalid_arguments", "source_track is required.")
+            val source = MusicAiSupport.track(currentParser, project, sourceId)
+                ?: return failure("music_track_not_found", "No music track uniquely matches '$sourceId'.")
+            val name = arguments.string("name")?.trim()?.takeIf { it.length in 1..80 }
+                ?: return failure("invalid_arguments", "name must contain 1 through 80 characters.")
+            val bankMode = arguments.string("bank_mode")
+                ?: return failure("invalid_arguments", "bank_mode is required.")
+            if (bankMode !in setOf("same_bank", "independent_bank")) {
+                return failure("invalid_arguments", "bank_mode must be same_bank or independent_bank.")
+            }
+            val requestedBankName = arguments.string("new_bank_name")?.trim()?.takeIf(String::isNotEmpty)
+            if (bankMode == "same_bank" && requestedBankName != null) {
+                return failure("invalid_arguments", "new_bank_name is only valid with independent_bank.")
+            }
+            if (requestedBankName != null && requestedBankName.length > 80) {
+                return failure("invalid_arguments", "new_bank_name may contain at most 80 characters.")
+            }
+            val newBankName = if (bankMode == "independent_bank") {
+                requestedBankName ?: "$name Bank".take(80)
+            } else null
+            val creation = MusicCreation.plan(
+                parser = currentParser,
+                input = project,
+                name = name,
+                palette = source.info.songSet,
+                newBankName = newBankName,
+                duplicate = source.info,
+            )
+            val targetId = MusicAiSupport.trackId(creation.track.songSet, creation.track.playIndex)
+            val presentation = musicPresentation(
+                toolName = CLONE_MUSIC_TRACK,
+                title = "Clone ${source.info.name} as ${creation.track.name}",
+                details = SmeditMusicMutationPlan(
+                    operation = "clone",
+                    sourceTrackId = MusicAiSupport.trackId(source.info.songSet, source.info.playIndex),
+                    sourceTrackName = source.info.name,
+                    targetTrackId = targetId,
+                    targetTrackName = creation.track.name,
+                    bankName = MusicCatalog.bankName(creation.after, creation.track.songSet),
+                    beforeTempo = null,
+                    afterTempo = source.song.tempo,
+                    totalNotesAfter = source.song.channels.sumOf { it.notes.size },
+                    projectTrackCreated = true,
+                    independentBankCreated = creation.bankCreated,
+                ),
+                warnings = listOf(
+                    if (creation.bankCreated) {
+                        "The new track owns an independent copied sound bank. Later source-bank instrument/sample edits will not follow it."
+                    } else {
+                        "The new arrangement shares instruments and samples with bank ${MusicCatalog.bankName(project, source.info.songSet)}."
+                    },
+                ),
+            )
+            stageMusicPlan(presentation, creation.before, creation.after)
+        } catch (problem: Exception) {
+            failure("music_plan_failed", problem.message ?: "The music clone could not be staged.")
+        }
+    }
+
+    private fun planReplaceMusicTrack(arguments: JsonObject): SmeditMutationPlanningResult {
+        return try {
+            val currentParser = musicParser()
+                ?: return failure("workspace_unavailable", "Open a project or editable ROM before changing music.")
+            val project = editorState.project
+            val sourceId = arguments.string("source_track")?.trim()?.takeIf(String::isNotEmpty)
+                ?: return failure("invalid_arguments", "source_track is required.")
+            val targetId = arguments.string("target_track")?.trim()?.takeIf(String::isNotEmpty)
+                ?: return failure("invalid_arguments", "target_track is required.")
+            val source = MusicAiSupport.track(currentParser, project, sourceId)
+                ?: return failure("music_track_not_found", "No music track uniquely matches '$sourceId'.")
+            val target = MusicAiSupport.track(currentParser, project, targetId)
+                ?: return failure("music_track_not_found", "No music track uniquely matches '$targetId'.")
+            val sourceKey = MusicAiSupport.trackId(source.info.songSet, source.info.playIndex)
+            val targetKey = MusicAiSupport.trackId(target.info.songSet, target.info.playIndex)
+            if (sourceKey == targetKey) return failure("no_changes", "Source and target are the same track.")
+            if (source.info.songSet != target.info.songSet) {
+                return failure(
+                    "incompatible_sound_banks",
+                    "Arrangement replacement currently requires the same song set. ${source.info.name} uses " +
+                        "${MusicCatalog.bankName(project, source.info.songSet)}, while ${target.info.name} uses " +
+                        "${MusicCatalog.bankName(project, target.info.songSet)}.",
+                )
+            }
+            if (source.song == target.song) return failure("no_changes", "The target already has the source arrangement and tempo.")
+            val before = MusicBankTransitions.snapshot(project)
+            val after = MusicBankTransitions.snapshot(project)
+            val copiedSong = MusicAiSupport.copySong(source.song).apply { title = target.info.name; isModified = true }
+            val targetPayload = MusicEditConversion.copyNativePayload(project.musicEdits[targetKey]?.nativePayload)
+            after.musicEdits[targetKey] = MusicEditConversion.toProjectEdit(target.info, copiedSong, targetPayload)
+            validateMusicProject(currentParser, after)
+            val presentation = musicPresentation(
+                toolName = REPLACE_MUSIC_TRACK,
+                title = "Replace ${target.info.name} with ${source.info.name}",
+                details = SmeditMusicMutationPlan(
+                    operation = "replace",
+                    sourceTrackId = sourceKey,
+                    sourceTrackName = source.info.name,
+                    targetTrackId = targetKey,
+                    targetTrackName = target.info.name,
+                    bankName = MusicCatalog.bankName(after, target.info.songSet),
+                    beforeTempo = target.song.tempo,
+                    afterTempo = copiedSong.tempo,
+                    totalNotesAfter = copiedSong.channels.sumOf { it.notes.size },
+                ),
+                warnings = listOf("The target keeps its id and sound bank; its complete arrangement and control-command timeline are replaced."),
+            )
+            stageMusicPlan(presentation, before, after)
+        } catch (problem: Exception) {
+            failure("music_plan_failed", problem.message ?: "The music replacement could not be staged.")
+        }
+    }
+
+    private data class PendingNoteAdd(val channel: Int, val note: NspcSequence.Note)
+
+    private fun planEditMusicTrack(arguments: JsonObject): SmeditMutationPlanningResult {
+        return try {
+            val currentParser = musicParser()
+                ?: return failure("workspace_unavailable", "Open a project or editable ROM before changing music.")
+            val project = editorState.project
+            val requestedId = arguments.string("track")?.trim()?.takeIf(String::isNotEmpty)
+                ?: return failure("invalid_arguments", "track is required.")
+            val target = MusicAiSupport.track(currentParser, project, requestedId)
+                ?: return failure("music_track_not_found", "No music track uniquely matches '$requestedId'.")
+            val targetKey = MusicAiSupport.trackId(target.info.songSet, target.info.playIndex)
+            val expectedTempo = arguments.intIn("expected_tempo", 1, 255)
+            if ("expected_tempo" in arguments && expectedTempo == null) {
+                return failure("invalid_arguments", "expected_tempo must be an integer from 1 through 255.")
+            }
+            if (expectedTempo != null && expectedTempo != target.song.tempo) {
+                return failure("stale_music_track", "The track tempo changed after inspection; inspect $targetKey again.")
+            }
+            val requestedTempo = arguments.intIn("tempo", 1, 255)
+            if ("tempo" in arguments && requestedTempo == null) {
+                return failure("invalid_arguments", "tempo must be an integer from 1 through 255.")
+            }
+            val rawOperations = arguments["note_operations"] ?: JsonArray(emptyList())
+            val operations = rawOperations as? JsonArray
+                ?: return failure("invalid_arguments", "note_operations must be an array.")
+            if (operations.size > MAX_MUSIC_NOTE_OPERATIONS) {
+                return failure("invalid_arguments", "note_operations may contain at most $MAX_MUSIC_NOTE_OPERATIONS entries.")
+            }
+            if (requestedTempo == null && operations.isEmpty()) {
+                return failure("invalid_arguments", "Supply tempo and/or at least one note operation.")
+            }
+
+            val updates = linkedMapOf<Pair<Int, Int>, NspcSequence.Note>()
+            val deletes = linkedSetOf<Pair<Int, Int>>()
+            val touchedNotes = linkedSetOf<Pair<Int, Int>>()
+            val additions = mutableListOf<PendingNoteAdd>()
+            var updatedCount = 0
+            operations.forEachIndexed { operationIndex, element ->
+                val operation = element as? JsonObject
+                    ?: return failure("invalid_arguments", "note_operations[$operationIndex] must be an object.")
+                val action = operation.string("operation")
+                    ?: return failure("invalid_arguments", "note_operations[$operationIndex].operation is required.")
+                val channel = operation.intIn("channel", 0, 7)
+                    ?: return failure("invalid_arguments", "note_operations[$operationIndex].channel must be from 0 through 7.")
+                if (action == "add") {
+                    val tick = operation.intIn("tick", 0, MAX_MUSIC_TICK)
+                        ?: return failure("invalid_arguments", "note_operations[$operationIndex].tick must be from 0 through $MAX_MUSIC_TICK.")
+                    val duration = operation.intIn("duration", 1, MAX_MUSIC_TICK)
+                        ?: return failure("invalid_arguments", "note_operations[$operationIndex].duration must be from 1 through $MAX_MUSIC_TICK.")
+                    val noteValue = operation.intIn("note_value", NspcSequence.NOTE_MIN, NspcSequence.NOTE_MAX)
+                        ?: return failure("invalid_arguments", "note_operations[$operationIndex].note_value must be from 128 through 199.")
+                    if (tick + duration > MAX_MUSIC_TICK) {
+                        return failure("invalid_arguments", "note_operations[$operationIndex] ends after tick $MAX_MUSIC_TICK.")
+                    }
+                    val velocity = operation.optionalMusicInt("velocity", 0, 15, 15)
+                        ?: return failure("invalid_arguments", "note_operations[$operationIndex].velocity must be from 0 through 15.")
+                    val quantize = operation.optionalMusicInt("quantize", 0, 7, 7)
+                        ?: return failure("invalid_arguments", "note_operations[$operationIndex].quantize must be from 0 through 7.")
+                    val instrument = operation.optionalMusicInt("instrument", 0, 41, 0)
+                        ?: return failure("invalid_arguments", "note_operations[$operationIndex].instrument must be from 0 through 41.")
+                    additions += PendingNoteAdd(channel, NspcSequence.Note(tick, duration, noteValue, velocity, quantize, instrument))
+                    return@forEachIndexed
+                }
+                if (action !in setOf("update", "delete")) {
+                    return failure("invalid_arguments", "note_operations[$operationIndex].operation must be add, update, or delete.")
+                }
+                val noteIndex = operation.intIn("note_index", 0, 9999)
+                    ?: return failure("invalid_arguments", "note_operations[$operationIndex].note_index is required for $action.")
+                val expectedTick = operation.intIn("expected_tick", 0, MAX_MUSIC_TICK)
+                    ?: return failure("invalid_arguments", "note_operations[$operationIndex].expected_tick is required for $action.")
+                val expectedPitch = operation.intIn("expected_note_value", NspcSequence.NOTE_MIN, NspcSequence.NOTE_MAX)
+                    ?: return failure("invalid_arguments", "note_operations[$operationIndex].expected_note_value is required for $action.")
+                val sourceNote = target.song.channels[channel].notes.getOrNull(noteIndex)
+                    ?: return failure("stale_music_note", "Channel $channel note $noteIndex no longer exists; inspect $targetKey again.")
+                if (sourceNote.tick != expectedTick || sourceNote.noteValue != expectedPitch) {
+                    return failure("stale_music_note", "Channel $channel note $noteIndex changed after inspection; inspect $targetKey again.")
+                }
+                val ref = channel to noteIndex
+                if (!touchedNotes.add(ref)) {
+                    return failure("invalid_arguments", "Channel $channel note $noteIndex is targeted more than once.")
+                }
+                if (action == "delete") {
+                    deletes += ref
+                    return@forEachIndexed
+                }
+                val changedFields = listOf("tick", "duration", "note_value", "velocity", "quantize", "instrument")
+                    .filter(operation::containsKey)
+                if (changedFields.isEmpty()) {
+                    return failure("invalid_arguments", "note_operations[$operationIndex] update has no fields to change.")
+                }
+                fun requested(name: String, current: Int, minimum: Int, maximum: Int): Int {
+                    if (name !in operation) return current
+                    return operation.intIn(name, minimum, maximum)
+                        ?: throw IllegalArgumentException("note_operations[$operationIndex].$name must be from $minimum through $maximum.")
+                }
+                val replacement = NspcSequence.Note(
+                    tick = requested("tick", sourceNote.tick, 0, MAX_MUSIC_TICK),
+                    duration = requested("duration", sourceNote.duration, 1, MAX_MUSIC_TICK),
+                    noteValue = requested("note_value", sourceNote.noteValue, NspcSequence.NOTE_MIN, NspcSequence.NOTE_MAX),
+                    velocity = requested("velocity", sourceNote.velocity, 0, 15),
+                    quantize = requested("quantize", sourceNote.quantize, 0, 7),
+                    instrument = requested("instrument", sourceNote.instrument, 0, 41),
+                )
+                if (replacement.tick + replacement.duration > MAX_MUSIC_TICK) {
+                    return failure("invalid_arguments", "note_operations[$operationIndex] ends after tick $MAX_MUSIC_TICK.")
+                }
+                if (replacement != sourceNote) {
+                    updates[ref] = replacement
+                    updatedCount++
+                }
+            }
+
+            val editedSong = MusicAiSupport.copySong(target.song).apply {
+                tempo = requestedTempo ?: tempo
+                title = target.info.name
+                isModified = true
+            }
+            if (requestedTempo != null) {
+                editedSong.channels.forEach { channel ->
+                    channel.commands.filter { it.command == 0xE7 && it.tick == 0 }.forEach { command ->
+                        command.params = intArrayOf(requestedTempo)
+                    }
+                }
+            }
+            editedSong.channels.indices.forEach { channel ->
+                val sourceNotes = target.song.channels[channel].notes
+                editedSong.channels[channel].notes.clear()
+                editedSong.channels[channel].notes += sourceNotes.mapIndexedNotNull { noteIndex, note ->
+                    val ref = channel to noteIndex
+                    when {
+                        ref in deletes -> null
+                        ref in updates -> requireNotNull(updates[ref])
+                        else -> NspcSequence.Note(note.tick, note.duration, note.noteValue, note.velocity, note.quantize, note.instrument)
+                    }
+                }
+                editedSong.channels[channel].notes += additions.filter { it.channel == channel }.map(PendingNoteAdd::note)
+                editedSong.channels[channel].notes.sortWith(compareBy<NspcSequence.Note> { it.tick }.thenBy { it.noteValue })
+            }
+            if (editedSong == target.song) return failure("no_changes", "The requested tempo and notes already match the track.")
+            val before = MusicBankTransitions.snapshot(project)
+            val after = MusicBankTransitions.snapshot(project)
+            val payload = MusicEditConversion.copyNativePayload(project.musicEdits[targetKey]?.nativePayload)
+            after.musicEdits[targetKey] = MusicEditConversion.toProjectEdit(target.info, editedSong, payload)
+            validateMusicProject(currentParser, after)
+            val presentation = musicPresentation(
+                toolName = EDIT_MUSIC_TRACK,
+                title = "Edit ${target.info.name}",
+                details = SmeditMusicMutationPlan(
+                    operation = "edit",
+                    targetTrackId = targetKey,
+                    targetTrackName = target.info.name,
+                    bankName = MusicCatalog.bankName(after, target.info.songSet),
+                    beforeTempo = target.song.tempo,
+                    afterTempo = editedSong.tempo,
+                    addedNotes = additions.size,
+                    updatedNotes = updatedCount,
+                    deletedNotes = deletes.size,
+                    totalNotesAfter = editedSong.channels.sumOf { it.notes.size },
+                ),
+                warnings = emptyList(),
+            )
+            stageMusicPlan(presentation, before, after)
+        } catch (problem: IllegalArgumentException) {
+            failure("invalid_arguments", problem.message ?: "The note edit arguments are invalid.")
+        } catch (problem: Exception) {
+            failure("music_plan_failed", problem.message ?: "The music edit could not be staged.")
+        }
+    }
+
+    private fun musicParser(): RomParser? {
+        if (!workspace.workspaceSummary().projectLoaded) return null
+        return parser()
+    }
+
+    private fun validateMusicProject(currentParser: RomParser, project: SmEditProject) {
+        musicProjectValidator?.let { validator ->
+            validator(currentParser, project)
+            return
+        }
+        MusicBankTransitions.inspect(currentParser, project).requireSafe()
+        MusicRomExporter(project, {}).applyMusicEditsToRom(currentParser.copyRomData())
+    }
+
+    private fun musicPresentation(
+        toolName: String,
+        title: String,
+        details: SmeditMusicMutationPlan,
+        warnings: List<String>,
+    ) = SmeditMutationPlan(
+        id = UUID.randomUUID().toString(),
+        toolName = toolName,
+        title = title,
+        musicData = details.targetTrackId.substringBefore(':').toIntOrNull(16) ?: 0,
+        musicTrack = details.targetTrackId.substringAfter(':').toIntOrNull(16) ?: 0,
+        affectedRoomCount = 0,
+        affectedStateCount = 0,
+        affectedRoomPreview = emptyList(),
+        excludedRoomIds = emptyList(),
+        excludedAreas = emptyList(),
+        warnings = warnings,
+        kind = SmeditMutationPlanKind.MUSIC,
+        music = details,
+    )
+
+    private fun stageMusicPlan(
+        presentation: SmeditMutationPlan,
+        before: SmEditProject,
+        after: SmEditProject,
+    ): SmeditMutationPlanningResult {
+        pending = MusicCatalogPlan(presentation, editorState.project.projectId, before, after)
+        return SmeditMutationPlanningResult(
+            result = SmeditToolResult(buildJsonObject {
+                put("ok", true)
+                put("status", "approval_required")
+                put("plan_id", presentation.id)
+                put("tool", presentation.toolName)
+                put("track_id", presentation.music?.targetTrackId ?: "")
+                put("message", "The validated music change is waiting for user approval. No project data has changed.")
+            }, isError = false),
+            plan = presentation,
+        )
+    }
+
     override fun approve(planId: String): SmeditMutationTransition {
         val plan = pending?.takeIf { it.presentation.id == planId }
             ?: error("The pending AI plan is no longer available.")
@@ -2049,6 +2435,14 @@ internal class DesktopSmeditMutationController(
                 editorState.recordExternalRoomLayoutMutation(plan.roomId)
                 transition(plan.presentation, "Applied")
             }
+            is MusicCatalogPlan -> {
+                requireProject(plan.projectId)
+                editorState.replaceMusicCatalog(plan.before, plan.after)
+                undoStack += AppliedMusicCatalogAction(plan)
+                redoStack.clear()
+                pending = null
+                transition(plan.presentation, "Applied")
+            }
         }
     }
 
@@ -2150,6 +2544,14 @@ internal class DesktopSmeditMutationController(
                 }
                 editorState.recordExternalRoomLayoutMutation(action.plan.roomId)
             }
+            is AppliedMusicCatalogAction -> {
+                requireProject(action.projectId)
+                MusicCreation.requireUnusedByRooms(
+                    editorState.project,
+                    action.plan.after.musicTracks.keys - action.plan.before.musicTracks.keys,
+                )
+                editorState.replaceMusicCatalog(action.plan.after, action.plan.before)
+            }
         }
         undoStack.removeAt(undoStack.lastIndex)
         redoStack += action
@@ -2246,6 +2648,10 @@ internal class DesktopSmeditMutationController(
                     throw problem
                 }
                 editorState.recordExternalRoomLayoutMutation(action.plan.roomId)
+            }
+            is AppliedMusicCatalogAction -> {
+                requireProject(action.projectId)
+                editorState.replaceMusicCatalog(action.plan.before, action.plan.after)
             }
         }
         redoStack.removeAt(redoStack.lastIndex)
@@ -2402,6 +2808,7 @@ internal class DesktopSmeditMutationController(
                 "$verb ${plan.title.lowercase()} for ${plan.affectedStateCount} state(s)."
             SmeditMutationPlanKind.ROOM_TILES ->
                 "$verb room tile edits for ${plan.affectedStateCount} state(s)."
+            SmeditMutationPlanKind.MUSIC -> "$verb ${plan.title.lowercase()}."
         },
     )
 
@@ -2474,6 +2881,11 @@ internal class DesktopSmeditMutationController(
 
     private fun JsonObject.intIn(name: String, minimum: Int, maximum: Int): Int? =
         (get(name) as? JsonPrimitive)?.intOrNull?.takeIf { it in minimum..maximum }
+
+    private fun JsonObject.optionalMusicInt(name: String, minimum: Int, maximum: Int, default: Int): Int? {
+        if (name !in this) return default
+        return intIn(name, minimum, maximum)
+    }
 
     private fun JsonObject.integerMap(name: String): Map<String, Int>? {
         val value = get(name) ?: return emptyMap()
@@ -2565,8 +2977,13 @@ internal class DesktopSmeditMutationController(
         const val SET_PALETTE_COLORS = "set_palette_colors"
         const val PLACE_ITEM = "place_item"
         const val SET_ROOM_TILES = "set_room_tiles"
+        const val CLONE_MUSIC_TRACK = "clone_music_track"
+        const val REPLACE_MUSIC_TRACK = "replace_music_track"
+        const val EDIT_MUSIC_TRACK = "edit_music_track"
         const val TOURIAN_AREA = "Tourian"
         const val MOTHER_BRAIN_RUNTIME_FX_POINTER = 0xA0A4
+        const val MAX_MUSIC_NOTE_OPERATIONS = 128
+        const val MAX_MUSIC_TICK = 80000
         val CONFIG_VALUE_ALIASES = setOf("seconds", "total_seconds", "totalSeconds")
     }
 }

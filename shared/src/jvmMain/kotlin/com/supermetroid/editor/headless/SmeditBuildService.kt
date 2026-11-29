@@ -11,6 +11,7 @@ import com.supermetroid.editor.data.declaresSharedRomWrite
 import com.supermetroid.editor.data.enabledPatchVariantConflicts
 import com.supermetroid.editor.data.enabledPatchIncompatibilities
 import com.supermetroid.editor.rom.EnvironmentalDamagePatch
+import com.supermetroid.editor.rom.EnvironmentalTemperatureMenuPatch
 import com.supermetroid.editor.rom.BabyMetroidPatch
 import com.supermetroid.editor.rom.SuitPatches
 import com.supermetroid.editor.rom.LZ5Compressor
@@ -1597,6 +1598,14 @@ class SmeditBuildService(
         val data = patch.configData ?: return
         val perAreaRates = data[EnvironmentalDamagePatch.PER_AREA_RATES_KEY]
             ?.coerceIn(0, 1) == 1
+        val temperatureMenu = data[EnvironmentalDamagePatch.TEMPERATURE_MENU_ENABLED_KEY]
+            ?.coerceIn(0, 1) == 1
+        require(!temperatureMenu || perAreaRates) {
+            "The in-game temperature menu requires per-area environmental rates."
+        }
+        require(!temperatureMenu || context.outputRom != null) {
+            "The in-game temperature menu requires --rom so its checked options-menu hooks can be verified."
+        }
         if (perAreaRates) {
             val normalizedData = data.toMutableMap().apply {
                 this[EnvironmentalDamagePatch.PER_AREA_RATES_KEY] = 1
@@ -1609,7 +1618,16 @@ class SmeditBuildService(
                             EnvironmentalDamagePatch.MAX_ENERGY_PER_SECOND,
                         )
                     }
+                EnvironmentalDamagePatch.TEMPERATURE_RATE_FIELDS.forEach { field ->
+                    this[field.key]?.let { value ->
+                        this[field.key] = value.coerceIn(
+                            0,
+                            EnvironmentalDamagePatch.MAX_SCALED_ENERGY_PER_SECOND,
+                        )
+                    }
+                }
                 listOf(
+                    EnvironmentalDamagePatch.TEMPERATURE_MENU_ENABLED_KEY,
                     EnvironmentalDamagePatch.TOURIAN_NO_HEAT_BABY_TO_MB_KEY,
                     EnvironmentalDamagePatch.TOURIAN_NO_HEAT_ESCAPE_KEY,
                 ).forEach { key -> this[key]?.let { this[key] = it.coerceIn(0, 1) } }
@@ -1625,6 +1643,17 @@ class SmeditBuildService(
             }
             val fallbackRates = fallbackFixedRates.mapValues { (_, fixed) ->
                 EnvironmentalDamagePatch.decodeEnergyPerSecond(fixed.lowWord, fixed.highWord)
+            }
+            val temperatureInstallation = if (temperatureMenu) {
+                EnvironmentalTemperatureMenuPatch.build(normalizedData, fallbackFixedRates)
+            } else {
+                null
+            }
+            val temperatureRuntime = temperatureInstallation?.let { installation ->
+                EnvironmentalDamagePatch.temperatureRuntime(
+                    tableSnesByHazard = installation.tableSnesByHazard,
+                    temperatureIndexRoutineSnes = installation.temperatureIndexRoutineSnes,
+                )
             }
             val hooks = if (context.outputRom == null) {
                 context.warnings += "Per-area environmental rates use checked native damage hooks; patch-only mode cannot verify the target ROM bytes."
@@ -1647,6 +1676,7 @@ class SmeditBuildService(
                     fallbackRates = fallbackRates,
                     hooks = hooks,
                     fallbackFixedRates = fallbackFixedRates,
+                    temperatureRuntime = temperatureRuntime,
                 )) {
                 if (writeBytes(
                         context = context,
@@ -1658,11 +1688,34 @@ class SmeditBuildService(
                     context.appliedWriteCount++
                 }
             }
+            temperatureInstallation?.let { installation ->
+                context.writePlan.claimResource(
+                    RomResourceClaim(
+                        owner = context.currentOwner,
+                        namespace = "wram",
+                        start = EnvironmentalTemperatureMenuPatch.TEMPERATURE_WORD,
+                        endInclusive = EnvironmentalTemperatureMenuPatch.MAGIC_WORD + 1,
+                        label = "Per-save environmental temperature and version",
+                    )
+                )
+                for (write in installation.writes) {
+                    if (writeBytes(
+                            context = context,
+                            offset = write.pcOffset,
+                            bytes = write.bytes,
+                            label = "Environmental damage in-game temperature menu",
+                            expectedBefore = write.expectedBytes,
+                            overlapPolicy = RomOverlapPolicy.ALLOW_SAME_OWNER,
+                        )) {
+                        context.appliedWriteCount++
+                    }
+                }
+            }
             val heatedRegionIndexes = EnvironmentalDamagePatch.heatedRateRegionIndexes(
                 config = normalizedData,
                 fallbackRates = fallbackRates,
             )
-            if (heatedRegionIndexes.isNotEmpty()) {
+            if (heatedRegionIndexes.isNotEmpty() || temperatureRuntime != null) {
                 if (context.outputRom == null) {
                     context.warnings += "Positive per-area heat uses checked vanilla room-load hooks; patch-only mode cannot verify the target ROM bytes."
                 }
@@ -1670,6 +1723,7 @@ class SmeditBuildService(
                     heatedRegionIndexes = heatedRegionIndexes,
                     noHeatBabyToMotherBrain = EnvironmentalDamagePatch.tourianNoHeatBabyToMotherBrain(normalizedData),
                     noHeatDuringEscape = EnvironmentalDamagePatch.tourianNoHeatDuringEscape(normalizedData),
+                    temperatureRuntime = temperatureRuntime,
                 )) {
                     if (writeBytes(
                             context = context,

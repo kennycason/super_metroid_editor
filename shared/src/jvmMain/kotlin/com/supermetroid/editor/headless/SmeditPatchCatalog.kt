@@ -553,7 +553,7 @@ object SmeditPatchCatalog {
         SmPatch(
             id = "config_environmental_damage",
             name = "Environmental Damage",
-            description = "Set global or per-region heated-room, lava, and acid damage rates, including separate Upper and Lower Norfair values.",
+            description = "Set global, per-region, or per-temperature heated-room, lava, and acid damage rates, including separate Kraid and Upper/Lower Norfair values.",
             enabled = false,
             configType = EnvironmentalDamagePatch.CONFIG_TYPE,
         ),
@@ -986,7 +986,7 @@ object SmeditPatchCatalog {
             configType = EnvironmentalDamagePatch.CONFIG_TYPE,
             patchId = "config_environmental_damage",
             name = "Environmental Damage",
-            description = "Sets heated-room, lava, and acid damage globally or independently for each game region, including separate Upper and Lower Norfair rates.",
+            description = "Sets heated-room, lava, and acid damage globally, by region, or independently for each in-game temperature preset.",
             headlessSupported = true,
             supportsPatchOnly = true,
             requiresRom = false,
@@ -1006,7 +1006,20 @@ object SmeditPatchCatalog {
                 min = 0,
                 max = 1,
                 defaultValue = 0,
-                description = "Use region-specific heat, lava, and acid tables instead of the three global rates. Positive heat applies throughout its region; Upper and Lower Norfair are independent.",
+                description = "Use region-specific heat, lava, and acid tables. Kraid's Lair is separate from Brinstar; Upper and Lower Norfair are independent. Positive heat applies throughout its region.",
+                category = "Scope",
+                choices = listOf(
+                    SmeditConfigChoiceSchema("Disabled", 0),
+                    SmeditConfigChoiceSchema("Enabled", 1),
+                ),
+            ) + SmeditConfigFieldSchema(
+                key = EnvironmentalDamagePatch.TEMPERATURE_MENU_ENABLED_KEY,
+                label = "In-Game Temperature Menu",
+                type = "enum",
+                min = 0,
+                max = 1,
+                defaultValue = 0,
+                description = "Add a per-save TEMPERATURE selector above LANGUAGE, save changes immediately, and show the preset on each title-screen save slot. HOT uses the authored per-area rates.",
                 category = "Scope",
                 choices = listOf(
                     SmeditConfigChoiceSchema("Disabled", 0),
@@ -1048,6 +1061,16 @@ object SmeditPatchCatalog {
                     category = areaField.area.label,
                     description = "${areaField.hazard.suitBehavior}. Used when Per-Area Rates is enabled.",
                     unit = "energy/sec",
+                )
+            } + EnvironmentalDamagePatch.TEMPERATURE_RATE_FIELDS.map { presetField ->
+                intField(
+                    key = presetField.key,
+                    label = presetField.hazard.label,
+                    min = 0,
+                    max = EnvironmentalDamagePatch.MAX_SCALED_ENERGY_PER_SECOND,
+                    category = "${presetField.presetKey.uppercase()} · ${presetField.area.label}",
+                    description = "Optional exact ${presetField.presetKey.uppercase()} override stored in hundredths of energy/sec; omit it to use the preset's scaled default.",
+                    unit = "0.01 energy/sec",
                 )
             },
         )

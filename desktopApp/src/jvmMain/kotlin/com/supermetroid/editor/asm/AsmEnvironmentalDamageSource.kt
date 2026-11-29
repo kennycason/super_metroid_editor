@@ -221,12 +221,26 @@ internal fun protectEnvironmentalDamageSource(catalog: AsmEnvironmentalDamageSou
     val perAreaValues = allConfigs[EnvironmentalDamagePatch.PER_AREA_RATES_KEY].orEmpty().map { it.value }
     require(perAreaValues.all { it in 0..1 }) { "Per-area environmental rates must be disabled (0) or enabled (1)." }
     val perArea = perAreaValues.distinct().singleOrNull() == 1
+    val temperatureMenuValues = allConfigs[EnvironmentalDamagePatch.TEMPERATURE_MENU_ENABLED_KEY].orEmpty()
+        .map { it.value }
+    require(temperatureMenuValues.all { it in 0..1 }) { "The temperature menu must be disabled (0) or enabled (1)." }
+    require(temperatureMenuValues.none { it == 1 }) {
+        "The in-game temperature menu is currently a managed patched-ROM feature; disable ASM workspace mode to export it."
+    }
     val configs = if (perArea) emptyMap() else allConfigs.filterKeys { key ->
         EnvironmentalDamagePatch.FIELDS.any { it.key == key }
     }
     val areaValues = allConfigs.filterKeys { key -> EnvironmentalDamagePatch.AREA_RATE_FIELDS.any { it.key == key } }
     require(areaValues.values.flatten().all { it.value in 0..9999 }) {
         "Per-area environmental damage must fit 0–9999 energy/sec."
+    }
+    val temperatureValues = allConfigs.filterKeys { key ->
+        EnvironmentalDamagePatch.TEMPERATURE_RATE_FIELDS.any { it.key == key }
+    }
+    require(temperatureValues.values.flatten().all {
+        it.value in 0..EnvironmentalDamagePatch.MAX_SCALED_ENERGY_PER_SECOND
+    }) {
+        "Temperature-preset environmental damage must fit 0–9999.00 energy/sec."
     }
     listOf(
         EnvironmentalDamagePatch.TOURIAN_NO_HEAT_BABY_TO_MB_KEY,
