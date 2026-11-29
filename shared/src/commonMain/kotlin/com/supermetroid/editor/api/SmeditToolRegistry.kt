@@ -1075,7 +1075,7 @@ class SmeditToolRegistry(private val access: SmeditWorkspaceAccess) {
         ),
         SmeditToolDefinition(
             name = "edit_music_instruments",
-            description = "Stage atomic shared-bank instrument edits for explicit approval. Supports sample/noise source, ADSR or Gain mode and parameters, native or source-relative tuning, and instrument display names. Every edit requires the exact raw values and current name from get_music_instruments. Shared banks require acknowledge_shared_bank=true; no bank is cloned implicitly.",
+            description = "Stage atomic shared-bank instrument edits for explicit approval. Supports sample/noise source, ADSR or Gain mode and parameters, native or source-relative tuning, and instrument display names. Every edit requires the exact raw values and current name from get_music_instruments. Set source_type when changing between sample and noise, and tuning_mode when changing tuning. For backward compatibility, source-relative fields take precedence over a redundant native_pitch when tuning_mode is omitted. Shared banks require acknowledge_shared_bank=true; no bank is cloned implicitly.",
             inputSchema = objectSchema(
                 properties = mapOf(
                     "track" to stringSchema("Stable target track id from get_music_instruments."),
@@ -1551,7 +1551,7 @@ class SmeditToolRegistry(private val access: SmeditWorkspaceAccess) {
 
         private fun musicInstrumentEditsSchema() = buildJsonObject {
             put("type", "array")
-            put("description", "One through 42 unique instrument-slot edits. Copy every expected_* value from the latest get_music_instruments result. name is the editor display name; an empty name clears it. description is derived and therefore read-only.")
+            put("description", "One through 42 unique instrument-slot edits. Copy every expected_* value from the latest get_music_instruments result. name is the editor display name; an empty name clears it. description is derived and therefore read-only. Omit source and tuning mutation fields when those properties are not changing.")
             put("minItems", 1)
             put("maxItems", 42)
             put("items", buildJsonObject {
@@ -1565,8 +1565,9 @@ class SmeditToolRegistry(private val access: SmeditWorkspaceAccess) {
                     put("expected_native_pitch", integerSchema("Exact current nativePitch from inspection.", 0, 65535))
                     put("expected_name", stringSchema("Exact current custom name from inspection, or an empty string when name is null."))
                     put("name", stringSchema("Optional editor display name up to 64 characters. Empty clears the custom name."))
-                    put("sample_source", integerSchema("Use an available BRR sample source from 0 through 63.", 0, 63))
-                    put("noise_rate", integerSchema("Use generated DSP noise at rate 0 through 31.", 0, 31))
+                    put("source_type", enumSchema("Explicit source mode when changing or restating a source. Selects which source value is applied.", listOf("sample", "noise")))
+                    put("sample_source", integerSchema("BRR sample source from 0 through 63. Applied when source_type=sample, or when it is the only source field.", 0, 63))
+                    put("noise_rate", integerSchema("DSP noise rate from 0 through 31. Applied when source_type=noise, or when it is the only source field.", 0, 31))
                     put("envelope_mode", enumSchema("Active envelope system.", listOf("adsr", "gain")))
                     put("attack_rate", integerSchema("ADSR attack rate; 0 is slowest and 15 is fastest.", 0, 15))
                     put("decay_rate", integerSchema("ADSR decay rate from 0 through 7.", 0, 7))
@@ -1574,9 +1575,10 @@ class SmeditToolRegistry(private val access: SmeditWorkspaceAccess) {
                     put("sustain_rate", integerSchema("ADSR held-note fade rate from 0 through 31; 0 holds.", 0, 31))
                     put("gain_mode", enumSchema("Gain envelope shape.", listOf("fixed", "linear_fall", "exponential_fall", "linear_rise", "bent_rise")))
                     put("gain_value", integerSchema("Gain level 0 through 127 in fixed mode, or rate 0 through 31 in a rate mode.", 0, 127))
-                    put("native_pitch", integerSchema("Exact native 8.8 tuning value. Conflicts with source-relative tuning fields.", 0, 65535))
-                    put("transpose_semitones", integerSchema("Absolute source-relative transpose from -24 through 24 semitones.", -24, 24))
-                    put("fine_tune_cents", integerSchema("Absolute source-relative fine tuning from -50 through 50 cents.", -50, 50))
+                    put("tuning_mode", enumSchema("Explicit tuning representation to apply. Use source_relative with transpose/fine, or native with native_pitch.", listOf("source_relative", "native")))
+                    put("native_pitch", integerSchema("Exact native 8.8 tuning value. Applied with tuning_mode=native, or when no source-relative field is supplied.", 0, 65535))
+                    put("transpose_semitones", integerSchema("Absolute source-relative transpose from -24 through 24 semitones. Selects source-relative tuning when tuning_mode is omitted.", -24, 24))
+                    put("fine_tune_cents", integerSchema("Absolute source-relative fine tuning from -50 through 50 cents. Selects source-relative tuning when tuning_mode is omitted.", -50, 50))
                 })
                 put("required", JsonArray(listOf(
                     "index", "expected_srcn", "expected_adsr1", "expected_adsr2", "expected_gain",

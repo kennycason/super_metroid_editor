@@ -117,6 +117,46 @@ class MusicCreationTest {
             },
         )
     }
+    @Test fun `lower Norfair clone instrument restoration composes every relocated expanded table pointer`() {
+        val (parser, editor) = context()
+        val source = SpcData.KNOWN_TRACKS.first { it.songSet == 0x18 && it.playIndex == 5 }
+        val created = MusicCreation.plan(parser, editor.project, "Lower Norfair 4", 0x18, "Lower Norfair 4 Bank", source)
+        editor.applyMusicCreation(created)
+        val original = NspcRenderer.readInstrumentTable(
+            MusicBankResolver.sourceRam(parser, editor.project, created.track.songSet, includeOverrides = false),
+        )[31]
+        val changed = original.copy(srcn = if (original.srcn == 33) 32 else 33, adsr1 = original.adsr1 xor 1)
+        editor.setMusicInstrumentBank(
+            created.track.songSet,
+            MusicInstrumentBankEdit(mutableMapOf(31 to MusicInstrumentBanks.entry(changed))),
+        )
+        val before = MusicBankTransitions.snapshot(editor.project)
+        val rom = parser.copyRomData()
+
+        val export = MusicRomExporter(editor.project, {}).planMusicEdits(rom)
+        export.writes.forEach { (at, bytes) -> bytes.copyInto(rom, at) }
+
+        val exported = RomParser(rom)
+        val table = SpcMusicBankTable.read(exported)
+        assertTrue(table.expanded)
+        assertTrue(
+            table.pc + 0x06 until table.pc + 0x09 in export.managedPointerCells,
+            "Expected restored bank 06 pointer at ${table.pc.toString(16)}; managed ${export.managedPointerCells}",
+        )
+        assertNotEquals(
+            SpcData.readSongSetPointer(exported, 0x18),
+            SpcData.readSongSetPointer(exported, created.track.songSet),
+        )
+        assertContentEquals(
+            MusicBankResolver.resolve(parser, editor.project, created.track.songSet).ram,
+            SpcData.buildInitialSpcRam(exported).also {
+                SpcData.applyTransferBlocks(it, SpcData.findSongSetTransferData(exported, created.track.songSet))
+            },
+        )
+        assertEquals(before.musicBanks, editor.project.musicBanks)
+        assertEquals(before.musicTracks, editor.project.musicTracks)
+        assertEquals(before.musicInstrumentBanks, editor.project.musicInstrumentBanks)
+    }
     @Test fun `bank palette copies owned samples and settings without linking later edits to its source`() = runBlocking {
         val (parser, editor) = context()
         val target = SampleBankPreview.Target(3, NspcSequence.Note(0, 48, 0xA4, instrument = 24), "Title", "Sound", MusicBankTransitions.snapshot(editor.project))

@@ -14,6 +14,8 @@ internal class MusicRomExporter(private val project: SmEditProject, private val 
         val patchedCount: Int,
         val writes: Map<Int, ByteArray>,
         val allocations: List<RomAllocation>,
+        /** Pointer cells intentionally replaced after the bank-table setup snapshot was written. */
+        val managedPointerCells: List<IntRange> = emptyList(),
     )
 
     private data class BankPlan(
@@ -64,18 +66,15 @@ internal class MusicRomExporter(private val project: SmEditProject, private val 
         check(boot.contentEquals(SoundEffects.bootRam(original, project))) { "Effect boot upload differs from the preview" }
         val music = MusicRomExporter(project.copy(soundEffectEdits = mutableMapOf()), onLog)
             .planMusicOnly(staged, allocator, setup.allocation, effects.allocations)
-        val stagedParser = RomParser(staged)
-        val managedMusicPointerCells = MusicBankTransitions.editedSongSets(project).mapNotNull { songSet ->
-            SpcData.findSongSetPointerEntryPc(stagedParser, songSet).takeIf { it >= 0 }?.let { it until it + 3 }
-        }
         val allWrites = mergeWrites(
             listOf(
                 WriteGroup("sound-effect edits", SpcData.packSpcBytesToWrites(patches.mapValues { it.value.toInt() and 0xFF })),
                 WriteGroup("sound-effect setup", effects.writes),
                 WriteGroup("music-bank table setup", setup.writes),
                 // Table setup first clones each new bank's source pointer. A relocated upload then
-                // replaces precisely that managed three-byte cell in the same atomic transaction.
-                WriteGroup("music uploads", music.writes, managedMusicPointerCells),
+                // replaces precisely the three-byte cells the upload planner actually relocated,
+                // including transition-restoration banks that are not authored project banks.
+                WriteGroup("music uploads", music.writes, music.managedPointerCells),
             ),
         )
         return Plan(
@@ -83,6 +82,7 @@ internal class MusicRomExporter(private val project: SmEditProject, private val 
             writes = allWrites,
             allocations = (effects.allocations + listOfNotNull(setup.allocation) + music.allocations)
                 .distinctBy { it.pcOffset to it.size },
+            managedPointerCells = music.managedPointerCells,
         )
     }
 
@@ -194,6 +194,7 @@ internal class MusicRomExporter(private val project: SmEditProject, private val 
         }
         val allocated = mutableListOf<Pair<RomAllocation, ByteArray>>()
         val writes = mutableListOf<Pair<Int, ByteArray>>()
+        val managedPointerCells = mutableListOf<IntRange>()
         for (plan in plans) {
             writes += plan.patches
             var pointer = plan.originalPointer
@@ -211,6 +212,7 @@ internal class MusicRomExporter(private val project: SmEditProject, private val 
             if (pointer != plan.originalPointer) {
                 require(sourceRanges.none { plan.pointerEntry <= it.last && plan.pointerEntry + 3 > it.first }) { "Music pointer overlaps live transfer data" }
                 writes += plan.pointerEntry to byteArrayOf(pointer.toByte(), (pointer ushr 8).toByte(), (pointer ushr 16).toByte())
+                managedPointerCells += plan.pointerEntry until plan.pointerEntry + 3
             }
         }
         if (hook != null) {
@@ -258,6 +260,7 @@ internal class MusicRomExporter(private val project: SmEditProject, private val 
             patchedCount = songSets.sumOf { banks.getValue(it).patchedTracks },
             writes = SpcData.packSpcBytesToWrites(physical.mapValues { it.value.toInt() and 0xFF }),
             allocations = allocated.map { it.first },
+            managedPointerCells = managedPointerCells.distinct(),
         )
     }
 

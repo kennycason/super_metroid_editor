@@ -43,6 +43,11 @@ class SmeditToolRegistryTest {
         assertEquals(SmeditToolEffect.MUTATION, registry.definition("replace_music_track")?.effect)
         assertEquals(SmeditToolEffect.MUTATION, registry.definition("edit_music_track")?.effect)
         assertEquals(SmeditToolEffect.MUTATION, registry.definition("edit_music_instruments")?.effect)
+        assertTrue(
+            "tuning_mode" in registry.definition("edit_music_instruments")!!.inputSchema
+                .getValue("properties").jsonObject.getValue("instrument_edits").jsonObject
+                .getValue("items").jsonObject.getValue("properties").jsonObject,
+        )
         assertTrue(registry.definition("set_room_tiles")!!.description.contains("lossless donor-tile copy"))
         assertTrue(
             registry.definition("set_room_tiles")!!.inputSchema.getValue("properties").jsonObject

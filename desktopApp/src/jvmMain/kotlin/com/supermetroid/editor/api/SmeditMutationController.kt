@@ -2387,6 +2387,7 @@ internal class DesktopSmeditMutationController(
             val originalBank = after.musicInstrumentBanks[bankKey]
             val instrumentOverrides = originalBank?.instruments?.toMutableMap() ?: mutableMapOf()
             val presentationChanges = mutableListOf<SmeditMusicInstrumentMutationChange>()
+            val normalizationWarnings = mutableListOf<String>()
 
             parsedEdits.forEachIndexed { editIndex, edit ->
                 val index = indices[editIndex]
@@ -2415,37 +2416,64 @@ internal class DesktopSmeditMutationController(
                 }
 
                 val mutableFields = setOf(
-                    "name", "sample_source", "noise_rate", "envelope_mode", "attack_rate", "decay_rate",
-                    "sustain_level", "sustain_rate", "gain_mode", "gain_value", "native_pitch",
+                    "name", "source_type", "sample_source", "noise_rate", "envelope_mode", "attack_rate", "decay_rate",
+                    "sustain_level", "sustain_rate", "gain_mode", "gain_value", "tuning_mode", "native_pitch",
                     "transpose_semitones", "fine_tune_cents",
                 )
                 if (edit.keys.none { it in mutableFields }) {
                     return failure("invalid_arguments", "instrument_edits[$editIndex] has no fields to change.")
                 }
-                if ("sample_source" in edit && "noise_rate" in edit) {
-                    return failure("invalid_arguments", "instrument_edits[$editIndex] cannot set both sample_source and noise_rate.")
-                }
-                if ("native_pitch" in edit && ("transpose_semitones" in edit || "fine_tune_cents" in edit)) {
-                    return failure("invalid_arguments", "instrument_edits[$editIndex] cannot combine native_pitch with source-relative tuning.")
-                }
 
                 var updated = current
                 val sampleSource = edit.intIn("sample_source", 0, 63)
-                if ("sample_source" in edit) {
-                    if (sampleSource == null) {
-                        return failure("invalid_arguments", "instrument_edits[$editIndex].sample_source must be from 0 through 63.")
-                    }
-                    if (sampleSource !in availableSampleIds) {
-                        return failure("sample_source_unavailable", "Sample source $sampleSource is not available in bank $bankKey.")
-                    }
-                    updated = updated.copy(srcn = sampleSource)
+                if ("sample_source" in edit && sampleSource == null) {
+                    return failure("invalid_arguments", "instrument_edits[$editIndex].sample_source must be from 0 through 63.")
                 }
                 val noiseRate = edit.intIn("noise_rate", 0, 31)
-                if ("noise_rate" in edit) {
-                    if (noiseRate == null) {
-                        return failure("invalid_arguments", "instrument_edits[$editIndex].noise_rate must be from 0 through 31.")
+                if ("noise_rate" in edit && noiseRate == null) {
+                    return failure("invalid_arguments", "instrument_edits[$editIndex].noise_rate must be from 0 through 31.")
+                }
+                val explicitSourceType = edit.string("source_type")
+                if ("source_type" in edit && explicitSourceType !in setOf("sample", "noise")) {
+                    return failure("invalid_arguments", "instrument_edits[$editIndex].source_type must be sample or noise.")
+                }
+                val hasSampleSource = "sample_source" in edit
+                val hasNoiseRate = "noise_rate" in edit
+                val selectedSourceType = explicitSourceType ?: when {
+                    hasSampleSource && hasNoiseRate -> if (current.srcn >= 0x80) "noise" else "sample"
+                    hasSampleSource -> "sample"
+                    hasNoiseRate -> "noise"
+                    else -> null
+                }
+                if (hasSampleSource && hasNoiseRate && explicitSourceType == null) {
+                    normalizationWarnings +=
+                        "Sound #$index supplied both source values without source_type; SMEDIT preserved its current " +
+                            "${if (current.srcn >= 0x80) "noise" else "sample"} mode and ignored the other value."
+                } else if (hasSampleSource && hasNoiseRate) {
+                    normalizationWarnings +=
+                        "Sound #$index supplied both source values; source_type=$explicitSourceType selected the " +
+                            "$explicitSourceType value and SMEDIT ignored the other value."
+                }
+                when (selectedSourceType) {
+                    "sample" -> {
+                        val selected = sampleSource ?: current.srcn.takeIf { it < 0x80 }
+                            ?: return failure(
+                                "invalid_arguments",
+                                "instrument_edits[$editIndex] must provide sample_source when switching a noise sound to source_type=sample.",
+                            )
+                        if (selected !in availableSampleIds) {
+                            return failure("sample_source_unavailable", "Sample source $selected is not available in bank $bankKey.")
+                        }
+                        updated = updated.copy(srcn = selected)
                     }
-                    updated = updated.copy(srcn = 0x80 or noiseRate)
+                    "noise" -> {
+                        val selected = noiseRate ?: current.srcn.takeIf { it >= 0x80 }?.and(31)
+                            ?: return failure(
+                                "invalid_arguments",
+                                "instrument_edits[$editIndex] must provide noise_rate when switching a sample sound to source_type=noise.",
+                            )
+                        updated = updated.copy(srcn = 0x80 or selected)
+                    }
                 }
 
                 edit.string("envelope_mode")?.let { mode ->
@@ -2489,22 +2517,53 @@ internal class DesktopSmeditMutationController(
                     updated = NativeInstrumentSound.gainValue(updated, value)
                 }
 
-                optionalValue("native_pitch", 0, 65535)?.let { nativePitch ->
-                    updated = updated.copy(pitchAdj = packNativePitch(nativePitch))
+                val requestedNativePitch = optionalValue("native_pitch", 0, 65535)
+                val requestedTranspose = optionalValue("transpose_semitones", -24, 24)
+                val requestedFine = optionalValue("fine_tune_cents", -50, 50)
+                val hasNativePitch = "native_pitch" in edit
+                val hasRelativeTuning = "transpose_semitones" in edit || "fine_tune_cents" in edit
+                val explicitTuningMode = edit.string("tuning_mode")
+                if ("tuning_mode" in edit && explicitTuningMode !in setOf("source_relative", "native")) {
+                    return failure(
+                        "invalid_arguments",
+                        "instrument_edits[$editIndex].tuning_mode must be source_relative or native.",
+                    )
                 }
-                if ("transpose_semitones" in edit || "fine_tune_cents" in edit) {
-                    if (updated.srcn >= 0x80) {
-                        return failure("invalid_arguments", "Source-relative tuning is unavailable for noise instrument $index; set noise_rate instead.")
+                val selectedTuningMode = explicitTuningMode ?: when {
+                    hasRelativeTuning -> "source_relative"
+                    hasNativePitch -> "native"
+                    else -> null
+                }
+                if (hasNativePitch && hasRelativeTuning) {
+                    normalizationWarnings +=
+                        "Sound #$index supplied both tuning representations; " +
+                            "${if (explicitTuningMode == null) "source-relative tuning took precedence" else "tuning_mode=$explicitTuningMode selected $explicitTuningMode tuning"} " +
+                            "and SMEDIT ignored the other representation."
+                } else if (selectedTuningMode == "source_relative" && hasNativePitch) {
+                    normalizationWarnings +=
+                        "Sound #$index used source-relative tuning; SMEDIT ignored the redundant native_pitch value."
+                } else if (selectedTuningMode == "native" && hasRelativeTuning) {
+                    normalizationWarnings +=
+                        "Sound #$index used native tuning; SMEDIT ignored the source-relative values."
+                }
+                when (selectedTuningMode) {
+                    "native" -> requestedNativePitch?.let { nativePitch ->
+                        updated = updated.copy(pitchAdj = packNativePitch(nativePitch))
                     }
-                    if (baseline.nativePitch == 0) {
-                        return failure("tuning_reference_unavailable", "Instrument $index has no nonzero native tuning reference; set native_pitch directly.")
+                    "source_relative" -> if (hasRelativeTuning) {
+                        if (updated.srcn >= 0x80) {
+                            return failure("invalid_arguments", "Source-relative tuning is unavailable for noise instrument $index; set noise_rate instead.")
+                        }
+                        if (baseline.nativePitch == 0) {
+                            return failure("tuning_reference_unavailable", "Instrument $index has no nonzero native tuning reference; set native_pitch directly.")
+                        }
+                        val currentCents = NativeInstrumentSound.tuningCents(current, baseline.nativePitch) ?: 0.0
+                        val currentSemitones = (currentCents / 100.0).roundToInt()
+                        val currentFine = (currentCents - currentSemitones * 100).roundToInt()
+                        val semitones = requestedTranspose ?: currentSemitones
+                        val fine = requestedFine ?: currentFine
+                        updated = NativeInstrumentSound.tuning(updated, baseline.nativePitch, semitones * 100.0 + fine)
                     }
-                    val currentCents = NativeInstrumentSound.tuningCents(current, baseline.nativePitch) ?: 0.0
-                    val currentSemitones = (currentCents / 100.0).roundToInt()
-                    val currentFine = (currentCents - currentSemitones * 100).roundToInt()
-                    val semitones = optionalValue("transpose_semitones", -24, 24) ?: currentSemitones
-                    val fine = optionalValue("fine_tune_cents", -50, 50) ?: currentFine
-                    updated = NativeInstrumentSound.tuning(updated, baseline.nativePitch, semitones * 100.0 + fine)
                 }
 
                 val newName = if ("name" in edit) {
@@ -2554,6 +2613,7 @@ internal class DesktopSmeditMutationController(
             }
             validateMusicProject(currentParser, after)
             val warnings = buildList {
+                addAll(normalizationWarnings)
                 if (sharedBank) {
                     add(
                         "Bank $bankKey is shared by ${bankTracks.size} tracks: ${bankTracks.joinToString { it.info.name }}. " +
