@@ -1452,7 +1452,7 @@ fun AiWorkspaceCanvas(
                     if (conversationItems.isEmpty()) {
                         item {
                             Text(
-                                "Ask about the project, rooms, music tracks, patches, palettes, items, settings, or loaded ASM source. You can also request room music, song arrangement/note, FX, patch, palette, and item changes; SMEDIT will preview the exact scope for approval.",
+                                "Ask about the project, rooms, music tracks, patches, palettes, items, settings, or loaded ASM source. You can also request track renames, room music, song arrangement/note, FX, patch, palette, and item changes; SMEDIT will preview the exact scope for approval.",
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 fontSize = fs.body,
                             )
@@ -1970,25 +1970,32 @@ private fun AiMutationApprovalCard(
                         fontSize = fs.detail,
                         fontWeight = FontWeight.SemiBold,
                     )
-                    music.sourceTrackId?.let { sourceId ->
+                    if (music.operation == "rename") {
+                        Text(
+                            "Name: ${music.sourceTrackName ?: music.targetTrackName} → ${music.targetTrackName}",
+                            fontSize = fs.detail,
+                        )
+                    } else music.sourceTrackId?.let { sourceId ->
                         Text(
                             "Source: ${music.sourceTrackName ?: sourceId} · $sourceId",
                             fontSize = fs.detail,
                         )
                     }
-                    if (music.beforeTempo != null && music.beforeTempo != music.afterTempo) {
-                        Text("Tempo: ${music.beforeTempo} → ${music.afterTempo}", fontSize = fs.detail)
-                    } else {
-                        Text("Tempo: ${music.afterTempo}", fontSize = fs.detail)
-                    }
-                    if (music.operation == "edit") {
-                        Text(
-                            "Notes: +${music.addedNotes} · ${music.updatedNotes} updated · ${music.deletedNotes} deleted · " +
-                                "${music.totalNotesAfter} total",
-                            fontSize = fs.detail,
-                        )
-                    } else {
-                        Text("${music.totalNotesAfter} notes in the staged arrangement", fontSize = fs.detail)
+                    if (music.operation != "rename") {
+                        if (music.beforeTempo != null && music.beforeTempo != music.afterTempo) {
+                            Text("Tempo: ${music.beforeTempo} → ${music.afterTempo}", fontSize = fs.detail)
+                        } else {
+                            Text("Tempo: ${music.afterTempo}", fontSize = fs.detail)
+                        }
+                        if (music.operation == "edit") {
+                            Text(
+                                "Notes: +${music.addedNotes} · ${music.updatedNotes} updated · ${music.deletedNotes} deleted · " +
+                                    "${music.totalNotesAfter} total",
+                                fontSize = fs.detail,
+                            )
+                        } else {
+                            Text("${music.totalNotesAfter} notes in the staged arrangement", fontSize = fs.detail)
+                        }
                     }
                     if (music.projectTrackCreated) {
                         Text(

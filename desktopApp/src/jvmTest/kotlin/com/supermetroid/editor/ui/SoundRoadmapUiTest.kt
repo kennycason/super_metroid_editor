@@ -234,6 +234,24 @@ class SoundRoadmapUiTest {
             assertEquals(plan.track.songSet, set); assertEquals(plan.track.playIndex, play)
         }
     }
+    @Test fun `rename track form validates names and submits an identity preserving rename`() = runBlocking {
+        for (font in FontSize.entries) for (theme in EditorTheme.entries) for (width in listOf(420, 720)) {
+            var name by mutableStateOf("Old name")
+            var renamed = 0
+            panel("music-rename", font, theme, width, {
+                MusicRenameForm("Old name", name, { name = it }, null, { renamed++ }, {})
+            }) { scene, render ->
+                fits(scene, width, "music-rename-name", "music-rename-status", "music-rename-apply")
+                assertTrue(tag(scene, "music-rename-apply").config.contains(SemanticsProperties.Disabled))
+                tag(scene, "music-rename-name").config[SemanticsActions.SetText].action!!.invoke(AnnotatedString("Lower Norfair 2")); render()
+                assertFalse(tag(scene, "music-rename-apply").config.contains(SemanticsProperties.Disabled))
+                tag(scene, "music-rename-apply").config[SemanticsActions.OnClick].action!!.invoke()
+                assertEquals(1, renamed)
+                name = " "; render()
+                assertTrue(tag(scene, "music-rename-apply").config.contains(SemanticsProperties.Disabled))
+            }
+        }
+    }
     @Test fun `independent effect controls hold pitch structural actions and copy forms work across fonts and themes`() = runBlocking {
         val file = File(directory, "effects-source.sfc").apply { writeBytes(TestRomHelper.requireRomBytes()) }
         val parser = RomParser(file.readBytes())

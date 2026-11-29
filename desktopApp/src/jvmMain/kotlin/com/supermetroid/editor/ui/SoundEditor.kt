@@ -282,19 +282,44 @@ private fun TrackListContent(
     val fs = LocalEditorTheme.current.fontSize.value
     val musicEditVersion = editorState.musicEditVersion
     var creating by remember { mutableStateOf(false) }
+    var renaming by remember { mutableStateOf(false) }
+    val tracks = musicEditVersion.let { MusicCatalog.tracks(editorState.project) }
+    val selectedTrack = tracks.firstOrNull { it.id == state.selectedTrackId }
+    val renameTarget = selectedTrack?.takeIf {
+        editorState.project.musicTracks.containsKey(com.supermetroid.editor.data.MusicTrackEdit.key(it.songSet, it.playIndex))
+    }
     if (creating && romParser != null) MusicCreationDialog(romParser, editorState, state.selectedTrack,
         onCreated = { track -> creating = false; state.selectTrack(track); state.openPianoRoll(romParser, editorState) }, onClose = { creating = false })
-    val tracks = musicEditVersion.let { MusicCatalog.tracks(editorState.project) }
+    if (renaming && renameTarget != null) MusicRenameDialog(
+        renameTarget,
+        editorState,
+        onRenamed = { track -> renaming = false; state.refreshSelectedTrack(track) },
+        onClose = { renaming = false },
+    )
     Column(modifier) {
         if (romParser != null) SoundToolbar(Modifier.padding(6.dp)) {
             SoundToolbarButton("New track", { creating = true }, Modifier.testTag("music-new-track"), primary = true)
+            SoundToolbarButton(
+                "Rename",
+                { renaming = true },
+                Modifier.testTag("music-rename-track"),
+                enabled = renameTarget != null,
+            )
             SoundToolbarButton("Undo", {
-                if (editorState.undo()) { state.closePianoRoll(); state.selectTrack(MusicCatalog.tracks(editorState.project).first()) }
-            }, Modifier.testTag("music-undo-creation"), enabled = editorState.canUndoMusicCreation)
+                if (editorState.undo()) {
+                    val updated = MusicCatalog.tracks(editorState.project)
+                    updated.firstOrNull { it.id == state.selectedTrackId }?.let(state::refreshSelectedTrack)
+                        ?: run { state.closePianoRoll(); updated.firstOrNull()?.let(state::selectTrack) }
+                }
+            }, Modifier.testTag("music-undo-creation"), enabled = editorState.canUndoMusicCatalog)
             SoundToolbarButton("Redo", {
                 val before = MusicCatalog.tracks(editorState.project).map { it.id }.toSet()
-                if (editorState.redo()) MusicCatalog.tracks(editorState.project).firstOrNull { it.id !in before }?.let { state.selectTrack(it); state.openPianoRoll(romParser, editorState) }
-            }, Modifier.testTag("music-redo-creation"), enabled = editorState.canRedoMusicCreation)
+                if (editorState.redo()) {
+                    val updated = MusicCatalog.tracks(editorState.project)
+                    updated.firstOrNull { it.id !in before }?.let { state.selectTrack(it); state.openPianoRoll(romParser, editorState) }
+                        ?: updated.firstOrNull { it.id == state.selectedTrackId }?.let(state::refreshSelectedTrack)
+                }
+            }, Modifier.testTag("music-redo-creation"), enabled = editorState.canRedoMusicCatalog)
         }
         Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())) {
         if (romParser == null) {
@@ -437,8 +462,14 @@ fun SoundEditorCanvas(
     val scope = rememberCoroutineScope()
     val musicEditVersion = editorState.musicEditVersion
     LaunchedEffect(editorState.project.projectId, musicEditVersion) {
-        if (state.selectedTrack != null && MusicCatalog.tracks(editorState.project).none { it.id == state.selectedTrackId }) {
-            state.closePianoRoll(); state.selectTrack(MusicCatalog.tracks(editorState.project).first())
+        if (state.selectedTrack != null) {
+            val tracks = MusicCatalog.tracks(editorState.project)
+            val refreshed = tracks.firstOrNull { it.id == state.selectedTrackId }
+            if (refreshed == null) {
+                state.closePianoRoll(); tracks.firstOrNull()?.let(state::selectTrack)
+            } else {
+                state.refreshSelectedTrack(refreshed)
+            }
         }
     }
 

@@ -42,6 +42,7 @@ import com.supermetroid.editor.ui.MusicCatalog
 import com.supermetroid.editor.ui.MusicCreation
 import com.supermetroid.editor.ui.MusicEditConversion
 import com.supermetroid.editor.ui.MusicRomExporter
+import com.supermetroid.editor.ui.MusicTrackRenaming
 import java.util.UUID
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -396,6 +397,7 @@ internal class DesktopSmeditMutationController(
             PLACE_ITEM -> planItem(arguments)
             SET_ROOM_TILES -> planRoomTiles(arguments)
             CLONE_MUSIC_TRACK -> planCloneMusicTrack(arguments)
+            RENAME_MUSIC_TRACK -> planRenameMusicTrack(arguments)
             REPLACE_MUSIC_TRACK -> planReplaceMusicTrack(arguments)
             EDIT_MUSIC_TRACK -> planEditMusicTrack(arguments)
             else -> failure("unknown_mutation", "SMEDIT does not expose a mutation named '$toolName'.")
@@ -2034,6 +2036,57 @@ internal class DesktopSmeditMutationController(
         }
     }
 
+    private fun planRenameMusicTrack(arguments: JsonObject): SmeditMutationPlanningResult {
+        return try {
+            if (!workspace.workspaceSummary().projectLoaded) {
+                return failure("workspace_unavailable", "Open a project before renaming music.")
+            }
+            val project = editorState.project
+            val requestedId = arguments.string("track")?.trim()?.takeIf(String::isNotEmpty)
+                ?: return failure("invalid_arguments", "track is required.")
+            val target = MusicAiSupport.resolveTrackInfo(project, requestedId)
+                ?: return failure("music_track_not_found", "No music track uniquely matches '$requestedId'.")
+            val targetKey = MusicAiSupport.trackId(target.songSet, target.playIndex)
+            if (targetKey !in project.musicTracks) {
+                return failure(
+                    "music_track_not_project_owned",
+                    "${target.name} is a native ROM track. Clone it into a project track before renaming it.",
+                )
+            }
+            val requestedName = arguments.string("name")?.trim()
+                ?: return failure("invalid_arguments", "name is required.")
+            if (requestedName.isEmpty() || requestedName.length > 80) {
+                return failure("invalid_arguments", "name must contain 1 through 80 characters.")
+            }
+            if (requestedName == target.name) {
+                return failure("no_changes", "The track is already named $requestedName.")
+            }
+
+            val rename = MusicTrackRenaming.plan(project, target, requestedName)
+            val currentArrangement = project.musicEdits[targetKey]
+            val baseline = project.musicTracks.getValue(targetKey).baseline
+            val presentation = musicPresentation(
+                toolName = RENAME_MUSIC_TRACK,
+                title = "Rename ${rename.previousName} to ${rename.track.name}",
+                details = SmeditMusicMutationPlan(
+                    operation = "rename",
+                    sourceTrackName = rename.previousName,
+                    targetTrackId = targetKey,
+                    targetTrackName = rename.track.name,
+                    bankName = MusicCatalog.bankName(rename.after, target.songSet),
+                    afterTempo = currentArrangement?.tempo ?: baseline.tempo,
+                    totalNotesAfter = (currentArrangement?.channels ?: baseline.channels).sumOf { it.notes.size },
+                ),
+                warnings = emptyList(),
+            )
+            stageMusicPlan(presentation, rename.before, rename.after)
+        } catch (problem: IllegalArgumentException) {
+            failure("invalid_arguments", problem.message ?: "The track name is invalid.")
+        } catch (problem: Exception) {
+            failure("music_plan_failed", problem.message ?: "The music rename could not be staged.")
+        }
+    }
+
     private fun planReplaceMusicTrack(arguments: JsonObject): SmeditMutationPlanningResult {
         return try {
             val currentParser = musicParser()
@@ -2978,6 +3031,7 @@ internal class DesktopSmeditMutationController(
         const val PLACE_ITEM = "place_item"
         const val SET_ROOM_TILES = "set_room_tiles"
         const val CLONE_MUSIC_TRACK = "clone_music_track"
+        const val RENAME_MUSIC_TRACK = "rename_music_track"
         const val REPLACE_MUSIC_TRACK = "replace_music_track"
         const val EDIT_MUSIC_TRACK = "edit_music_track"
         const val TOURIAN_AREA = "Tourian"

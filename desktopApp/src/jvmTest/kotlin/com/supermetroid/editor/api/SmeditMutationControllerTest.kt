@@ -161,6 +161,51 @@ class SmeditMutationControllerTest {
     }
 
     @Test
+    fun `project track rename preserves identity synchronizes saved edit and supports approval undo redo`() {
+        val editor = editor().also(::installProjectMusicFixtures)
+        val key = MusicTrackEdit.key(0x03, 0x07)
+        val definition = editor.project.musicTracks.getValue(key)
+        editor.project.musicEdits[key] = MusicTrackEdit(
+            songSet = definition.songSet,
+            playIndex = definition.playIndex,
+            trackName = definition.name,
+            tempo = definition.baseline.tempo,
+            channels = definition.baseline.channels,
+        )
+        val controller = DesktopSmeditMutationController(editor, FakeWorkspace())
+
+        val planning = controller.plan("rename_music_track", buildJsonObject {
+            put("track", key)
+            put("name", "Renamed Fixture")
+        })
+
+        assertFalse(planning.result.isError, planning.result.output.toString())
+        assertEquals("rename", planning.plan?.music?.operation)
+        assertEquals(key, planning.plan?.music?.targetTrackId)
+        assertEquals("AI Fixture A", planning.plan?.music?.sourceTrackName)
+        assertEquals("Renamed Fixture", planning.plan?.music?.targetTrackName)
+        assertEquals("AI Fixture A", editor.project.musicTracks.getValue(key).name, "Planning must not rename")
+
+        controller.approve(planning.plan!!.id)
+        assertEquals(setOf(key, "03:08"), editor.project.musicTracks.keys)
+        assertEquals("Renamed Fixture", editor.project.musicTracks.getValue(key).name)
+        assertEquals("Renamed Fixture", editor.project.musicEdits.getValue(key).trackName)
+        controller.undo()
+        assertEquals("AI Fixture A", editor.project.musicTracks.getValue(key).name)
+        assertEquals("AI Fixture A", editor.project.musicEdits.getValue(key).trackName)
+        controller.redo()
+        assertEquals("Renamed Fixture", editor.project.musicTracks.getValue(key).name)
+
+        assertEquals(
+            "music_track_not_project_owned",
+            controller.plan("rename_music_track", buildJsonObject {
+                put("track", "03:05")
+                put("name", "Native Rename")
+            }).errorCode(),
+        )
+    }
+
+    @Test
     fun `music note edits require inspected expected values and preserve approval atomicity`() {
         val parser = TestRomHelper.requireRomParser()
         val editor = editor()

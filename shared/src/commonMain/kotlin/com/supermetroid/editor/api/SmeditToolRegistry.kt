@@ -953,6 +953,18 @@ class SmeditToolRegistry(private val access: SmeditWorkspaceAccess) {
             effect = SmeditToolEffect.MUTATION,
         ),
         SmeditToolDefinition(
+            name = "rename_music_track",
+            description = "Stage an identity-preserving rename of a project-created music track. The song-set/play-index id, arrangement, sound bank, and room assignments stay unchanged. Native ROM tracks must be cloned before they can be renamed.",
+            inputSchema = objectSchema(
+                properties = mapOf(
+                    "track" to stringSchema("Stable project track id from list_music_tracks, or its exact unique current name."),
+                    "name" to stringSchema("New track name, from 1 through 80 characters."),
+                ),
+                required = listOf("track", "name"),
+            ),
+            effect = SmeditToolEffect.MUTATION,
+        ),
+        SmeditToolDefinition(
             name = "replace_music_track",
             description = "Stage copying one inspected arrangement over an existing target track while preserving the target identity. Source and target must currently use the same sound bank so instrument/sample meanings remain correct.",
             inputSchema = objectSchema(

@@ -4861,16 +4861,31 @@ class EditorState(
     val favoritePatchIds: Set<String>
         get() = patchFavoriteStore.favoriteIds
 
-    private val musicCreationHistory = java.util.IdentityHashMap<EditOperation, Pair<SmEditProject, SmEditProject>>()
-    internal val canUndoMusicCreation get() = undoVersion.let { undoStack.lastOrNull()?.let { it in musicCreationHistory } == true }
-    internal val canRedoMusicCreation get() = undoVersion.let { redoStack.lastOrNull()?.let { it in musicCreationHistory } == true }
+    private val musicCatalogHistory = java.util.IdentityHashMap<EditOperation, Pair<SmEditProject, SmEditProject>>()
+    internal val canUndoMusicCatalog get() = undoVersion.let { undoStack.lastOrNull()?.let { it in musicCatalogHistory } == true }
+    internal val canRedoMusicCatalog get() = undoVersion.let { redoStack.lastOrNull()?.let { it in musicCatalogHistory } == true }
 
     internal fun applyMusicCreation(plan: MusicCreation.Plan) {
         require(MusicCreation.sameMusic(project, plan.before)) { "Music changed while creating the track. Reopen New track." }
-        musicCreationHistory.keys.retainAll(undoStack + redoStack)
-        val operation = EditOperation("Create track ${plan.track.name}")
-        musicCreationHistory[operation] = plan.before to plan.after
-        restoreMusicCatalog(plan.after)
+        applyMusicCatalogOperation("Create track ${plan.track.name}", plan.before, plan.after)
+    }
+
+    internal fun renameMusicTrack(track: SpcData.TrackInfo, name: String): SpcData.TrackInfo {
+        val plan = MusicTrackRenaming.plan(project, track, name)
+        applyMusicCatalogOperation(
+            "Rename track ${plan.previousName} to ${plan.track.name}",
+            plan.before,
+            plan.after,
+        )
+        return plan.track
+    }
+
+    private fun applyMusicCatalogOperation(label: String, before: SmEditProject, after: SmEditProject) {
+        require(MusicCreation.sameMusic(project, before)) { "Music changed before the track operation could be applied." }
+        musicCatalogHistory.keys.retainAll(undoStack + redoStack)
+        val operation = EditOperation(label)
+        musicCatalogHistory[operation] = before to after
+        restoreMusicCatalog(after)
         undoStack.add(operation); redoStack.clear(); undoVersion++
     }
 
@@ -4893,10 +4908,10 @@ class EditorState(
         restoreMusicCatalog(replacement)
     }
 
-    private fun restoreMusicCreation(operation: EditOperation, undo: Boolean): Boolean {
-        val (before, after) = musicCreationHistory.getValue(operation)
+    private fun restoreMusicCatalogHistory(operation: EditOperation, undo: Boolean): Boolean {
+        val (before, after) = musicCatalogHistory.getValue(operation)
         return try {
-            require(MusicCreation.sameMusic(project, if (undo) after else before)) { "Undo later music edits before changing track creation history." }
+            require(MusicCreation.sameMusic(project, if (undo) after else before)) { "Undo later music edits before changing track history." }
             if (undo) MusicCreation.requireUnusedByRooms(project, after.musicTracks.keys - before.musicTracks.keys)
             restoreMusicCatalog(if (undo) before else after)
             if (undo) { undoStack.removeAt(undoStack.lastIndex); redoStack.add(operation) }
@@ -13195,7 +13210,7 @@ class EditorState(
         if (pending in nativeSpriteSourceUndo) return restoreNativeSpriteSourceHistory(pending, true)
         if (pending in introSequenceHistory) return restoreIntroSequence(pending, true)
         if (pending in creditsHistory) return restoreCredits(pending, true)
-        if (pending in musicCreationHistory) return restoreMusicCreation(pending, true)
+        if (pending in musicCatalogHistory) return restoreMusicCatalogHistory(pending, true)
         if (hasManagedLayouts() && pending.edits.isNotEmpty() && pending !in managedPlmUndo) {
             postStatus("Undo the layout source adoption in ASM before undoing older GUI tile edits."); return false
         }
@@ -13294,7 +13309,7 @@ class EditorState(
         if (pending in nativeSpriteSourceUndo) return restoreNativeSpriteSourceHistory(pending, false)
         if (pending in introSequenceHistory) return restoreIntroSequence(pending, false)
         if (pending in creditsHistory) return restoreCredits(pending, false)
-        if (pending in musicCreationHistory) return restoreMusicCreation(pending, false)
+        if (pending in musicCatalogHistory) return restoreMusicCatalogHistory(pending, false)
         if (hasManagedEnemies() && (pending.enemyAdds.isNotEmpty() || pending.enemyRemoves.isNotEmpty() || pending.enemyUpdates.isNotEmpty())) {
             postStatus("Enemy edit blocked: older ROM enemy edits cannot overwrite authored population source."); return false
         }

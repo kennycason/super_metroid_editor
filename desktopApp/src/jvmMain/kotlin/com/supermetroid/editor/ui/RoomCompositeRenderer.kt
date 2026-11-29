@@ -646,8 +646,6 @@ internal fun buildCompositeImage(
         return img
     }
     val btsData = data.btsData
-    val itemBlocks = data.itemBlocks
-
     if (showFlatSlopeSurfaces && activeOverlays.contains(TileOverlay.SLOPE)) {
         val slopeOverlay = TileOverlay.SLOPE
         val flatColor = java.awt.Color(
@@ -693,7 +691,9 @@ internal fun buildCompositeImage(
             }
             if (activeOverlays.contains(TileOverlay.GRAPPLE) && blockType == 0xE) matchingOverlays.add(TileOverlay.GRAPPLE)
             if (activeOverlays.contains(TileOverlay.TREADMILL) && blockType == 0x3) matchingOverlays.add(TileOverlay.TREADMILL)
-            if (activeOverlays.contains(TileOverlay.ITEMS) && itemBlocks.contains(idx)) matchingOverlays.add(TileOverlay.ITEMS)
+            // Items are rendered from their PLM entries below. Do not also draw the generic
+            // bottom-right tile badge: it shows through transparent item-sprite pixels when
+            // the optional item highlight background is disabled.
 
             // Overlay icons: 1/4 tile size (8×8 in a 16×16 tile), bottom-right quadrant
             val iconSize = 8

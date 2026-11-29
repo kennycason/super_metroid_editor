@@ -1931,6 +1931,17 @@ class SoundEditorState(private val instrumentPlayer: SoundPlayer = SoundPlayer()
         }
     }
 
+    /** Refresh display metadata without closing an open piano roll or interrupting playback. */
+    fun refreshSelectedTrack(track: SpcData.TrackInfo) {
+        if (track.id != selectedTrackId) return
+        val previousName = selectedTrack?.name
+        selectedTrack = track
+        editingSong?.title = track.name
+        if (previousName != null && previousName != track.name) {
+            instrumentBankTracks = instrumentBankTracks.map { if (it == previousName) track.name else it }.distinct()
+        }
+    }
+
     suspend fun selectSample(sample: DecodedSample) {
         soundSection = 1
         effects.stop()

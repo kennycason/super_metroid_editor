@@ -146,6 +146,23 @@ class RoomCompositeRendererTest {
     }
 
     @Test
+    fun `item sprites do not retain a bottom-right tile badge when highlighting is disabled`() {
+        val item = RomParser.PlmEntry(0xEEDB, 2, 2, 0) // Missile
+        fun render(itemBlocks: Set<Int>) = buildCompositeImage(
+            data = roomRenderData(itemBlocks = itemBlocks, plmEntries = listOf(item)),
+            activeOverlays = setOf(TileOverlay.ITEMS),
+            showGrid = false,
+            showItemNames = false,
+            highlightItems = false,
+        ).pixels()
+
+        assertTrue(
+            render(setOf(2 * 16 + 2)).contentEquals(render(emptySet())),
+            "The dedicated item sprite should not have a generic item-block badge behind it",
+        )
+    }
+
+    @Test
     fun `screen coordinates render independently from the grid`() {
         val data = roomRenderData()
         val plain = buildCompositeImage(

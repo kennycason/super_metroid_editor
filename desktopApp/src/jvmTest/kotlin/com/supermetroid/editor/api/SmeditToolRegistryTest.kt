@@ -27,7 +27,7 @@ class SmeditToolRegistryTest {
                 "inspect_room_tiles", "find_room_tiles", "get_tileset_metatile",
                 "list_music_tracks", "get_music_track",
                 "set_room_music", "set_room_state_fields", "configure_patch", "set_room_fx", "set_palette_colors", "place_item", "set_room_tiles",
-                "clone_music_track", "replace_music_track", "edit_music_track",
+                "clone_music_track", "rename_music_track", "replace_music_track", "edit_music_track",
             ),
             registry.definitions.mapTo(mutableSetOf(), SmeditToolDefinition::name),
         )
@@ -39,6 +39,7 @@ class SmeditToolRegistryTest {
         assertEquals(SmeditToolEffect.MUTATION, registry.definition("place_item")?.effect)
         assertEquals(SmeditToolEffect.MUTATION, registry.definition("set_room_tiles")?.effect)
         assertEquals(SmeditToolEffect.MUTATION, registry.definition("clone_music_track")?.effect)
+        assertEquals(SmeditToolEffect.MUTATION, registry.definition("rename_music_track")?.effect)
         assertEquals(SmeditToolEffect.MUTATION, registry.definition("replace_music_track")?.effect)
         assertEquals(SmeditToolEffect.MUTATION, registry.definition("edit_music_track")?.effect)
         assertTrue(registry.definition("set_room_tiles")!!.description.contains("lossless donor-tile copy"))
@@ -75,7 +76,7 @@ class SmeditToolRegistryTest {
             registry.definitions.filterNot {
                 it.name in setOf(
                     "set_room_music", "set_room_state_fields", "configure_patch", "set_room_fx", "set_palette_colors",
-                    "place_item", "set_room_tiles", "clone_music_track", "replace_music_track", "edit_music_track",
+                    "place_item", "set_room_tiles", "clone_music_track", "rename_music_track", "replace_music_track", "edit_music_track",
                 )
             }
                 .all { it.effect == SmeditToolEffect.READ_ONLY },

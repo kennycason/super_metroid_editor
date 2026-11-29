@@ -37,6 +37,29 @@ class MusicCreationTest {
         state.resetPianoRoll(parser, editor)
         assertTrue(state.editingSong!!.channels.all { it.notes.isEmpty() }); assertEquals(1, editor.project.musicTracks.size)
     }
+    @Test fun `editor rename updates project definition and arrangement title without changing track identity`() {
+        val (parser, editor) = context()
+        val created = MusicCreation.plan(parser, editor.project, "Old name", 3, "My palette", null)
+        editor.applyMusicCreation(created)
+        val key = MusicTrackEdit.key(created.track.songSet, created.track.playIndex)
+        editor.setMusicEdit(
+            key,
+            MusicEditConversion.toProjectEdit(created.track, MusicCatalog.baseline(editor.project, created.track.songSet, created.track.playIndex)!!),
+        )
+
+        val renamed = editor.renameMusicTrack(created.track, "  New name  ")
+
+        assertEquals(created.track.id, renamed.id)
+        assertEquals("New name", renamed.name)
+        assertEquals("New name", editor.project.musicTracks.getValue(key).name)
+        assertEquals("New name", editor.project.musicEdits.getValue(key).trackName)
+        assertEquals(1, editor.project.musicTracks.size)
+        assertTrue(editor.undo())
+        assertEquals("Old name", editor.project.musicTracks.getValue(key).name)
+        assertEquals("Old name", editor.project.musicEdits.getValue(key).trackName)
+        assertTrue(editor.redo())
+        assertEquals("New name", editor.project.musicTracks.getValue(key).name)
+    }
     @Test fun `duplicate tracks in a cloned palette receive independent entries and production ROM chains`() {
         val (parser, editor) = context()
         val source = SpcData.KNOWN_TRACKS.first { it.songSet == 3 && it.playIndex == 5 }
