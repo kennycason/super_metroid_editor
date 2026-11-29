@@ -13,15 +13,17 @@ saved immediately and appears beneath that slot's play time on the title screen.
 | WARM | 50% of the authored HOT rates; all regions are heated. |
 | WARMER | 75% of HOT; all regions are heated. |
 | HOT | Authored Super Norfair rates shown below. |
-| HOTTER | 125% of HOT. |
-| HOTTEST | 150% of HOT. |
-| HELL | 200% of HOT. |
+| HOTTER | Tuned late-region heat; lava and acid remain 125% of HOT. |
+| HOTTEST | Lower Norfair reaches vanilla heat; lava and acid are 150% of HOT. |
+| HELL | Lower Norfair exceeds vanilla heat; lava and acid are 200% of HOT. |
 
 Crateria and ordinary Brinstar are capped at their HOT values on the hotter
 presets to protect the early game. Kraid's Lair has its own row and scales like
 the later regions. For example, Upper Norfair heat is 3 energy/second on HOT,
-about 4.5 on HOTTEST, and 6 on HELL. Damage uses fixed-point accumulation, so a
-small difference may take a few seconds to become obvious on the HUD.
+7.5 on HOTTEST, and 10 on HELL. Lower Norfair reaches the vanilla 15-energy
+heat rate on HOTTEST and rises to 20 on HELL. Damage uses fixed-point
+accumulation, so a small difference may take a few seconds to become obvious on
+the HUD.
 
 `VANILLA` controls hazard rates and scope only; Super Norfair's other gameplay
 patches still apply.
@@ -113,11 +115,11 @@ that are heated in the original game; VANILLA does not heat every region.
 | --- | ---: | ---: | ---: |
 | Crateria | 1 | 5 | 5 |
 | Brinstar | 1 | 5 | 5 |
-| Kraid's Lair | 2.5 | 7.5 | 7.5 |
-| Upper Norfair | 3.75 | 18.75 | 18.75 |
-| Lower Norfair | 7.5 | 75 | 75 |
-| Wrecked Ship | 5 | 37.5 | 37.5 |
-| Maridia | 6.25 | 18.75 | 18.75 |
+| Kraid's Lair | 3 | 7.5 | 7.5 |
+| Upper Norfair | 5 | 18.75 | 18.75 |
+| Lower Norfair | 10 | 75 | 75 |
+| Wrecked Ship | 6 | 37.5 | 37.5 |
+| Maridia | 7.5 | 18.75 | 18.75 |
 | Tourian | 12.5 | 318.75 | 318.75 |
 | Ceres | 1.25 | 6.25 | 6.25 |
 
@@ -127,11 +129,11 @@ that are heated in the original game; VANILLA does not heat every region.
 | --- | ---: | ---: | ---: |
 | Crateria | 1 | 5 | 5 |
 | Brinstar | 1 | 5 | 5 |
-| Kraid's Lair | 3 | 9 | 9 |
-| Upper Norfair | 4.5 | 22.5 | 22.5 |
-| Lower Norfair | 9 | 90 | 90 |
-| Wrecked Ship | 6 | 45 | 45 |
-| Maridia | 7.5 | 22.5 | 22.5 |
+| Kraid's Lair | 4 | 9 | 9 |
+| Upper Norfair | 7.5 | 22.5 | 22.5 |
+| Lower Norfair | 15 | 90 | 90 |
+| Wrecked Ship | 8 | 45 | 45 |
+| Maridia | 10 | 22.5 | 22.5 |
 | Tourian | 15 | 382.5 | 382.5 |
 | Ceres | 1.5 | 7.5 | 7.5 |
 
@@ -141,11 +143,11 @@ that are heated in the original game; VANILLA does not heat every region.
 | --- | ---: | ---: | ---: |
 | Crateria | 1 | 5 | 5 |
 | Brinstar | 1 | 5 | 5 |
-| Kraid's Lair | 4 | 12 | 12 |
-| Upper Norfair | 6 | 30 | 30 |
-| Lower Norfair | 12 | 120 | 120 |
-| Wrecked Ship | 8 | 60 | 60 |
-| Maridia | 10 | 30 | 30 |
+| Kraid's Lair | 6 | 12 | 12 |
+| Upper Norfair | 10 | 30 | 30 |
+| Lower Norfair | 20 | 120 | 120 |
+| Wrecked Ship | 12 | 60 | 60 |
+| Maridia | 15 | 30 | 30 |
 | Tourian | 20 | 510 | 510 |
 | Ceres | 2 | 10 | 10 |
 
