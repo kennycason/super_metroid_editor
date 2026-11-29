@@ -25,9 +25,9 @@ class SmeditToolRegistryTest {
                 "list_room_fx", "get_editor_settings", "search_docs", "read_doc", "search_asm",
                 "list_palettes", "get_palette", "list_item_types", "list_room_items",
                 "inspect_room_tiles", "find_room_tiles", "get_tileset_metatile",
-                "list_music_tracks", "get_music_track",
+                "list_music_tracks", "get_music_track", "get_music_instruments",
                 "set_room_music", "set_room_state_fields", "configure_patch", "set_room_fx", "set_palette_colors", "place_item", "set_room_tiles",
-                "clone_music_track", "rename_music_track", "replace_music_track", "edit_music_track",
+                "clone_music_track", "rename_music_track", "replace_music_track", "edit_music_track", "edit_music_instruments",
             ),
             registry.definitions.mapTo(mutableSetOf(), SmeditToolDefinition::name),
         )
@@ -42,6 +42,7 @@ class SmeditToolRegistryTest {
         assertEquals(SmeditToolEffect.MUTATION, registry.definition("rename_music_track")?.effect)
         assertEquals(SmeditToolEffect.MUTATION, registry.definition("replace_music_track")?.effect)
         assertEquals(SmeditToolEffect.MUTATION, registry.definition("edit_music_track")?.effect)
+        assertEquals(SmeditToolEffect.MUTATION, registry.definition("edit_music_instruments")?.effect)
         assertTrue(registry.definition("set_room_tiles")!!.description.contains("lossless donor-tile copy"))
         assertTrue(
             registry.definition("set_room_tiles")!!.inputSchema.getValue("properties").jsonObject
@@ -77,6 +78,7 @@ class SmeditToolRegistryTest {
                 it.name in setOf(
                     "set_room_music", "set_room_state_fields", "configure_patch", "set_room_fx", "set_palette_colors",
                     "place_item", "set_room_tiles", "clone_music_track", "rename_music_track", "replace_music_track", "edit_music_track",
+                    "edit_music_instruments",
                 )
             }
                 .all { it.effect == SmeditToolEffect.READ_ONLY },
@@ -186,6 +188,16 @@ class SmeditToolRegistryTest {
         val channel = detail.output.getValue("data").jsonObject.getValue("channels").jsonArray.single().jsonObject
         assertEquals("C4", channel.getValue("notes").jsonArray.single().jsonObject.getValue("noteName").jsonPrimitive.content)
         assertTrue(channel.getValue("notesTruncated").jsonPrimitive.content.toBoolean())
+
+        val instruments = registry.execute("get_music_instruments", Json.parseToJsonElement(
+            """{"track":"0C:05","instrument_indices":[4]}""",
+        ).jsonObject)
+        assertFalse(instruments.isError)
+        val bank = instruments.output.getValue("data").jsonObject
+        assertEquals("Crateria Surface", bank.getValue("trackName").jsonPrimitive.content)
+        val instrument = bank.getValue("instruments").jsonArray.single().jsonObject
+        assertEquals("Sample 8 · Fast attack", instrument.getValue("description").jsonPrimitive.content)
+        assertEquals("adsr", instrument.getValue("envelopeMode").jsonPrimitive.content)
 
         val invalid = registry.execute("get_music_track", Json.parseToJsonElement(
             """{"track":"0C:05","start_tick":100,"end_tick":50}""",
@@ -380,6 +392,47 @@ class SmeditToolRegistryTest {
                 ),
             )
         } else null
+
+        override fun musicInstruments(identifier: String, instrumentIndices: Set<Int>) =
+            if (identifier.equals("0C:05", ignoreCase = true)) {
+                SmeditMusicInstrumentBankDetails(
+                    trackId = "0C:05",
+                    trackName = "Crateria Surface",
+                    songSet = 0x0C,
+                    bankName = "Crateria Surface",
+                    bankKey = "0C",
+                    sharedBank = false,
+                    sharedTrackCount = 1,
+                    requestedInstrumentIndices = listOf(4),
+                    instruments = listOf(
+                        SmeditMusicInstrumentDetails(
+                            index = 4,
+                            description = "Sample 8 · Fast attack",
+                            projectEdited = false,
+                            nameEdited = false,
+                            usedInTargetTrack = true,
+                            targetNoteCount = 2,
+                            srcn = 8,
+                            sourceType = "sample",
+                            sampleSource = 8,
+                            sourceAvailable = true,
+                            adsr1 = 0x8F,
+                            adsr2 = 0xE0,
+                            gain = 0x7F,
+                            pitchAdj = 0x0010,
+                            nativePitch = 0x1000,
+                            baselineNativePitch = 0x1000,
+                            envelopeMode = "adsr",
+                            attackRate = 15,
+                            decayRate = 0,
+                            sustainLevel = 7,
+                            sustainRate = 0,
+                            gainMode = "fixed",
+                            gainValue = 127,
+                        ),
+                    ),
+                )
+            } else null
 
         override fun patches() = listOf(SmeditPatchSummary("fast-doors", "Fast Doors", "", enabled = true))
 

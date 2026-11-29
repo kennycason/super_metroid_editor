@@ -7,6 +7,9 @@ import com.supermetroid.editor.data.ProjectRoomStateConditionKind
 import com.supermetroid.editor.data.PlmChange
 import com.supermetroid.editor.data.RoomEdits
 import com.supermetroid.editor.data.RoomStateEdits
+import com.supermetroid.editor.data.MusicInstrumentBankEdit
+import com.supermetroid.editor.data.MusicInstrumentEdit
+import com.supermetroid.editor.data.MusicTrackEdit
 import com.supermetroid.editor.data.SmPatch
 import com.supermetroid.editor.data.SmEditProject
 import com.supermetroid.editor.data.StateDataChange
@@ -28,6 +31,7 @@ import com.supermetroid.editor.rom.RomValidator
 import com.supermetroid.editor.rom.NativeLiquidOptions
 import com.supermetroid.editor.rom.RomParser
 import com.supermetroid.editor.rom.NspcSequence
+import com.supermetroid.editor.rom.NspcRenderer
 import com.supermetroid.editor.rom.baseSourceStateIndex
 import com.supermetroid.editor.rom.emptyDefaultFxEntry
 import com.supermetroid.editor.rom.ensureStateManifest
@@ -41,9 +45,15 @@ import com.supermetroid.editor.ui.MusicBankTransitions
 import com.supermetroid.editor.ui.MusicCatalog
 import com.supermetroid.editor.ui.MusicCreation
 import com.supermetroid.editor.ui.MusicEditConversion
+import com.supermetroid.editor.ui.InstrumentDescriptions
+import com.supermetroid.editor.ui.MusicBankResolver
+import com.supermetroid.editor.ui.MusicInstrumentBanks
+import com.supermetroid.editor.ui.MusicSampleCatalog
+import com.supermetroid.editor.ui.NativeInstrumentSound
 import com.supermetroid.editor.ui.MusicRomExporter
 import com.supermetroid.editor.ui.MusicTrackRenaming
 import java.util.UUID
+import kotlin.math.roundToInt
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -169,6 +179,17 @@ data class SmeditMusicMutationPlan(
     val totalNotesAfter: Int,
     val projectTrackCreated: Boolean = false,
     val independentBankCreated: Boolean = false,
+    val instrumentChanges: List<SmeditMusicInstrumentMutationChange> = emptyList(),
+    val affectedTrackNames: List<String> = emptyList(),
+)
+
+data class SmeditMusicInstrumentMutationChange(
+    val index: Int,
+    val beforeName: String? = null,
+    val afterName: String? = null,
+    val beforeDescription: String,
+    val afterDescription: String,
+    val changes: List<String>,
 )
 
 data class SmeditMutationPlan(
@@ -400,6 +421,7 @@ internal class DesktopSmeditMutationController(
             RENAME_MUSIC_TRACK -> planRenameMusicTrack(arguments)
             REPLACE_MUSIC_TRACK -> planReplaceMusicTrack(arguments)
             EDIT_MUSIC_TRACK -> planEditMusicTrack(arguments)
+            EDIT_MUSIC_INSTRUMENTS -> planEditMusicInstruments(arguments)
             else -> failure("unknown_mutation", "SMEDIT does not expose a mutation named '$toolName'.")
         }
     }
@@ -2310,6 +2332,303 @@ internal class DesktopSmeditMutationController(
         }
     }
 
+    private fun planEditMusicInstruments(arguments: JsonObject): SmeditMutationPlanningResult {
+        return try {
+            val currentParser = musicParser()
+                ?: return failure("workspace_unavailable", "Open a project or editable ROM before changing instruments.")
+            val project = editorState.project
+            val requestedId = arguments.string("track")?.trim()?.takeIf(String::isNotEmpty)
+                ?: return failure("invalid_arguments", "track is required.")
+            val target = MusicAiSupport.track(currentParser, project, requestedId)
+                ?: return failure("music_track_not_found", "No music track uniquely matches '$requestedId'.")
+            val targetKey = MusicAiSupport.trackId(target.info.songSet, target.info.playIndex)
+            val songSet = target.info.songSet
+            val bankKey = MusicInstrumentBanks.key(songSet)
+            val rawEdits = arguments["instrument_edits"] as? JsonArray
+                ?: return failure("invalid_arguments", "instrument_edits must be an array.")
+            if (rawEdits.isEmpty() || rawEdits.size > 42) {
+                return failure("invalid_arguments", "instrument_edits must contain 1 through 42 entries.")
+            }
+            val parsedEdits = rawEdits.mapIndexed { editIndex, value ->
+                value as? JsonObject
+                    ?: return failure("invalid_arguments", "instrument_edits[$editIndex] must be an object.")
+            }
+            val indices = parsedEdits.mapIndexed { editIndex, edit ->
+                edit.intIn("index", 0, 41)
+                    ?: return failure("invalid_arguments", "instrument_edits[$editIndex].index must be from 0 through 41.")
+            }
+            if (indices.distinct().size != indices.size) {
+                return failure("invalid_arguments", "instrument_edits must target unique instrument indices.")
+            }
+
+            val bankTracks = MusicAiSupport.tracks(currentParser, project).filter { it.info.songSet == songSet }
+            val sharedBank = bankTracks.size > 1
+            val acknowledged = arguments.optionalBoolean("acknowledge_shared_bank")
+                ?: if ("acknowledge_shared_bank" in arguments) {
+                    return failure("invalid_arguments", "acknowledge_shared_bank must be true or false.")
+                } else false
+            if (sharedBank && !acknowledged) {
+                return failure(
+                    "shared_bank_acknowledgement_required",
+                    "Bank $bankKey is shared by ${bankTracks.size} tracks (${bankTracks.joinToString { it.info.name }}). " +
+                        "Inspect get_music_instruments and set acknowledge_shared_bank=true to stage a bank-wide edit.",
+                )
+            }
+
+            val sourceRam = MusicBankResolver.sourceRam(currentParser, project, songSet, includeOverrides = false)
+            val effectiveRam = MusicBankResolver.sourceRam(currentParser, project, songSet)
+            val baselineEntries = NspcRenderer.readInstrumentTable(sourceRam)
+            val effectiveEntries = NspcRenderer.readInstrumentTable(effectiveRam)
+            val availableSamples = MusicSampleCatalog.read(effectiveRam)
+            val availableSampleIds = availableSamples.filterNot { it.isNoise }.mapTo(mutableSetOf()) { it.srcn }
+            val sampleNames = availableSamples.associate { it.srcn to it.title }
+            val before = MusicBankTransitions.snapshot(project)
+            val after = MusicBankTransitions.snapshot(project)
+            val originalBank = after.musicInstrumentBanks[bankKey]
+            val instrumentOverrides = originalBank?.instruments?.toMutableMap() ?: mutableMapOf()
+            val presentationChanges = mutableListOf<SmeditMusicInstrumentMutationChange>()
+
+            parsedEdits.forEachIndexed { editIndex, edit ->
+                val index = indices[editIndex]
+                val current = effectiveEntries.getOrNull(index)
+                    ?: return failure("instrument_not_found", "Instrument slot $index is unavailable in bank $bankKey.")
+                val baseline = baselineEntries.getOrNull(index)
+                    ?: return failure("instrument_not_found", "Native instrument slot $index is unavailable in bank $bankKey.")
+                fun expected(name: String, maximum: Int): Int = edit.intIn(name, 0, maximum)
+                    ?: throw IllegalArgumentException("instrument_edits[$editIndex].$name is required and must be from 0 through $maximum.")
+                val expectedSrcn = expected("expected_srcn", 255)
+                val expectedAdsr1 = expected("expected_adsr1", 255)
+                val expectedAdsr2 = expected("expected_adsr2", 255)
+                val expectedGain = expected("expected_gain", 255)
+                val expectedPitch = expected("expected_native_pitch", 65535)
+                val expectedName = edit.string("expected_name")
+                    ?: return failure("invalid_arguments", "instrument_edits[$editIndex].expected_name is required; use an empty string for no custom name.")
+                val currentName = project.musicInstrumentNames[MusicTrackEdit.key(songSet, index)]
+                if (current.srcn != expectedSrcn || current.adsr1 != expectedAdsr1 ||
+                    current.adsr2 != expectedAdsr2 || current.gain != expectedGain ||
+                    current.nativePitch != expectedPitch || currentName.orEmpty() != expectedName
+                ) {
+                    return failure(
+                        "stale_music_instrument",
+                        "Instrument $index in bank $bankKey changed after inspection; call get_music_instruments again.",
+                    )
+                }
+
+                val mutableFields = setOf(
+                    "name", "sample_source", "noise_rate", "envelope_mode", "attack_rate", "decay_rate",
+                    "sustain_level", "sustain_rate", "gain_mode", "gain_value", "native_pitch",
+                    "transpose_semitones", "fine_tune_cents",
+                )
+                if (edit.keys.none { it in mutableFields }) {
+                    return failure("invalid_arguments", "instrument_edits[$editIndex] has no fields to change.")
+                }
+                if ("sample_source" in edit && "noise_rate" in edit) {
+                    return failure("invalid_arguments", "instrument_edits[$editIndex] cannot set both sample_source and noise_rate.")
+                }
+                if ("native_pitch" in edit && ("transpose_semitones" in edit || "fine_tune_cents" in edit)) {
+                    return failure("invalid_arguments", "instrument_edits[$editIndex] cannot combine native_pitch with source-relative tuning.")
+                }
+
+                var updated = current
+                val sampleSource = edit.intIn("sample_source", 0, 63)
+                if ("sample_source" in edit) {
+                    if (sampleSource == null) {
+                        return failure("invalid_arguments", "instrument_edits[$editIndex].sample_source must be from 0 through 63.")
+                    }
+                    if (sampleSource !in availableSampleIds) {
+                        return failure("sample_source_unavailable", "Sample source $sampleSource is not available in bank $bankKey.")
+                    }
+                    updated = updated.copy(srcn = sampleSource)
+                }
+                val noiseRate = edit.intIn("noise_rate", 0, 31)
+                if ("noise_rate" in edit) {
+                    if (noiseRate == null) {
+                        return failure("invalid_arguments", "instrument_edits[$editIndex].noise_rate must be from 0 through 31.")
+                    }
+                    updated = updated.copy(srcn = 0x80 or noiseRate)
+                }
+
+                edit.string("envelope_mode")?.let { mode ->
+                    if (mode !in setOf("adsr", "gain")) {
+                        return failure("invalid_arguments", "instrument_edits[$editIndex].envelope_mode must be adsr or gain.")
+                    }
+                    updated = NativeInstrumentSound.envelope(updated, mode == "adsr")
+                }
+                fun optionalValue(name: String, minimum: Int, maximum: Int): Int? {
+                    if (name !in edit) return null
+                    return edit.intIn(name, minimum, maximum)
+                        ?: throw IllegalArgumentException("instrument_edits[$editIndex].$name must be from $minimum through $maximum.")
+                }
+                optionalValue("attack_rate", 0, 15)?.let { updated = NativeInstrumentSound.attack(updated, it) }
+                optionalValue("decay_rate", 0, 7)?.let { updated = NativeInstrumentSound.decay(updated, it) }
+                optionalValue("sustain_level", 0, 7)?.let { updated = NativeInstrumentSound.sustain(updated, it) }
+                optionalValue("sustain_rate", 0, 31)?.let { updated = NativeInstrumentSound.fade(updated, it) }
+
+                edit.string("gain_mode")?.let { rawMode ->
+                    val mode = when (rawMode) {
+                        "fixed" -> NativeInstrumentSound.GainMode.FIXED
+                        "linear_fall" -> NativeInstrumentSound.GainMode.FALL
+                        "exponential_fall" -> NativeInstrumentSound.GainMode.EXPONENTIAL_FALL
+                        "linear_rise" -> NativeInstrumentSound.GainMode.RISE
+                        "bent_rise" -> NativeInstrumentSound.GainMode.BENT_RISE
+                        else -> return failure(
+                            "invalid_arguments",
+                            "instrument_edits[$editIndex].gain_mode is not a supported Gain mode.",
+                        )
+                    }
+                    updated = NativeInstrumentSound.gainMode(updated, mode)
+                }
+                optionalValue("gain_value", 0, 127)?.let { value ->
+                    val maximum = if (NativeInstrumentSound.gainMode(updated) == NativeInstrumentSound.GainMode.FIXED) 127 else 31
+                    if (value > maximum) {
+                        return failure(
+                            "invalid_arguments",
+                            "instrument_edits[$editIndex].gain_value must be from 0 through $maximum for the selected Gain mode.",
+                        )
+                    }
+                    updated = NativeInstrumentSound.gainValue(updated, value)
+                }
+
+                optionalValue("native_pitch", 0, 65535)?.let { nativePitch ->
+                    updated = updated.copy(pitchAdj = packNativePitch(nativePitch))
+                }
+                if ("transpose_semitones" in edit || "fine_tune_cents" in edit) {
+                    if (updated.srcn >= 0x80) {
+                        return failure("invalid_arguments", "Source-relative tuning is unavailable for noise instrument $index; set noise_rate instead.")
+                    }
+                    if (baseline.nativePitch == 0) {
+                        return failure("tuning_reference_unavailable", "Instrument $index has no nonzero native tuning reference; set native_pitch directly.")
+                    }
+                    val currentCents = NativeInstrumentSound.tuningCents(current, baseline.nativePitch) ?: 0.0
+                    val currentSemitones = (currentCents / 100.0).roundToInt()
+                    val currentFine = (currentCents - currentSemitones * 100).roundToInt()
+                    val semitones = optionalValue("transpose_semitones", -24, 24) ?: currentSemitones
+                    val fine = optionalValue("fine_tune_cents", -50, 50) ?: currentFine
+                    updated = NativeInstrumentSound.tuning(updated, baseline.nativePitch, semitones * 100.0 + fine)
+                }
+
+                val newName = if ("name" in edit) {
+                    val supplied = edit.string("name")
+                        ?: return failure("invalid_arguments", "instrument_edits[$editIndex].name must be a string.")
+                    val normalized = supplied.trim()
+                    if (normalized.length > 64) {
+                        return failure("invalid_arguments", "instrument_edits[$editIndex].name may contain at most 64 characters.")
+                    }
+                    normalized.takeIf(String::isNotEmpty)
+                } else currentName
+
+                if (sameInstrumentBytes(updated, baseline)) instrumentOverrides.remove(index)
+                else instrumentOverrides[index] = MusicInstrumentEdit(
+                    index = index,
+                    tableAddr = baseline.tableAddr,
+                    srcn = updated.srcn,
+                    adsr1 = updated.adsr1,
+                    adsr2 = updated.adsr2,
+                    gain = updated.gain,
+                    pitchAdj = updated.pitchAdj,
+                )
+                val nameKey = MusicTrackEdit.key(songSet, index)
+                if (newName == null) after.musicInstrumentNames.remove(nameKey)
+                else after.musicInstrumentNames[nameKey] = newName
+
+                val changeLabels = describeInstrumentChanges(current, updated, currentName, newName)
+                if (changeLabels.isNotEmpty()) {
+                    presentationChanges += SmeditMusicInstrumentMutationChange(
+                        index = index,
+                        beforeName = currentName,
+                        afterName = newName,
+                        beforeDescription = InstrumentDescriptions.detail(current, sampleNames),
+                        afterDescription = InstrumentDescriptions.detail(updated, sampleNames),
+                        changes = changeLabels,
+                    )
+                }
+            }
+            val updatedBank = (originalBank ?: MusicInstrumentBankEdit()).copy(instruments = instrumentOverrides)
+            if (updatedBank.instruments.isEmpty() && updatedBank.samples.isEmpty()) {
+                after.musicInstrumentBanks.remove(bankKey)
+            } else {
+                after.musicInstrumentBanks[bankKey] = updatedBank
+            }
+            if (presentationChanges.isEmpty()) {
+                return failure("no_changes", "The requested instrument values and names already match bank $bankKey.")
+            }
+            validateMusicProject(currentParser, after)
+            val warnings = buildList {
+                if (sharedBank) {
+                    add(
+                        "Bank $bankKey is shared by ${bankTracks.size} tracks: ${bankTracks.joinToString { it.info.name }}. " +
+                            "The approved sound changes apply to every one of them.",
+                    )
+                }
+                val common = presentationChanges.map { it.index }.filter { it < 24 }
+                if (common.isNotEmpty()) {
+                    add("Common instrument slot(s) ${common.joinToString()} may also be used by sound effects loaded with this bank.")
+                }
+                add("This plan edits the existing bank in place; it does not clone or isolate the bank.")
+            }
+            val presentation = musicPresentation(
+                toolName = EDIT_MUSIC_INSTRUMENTS,
+                title = "Edit ${target.info.name} sound bank",
+                details = SmeditMusicMutationPlan(
+                    operation = "instrument_edit",
+                    targetTrackId = targetKey,
+                    targetTrackName = target.info.name,
+                    bankName = MusicCatalog.bankName(after, songSet),
+                    afterTempo = target.song.tempo,
+                    totalNotesAfter = target.song.channels.sumOf { it.notes.size },
+                    instrumentChanges = presentationChanges,
+                    affectedTrackNames = bankTracks.map { it.info.name },
+                ),
+                warnings = warnings,
+            )
+            stageMusicPlan(presentation, before, after)
+        } catch (problem: IllegalArgumentException) {
+            failure("invalid_arguments", problem.message ?: "The instrument edit arguments are invalid.")
+        } catch (problem: Exception) {
+            failure("music_plan_failed", problem.message ?: "The instrument edit could not be staged.")
+        }
+    }
+
+    private fun packNativePitch(value: Int): Int = ((value and 0xFF) shl 8) or ((value ushr 8) and 0xFF)
+
+    private fun sameInstrumentBytes(a: NspcRenderer.InstrumentEntry, b: NspcRenderer.InstrumentEntry): Boolean =
+        a.srcn == b.srcn && a.adsr1 == b.adsr1 && a.adsr2 == b.adsr2 && a.gain == b.gain && a.pitchAdj == b.pitchAdj
+
+    private fun describeInstrumentChanges(
+        before: NspcRenderer.InstrumentEntry,
+        after: NspcRenderer.InstrumentEntry,
+        beforeName: String?,
+        afterName: String?,
+    ): List<String> = buildList {
+        if (beforeName != afterName) add("Name: ${beforeName ?: "unnamed"} → ${afterName ?: "unnamed"}")
+        if (before.srcn != after.srcn) add("Source: ${instrumentSource(before.srcn)} → ${instrumentSource(after.srcn)}")
+        val beforeMode = if (NativeInstrumentSound.usesEnvelope(before)) "ADSR" else "Gain"
+        val afterMode = if (NativeInstrumentSound.usesEnvelope(after)) "ADSR" else "Gain"
+        if (beforeMode != afterMode) add("Envelope: $beforeMode → $afterMode")
+        if (NativeInstrumentSound.attack(before) != NativeInstrumentSound.attack(after)) {
+            add("Attack: ${NativeInstrumentSound.attack(before)} → ${NativeInstrumentSound.attack(after)}")
+        }
+        if (NativeInstrumentSound.decay(before) != NativeInstrumentSound.decay(after)) {
+            add("Decay: ${NativeInstrumentSound.decay(before)} → ${NativeInstrumentSound.decay(after)}")
+        }
+        if (NativeInstrumentSound.sustain(before) != NativeInstrumentSound.sustain(after)) {
+            add("Sustain level: ${NativeInstrumentSound.sustain(before)} → ${NativeInstrumentSound.sustain(after)}")
+        }
+        if (NativeInstrumentSound.fade(before) != NativeInstrumentSound.fade(after)) {
+            add("Held fade: ${NativeInstrumentSound.fade(before)} → ${NativeInstrumentSound.fade(after)}")
+        }
+        if (NativeInstrumentSound.gainMode(before) != NativeInstrumentSound.gainMode(after)) {
+            add("Gain mode: ${NativeInstrumentSound.gainMode(before).label} → ${NativeInstrumentSound.gainMode(after).label}")
+        }
+        if (NativeInstrumentSound.gainValue(before) != NativeInstrumentSound.gainValue(after)) {
+            add("Gain value: ${NativeInstrumentSound.gainValue(before)} → ${NativeInstrumentSound.gainValue(after)}")
+        }
+        if (before.nativePitch != after.nativePitch) add("Native pitch: ${before.nativePitch} → ${after.nativePitch}")
+    }
+
+    private fun instrumentSource(srcn: Int): String =
+        if (srcn >= 0x80) "Noise rate ${srcn and 31}" else "Sample $srcn"
+
     private fun musicParser(): RomParser? {
         if (!workspace.workspaceSummary().projectLoaded) return null
         return parser()
@@ -3034,6 +3353,7 @@ internal class DesktopSmeditMutationController(
         const val RENAME_MUSIC_TRACK = "rename_music_track"
         const val REPLACE_MUSIC_TRACK = "replace_music_track"
         const val EDIT_MUSIC_TRACK = "edit_music_track"
+        const val EDIT_MUSIC_INSTRUMENTS = "edit_music_instruments"
         const val TOURIAN_AREA = "Tourian"
         const val MOTHER_BRAIN_RUNTIME_FX_POINTER = 0xA0A4
         const val MAX_MUSIC_NOTE_OPERATIONS = 128

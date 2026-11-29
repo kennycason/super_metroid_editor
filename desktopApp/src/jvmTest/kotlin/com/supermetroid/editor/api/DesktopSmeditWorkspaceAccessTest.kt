@@ -21,8 +21,9 @@ class DesktopSmeditWorkspaceAccessTest {
     @Test
     fun `music catalog exposes stable ids and bounded channel local note handles`() {
         val parser = TestRomHelper.requireRomParser()
+        val editor = EditorState()
         val access = DesktopSmeditWorkspaceAccess(
-            editorState = EditorState(),
+            editorState = editor,
             asmWorkspaceState = AsmWorkspaceState(),
             parser = { parser },
             roomInfos = { emptyList() },
@@ -39,6 +40,19 @@ class DesktopSmeditWorkspaceAccessTest {
         assertTrue(selected.notes.first().noteName.matches(Regex("[A-G](#)?[1-6]")))
         assertTrue(selected.notes.first().index >= 0)
         assertTrue(selected.notesTruncated || selected.noteCount == 1)
+
+        val instrumentIndex = selected.notes.first().instrument
+        editor.project.musicInstrumentNames[
+            com.supermetroid.editor.data.MusicTrackEdit.key(0x03, instrumentIndex)
+        ] = "API Lead"
+        val bank = access.musicInstruments("03:05", setOf(instrumentIndex))!!
+        val instrument = bank.instruments.single()
+        assertEquals("API Lead", instrument.name)
+        assertTrue(instrument.description.isNotBlank())
+        assertTrue(instrument.trackUsage.any { it.trackId == "03:05" && it.usesInstrument })
+        assertTrue(bank.availableSampleSources.any { it.sourceType == "sample" })
+        assertTrue(bank.availableSampleSources.any { it.sourceType == "noise" })
+        assertEquals(instrument.nativePitch, ((instrument.pitchAdj and 0xFF) shl 8) or (instrument.pitchAdj ushr 8))
     }
 
     @Test

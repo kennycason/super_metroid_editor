@@ -253,6 +253,139 @@ class SmeditMutationControllerTest {
     }
 
     @Test
+    fun `instrument synth and name edits require shared bank acknowledgement and support undo redo`() {
+        val parser = TestRomHelper.requireRomParser()
+        val editor = editor().also(::installProjectMusicFixtures)
+        val source = com.supermetroid.editor.ui.MusicBankResolver.sourceRam(parser, editor.project, 0x03)
+        val entry = com.supermetroid.editor.rom.NspcRenderer.readInstrumentTable(source)[2]
+        val newAttack = if ((entry.adsr1 and 15) == 15) 14 else (entry.adsr1 and 15) + 1
+        var validations = 0
+        val controller = DesktopSmeditMutationController(
+            editor,
+            FakeWorkspace(),
+            parser = { parser },
+            musicProjectValidator = { _, project ->
+                validations++
+                assertEquals("Molten pulse", project.musicInstrumentNames["03:02"])
+                assertEquals(newAttack, project.musicInstrumentBanks.getValue("03").instruments.getValue(2).adsr1 and 15)
+            },
+        )
+        fun arguments(acknowledge: Boolean, expectedAttack: Int = entry.adsr1) = buildJsonObject {
+            put("track", "03:07")
+            put("acknowledge_shared_bank", acknowledge)
+            put("instrument_edits", JsonArray(listOf(buildJsonObject {
+                put("index", 2)
+                put("expected_srcn", entry.srcn)
+                put("expected_adsr1", expectedAttack)
+                put("expected_adsr2", entry.adsr2)
+                put("expected_gain", entry.gain)
+                put("expected_native_pitch", entry.nativePitch)
+                put("expected_name", "")
+                put("name", "Molten pulse")
+                put("envelope_mode", "adsr")
+                put("attack_rate", newAttack)
+            })))
+        }
+
+        assertEquals(
+            "shared_bank_acknowledgement_required",
+            controller.plan("edit_music_instruments", arguments(acknowledge = false)).errorCode(),
+        )
+        assertEquals(
+            "stale_music_instrument",
+            controller.plan("edit_music_instruments", arguments(acknowledge = true, expectedAttack = entry.adsr1 xor 1)).errorCode(),
+        )
+
+        val planning = controller.plan("edit_music_instruments", arguments(acknowledge = true))
+        assertFalse(planning.result.isError, planning.result.output.toString())
+        assertEquals("instrument_edit", planning.plan?.music?.operation)
+        assertEquals("Molten pulse", planning.plan?.music?.instrumentChanges?.single()?.afterName)
+        assertTrue(planning.plan?.warnings.orEmpty().any { it.contains("shared by") })
+        assertTrue(editor.project.musicInstrumentBanks.isEmpty(), "Planning must not write the bank")
+        assertTrue(editor.project.musicInstrumentNames.isEmpty(), "Planning must not rename the sound")
+        assertEquals(1, validations)
+
+        controller.approve(planning.plan!!.id)
+        assertEquals("Molten pulse", editor.project.musicInstrumentNames["03:02"])
+        assertEquals(newAttack, editor.project.musicInstrumentBanks.getValue("03").instruments.getValue(2).adsr1 and 15)
+        controller.undo()
+        assertTrue(editor.project.musicInstrumentBanks.isEmpty())
+        assertTrue(editor.project.musicInstrumentNames.isEmpty())
+        controller.redo()
+        assertEquals("Molten pulse", editor.project.musicInstrumentNames["03:02"])
+    }
+
+    @Test
+    fun `instrument API stages sample gain ADSR noise and source relative tuning controls`() {
+        val parser = TestRomHelper.requireRomParser()
+        val editor = editor().also(::installProjectMusicFixtures)
+        val ram = com.supermetroid.editor.ui.MusicBankResolver.sourceRam(parser, editor.project, 0x03)
+        val entries = com.supermetroid.editor.rom.NspcRenderer.readInstrumentTable(ram)
+        val samples = com.supermetroid.editor.ui.MusicSampleCatalog.read(ram).filterNot { it.isNoise }
+        val sampleTarget = entries.first { entry ->
+            entry.nativePitch > 0 && samples.any { it.srcn != entry.srcn }
+        }
+        val sampleSource = samples.first { it.srcn != sampleTarget.srcn }.srcn
+        val noiseTarget = entries.first { it.index != sampleTarget.index }
+        val noiseRate = if (noiseTarget.srcn == (0x80 or 11)) 10 else 11
+        val tuned = com.supermetroid.editor.ui.NativeInstrumentSound.tuning(sampleTarget, sampleTarget.nativePitch, 125.0)
+        val controller = DesktopSmeditMutationController(
+            editor,
+            FakeWorkspace(),
+            parser = { parser },
+            musicProjectValidator = { _, project ->
+                val bank = project.musicInstrumentBanks.getValue("03").instruments
+                val sampleEdit = bank.getValue(sampleTarget.index)
+                assertEquals(sampleSource, sampleEdit.srcn)
+                assertEquals(0, sampleEdit.adsr1 and 0x80)
+                assertEquals(9, sampleEdit.adsr1 and 15)
+                assertEquals(4, (sampleEdit.adsr1 ushr 4) and 7)
+                assertEquals(6, sampleEdit.adsr2 ushr 5)
+                assertEquals(17, sampleEdit.adsr2 and 31)
+                assertEquals(0xC0 or 20, sampleEdit.gain)
+                assertEquals(tuned.pitchAdj, sampleEdit.pitchAdj)
+                assertEquals(0x80 or noiseRate, bank.getValue(noiseTarget.index).srcn)
+            },
+        )
+        fun exact(entry: com.supermetroid.editor.rom.NspcRenderer.InstrumentEntry) = buildJsonObject {
+            put("index", entry.index)
+            put("expected_srcn", entry.srcn)
+            put("expected_adsr1", entry.adsr1)
+            put("expected_adsr2", entry.adsr2)
+            put("expected_gain", entry.gain)
+            put("expected_native_pitch", entry.nativePitch)
+            put("expected_name", "")
+        }
+        val sampleEdit = JsonObject(exact(sampleTarget) + mapOf(
+            "sample_source" to JsonPrimitive(sampleSource),
+            "envelope_mode" to JsonPrimitive("gain"),
+            "attack_rate" to JsonPrimitive(9),
+            "decay_rate" to JsonPrimitive(4),
+            "sustain_level" to JsonPrimitive(6),
+            "sustain_rate" to JsonPrimitive(17),
+            "gain_mode" to JsonPrimitive("linear_rise"),
+            "gain_value" to JsonPrimitive(20),
+            "transpose_semitones" to JsonPrimitive(1),
+            "fine_tune_cents" to JsonPrimitive(25),
+        ))
+        val noiseEdit = JsonObject(exact(noiseTarget) + mapOf(
+            "noise_rate" to JsonPrimitive(noiseRate),
+        ))
+
+        val planning = controller.plan("edit_music_instruments", buildJsonObject {
+            put("track", "03:07")
+            put("acknowledge_shared_bank", true)
+            put("instrument_edits", JsonArray(listOf(sampleEdit, noiseEdit)))
+        })
+
+        assertFalse(planning.result.isError, planning.result.output.toString())
+        assertEquals(2, planning.plan?.music?.instrumentChanges?.size)
+        controller.approve(planning.plan!!.id)
+        assertEquals(sampleSource, editor.project.musicInstrumentBanks.getValue("03").instruments.getValue(sampleTarget.index).srcn)
+        assertEquals(0x80 or noiseRate, editor.project.musicInstrumentBanks.getValue("03").instruments.getValue(noiseTarget.index).srcn)
+    }
+
+    @Test
     fun `arrangement replacement rejects cross bank instrument ambiguity`() {
         val parser = TestRomHelper.requireRomParser()
         val controller = DesktopSmeditMutationController(editor(), FakeWorkspace(), parser = { parser })

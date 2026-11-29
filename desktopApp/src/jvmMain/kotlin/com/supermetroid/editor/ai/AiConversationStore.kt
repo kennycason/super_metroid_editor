@@ -119,6 +119,16 @@ data class StoredAiRoomTilesMutationPlan(
 )
 
 @Serializable
+data class StoredAiMusicInstrumentMutationChange(
+    val index: Int,
+    val beforeName: String? = null,
+    val afterName: String? = null,
+    val beforeDescription: String,
+    val afterDescription: String,
+    val changes: List<String> = emptyList(),
+)
+
+@Serializable
 data class StoredAiMusicMutationPlan(
     val operation: String,
     val sourceTrackId: String? = null,
@@ -134,6 +144,8 @@ data class StoredAiMusicMutationPlan(
     val totalNotesAfter: Int,
     val projectTrackCreated: Boolean = false,
     val independentBankCreated: Boolean = false,
+    val instrumentChanges: List<StoredAiMusicInstrumentMutationChange> = emptyList(),
+    val affectedTrackNames: List<String> = emptyList(),
 )
 
 @Serializable

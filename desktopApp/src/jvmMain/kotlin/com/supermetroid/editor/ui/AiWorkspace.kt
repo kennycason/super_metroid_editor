@@ -77,6 +77,7 @@ import com.supermetroid.editor.ai.StoredAiItemMutationPlan
 import com.supermetroid.editor.ai.StoredAiRoomTileChangePlan
 import com.supermetroid.editor.ai.StoredAiRoomTilesMutationPlan
 import com.supermetroid.editor.ai.StoredAiMusicMutationPlan
+import com.supermetroid.editor.ai.StoredAiMusicInstrumentMutationChange
 import com.supermetroid.editor.api.SmeditToolRegistry
 import com.supermetroid.editor.api.SmeditToolEffect
 import com.supermetroid.editor.api.SmeditToolResult
@@ -95,6 +96,7 @@ import com.supermetroid.editor.api.SmeditItemMutationPlan
 import com.supermetroid.editor.api.SmeditRoomTileChangePlan
 import com.supermetroid.editor.api.SmeditRoomTilesMutationPlan
 import com.supermetroid.editor.api.SmeditMusicMutationPlan
+import com.supermetroid.editor.api.SmeditMusicInstrumentMutationChange
 import com.supermetroid.editor.data.AppConfig
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
@@ -552,6 +554,17 @@ class AiWorkspaceState(
                 totalNotesAfter = music.totalNotesAfter,
                 projectTrackCreated = music.projectTrackCreated,
                 independentBankCreated = music.independentBankCreated,
+                instrumentChanges = music.instrumentChanges.map { change ->
+                    StoredAiMusicInstrumentMutationChange(
+                        index = change.index,
+                        beforeName = change.beforeName,
+                        afterName = change.afterName,
+                        beforeDescription = change.beforeDescription,
+                        afterDescription = change.afterDescription,
+                        changes = change.changes,
+                    )
+                },
+                affectedTrackNames = music.affectedTrackNames,
             )
         },
     )
@@ -693,6 +706,17 @@ class AiWorkspaceState(
                 totalNotesAfter = music.totalNotesAfter,
                 projectTrackCreated = music.projectTrackCreated,
                 independentBankCreated = music.independentBankCreated,
+                instrumentChanges = music.instrumentChanges.map { change ->
+                    SmeditMusicInstrumentMutationChange(
+                        index = change.index,
+                        beforeName = change.beforeName,
+                        afterName = change.afterName,
+                        beforeDescription = change.beforeDescription,
+                        afterDescription = change.afterDescription,
+                        changes = change.changes,
+                    )
+                },
+                affectedTrackNames = music.affectedTrackNames,
             )
         },
     )
@@ -1975,13 +1999,26 @@ private fun AiMutationApprovalCard(
                             "Name: ${music.sourceTrackName ?: music.targetTrackName} → ${music.targetTrackName}",
                             fontSize = fs.detail,
                         )
+                    } else if (music.operation == "instrument_edit") {
+                        if (music.affectedTrackNames.isNotEmpty()) {
+                            Text("Bank loaded by: ${music.affectedTrackNames.joinToString()}", fontSize = fs.detail)
+                        }
+                        music.instrumentChanges.forEach { change ->
+                            Text(
+                                "Sound #${change.index}: ${change.beforeName ?: change.beforeDescription} → " +
+                                    (change.afterName ?: change.afterDescription),
+                                fontSize = fs.detail,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            change.changes.forEach { detail -> Text(detail, fontSize = fs.detail) }
+                        }
                     } else music.sourceTrackId?.let { sourceId ->
                         Text(
                             "Source: ${music.sourceTrackName ?: sourceId} · $sourceId",
                             fontSize = fs.detail,
                         )
                     }
-                    if (music.operation != "rename") {
+                    if (music.operation !in setOf("rename", "instrument_edit")) {
                         if (music.beforeTempo != null && music.beforeTempo != music.afterTempo) {
                             Text("Tempo: ${music.beforeTempo} → ${music.afterTempo}", fontSize = fs.detail)
                         } else {

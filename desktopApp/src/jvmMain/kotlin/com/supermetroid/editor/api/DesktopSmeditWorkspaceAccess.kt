@@ -28,7 +28,14 @@ import com.supermetroid.editor.asm.snapshotRoomForResize
 import com.supermetroid.editor.ui.EditorState
 import com.supermetroid.editor.ui.MusicAiSupport
 import com.supermetroid.editor.ui.MusicCatalog
+import com.supermetroid.editor.ui.InstrumentDescriptions
+import com.supermetroid.editor.ui.MusicBankResolver
+import com.supermetroid.editor.ui.MusicInstrumentBanks
+import com.supermetroid.editor.ui.MusicSampleBanks
+import com.supermetroid.editor.ui.MusicSampleCatalog
+import com.supermetroid.editor.ui.NativeInstrumentSound
 import java.io.File
+import kotlin.math.roundToInt
 
 internal class DesktopSmeditWorkspaceAccess(
     private val editorState: EditorState,
@@ -248,6 +255,137 @@ internal class DesktopSmeditWorkspaceAccess(
             tickRangeStart = startTick,
             tickRangeEndExclusive = endTickExclusive,
             channels = channels,
+        )
+    }
+
+    override fun musicInstruments(
+        identifier: String,
+        instrumentIndices: Set<Int>,
+    ): SmeditMusicInstrumentBankDetails? {
+        val currentParser = parser() ?: return null
+        val project = editorState.project
+        val target = MusicAiSupport.track(currentParser, project, identifier) ?: return null
+        val songSet = target.info.songSet
+        val bankKey = MusicInstrumentBanks.key(songSet)
+        val sourceRam = MusicBankResolver.sourceRam(currentParser, project, songSet, includeOverrides = false)
+        val effectiveRam = MusicBankResolver.sourceRam(currentParser, project, songSet)
+        val baseline = com.supermetroid.editor.rom.NspcRenderer.readInstrumentTable(sourceRam)
+        val effective = com.supermetroid.editor.rom.NspcRenderer.readInstrumentTable(effectiveRam)
+        val samples = MusicSampleCatalog.read(effectiveRam)
+        val customSampleNames = project.musicInstrumentBanks[bankKey]?.samples.orEmpty().values.associate { sample ->
+            MusicSampleBanks.resourceId(sample) to sample.name
+        }
+        val storedSampleNames = project.musicSampleNames.asSequence()
+            .filter { (key, _) -> key.startsWith("$bankKey:") }
+            .associate { (key, value) -> key.removePrefix("$bankKey:") to value }
+        val sampleNames = customSampleNames + storedSampleNames
+        val sampleSources = samples.map { sample ->
+            val displayName = sampleNames[sample.resourceId] ?: sample.title
+            SmeditMusicSampleSourceDetails(
+                srcn = sample.srcn,
+                sourceType = if (sample.isNoise) "noise" else "sample",
+                noiseRate = (sample.srcn and 31).takeIf { sample.isNoise },
+                resourceId = sample.resourceId,
+                name = displayName,
+                description = if (sample.isNoise) {
+                    "Generated DSP noise at rate ${sample.srcn and 31}"
+                } else {
+                    "${sample.title} · ${sample.brrBytes} BRR bytes" +
+                        (sample.loopFrame?.let { " · loop at frame $it" } ?: "")
+                },
+                origin = sample.origin,
+            )
+        }
+        val sampleBySrcn = sampleSources.associateBy(SmeditMusicSampleSourceDetails::srcn)
+        val sampleNamesBySrcn = sampleSources.associate { it.srcn to it.name }
+        val bankTracks = MusicAiSupport.tracks(currentParser, project).filter { it.info.songSet == songSet }
+        val targetId = MusicAiSupport.trackId(target.info.songSet, target.info.playIndex)
+        val requested = (instrumentIndices.ifEmpty { effective.indices.toSet() }).sorted()
+        val customNames = project.musicInstrumentNames
+        val bankOverrides = project.musicInstrumentBanks[bankKey]?.instruments.orEmpty()
+        val sharedTracks = bankTracks.map { track ->
+            val notes = track.song.channels.sumOf { it.notes.size }
+            SmeditMusicInstrumentTrackUsage(
+                trackId = MusicAiSupport.trackId(track.info.songSet, track.info.playIndex),
+                trackName = track.info.name,
+                noteCount = notes,
+                usesInstrument = notes > 0,
+            )
+        }
+        val instruments = requested.mapNotNull { index ->
+            val entry = effective.getOrNull(index) ?: return@mapNotNull null
+            val source = baseline.getOrNull(index) ?: entry
+            val name = customNames[MusicTrackEdit.key(songSet, index)]
+            val targetNoteCount = target.song.channels.sumOf { channel -> channel.notes.count { it.instrument == index } }
+            val usage = bankTracks.map { track ->
+                val noteCount = track.song.channels.sumOf { channel -> channel.notes.count { it.instrument == index } }
+                SmeditMusicInstrumentTrackUsage(
+                    trackId = MusicAiSupport.trackId(track.info.songSet, track.info.playIndex),
+                    trackName = track.info.name,
+                    noteCount = noteCount,
+                    usesInstrument = noteCount > 0,
+                )
+            }
+            val cents = NativeInstrumentSound.tuningCents(entry, source.nativePitch)
+            val semitones = cents?.div(100.0)?.roundToInt()
+            val fine = cents?.let { (it - requireNotNull(semitones) * 100).roundToInt() }
+            val gainMode = when (NativeInstrumentSound.gainMode(entry)) {
+                NativeInstrumentSound.GainMode.FIXED -> "fixed"
+                NativeInstrumentSound.GainMode.FALL -> "linear_fall"
+                NativeInstrumentSound.GainMode.EXPONENTIAL_FALL -> "exponential_fall"
+                NativeInstrumentSound.GainMode.RISE -> "linear_rise"
+                NativeInstrumentSound.GainMode.BENT_RISE -> "bent_rise"
+            }
+            SmeditMusicInstrumentDetails(
+                index = index,
+                name = name,
+                description = InstrumentDescriptions.detail(entry, sampleNamesBySrcn),
+                projectEdited = index in bankOverrides,
+                nameEdited = name != null,
+                usedInTargetTrack = targetNoteCount > 0,
+                targetNoteCount = targetNoteCount,
+                srcn = entry.srcn,
+                sourceType = if (entry.srcn >= 0x80) "noise" else "sample",
+                sampleSource = entry.srcn.takeIf { it < 0x80 },
+                noiseRate = (entry.srcn and 31).takeIf { entry.srcn >= 0x80 },
+                sourceAvailable = entry.srcn in sampleBySrcn,
+                sourceName = sampleBySrcn[entry.srcn]?.name,
+                adsr1 = entry.adsr1,
+                adsr2 = entry.adsr2,
+                gain = entry.gain,
+                pitchAdj = entry.pitchAdj,
+                nativePitch = entry.nativePitch,
+                baselineNativePitch = source.nativePitch,
+                envelopeMode = if (NativeInstrumentSound.usesEnvelope(entry)) "adsr" else "gain",
+                attackRate = NativeInstrumentSound.attack(entry),
+                decayRate = NativeInstrumentSound.decay(entry),
+                sustainLevel = NativeInstrumentSound.sustain(entry),
+                sustainRate = NativeInstrumentSound.fade(entry),
+                gainMode = gainMode,
+                gainValue = NativeInstrumentSound.gainValue(entry),
+                transposeSemitones = semitones,
+                fineTuneCents = fine,
+                trackUsage = usage,
+            )
+        }
+        val sharedBank = bankTracks.size > 1
+        return SmeditMusicInstrumentBankDetails(
+            trackId = targetId,
+            trackName = target.info.name,
+            songSet = songSet,
+            bankName = MusicCatalog.bankName(project, songSet),
+            bankKey = bankKey,
+            sharedBank = sharedBank,
+            sharedTrackCount = bankTracks.size,
+            sharedTracks = sharedTracks,
+            requestedInstrumentIndices = requested,
+            instruments = instruments,
+            availableSampleSources = sampleSources,
+            warning = if (sharedBank) {
+                "Instrument edits affect every track that loads bank $bankKey, and sound effects may also use common slots. No independent bank will be created automatically."
+            } else {
+                "Instrument edits affect this entire bank, and sound effects may also use common slots."
+            },
         )
     }
 

@@ -239,6 +239,76 @@ data class SmeditMusicTrackDetails(
 )
 
 @Serializable
+data class SmeditMusicInstrumentTrackUsage(
+    val trackId: String,
+    val trackName: String,
+    val noteCount: Int,
+    val usesInstrument: Boolean,
+)
+
+@Serializable
+data class SmeditMusicSampleSourceDetails(
+    val srcn: Int,
+    val sourceType: String,
+    val noiseRate: Int? = null,
+    val resourceId: String,
+    val name: String,
+    val description: String,
+    val origin: String,
+)
+
+@Serializable
+data class SmeditMusicInstrumentDetails(
+    val index: Int,
+    val name: String? = null,
+    /** Editor-derived summary of the recording/noise source and active envelope. */
+    val description: String,
+    val projectEdited: Boolean,
+    val nameEdited: Boolean,
+    val usedInTargetTrack: Boolean,
+    val targetNoteCount: Int,
+    val srcn: Int,
+    val sourceType: String,
+    val sampleSource: Int? = null,
+    val noiseRate: Int? = null,
+    val sourceAvailable: Boolean,
+    val sourceName: String? = null,
+    val adsr1: Int,
+    val adsr2: Int,
+    val gain: Int,
+    val pitchAdj: Int,
+    val nativePitch: Int,
+    val baselineNativePitch: Int,
+    val envelopeMode: String,
+    val attackRate: Int,
+    val decayRate: Int,
+    val sustainLevel: Int,
+    val sustainRate: Int,
+    val gainMode: String,
+    val gainValue: Int,
+    val transposeSemitones: Int? = null,
+    val fineTuneCents: Int? = null,
+    val trackUsage: List<SmeditMusicInstrumentTrackUsage> = emptyList(),
+)
+
+@Serializable
+data class SmeditMusicInstrumentBankDetails(
+    val trackId: String,
+    val trackName: String,
+    val songSet: Int,
+    val bankName: String,
+    val bankKey: String,
+    val sharedBank: Boolean,
+    val sharedTrackCount: Int,
+    val sharedTracks: List<SmeditMusicInstrumentTrackUsage> = emptyList(),
+    val effectsMayShareInstruments: Boolean = true,
+    val requestedInstrumentIndices: List<Int> = emptyList(),
+    val instruments: List<SmeditMusicInstrumentDetails> = emptyList(),
+    val availableSampleSources: List<SmeditMusicSampleSourceDetails> = emptyList(),
+    val warning: String? = null,
+)
+
+@Serializable
 data class SmeditPatchSummary(
     val id: String,
     val name: String,
@@ -542,6 +612,7 @@ interface SmeditWorkspaceAccess {
         noteLimit: Int,
         commandLimit: Int,
     ): SmeditMusicTrackDetails? = null
+    fun musicInstruments(identifier: String, instrumentIndices: Set<Int>): SmeditMusicInstrumentBankDetails? = null
     fun patches(): List<SmeditPatchSummary>
     fun patch(identifier: String): SmeditPatchDetails?
     fun palettes(): List<SmeditPaletteSummary> = emptyList()
@@ -628,6 +699,18 @@ class SmeditToolRegistry(private val access: SmeditWorkspaceAccess) {
                     "end_tick" to integerSchema("Exclusive last tick to return. Defaults to 80001.", 1, 80001),
                     "note_limit" to integerSchema("Maximum notes returned across all selected channels, from 1 through 500.", 1, 500),
                     "command_limit" to integerSchema("Maximum commands returned across all selected channels, from 1 through 500.", 1, 500),
+                ),
+                required = listOf("track"),
+            ),
+            effect = SmeditToolEffect.READ_ONLY,
+        ),
+        SmeditToolDefinition(
+            name = "get_music_instruments",
+            description = "Inspect the effective shared sound bank for one track. Returns instrument names and derived descriptions, exact raw CAS values, semantic ADSR/Gain/tuning controls, per-track usage, available sample/noise sources, and shared-bank scope. Use these exact values before edit_music_instruments.",
+            inputSchema = objectSchema(
+                properties = mapOf(
+                    "track" to stringSchema("Stable track id such as 18:0E, or an exact unique track name."),
+                    "instrument_indices" to integerArraySchema("Optional instrument slots from 0 through 41. Omit to inspect all slots.", 0, 41),
                 ),
                 required = listOf("track"),
             ),
@@ -990,6 +1073,19 @@ class SmeditToolRegistry(private val access: SmeditWorkspaceAccess) {
             ),
             effect = SmeditToolEffect.MUTATION,
         ),
+        SmeditToolDefinition(
+            name = "edit_music_instruments",
+            description = "Stage atomic shared-bank instrument edits for explicit approval. Supports sample/noise source, ADSR or Gain mode and parameters, native or source-relative tuning, and instrument display names. Every edit requires the exact raw values and current name from get_music_instruments. Shared banks require acknowledge_shared_bank=true; no bank is cloned implicitly.",
+            inputSchema = objectSchema(
+                properties = mapOf(
+                    "track" to stringSchema("Stable target track id from get_music_instruments."),
+                    "acknowledge_shared_bank" to booleanSchema("Required and true when get_music_instruments reports sharedBank=true."),
+                    "instrument_edits" to musicInstrumentEditsSchema(),
+                ),
+                required = listOf("track", "instrument_edits"),
+            ),
+            effect = SmeditToolEffect.MUTATION,
+        ),
     )
 
     private val definitionsByName = definitions.associateBy(SmeditToolDefinition::name)
@@ -1058,6 +1154,15 @@ class SmeditToolRegistry(private val access: SmeditWorkspaceAccess) {
                     val track = access.musicTrack(identifier, channel, startTick, endTick, noteLimit, commandLimit)
                         ?: return failure("music_track_not_found", "No music track uniquely matches '$identifier'.")
                     success(json.encodeToJsonElement(SmeditMusicTrackDetails.serializer(), track))
+                }
+                "get_music_instruments" -> {
+                    val identifier = arguments.string("track")?.trim()?.takeIf(String::isNotEmpty)
+                        ?: return failure("invalid_arguments", "track is required.")
+                    val indices = arguments.intSet("instrument_indices", 0, 41)
+                        ?: return failure("invalid_arguments", "instrument_indices must be an array of integers from 0 through 41.")
+                    val details = access.musicInstruments(identifier, indices)
+                        ?: return failure("music_track_not_found", "No music track uniquely matches '$identifier'.")
+                    success(json.encodeToJsonElement(SmeditMusicInstrumentBankDetails.serializer(), details))
                 }
                 "list_room_fx" -> {
                     val query = arguments.string("query")?.trim().orEmpty()
@@ -1440,6 +1545,43 @@ class SmeditToolRegistry(private val access: SmeditWorkspaceAccess) {
                     put("instrument", integerSchema("Sound-bank instrument index from 0 through 41.", 0, 41))
                 })
                 put("required", JsonArray(listOf("operation", "channel").map(::JsonPrimitive)))
+                put("additionalProperties", false)
+            })
+        }
+
+        private fun musicInstrumentEditsSchema() = buildJsonObject {
+            put("type", "array")
+            put("description", "One through 42 unique instrument-slot edits. Copy every expected_* value from the latest get_music_instruments result. name is the editor display name; an empty name clears it. description is derived and therefore read-only.")
+            put("minItems", 1)
+            put("maxItems", 42)
+            put("items", buildJsonObject {
+                put("type", "object")
+                put("properties", buildJsonObject {
+                    put("index", integerSchema("Sound-bank instrument slot.", 0, 41))
+                    put("expected_srcn", integerSchema("Exact current srcn from inspection.", 0, 255))
+                    put("expected_adsr1", integerSchema("Exact current ADSR1 byte from inspection.", 0, 255))
+                    put("expected_adsr2", integerSchema("Exact current ADSR2 byte from inspection.", 0, 255))
+                    put("expected_gain", integerSchema("Exact current Gain byte from inspection.", 0, 255))
+                    put("expected_native_pitch", integerSchema("Exact current nativePitch from inspection.", 0, 65535))
+                    put("expected_name", stringSchema("Exact current custom name from inspection, or an empty string when name is null."))
+                    put("name", stringSchema("Optional editor display name up to 64 characters. Empty clears the custom name."))
+                    put("sample_source", integerSchema("Use an available BRR sample source from 0 through 63.", 0, 63))
+                    put("noise_rate", integerSchema("Use generated DSP noise at rate 0 through 31.", 0, 31))
+                    put("envelope_mode", enumSchema("Active envelope system.", listOf("adsr", "gain")))
+                    put("attack_rate", integerSchema("ADSR attack rate; 0 is slowest and 15 is fastest.", 0, 15))
+                    put("decay_rate", integerSchema("ADSR decay rate from 0 through 7.", 0, 7))
+                    put("sustain_level", integerSchema("ADSR sustain level from 0 through 7.", 0, 7))
+                    put("sustain_rate", integerSchema("ADSR held-note fade rate from 0 through 31; 0 holds.", 0, 31))
+                    put("gain_mode", enumSchema("Gain envelope shape.", listOf("fixed", "linear_fall", "exponential_fall", "linear_rise", "bent_rise")))
+                    put("gain_value", integerSchema("Gain level 0 through 127 in fixed mode, or rate 0 through 31 in a rate mode.", 0, 127))
+                    put("native_pitch", integerSchema("Exact native 8.8 tuning value. Conflicts with source-relative tuning fields.", 0, 65535))
+                    put("transpose_semitones", integerSchema("Absolute source-relative transpose from -24 through 24 semitones.", -24, 24))
+                    put("fine_tune_cents", integerSchema("Absolute source-relative fine tuning from -50 through 50 cents.", -50, 50))
+                })
+                put("required", JsonArray(listOf(
+                    "index", "expected_srcn", "expected_adsr1", "expected_adsr2", "expected_gain",
+                    "expected_native_pitch", "expected_name",
+                ).map(::JsonPrimitive)))
                 put("additionalProperties", false)
             })
         }
