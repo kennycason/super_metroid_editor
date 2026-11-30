@@ -559,6 +559,22 @@ class EditorState(
 
     var project by mutableStateOf(SmEditProject(romPath = ""))
         private set
+    private var projectBuildSettingsRevision by mutableStateOf(0)
+    val projectBuildVersionMajor: Int
+        get() {
+            projectBuildSettingsRevision
+            return project.versionMajor
+        }
+    val projectBuildVersionMinor: Int
+        get() {
+            projectBuildSettingsRevision
+            return project.versionMinor
+        }
+    val projectBuildName: String
+        get() {
+            projectBuildSettingsRevision
+            return project.buildName
+        }
     var projectFilePath: String = ""
         private set
     private var sourceRomData: ByteArray? = null
@@ -790,6 +806,22 @@ class EditorState(
         if (project.asmWorkspace.expandRomTo4MiB == enabled) return
         project.asmWorkspace.expandRomTo4MiB = enabled
         asmModeRevision++
+        dirty = true
+    }
+
+    fun setProjectBuildVersion(major: Int, minor: Int) {
+        require(major in 0..255 && minor in 0..255) { "ROM build version components must be between 0 and 255." }
+        if (project.versionMajor == major && project.versionMinor == minor) return
+        project.versionMajor = major
+        project.versionMinor = minor
+        projectBuildSettingsRevision++
+        dirty = true
+    }
+
+    fun setProjectBuildName(name: String) {
+        if (project.buildName == name) return
+        project.buildName = name
+        projectBuildSettingsRevision++
         dirty = true
     }
 

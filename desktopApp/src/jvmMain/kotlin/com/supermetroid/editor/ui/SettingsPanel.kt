@@ -478,14 +478,14 @@ private fun GeneralSettingsTab(
         ) {
             Text("ROM Build Version", fontSize = currentFontSize.body, color = MaterialTheme.colorScheme.onSurface)
             VersionDropdown(
-                value = editorState.project.versionMajor,
-                onValueChange = { editorState.project.versionMajor = it },
+                value = editorState.projectBuildVersionMajor,
+                onValueChange = { editorState.setProjectBuildVersion(it, editorState.projectBuildVersionMinor) },
                 fontSize = currentFontSize,
             )
             Text(".", fontSize = currentFontSize.body, color = MaterialTheme.colorScheme.onSurface)
             VersionDropdown(
-                value = editorState.project.versionMinor,
-                onValueChange = { editorState.project.versionMinor = it },
+                value = editorState.projectBuildVersionMinor,
+                onValueChange = { editorState.setProjectBuildVersion(editorState.projectBuildVersionMajor, it) },
                 fontSize = currentFontSize,
             )
         }
@@ -496,14 +496,14 @@ private fun GeneralSettingsTab(
             color = MaterialTheme.colorScheme.onSurface
         )
         AppTextInput(
-            value = editorState.project.buildName,
-            onValueChange = { editorState.project.buildName = it },
+            value = editorState.projectBuildName,
+            onValueChange = editorState::setProjectBuildName,
             placeholder = "Optional (e.g. kaizo, practice)",
             modifier = Modifier.fillMaxWidth(),
         )
         // ── Export filename preview ──
-        val build = editorState.project.buildName.trim()
-        val version = "v${editorState.project.versionMajor}.${editorState.project.versionMinor}"
+        val build = editorState.projectBuildName.trim()
+        val version = "v${editorState.projectBuildVersionMajor}.${editorState.projectBuildVersionMinor}"
         val suffix = if (build.isNotEmpty()) "$build-$version" else version
         Text(
             "Export: romname-$suffix.smc",
