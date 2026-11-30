@@ -23,6 +23,7 @@ internal class AsmInitialScrollBridge(
         val text = workspace.projectSourceText(PLM_SOURCE_FILE)
         return revision?.takeIf { it.first == text }?.second ?: AsmInitialScrollSource(text, catalog.symbols, context.identities()).also { revision = text to it }
     }
+    fun sourceText(): String = workspace.projectSourceText(PLM_SOURCE_FILE)
     fun isManaged(roomId: Int) = (project().rooms[project().roomKey(roomId)]?.asmInitialScrollSourceVersion ?: 0) != 0
     private fun dimensions(roomId: Int): Pair<Int, Int> {
         val room = project().rooms.getValue(project().roomKey(roomId))
@@ -92,6 +93,36 @@ internal class AsmInitialScrollBridge(
         val tidy = AsmInitialScrollSource(edited, catalog.symbols, context.identities()).tidy(room, external)
         val after = AsmInitialScrollSource(tidy, catalog.symbols, context.identities()).withComments(room, width, height)
         workspace.replaceProjectSource(PLM_SOURCE_FILE, current.text, after)
+    }
+
+    /** Build a complete checked source transition without publishing it. */
+    fun planEdits(roomId: Int, edits: List<Triple<String, Int, Int>>): String {
+        require(edits.isNotEmpty()) { "At least one initial scroll edit is required." }
+        edits.map { it.first }.distinct().forEach { stateId ->
+            val view = view(roomId, stateId)
+            require(view.problem == null && view.resource != null) {
+                view.problem ?: "Initial scroll state '$stateId' is unavailable."
+            }
+        }
+        val room = project().rooms.getValue(project().roomKey(roomId))
+        val (width, height) = dimensions(roomId)
+        val before = sourceText()
+        val edited = edits.fold(before) { text, (stateId, index, value) ->
+            AsmInitialScrollSource(text, catalog.symbols, context.identities())
+                .edit(room, stateId, width, height, index, value)
+        }
+        val external = workspace.projectSourceTextsExcept(PLM_SOURCE_FILE)
+            .flatMap { AsmInitialScrollSource.references(it).asSequence() }.toSet()
+        val tidy = AsmInitialScrollSource(edited, catalog.symbols, context.identities()).tidy(room, external)
+        val after = AsmInitialScrollSource(tidy, catalog.symbols, context.identities())
+            .withComments(room, width, height)
+        AsmInitialScrollSource(after, catalog.symbols, context.identities()).resources(room, width, height)
+        return after
+    }
+
+    fun replaceManagedSource(expected: String, replacement: String) {
+        require(sourceText() == expected) { "Initial scroll source changed after the AI plan was created. Nothing was changed." }
+        workspace.replaceProjectSource(PLM_SOURCE_FILE, expected, replacement)
     }
     fun cloneState(roomId: Int, templateId: String, newId: String) {
         if (!isManaged(roomId)) return

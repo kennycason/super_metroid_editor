@@ -91,6 +91,20 @@ class AsmDoorSourceTest {
         assertEquals(original, f.parser.parseDoorList(assertNotNull(f.parser.readRoomHeader(0x91F8)).doorOut).single())
     }
 
+    @Test fun `AI door planning stages a checked source replacement without publishing`() = runBlocking {
+        val f = fixture()
+        f.adopt()
+        val before = f.bridge.doors.sourceText()
+        val current = f.bridge.doors.view(0x91F8).resource!!.entries.single().entry()
+
+        val after = f.bridge.doors.planEdit(0x91F8, 0, current.copy(distFromDoor = 0x1234))
+
+        assertEquals(before, f.bridge.doors.sourceText(), "Planning must not publish DoorDef source")
+        f.bridge.doors.replaceManagedSource(before, after)
+        assertEquals(0x1234, f.bridge.doors.view(0x91F8).resource!!.entries.single().change.distFromDoor)
+        assertFails { f.bridge.doors.replaceManagedSource(before, after) }
+    }
+
     @Test fun `numeric arrivals retained by clone seeds reject moved or missing native labels`() {
         val native = mapOf("DoorASM_Test" to 0x9000)
         validateNativeDoorArrivalAnchor(0x9000, mapOf("DoorASM_Test" to 0x8F9000), native)

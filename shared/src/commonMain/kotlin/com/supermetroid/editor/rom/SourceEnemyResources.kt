@@ -32,6 +32,18 @@ fun enemyEntryFromFields(values: List<Int>): RomParser.EnemyEntry {
 }
 private fun enemyWordBytes(value: Int) = listOf(value.toByte(), (value ushr 8).toByte())
 
+/** Resolve CAS-backed mutations by their inspected slot; legacy project data keeps coordinate matching. */
+fun List<RomParser.EnemyEntry>.indexOfEnemyChangeOriginal(change: EnemyChange): Int {
+    val exactIndex = change.origIndex
+    if (exactIndex != null) {
+        val entry = getOrNull(exactIndex) ?: return -1
+        return exactIndex.takeIf {
+            entry.id == change.enemyId && entry.x == change.origX && entry.y == change.origY
+        } ?: -1
+    }
+    return indexOfFirst { it.id == change.enemyId && it.x == change.origX && it.y == change.origY }
+}
+
 /** Strict reads stay inside the pointer's bank; tolerant preview parsing cannot authorize ownership. */
 fun readSourceEnemyPopulation(parser: RomParser, pointer: Int, identity: String): SourceEnemyPopulation {
     if (pointer == 0 || pointer == 0xFFFF) return SourceEnemyPopulation(identity, emptyList(), 0)
@@ -75,9 +87,15 @@ fun applyEnemyChanges(entries: List<RomParser.EnemyEntry>, changes: List<EnemyCh
         val entry = RomParser.EnemyEntry(change.enemyId, change.x, change.y, change.initParam, change.properties, change.extra1, change.extra2, change.extra3)
         when (change.action) {
             "add" -> result.add(entry)
-            "remove" -> result.removeAll { it.id == change.enemyId && it.x == change.origX && it.y == change.origY }
+            "remove" -> if (change.origIndex != null) {
+                val index = result.indexOfEnemyChangeOriginal(change)
+                require(index >= 0) { "An exact enemy removal has no matching inspected placement." }
+                result.removeAt(index)
+            } else {
+                result.removeAll { it.id == change.enemyId && it.x == change.origX && it.y == change.origY }
+            }
             "update" -> {
-                val index = result.indexOfFirst { it.id == change.enemyId && it.x == change.origX && it.y == change.origY }
+                val index = result.indexOfEnemyChangeOriginal(change)
                 require(index >= 0) { "An enemy update has no matching original placement." }
                 result[index] = entry
             }

@@ -268,7 +268,9 @@ data class EnemyChange(
     val extra2: Int = 0,
     val extra3: Int = 0,
     val origX: Int = 0,       // for "remove"/"update": match the original position
-    val origY: Int = 0
+    val origY: Int = 0,
+    /** Exact state-local slot for CAS-backed edits; null preserves legacy coordinate matching. */
+    val origIndex: Int? = null,
 )
 
 /**

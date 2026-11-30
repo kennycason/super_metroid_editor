@@ -23,10 +23,13 @@ class SmeditToolRegistryTest {
             setOf(
                 "get_workspace_summary", "list_rooms", "get_room", "list_patches", "get_patch",
                 "list_room_fx", "get_editor_settings", "search_docs", "read_doc", "search_asm",
-                "list_palettes", "get_palette", "list_item_types", "list_room_items",
+                "list_project_files", "search_project_files", "read_project_file", "list_asm_files", "read_asm_file",
+                "get_project_changes", "validate_project", "find_resource_usages",
+                "list_palettes", "get_palette", "list_item_types", "list_room_items", "list_room_enemies", "list_room_scrolls", "list_room_doors",
                 "inspect_room_tiles", "find_room_tiles", "get_tileset_metatile",
                 "list_music_tracks", "get_music_track", "get_music_instruments",
-                "set_room_music", "set_room_state_fields", "configure_patch", "set_room_fx", "set_palette_colors", "place_item", "set_room_tiles",
+                "set_room_music", "set_room_state_fields", "configure_patch", "set_room_fx", "set_palette_colors", "place_item", "edit_room_item",
+                "add_room_enemy", "edit_room_enemy", "set_room_scrolls", "edit_room_door", "set_room_tiles",
                 "clone_music_track", "rename_music_track", "replace_music_track", "edit_music_track", "edit_music_instruments",
             ),
             registry.definitions.mapTo(mutableSetOf(), SmeditToolDefinition::name),
@@ -37,6 +40,11 @@ class SmeditToolRegistryTest {
         assertEquals(SmeditToolEffect.MUTATION, registry.definition("set_room_fx")?.effect)
         assertEquals(SmeditToolEffect.MUTATION, registry.definition("set_palette_colors")?.effect)
         assertEquals(SmeditToolEffect.MUTATION, registry.definition("place_item")?.effect)
+        assertEquals(SmeditToolEffect.MUTATION, registry.definition("edit_room_item")?.effect)
+        assertEquals(SmeditToolEffect.MUTATION, registry.definition("add_room_enemy")?.effect)
+        assertEquals(SmeditToolEffect.MUTATION, registry.definition("edit_room_enemy")?.effect)
+        assertEquals(SmeditToolEffect.MUTATION, registry.definition("set_room_scrolls")?.effect)
+        assertEquals(SmeditToolEffect.MUTATION, registry.definition("edit_room_door")?.effect)
         assertEquals(SmeditToolEffect.MUTATION, registry.definition("set_room_tiles")?.effect)
         assertEquals(SmeditToolEffect.MUTATION, registry.definition("clone_music_track")?.effect)
         assertEquals(SmeditToolEffect.MUTATION, registry.definition("rename_music_track")?.effect)
@@ -82,7 +90,7 @@ class SmeditToolRegistryTest {
             registry.definitions.filterNot {
                 it.name in setOf(
                     "set_room_music", "set_room_state_fields", "configure_patch", "set_room_fx", "set_palette_colors",
-                    "place_item", "set_room_tiles", "clone_music_track", "rename_music_track", "replace_music_track", "edit_music_track",
+                    "place_item", "edit_room_item", "add_room_enemy", "edit_room_enemy", "set_room_scrolls", "edit_room_door", "set_room_tiles", "clone_music_track", "rename_music_track", "replace_music_track", "edit_music_track",
                     "edit_music_instruments",
                 )
             }
@@ -146,6 +154,54 @@ class SmeditToolRegistryTest {
         val invalid = registry.execute("get_room", buildJsonObject { put("room_id", "not-a-room") })
         assertTrue(invalid.isError)
         assertEquals("invalid_room_id", invalid.errorCode())
+    }
+
+    @Test
+    fun `enemy inspection returns exact state local handles and paired graphics`() {
+        val result = registry.execute("list_room_enemies", buildJsonObject { put("room_id", "91F8") })
+
+        assertFalse(result.isError)
+        val state = result.output.getValue("data").jsonObject.getValue("states").jsonArray.single().jsonObject
+        assertEquals(3, state.getValue("killCount").jsonPrimitive.content.toInt())
+        val enemy = state.getValue("enemies").jsonArray.single().jsonObject
+        assertEquals(0, enemy.getValue("index").jsonPrimitive.content.toInt())
+        assertEquals(0xD13F, enemy.getValue("enemyId").jsonPrimitive.content.toInt())
+        assertEquals(0xDEF0, enemy.getValue("extra3").jsonPrimitive.content.toInt())
+        val graphics = state.getValue("graphics").jsonArray.single().jsonObject
+        assertEquals(0xD13F, graphics.getValue("enemyId").jsonPrimitive.content.toInt())
+        assertEquals(1, graphics.getValue("paletteOffset").jsonPrimitive.content.toInt())
+    }
+
+    @Test
+    fun `initial scroll inspection returns state coordinates values and sharing identity`() {
+        val result = registry.execute("list_room_scrolls", buildJsonObject { put("room_id", "91F8") })
+
+        assertFalse(result.isError)
+        val data = result.output.getValue("data").jsonObject
+        assertEquals(2, data.getValue("widthScreens").jsonPrimitive.content.toInt())
+        assertEquals(2, data.getValue("heightScreens").jsonPrimitive.content.toInt())
+        val state = data.getValue("states").jsonArray.single().jsonObject
+        assertEquals("scrolls-1", state.getValue("resourceId").jsonPrimitive.content)
+        val green = state.getValue("cells").jsonArray.last().jsonObject
+        assertEquals(1, green.getValue("x").jsonPrimitive.content.toInt())
+        assertEquals(1, green.getValue("y").jsonPrimitive.content.toInt())
+        assertEquals(2, green.getValue("value").jsonPrimitive.content.toInt())
+        assertEquals("Green", green.getValue("valueName").jsonPrimitive.content)
+    }
+
+    @Test
+    fun `door inspection returns exact native fields and shared consumers`() {
+        val result = registry.execute("list_room_doors", buildJsonObject { put("room_id", "91F8") })
+
+        assertFalse(result.isError)
+        val data = result.output.getValue("data").jsonObject
+        val door = data.getValue("doors").jsonArray.single().jsonObject
+        assertEquals(0x9000, door.getValue("doorDefPointer").jsonPrimitive.content.toInt())
+        assertEquals("0x9AD9", door.getValue("destinationRoomId").jsonPrimitive.content)
+        assertEquals("Right", door.getValue("directionName").jsonPrimitive.content)
+        assertEquals(0x8000, door.getValue("distanceFromDoor").jsonPrimitive.content.toInt())
+        assertTrue(door.getValue("shared").jsonPrimitive.content.toBoolean())
+        assertEquals(2, door.getValue("sharedConsumers").jsonArray.size)
     }
 
     @Test
@@ -253,6 +309,41 @@ class SmeditToolRegistryTest {
     }
 
     @Test
+    fun `project source changes validation and usage tools stay bounded`() {
+        val files = registry.execute("list_project_files", buildJsonObject { put("query", "readme") })
+        assertFalse(files.isError)
+        assertEquals("README.md", files.output.getValue("data").jsonArray.single().jsonObject
+            .getValue("path").jsonPrimitive.content)
+
+        val blankSearch = registry.execute("search_project_files", buildJsonObject { put("query", "  ") })
+        assertTrue(blankSearch.isError)
+        assertEquals(0, access.projectSearchCount)
+
+        val asmRead = registry.execute("read_asm_file", buildJsonObject {
+            put("file_id", "bank_91.asm")
+            put("max_lines", 201)
+        })
+        assertTrue(asmRead.isError)
+        assertEquals("invalid_arguments", asmRead.errorCode())
+
+        val changes = registry.execute("get_project_changes", JsonObject(emptyMap()))
+        assertFalse(changes.isError)
+        assertEquals(1, changes.output.getValue("data").jsonObject.getValue("projectChangeCount").jsonPrimitive.content.toInt())
+
+        val validation = registry.execute("validate_project", buildJsonObject { put("limit", 500) })
+        assertFalse(validation.isError)
+        assertEquals(100, access.lastValidationLimit)
+
+        val usages = registry.execute("find_resource_usages", buildJsonObject {
+            put("identifier", "18:05")
+            put("resource_type", "music_track")
+            put("limit", 500)
+        })
+        assertFalse(usages.isError)
+        assertEquals(100, access.lastUsageLimit)
+    }
+
+    @Test
     fun `unknown tools return structured errors without invoking access`() {
         val result = registry.execute("write_arbitrary_rom", JsonObject(emptyMap()))
         assertTrue(result.isError)
@@ -267,6 +358,9 @@ class SmeditToolRegistryTest {
         var searchCount = 0
         var lastSearchLimit = 0
         var lastDocsLimit = 0
+        var projectSearchCount = 0
+        var lastValidationLimit = 0
+        var lastUsageLimit = 0
 
         override fun workspaceSummary() = SmeditWorkspaceSummary(projectLoaded = true, roomCount = 2)
 
@@ -512,6 +606,121 @@ class SmeditToolRegistryTest {
             )
         } else null
 
+        override fun roomEnemies(roomId: Int) = if (roomId == 0x91F8) {
+            SmeditRoomEnemiesDetails(
+                roomId = "0x91F8",
+                roomName = "Landing Site",
+                widthPixels = 1280,
+                heightPixels = 512,
+                sourceManaged = false,
+                states = listOf(
+                    SmeditRoomEnemyState(
+                        id = "state-1",
+                        index = 0,
+                        condition = "Default",
+                        killCount = 3,
+                        enemies = listOf(
+                            SmeditPlacedEnemy(
+                                index = 0,
+                                enemyId = 0xD13F,
+                                enemyIdHex = "0xD13F",
+                                name = "Ripper",
+                                x = 40,
+                                y = 56,
+                                initParam = 0x1234,
+                                initParamHex = "0x1234",
+                                properties = 0x2800,
+                                propertiesHex = "0x2800",
+                                extra1 = 0x5678,
+                                extra1Hex = "0x5678",
+                                extra2 = 0x9ABC,
+                                extra2Hex = "0x9ABC",
+                                extra3 = 0xDEF0,
+                                extra3Hex = "0xDEF0",
+                            ),
+                        ),
+                        graphics = listOf(
+                            SmeditEnemyGraphicsEntry(
+                                enemyId = 0xD13F,
+                                enemyIdHex = "0xD13F",
+                                name = "Ripper",
+                                vramDestination = 1,
+                                vramDestinationHex = "0x0001",
+                                paletteOffset = 1,
+                            ),
+                        ),
+                    ),
+                ),
+            )
+        } else null
+
+        override fun roomScrolls(roomId: Int) = if (roomId == 0x91F8) {
+            SmeditRoomScrollsDetails(
+                roomId = "0x91F8",
+                roomName = "Landing Site",
+                widthScreens = 2,
+                heightScreens = 2,
+                sourceManaged = false,
+                states = listOf(
+                    SmeditRoomScrollState(
+                        id = "state-1",
+                        index = 0,
+                        condition = "Default",
+                        resourceId = "scrolls-1",
+                        cells = listOf(
+                            SmeditRoomScrollCell(0, 0, 0, "Red"),
+                            SmeditRoomScrollCell(1, 0, 1, "Blue"),
+                            SmeditRoomScrollCell(0, 1, 1, "Blue"),
+                            SmeditRoomScrollCell(1, 1, 2, "Green"),
+                        ),
+                    ),
+                ),
+            )
+        } else null
+
+        override fun roomDoors(roomId: Int) = if (roomId == 0x91F8) {
+            SmeditRoomDoorsDetails(
+                roomId = "0x91F8",
+                roomName = "Landing Site",
+                sourceManaged = false,
+                doors = listOf(
+                    SmeditRoomDoor(
+                        index = 0,
+                        identity = 0,
+                        kind = "connection",
+                        editable = false,
+                        doorDefPointer = 0x9000,
+                        doorDefPointerHex = "0x9000",
+                        destinationRoomId = "0x9AD9",
+                        destinationRoomName = "Green Brinstar",
+                        bitflag = 0,
+                        bitflagHex = "0x0000",
+                        direction = 0,
+                        directionName = "Right",
+                        closure = 0,
+                        closureName = "None",
+                        elevator = false,
+                        crossArea = true,
+                        doorCapCode = 0x0081,
+                        doorCapCodeHex = "0x0081",
+                        doorCapX = 0x81,
+                        doorCapY = 0,
+                        screenX = 0,
+                        screenY = 0,
+                        distanceFromDoor = 0x8000,
+                        distanceFromDoorHex = "0x8000",
+                        entryCode = 0,
+                        entryCodeHex = "0x0000",
+                        shared = true,
+                        sharedConsumers = listOf(
+                            SmeditDoorConsumer("0x91F8", "Landing Site", 0),
+                            SmeditDoorConsumer("0x9AD9", "Green Brinstar", 1),
+                        ),
+                    ),
+                ),
+            )
+        } else null
+
         private fun metatile() = SmeditMetatileDetails(
             tileset = 0,
             metatileId = 3,
@@ -619,6 +828,38 @@ class SmeditToolRegistryTest {
 
         override fun readDoc(path: String, startLine: Int, maxLines: Int) =
             SmeditDocumentationExcerpt(path, startLine, startLine + maxLines - 1, "Safe writes")
+
+        override fun projectFiles() = listOf(SmeditProjectFileSummary("README.md", "md", 100, 10))
+
+        override fun searchProjectFiles(query: String, limit: Int): List<SmeditProjectFileMatch> {
+            projectSearchCount++
+            return listOf(SmeditProjectFileMatch("README.md", 2, 1, "Project intent"))
+        }
+
+        override fun readProjectFile(path: String, startLine: Int, maxLines: Int) =
+            SmeditProjectFileExcerpt(path, startLine, startLine + maxLines - 1, "Project intent")
+
+        override fun asmFiles() = listOf(SmeditAsmFileSummary("bank_91.asm", "Bank 91", true, 20, 200))
+
+        override fun readAsmFile(fileId: String, startLine: Int, maxLines: Int) =
+            SmeditAsmFileExcerpt(fileId, "Bank 91", true, startLine, startLine + maxLines - 1, "Samus:")
+
+        override fun projectChanges() = SmeditProjectChanges(
+            dirty = true,
+            projectCategoryCount = 1,
+            projectChangeCount = 1,
+            categories = listOf(SmeditProjectChangeCategory("edited_rooms", 1)),
+        )
+
+        override fun validateProject(limit: Int): SmeditValidationReport {
+            lastValidationLimit = limit
+            return SmeditValidationReport(2, 0, 0, 0, false, emptyList())
+        }
+
+        override fun findResourceUsages(resourceType: String, identifier: String, limit: Int): List<SmeditResourceUsage> {
+            lastUsageLimit = limit
+            return listOf(SmeditResourceUsage(resourceType, identifier, "room_state_music", "room", "0x91F8", "Landing Site", "Uses track"))
+        }
 
         override fun searchAsm(query: String, limit: Int): List<SmeditAsmSearchMatch> {
             searchCount++

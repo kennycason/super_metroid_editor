@@ -146,6 +146,9 @@ class OpenAiProviderTest {
         val firstPayload = Json.parseToJsonElement(transport.requests[0].body!!).jsonObject
         assertEquals("get_room", firstPayload.getValue("tools").jsonArray.single().jsonObject.getValue("name").jsonPrimitive.content)
         assertTrue(firstPayload.getValue("instructions").jsonPrimitive.content.contains("lossless set_room_tiles donor copies"))
+        assertTrue(firstPayload.getValue("instructions").jsonPrimitive.content.contains("all eight expected words"))
+        assertTrue(firstPayload.getValue("instructions").jsonPrimitive.content.contains("not scroll-trigger PLM command streams"))
+        assertTrue(firstPayload.getValue("instructions").jsonPrimitive.content.contains("Door field edits do not create reciprocal connections"))
         val continuation = Json.parseToJsonElement(transport.requests[1].body!!).jsonObject
         assertEquals("resp_tool", continuation.getValue("previous_response_id").jsonPrimitive.content)
         val output = continuation.getValue("input").jsonArray.single().jsonObject

@@ -3,19 +3,28 @@ package com.supermetroid.editor.api
 import com.supermetroid.editor.asm.AsmWorkspaceState
 import com.supermetroid.editor.asm.objectSourceTestRom
 import com.supermetroid.editor.data.FxChange
+import com.supermetroid.editor.data.DoorChange
+import com.supermetroid.editor.data.RoomHeaderChange
 import com.supermetroid.editor.data.RoomInfo
+import com.supermetroid.editor.data.ScrollChange
+import com.supermetroid.editor.data.SmEditProject
 import com.supermetroid.editor.rom.RomParser
 import com.supermetroid.editor.rom.LZ5Compressor
 import com.supermetroid.editor.rom.TileGraphics
 import com.supermetroid.editor.rom.TestRomHelper
 import com.supermetroid.editor.rom.SourceFxResource
+import com.supermetroid.editor.rom.SourceEnemyGraphics
+import com.supermetroid.editor.rom.SourceEnemyPopulation
 import com.supermetroid.editor.rom.emptyDefaultFxEntry
 import com.supermetroid.editor.rom.ensureStateManifest
 import com.supermetroid.editor.ui.EditorState
 import kotlin.test.Test
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.test.assertEquals
+import java.io.File
+import kotlin.io.path.createTempDirectory
 
 class DesktopSmeditWorkspaceAccessTest {
     @Test
@@ -113,6 +122,57 @@ class DesktopSmeditWorkspaceAccessTest {
     }
 
     @Test
+    fun `project files expose hack notes while excluding payloads and traversal`() {
+        val root = createTempDirectory("smedit-ai-project-").toFile()
+        try {
+            File(root, "README.md").writeText("# Test Hack\nBaby room must stay safe.\n")
+            File(root, "notes.txt").writeText("Heat during escape is intentional.\n")
+            File(root, "Test.smedit").writeText("{\"large\":\"payload\"}")
+            File(root, "states").mkdirs()
+            File(root, "states/slot_0.meta.json").writeText("{\"state\":true}")
+            val editor = EditorState().also {
+                it.initForProject(File(root, "Test.smedit"), SmEditProject(romPath = ""))
+            }
+            val access = DesktopSmeditWorkspaceAccess(
+                editorState = editor,
+                asmWorkspaceState = AsmWorkspaceState(),
+                parser = { null },
+                roomInfos = { emptyList() },
+                selectedRoom = { null },
+            )
+
+            assertEquals(listOf("README.md", "notes.txt"), access.projectFiles().map { it.path })
+            val match = access.searchProjectFiles("baby room", 10).single()
+            assertEquals("README.md", match.path)
+            assertEquals(2, match.line)
+            assertTrue(access.readProjectFile("README.md", 1, 20)?.text?.contains("must stay safe") == true)
+            assertNull(access.readProjectFile("Test.smedit", 1, 20))
+            assertNull(access.readProjectFile("../README.md", 1, 20))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `project change inventory and validator use live semantic state`() {
+        val parser = RomParser(objectSourceTestRom())
+        val editor = EditorState()
+        editor.project.getOrCreateRoom(0x91F8).roomHeaderChange = RoomHeaderChange(mapX = 4)
+        val access = DesktopSmeditWorkspaceAccess(
+            editorState = editor,
+            asmWorkspaceState = AsmWorkspaceState(),
+            parser = { parser },
+            roomInfos = { listOf(RoomInfo("0x91F8", "landing-site", "Landing Site")) },
+            selectedRoom = { null },
+        )
+
+        val changes = access.projectChanges()
+        assertEquals(1, changes.categories.single { it.category == "edited_rooms" }.count)
+        assertTrue(changes.categories.single { it.category == "edited_rooms" }.details.single().contains("Landing Site"))
+        assertEquals(1, access.validateProject(100).roomCount)
+    }
+
+    @Test
     fun `palette and item catalogs expose boss colors and state aware room items`() {
         val parser = RomParser(objectSourceTestRom())
         val access = DesktopSmeditWorkspaceAccess(
@@ -145,6 +205,91 @@ class DesktopSmeditWorkspaceAccessTest {
         val roomItems = access.roomItems(0x91F8)
         assertEquals(2, roomItems?.states?.size)
         assertEquals(32, roomItems?.widthBlocks)
+    }
+
+    @Test
+    fun `enemy inspection exposes state local eight word handles and paired graphics`() {
+        val actor = RomParser.EnemyEntry(0xD13F, 40, 56, 0x1234, 0x2800, 0x5678, 0x9ABC, 0xDEF0)
+        val parser = RomParser(enemyInspectionRom(actor))
+        val access = DesktopSmeditWorkspaceAccess(
+            editorState = EditorState(),
+            asmWorkspaceState = AsmWorkspaceState(),
+            parser = { parser },
+            roomInfos = { listOf(RoomInfo("0x91F8", "landing-site", "Landing Site")) },
+            selectedRoom = { null },
+        )
+
+        val inspected = access.roomEnemies(0x91F8)!!
+
+        assertEquals(2, inspected.states.size)
+        assertEquals(1, inspected.states.first().killCount)
+        val enemy = inspected.states.first().enemies.single()
+        assertEquals(0, enemy.index)
+        assertEquals(actor.id, enemy.enemyId)
+        assertEquals(actor.extra3, enemy.extra3)
+        val graphics = inspected.states.first().graphics.single()
+        assertEquals(actor.id, graphics.enemyId)
+        assertEquals(1, graphics.paletteOffset)
+    }
+
+    @Test
+    fun `initial scroll inspection resolves every state and state local project overrides`() {
+        val parser = RomParser(scrollInspectionRom())
+        val editor = EditorState()
+        val room = editor.project.getOrCreateRoom(0x91F8)
+        room.ensureStateManifest(parser)
+        room.states[1].scrollChanges += ScrollChange(0, 0, 0, 2)
+        val access = DesktopSmeditWorkspaceAccess(
+            editorState = editor,
+            asmWorkspaceState = AsmWorkspaceState(),
+            parser = { parser },
+            roomInfos = { listOf(RoomInfo("0x91F8", "landing-site", "Landing Site")) },
+            selectedRoom = { null },
+        )
+
+        val inspected = access.roomScrolls(0x91F8)!!
+
+        assertEquals(2, inspected.widthScreens)
+        assertEquals(2, inspected.heightScreens)
+        assertEquals(2, inspected.states.size)
+        assertEquals(listOf(1, 1, 0, 2), inspected.states[0].cells.map { it.value })
+        assertEquals(listOf(2, 1, 2, 1), inspected.states[1].cells.map { it.value })
+        assertEquals("Green", inspected.states[1].cells.first().valueName)
+        assertTrue(inspected.states[0].resourceId != inspected.states[1].resourceId)
+    }
+
+    @Test
+    fun `door inspection exposes exact effective fields and semantic components`() {
+        val parser = RomParser(doorInspectionRom())
+        val editor = EditorState()
+        editor.project.getOrCreateRoom(0x91F8).doorChanges += DoorChange(
+            doorIndex = 0,
+            destRoomPtr = 0x91F8,
+            bitflag = 0x0100,
+            doorCapCode = 0x0101,
+            screenX = 1,
+            screenY = 0,
+            distFromDoor = 0x9000,
+            entryCode = 0,
+        )
+        val access = DesktopSmeditWorkspaceAccess(
+            editorState = editor,
+            asmWorkspaceState = AsmWorkspaceState(),
+            parser = { parser },
+            roomInfos = { listOf(RoomInfo("0x91F8", "landing-site", "Landing Site")) },
+            selectedRoom = { null },
+        )
+
+        val inspected = access.roomDoors(0x91F8)!!
+        val door = inspected.doors.single()
+
+        assertFalse(inspected.sourceManaged)
+        assertEquals(0x9000, door.doorDefPointer)
+        assertEquals("0x91F8", door.destinationRoomId)
+        assertEquals("Left", door.directionName)
+        assertEquals(1, door.screenX)
+        assertEquals(0x9000, door.distanceFromDoor)
+        assertTrue(door.editable)
     }
 
     @Test
@@ -248,5 +393,53 @@ class DesktopSmeditWorkspaceAccessTest {
         long(entry, 0xA18000)
         long(entry + 3, 0xA28000)
         long(entry + 6, 0xA38000)
+    }
+
+    private fun enemyInspectionRom(actor: RomParser.EnemyEntry): ByteArray = objectSourceTestRom().also { rom ->
+        fun word(pc: Int, value: Int) {
+            rom[pc] = value.toByte()
+            rom[pc + 1] = (value ushr 8).toByte()
+        }
+        for (stateDataPc in listOf(0x791F8 + 18, 0x79300)) {
+            word(stateDataPc + 8, 0x8800)
+            word(stateDataPc + 10, 0x8800)
+        }
+        SourceEnemyPopulation("test population", listOf(actor), 1).bytes().copyInto(rom, 0x108800)
+        SourceEnemyGraphics("test graphics", listOf(RomParser.EnemyGfxEntry(actor.id, 1))).bytes()
+            .copyInto(rom, 0x1A0800)
+        val speciesPc = 0x100000 + (actor.id and 0x7FFF)
+        word(speciesPc, 32)
+        rom[speciesPc + 12] = 0xA2.toByte()
+        word(speciesPc + 54, actor.id)
+        rom[speciesPc + 56] = 0xAD.toByte()
+    }
+
+    private fun scrollInspectionRom(): ByteArray = objectSourceTestRom().also { rom ->
+        fun word(pc: Int, value: Int) {
+            rom[pc] = value.toByte()
+            rom[pc + 1] = (value ushr 8).toByte()
+        }
+        word(0x791F8 + 18 + 14, 0x8800)
+        word(0x79300 + 14, 0x8810)
+        byteArrayOf(0, 1, 2, 1).copyInto(rom, 0x78800)
+        byteArrayOf(1, 1, 0, 2).copyInto(rom, 0x78810)
+    }
+
+    private fun doorInspectionRom(): ByteArray = objectSourceTestRom().also { rom ->
+        fun word(pc: Int, value: Int) {
+            rom[pc] = value.toByte()
+            rom[pc + 1] = (value ushr 8).toByte()
+        }
+        word(0x791F8 + 9, 0x8800)
+        word(0x78800, 0x9000)
+        word(0x78802, 0)
+        val door = 0x19000
+        word(door, 0x91F8)
+        word(door + 2, 0)
+        word(door + 4, 0x0101)
+        rom[door + 6] = 0
+        rom[door + 7] = 0
+        word(door + 8, 0x8000)
+        word(door + 10, 0)
     }
 }

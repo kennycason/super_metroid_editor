@@ -42,7 +42,13 @@ import com.supermetroid.editor.api.SmeditPaletteColorChange
 import com.supermetroid.editor.api.SmeditPaletteMutationPlan
 import com.supermetroid.editor.api.SmeditPaletteTargetMutationPlan
 import com.supermetroid.editor.api.SmeditItemMutationPlan
+import com.supermetroid.editor.api.SmeditEnemyMutationPlan
+import com.supermetroid.editor.api.SmeditPlacedEnemy
 import com.supermetroid.editor.api.SmeditRoomDetails
+import com.supermetroid.editor.api.SmeditRoomScrollChangePlan
+import com.supermetroid.editor.api.SmeditRoomScrollsMutationPlan
+import com.supermetroid.editor.api.SmeditDoorMutationPlan
+import com.supermetroid.editor.api.SmeditRoomDoor
 import com.supermetroid.editor.api.SmeditRoomSummary
 import com.supermetroid.editor.api.SmeditToolRegistry
 import com.supermetroid.editor.api.SmeditToolDefinition
@@ -325,6 +331,102 @@ class AiWorkspaceMutationTest {
         assertEquals("state-1", fields?.stateId)
         assertEquals("Music data", fields?.changes?.first()?.label)
         assertEquals(0x24, fields?.changes?.first()?.after)
+        assertEquals(AiToolActivityStatus.APPLIED, message.status)
+    }
+
+    @Test
+    fun `enemy approval details survive restart`() {
+        val registry = SmeditToolRegistry(EmptyWorkspace())
+        val state = AiWorkspaceState(
+            credentialStore = AiCredentialStore(temporary) { null },
+            conversationStore = AiConversationStore(temporary),
+            providerList = emptyList(),
+            toolRegistry = registry,
+            mutationController = FakeMutationController(),
+        )
+        state.executeToolCall(
+            registry,
+            AiToolCall("enemy-call", "edit_room_enemy", buildJsonObject {}, "{}"),
+        )
+        runBlocking { state.approvePendingMutation() }
+
+        val restored = AiWorkspaceState(
+            credentialStore = AiCredentialStore(temporary) { null },
+            conversationStore = AiConversationStore(temporary),
+            providerList = emptyList(),
+            toolRegistry = registry,
+            mutationController = FakeMutationController(),
+        )
+        val message = restored.conversationItems.first() as AiMutationPlanMessage
+
+        assertEquals(SmeditMutationPlanKind.ENEMY, message.plan.kind)
+        assertEquals(0xDEF0, message.plan.enemy?.before?.extra3)
+        assertEquals(64, message.plan.enemy?.after?.x)
+        assertEquals(AiToolActivityStatus.APPLIED, message.status)
+    }
+
+    @Test
+    fun `initial scroll approval details survive restart`() {
+        val registry = SmeditToolRegistry(EmptyWorkspace())
+        val state = AiWorkspaceState(
+            credentialStore = AiCredentialStore(temporary) { null },
+            conversationStore = AiConversationStore(temporary),
+            providerList = emptyList(),
+            toolRegistry = registry,
+            mutationController = FakeMutationController(),
+        )
+        state.executeToolCall(
+            registry,
+            AiToolCall("scroll-call", "set_room_scrolls", buildJsonObject {}, "{}"),
+        )
+        runBlocking { state.approvePendingMutation() }
+
+        val restored = AiWorkspaceState(
+            credentialStore = AiCredentialStore(temporary) { null },
+            conversationStore = AiConversationStore(temporary),
+            providerList = emptyList(),
+            toolRegistry = registry,
+            mutationController = FakeMutationController(),
+        )
+        val message = restored.conversationItems.first() as AiMutationPlanMessage
+        val scrolls = message.plan.roomScrolls
+
+        assertEquals(SmeditMutationPlanKind.ROOM_SCROLLS, message.plan.kind)
+        assertEquals("state-2", scrolls?.changes?.single()?.stateId)
+        assertEquals(0, scrolls?.changes?.single()?.beforeValue)
+        assertEquals("Green", scrolls?.changes?.single()?.afterName)
+        assertEquals(AiToolActivityStatus.APPLIED, message.status)
+    }
+
+    @Test
+    fun `door approval details survive restart`() {
+        val registry = SmeditToolRegistry(EmptyWorkspace())
+        val state = AiWorkspaceState(
+            credentialStore = AiCredentialStore(temporary) { null },
+            conversationStore = AiConversationStore(temporary),
+            providerList = emptyList(),
+            toolRegistry = registry,
+            mutationController = FakeMutationController(),
+        )
+        state.executeToolCall(
+            registry,
+            AiToolCall("door-call", "edit_room_door", buildJsonObject {}, "{}"),
+        )
+        runBlocking { state.approvePendingMutation() }
+
+        val restored = AiWorkspaceState(
+            credentialStore = AiCredentialStore(temporary) { null },
+            conversationStore = AiConversationStore(temporary),
+            providerList = emptyList(),
+            toolRegistry = registry,
+            mutationController = FakeMutationController(),
+        )
+        val message = restored.conversationItems.first() as AiMutationPlanMessage
+        val door = message.plan.door
+
+        assertEquals(SmeditMutationPlanKind.DOOR, message.plan.kind)
+        assertEquals(0x8000, door?.before?.distanceFromDoor)
+        assertEquals(0x9000, door?.after?.distanceFromDoor)
         assertEquals(AiToolActivityStatus.APPLIED, message.status)
     }
 
@@ -766,6 +868,106 @@ class AiWorkspaceMutationTest {
                         sourceManaged = false,
                     ),
                 )
+                "edit_room_enemy" -> {
+                    val before = SmeditPlacedEnemy(
+                        index = 0,
+                        enemyId = 0xD13F,
+                        enemyIdHex = "0xD13F",
+                        name = "Ripper",
+                        x = 40,
+                        y = 56,
+                        initParam = 0x1234,
+                        initParamHex = "0x1234",
+                        properties = 0x2800,
+                        propertiesHex = "0x2800",
+                        extra1 = 0x5678,
+                        extra1Hex = "0x5678",
+                        extra2 = 0x9ABC,
+                        extra2Hex = "0x9ABC",
+                        extra3 = 0xDEF0,
+                        extra3Hex = "0xDEF0",
+                    )
+                    base.copy(
+                        title = "Update Ripper",
+                        kind = SmeditMutationPlanKind.ENEMY,
+                        enemy = SmeditEnemyMutationPlan(
+                            operation = "update",
+                            roomId = "0x91F8",
+                            roomName = "Landing Site",
+                            stateId = "state-1",
+                            stateCondition = "Default",
+                            enemyIndex = 0,
+                            before = before,
+                            after = before.copy(x = 64),
+                            sourceManaged = false,
+                        ),
+                    )
+                }
+                "set_room_scrolls" -> base.copy(
+                    title = "Edit initial scrolls in Landing Site",
+                    kind = SmeditMutationPlanKind.ROOM_SCROLLS,
+                    roomScrolls = SmeditRoomScrollsMutationPlan(
+                        roomId = "0x91F8",
+                        roomName = "Landing Site",
+                        widthScreens = 2,
+                        heightScreens = 2,
+                        sourceManaged = false,
+                        changes = listOf(
+                            SmeditRoomScrollChangePlan(
+                                stateId = "state-2",
+                                stateCondition = "Standard (default)",
+                                x = 1,
+                                y = 1,
+                                beforeValue = 0,
+                                beforeName = "Red",
+                                afterValue = 2,
+                                afterName = "Green",
+                            ),
+                        ),
+                    ),
+                )
+                "edit_room_door" -> {
+                    val before = SmeditRoomDoor(
+                        index = 0,
+                        identity = 0,
+                        kind = "connection",
+                        editable = true,
+                        doorDefPointer = 0x9000,
+                        doorDefPointerHex = "0x9000",
+                        destinationRoomId = "0x9AD9",
+                        destinationRoomName = "Green Brinstar",
+                        bitflag = 0x0040,
+                        bitflagHex = "0x0040",
+                        direction = 0,
+                        directionName = "Right",
+                        closure = 0,
+                        closureName = "None",
+                        elevator = false,
+                        crossArea = true,
+                        doorCapCode = 0x0101,
+                        doorCapCodeHex = "0x0101",
+                        doorCapX = 1,
+                        doorCapY = 1,
+                        screenX = 0,
+                        screenY = 0,
+                        distanceFromDoor = 0x8000,
+                        distanceFromDoorHex = "0x8000",
+                        entryCode = 0,
+                        entryCodeHex = "0x0000",
+                        shared = false,
+                    )
+                    base.copy(
+                        title = "Edit door 1 in Landing Site",
+                        kind = SmeditMutationPlanKind.DOOR,
+                        door = SmeditDoorMutationPlan(
+                            roomId = "0x91F8",
+                            roomName = "Landing Site",
+                            sourceManaged = false,
+                            before = before,
+                            after = before.copy(distanceFromDoor = 0x9000, distanceFromDoorHex = "0x9000"),
+                        ),
+                    )
+                }
                 "set_room_state_fields" -> base.copy(
                     title = "Edit Landing Site · state-1",
                     kind = SmeditMutationPlanKind.ROOM_STATE_FIELDS,

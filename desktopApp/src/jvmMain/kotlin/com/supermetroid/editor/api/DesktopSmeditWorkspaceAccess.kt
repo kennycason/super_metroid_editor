@@ -4,6 +4,7 @@ import com.supermetroid.editor.ai.AiCredentialStore
 import com.supermetroid.editor.ai.AiCredentialSource
 import com.supermetroid.editor.ai.AiProviderId
 import com.supermetroid.editor.asm.AsmWorkspaceState
+import com.supermetroid.editor.asm.AsmSemanticBridge
 import com.supermetroid.editor.asm.findAsmSourceText
 import com.supermetroid.editor.data.AppConfig
 import com.supermetroid.editor.data.Room
@@ -14,6 +15,7 @@ import com.supermetroid.editor.data.SmPatch
 import com.supermetroid.editor.data.MusicTrackEdit
 import com.supermetroid.editor.headless.SmeditPatchCatalog
 import com.supermetroid.editor.rom.RomParser
+import com.supermetroid.editor.rom.RomValidator
 import com.supermetroid.editor.rom.NativeLiquidOptions
 import com.supermetroid.editor.rom.DraygonSpritemap
 import com.supermetroid.editor.rom.SpritePalettes
@@ -24,6 +26,11 @@ import com.supermetroid.editor.rom.embeddedLayer2StartOffset
 import com.supermetroid.editor.rom.emptyDefaultFxEntry
 import com.supermetroid.editor.rom.ensureStateManifest
 import com.supermetroid.editor.rom.withFxChange
+import com.supermetroid.editor.rom.applyEnemyChanges
+import com.supermetroid.editor.rom.completeEnemyGraphics
+import com.supermetroid.editor.rom.readSourceEnemyGraphics
+import com.supermetroid.editor.rom.readSourceEnemyPopulation
+import com.supermetroid.editor.rom.nativeDoorConsumers
 import com.supermetroid.editor.asm.snapshotRoomForResize
 import com.supermetroid.editor.ui.EditorState
 import com.supermetroid.editor.ui.MusicAiSupport
@@ -34,6 +41,7 @@ import com.supermetroid.editor.ui.MusicInstrumentBanks
 import com.supermetroid.editor.ui.MusicSampleBanks
 import com.supermetroid.editor.ui.MusicSampleCatalog
 import com.supermetroid.editor.ui.NativeInstrumentSound
+import com.supermetroid.editor.ui.resizeScrollGrid
 import java.io.File
 import kotlin.math.roundToInt
 
@@ -740,6 +748,234 @@ internal class DesktopSmeditWorkspaceAccess(
         )
     }
 
+    override fun roomEnemies(roomId: Int): SmeditRoomEnemiesDetails? {
+        val currentParser = parser() ?: return null
+        val header = currentParser.readRoomHeader(roomId)?.let { effectiveRoom(it, currentParser) } ?: return null
+        val live = editorState.project.rooms[editorState.project.roomKey(roomId)]
+        val room = snapshotRoomForResize(live ?: RoomEdits(roomId))
+        if (room.states.isEmpty()) {
+            if (!currentParser.inspectRoomStates(roomId).isComplete) return null
+            room.ensureStateManifest(currentParser)
+        }
+        val runtimeStates = currentParser.parseRoomStatesWithData(roomId)
+        val sourceManaged = room.asmEnemySourceVersion != 0
+        val states = room.effectiveStates.mapIndexedNotNull { stateIndex, state ->
+            val resource = if (sourceManaged) {
+                val view = editorState.asmPlmSourceBridge?.enemies?.view(roomId, state.id)
+                    ?: return@mapIndexedNotNull null
+                if (view.problem != null) return@mapIndexedNotNull null
+                view.resource ?: return@mapIndexedNotNull null
+            } else {
+                val sourceIndex = state.baseSourceStateIndex() ?: return@mapIndexedNotNull null
+                val runtime = runtimeStates.getOrNull(sourceIndex) ?: return@mapIndexedNotNull null
+                val originalPopulation = runCatching {
+                    readSourceEnemyPopulation(currentParser, runtime.enemySetPtr, "${state.id} population")
+                }.getOrNull() ?: return@mapIndexedNotNull null
+                val originalGraphics = runCatching {
+                    readSourceEnemyGraphics(currentParser, runtime.enemyGfxPtr, "${state.id} graphics")
+                }.getOrNull() ?: return@mapIndexedNotNull null
+                val entries = runCatching {
+                    applyEnemyChanges(originalPopulation.entries, room.enemyChanges + state.enemyChanges)
+                }.getOrNull() ?: return@mapIndexedNotNull null
+                val graphics = runCatching {
+                    completeEnemyGraphics(
+                        currentParser,
+                        entries,
+                        originalPopulation.entries,
+                        originalGraphics,
+                        originalGraphics,
+                    )
+                }.getOrNull() ?: return@mapIndexedNotNull null
+                com.supermetroid.editor.rom.SourceEnemyResources(
+                    originalPopulation.copy(entries = entries),
+                    graphics,
+                )
+            }
+            SmeditRoomEnemyState(
+                id = state.id,
+                index = stateIndex,
+                condition = state.effectiveCondition.displaySummary(header.area),
+                killCount = resource.population.killCount,
+                enemies = resource.population.entries.mapIndexed { index, enemy ->
+                    SmeditPlacedEnemy(
+                        index = index,
+                        enemyId = enemy.id,
+                        enemyIdHex = formatWord(enemy.id),
+                        name = RomParser.enemyName(enemy.id),
+                        x = enemy.x,
+                        y = enemy.y,
+                        initParam = enemy.initParam,
+                        initParamHex = formatWord(enemy.initParam),
+                        properties = enemy.properties,
+                        propertiesHex = formatWord(enemy.properties),
+                        extra1 = enemy.extra1,
+                        extra1Hex = formatWord(enemy.extra1),
+                        extra2 = enemy.extra2,
+                        extra2Hex = formatWord(enemy.extra2),
+                        extra3 = enemy.extra3,
+                        extra3Hex = formatWord(enemy.extra3),
+                    )
+                },
+                graphics = resource.graphics.entries.map { gfx ->
+                    SmeditEnemyGraphicsEntry(
+                        enemyId = gfx.speciesId,
+                        enemyIdHex = formatWord(gfx.speciesId),
+                        name = RomParser.enemyName(gfx.speciesId),
+                        vramDestination = gfx.paletteIndex,
+                        vramDestinationHex = formatWord(gfx.paletteIndex),
+                        paletteOffset = gfx.paletteIndex and 0xFF,
+                    )
+                },
+            )
+        }
+        if (states.size != room.effectiveStates.size) return null
+        return SmeditRoomEnemiesDetails(
+            roomId = formatRoomId(roomId),
+            roomName = roomInfos().firstOrNull { it.getRoomIdAsInt() == roomId }?.name ?: header.name,
+            widthPixels = header.width * 256,
+            heightPixels = header.height * 256,
+            sourceManaged = sourceManaged,
+            states = states,
+        )
+    }
+
+    override fun roomScrolls(roomId: Int): SmeditRoomScrollsDetails? {
+        val currentParser = parser() ?: return null
+        val nativeHeader = currentParser.readRoomHeader(roomId) ?: return null
+        val header = effectiveRoom(nativeHeader, currentParser)
+        val live = editorState.project.rooms[editorState.project.roomKey(roomId)]
+        val room = snapshotRoomForResize(live ?: RoomEdits(roomId))
+        if (room.states.isEmpty()) {
+            if (!currentParser.inspectRoomStates(roomId).isComplete) return null
+            room.ensureStateManifest(currentParser)
+        }
+        val runtimeStates = currentParser.parseRoomStatesWithData(roomId)
+        val sourceManaged = room.asmInitialScrollSourceVersion != 0
+        val width = header.width
+        val height = header.height
+        val states = room.effectiveStates.mapIndexedNotNull { stateIndex, state ->
+            val resourceId: String
+            val values: List<Int>
+            if (sourceManaged) {
+                val view = editorState.asmPlmSourceBridge?.initialScrolls?.view(roomId, state.id)
+                    ?: return@mapIndexedNotNull null
+                if (view.problem != null) return@mapIndexedNotNull null
+                val resource = view.resource ?: return@mapIndexedNotNull null
+                resourceId = resource.identity
+                values = resource.values
+            } else {
+                val sourceIndex = state.baseSourceStateIndex() ?: return@mapIndexedNotNull null
+                val runtime = runtimeStates.getOrNull(sourceIndex) ?: return@mapIndexedNotNull null
+                val native = currentParser.parseScrollData(runtime.scrollPtr, nativeHeader.width, nativeHeader.height)
+                val effective = if (width != nativeHeader.width || height != nativeHeader.height) {
+                    resizeScrollGrid(native, nativeHeader.width, nativeHeader.height, width, height)
+                } else native.copyOf()
+                (room.scrollChanges + state.scrollChanges).forEach { change ->
+                    if (change.screenX in 0 until width && change.screenY in 0 until height) {
+                        effective[change.screenY * width + change.screenX] = change.newValue
+                    }
+                }
+                resourceId = state.resources.scrolling
+                values = effective.toList()
+            }
+            if (values.size != width * height || values.any { it !in 0..2 }) return@mapIndexedNotNull null
+            SmeditRoomScrollState(
+                id = state.id,
+                index = stateIndex,
+                condition = state.effectiveCondition.displaySummary(header.area),
+                resourceId = resourceId,
+                cells = values.mapIndexed { index, value ->
+                    SmeditRoomScrollCell(
+                        x = index % width,
+                        y = index / width,
+                        value = value,
+                        valueName = SCROLL_VALUE_NAMES[value],
+                    )
+                },
+            )
+        }
+        if (states.size != room.effectiveStates.size) return null
+        return SmeditRoomScrollsDetails(
+            roomId = formatRoomId(roomId),
+            roomName = roomInfos().firstOrNull { it.getRoomIdAsInt() == roomId }?.name ?: header.name,
+            widthScreens = width,
+            heightScreens = height,
+            sourceManaged = sourceManaged,
+            states = states,
+        )
+    }
+
+    override fun roomDoors(roomId: Int): SmeditRoomDoorsDetails? {
+        val currentParser = parser() ?: return null
+        val header = currentParser.readRoomHeader(roomId) ?: return null
+        val roomNameById = roomInfos().associate { it.getRoomIdAsInt() to it.name }
+        val room = editorState.project.rooms[editorState.project.roomKey(roomId)]
+        val sourceManaged = room?.asmDoorSourceVersion != 0
+        val sourceEntries = if (sourceManaged) {
+            val view = editorState.asmPlmSourceBridge?.doors?.view(roomId) ?: return null
+            if (view.problem != null) return null
+            view.resource?.entries ?: return null
+        } else emptyList()
+        val effective = if (sourceManaged) sourceEntries.map { it.entry() }
+            else editorState.effectiveDoorsForRoom(roomId, currentParser)
+        val consumers = nativeDoorConsumers(currentParser)
+        val doors = effective.mapIndexed { index, door ->
+            val source = sourceEntries.getOrNull(index)
+            val pointerConsumers = if (door.doorDefPtr == 0) emptyList() else consumers[door.doorDefPtr].orEmpty()
+            val shared = source?.shared == true || pointerConsumers.map { it.first }.distinct().size > 1
+            val sharedConsumers = if (!shared) emptyList() else pointerConsumers.map { (consumerRoomId, consumerIndex) ->
+                SmeditDoorConsumer(
+                    roomId = formatRoomId(consumerRoomId),
+                    roomName = roomNameById[consumerRoomId]
+                        ?: currentParser.readRoomHeader(consumerRoomId)?.name
+                        ?: "Room ${formatRoomId(consumerRoomId)}",
+                    doorIndex = consumerIndex,
+                )
+            }
+            val direction = door.direction.takeIf { door.isConnection }
+            val closure = direction?.ushr(2)
+            SmeditRoomDoor(
+                index = index,
+                identity = source?.identity ?: index,
+                kind = if (door.isConnection) "connection" else "elevator_placeholder",
+                editable = door.isConnection && !shared,
+                doorDefPointer = door.doorDefPtr,
+                doorDefPointerHex = formatWord(door.doorDefPtr),
+                destinationRoomId = door.destRoomPtr.takeIf { door.isConnection }?.let(::formatRoomId),
+                destinationRoomName = door.destRoomPtr.takeIf { door.isConnection }?.let { destination ->
+                    roomNameById[destination] ?: currentParser.readRoomHeader(destination)?.name
+                },
+                bitflag = door.bitflag,
+                bitflagHex = formatWord(door.bitflag),
+                direction = direction?.and(3),
+                directionName = door.directionName,
+                closure = closure,
+                closureName = closure?.let { DOOR_CLOSURE_NAMES.getOrElse(it) { "Custom" } },
+                elevator = door.isElevator,
+                crossArea = door.isConnection && door.bitflag and 0x40 != 0,
+                doorCapCode = door.doorCapCode,
+                doorCapCodeHex = formatWord(door.doorCapCode),
+                doorCapX = door.doorCapCode and 0xFF,
+                doorCapY = door.doorCapCode ushr 8,
+                screenX = door.screenX,
+                screenY = door.screenY,
+                distanceFromDoor = door.distFromDoor,
+                distanceFromDoorHex = formatWord(door.distFromDoor),
+                entryCode = door.entryCode,
+                entryCodeHex = formatWord(door.entryCode),
+                arrivalLabel = source?.arrival?.label,
+                shared = shared,
+                sharedConsumers = sharedConsumers,
+            )
+        }
+        return SmeditRoomDoorsDetails(
+            roomId = formatRoomId(roomId),
+            roomName = roomNameById[roomId] ?: header.name,
+            sourceManaged = sourceManaged,
+            doors = doors,
+        )
+    }
+
     private data class RoomTileContext(
         val roomId: Int,
         val roomName: String,
@@ -1089,6 +1325,312 @@ internal class DesktopSmeditWorkspaceAccess(
         )
     }
 
+    override fun projectFiles(): List<SmeditProjectFileSummary> = readableProjectFiles().map { file ->
+        val lines = runCatching { file.readLines() }.getOrDefault(emptyList())
+        SmeditProjectFileSummary(
+            path = file.relativeTo(requireNotNull(projectRoot())).invariantSeparatorsPath,
+            kind = file.extension.lowercase().ifBlank { "text" },
+            sizeBytes = file.length(),
+            lineCount = lines.size,
+        )
+    }
+
+    override fun searchProjectFiles(query: String, limit: Int): List<SmeditProjectFileMatch> {
+        val root = projectRoot() ?: return emptyList()
+        val needle = query.trim()
+        if (needle.isEmpty()) return emptyList()
+        val matches = mutableListOf<SmeditProjectFileMatch>()
+        for (file in readableProjectFiles()) {
+            val path = file.relativeTo(root).invariantSeparatorsPath
+            val lines = runCatching { file.readLines() }.getOrDefault(emptyList())
+            for ((lineIndex, line) in lines.withIndex()) {
+                var start = 0
+                while (start <= line.length - needle.length) {
+                    val column = line.indexOf(needle, startIndex = start, ignoreCase = true)
+                    if (column < 0) break
+                    matches += SmeditProjectFileMatch(
+                        path = path,
+                        line = lineIndex + 1,
+                        column = column + 1,
+                        text = line.trimEnd().take(MAX_DOCUMENTATION_SNIPPET),
+                    )
+                    if (matches.size >= limit.coerceIn(1, 100)) return matches
+                    start = column + needle.length.coerceAtLeast(1)
+                }
+            }
+        }
+        return matches
+    }
+
+    override fun readProjectFile(path: String, startLine: Int, maxLines: Int): SmeditProjectFileExcerpt? {
+        val root = projectRoot() ?: return null
+        val file = resolveProjectTextFile(root, path) ?: return null
+        val lines = runCatching { file.readLines() }.getOrNull() ?: return null
+        val from = (startLine - 1).coerceAtLeast(0)
+        if (from >= lines.size) return null
+        val selected = lines.subList(from, minOf(lines.size, from + maxLines.coerceIn(1, 200)))
+        return SmeditProjectFileExcerpt(
+            path = file.relativeTo(root).invariantSeparatorsPath,
+            startLine = from + 1,
+            endLine = from + selected.size,
+            text = selected.joinToString("\n").take(MAX_DOCUMENTATION_EXCERPT),
+        )
+    }
+
+    override fun asmFiles(): List<SmeditAsmFileSummary> = asmWorkspaceState.searchSourceTexts().map { source ->
+        SmeditAsmFileSummary(
+            fileId = source.fileId,
+            displayName = source.displayName,
+            unsaved = source.fileId in asmWorkspaceState.unsavedSourceFileIds,
+            lineCount = source.text.lineSequence().count(),
+            characterCount = source.text.length,
+        )
+    }
+
+    override fun readAsmFile(fileId: String, startLine: Int, maxLines: Int): SmeditAsmFileExcerpt? {
+        val source = asmWorkspaceState.searchSourceTexts().singleOrNull { it.fileId == fileId } ?: return null
+        val lines = source.text.lines()
+        val from = (startLine - 1).coerceAtLeast(0)
+        if (from >= lines.size) return null
+        val selected = lines.subList(from, minOf(lines.size, from + maxLines.coerceIn(1, 200)))
+        return SmeditAsmFileExcerpt(
+            fileId = source.fileId,
+            displayName = source.displayName,
+            unsaved = source.fileId in asmWorkspaceState.unsavedSourceFileIds,
+            startLine = from + 1,
+            endLine = from + selected.size,
+            text = selected.joinToString("\n").take(MAX_ASM_EXCERPT),
+        )
+    }
+
+    override fun projectChanges(): SmeditProjectChanges {
+        val project = editorState.project
+        val categories = mutableListOf<SmeditProjectChangeCategory>()
+        fun add(category: String, count: Int, details: Iterable<String> = emptyList()) {
+            if (count > 0) categories += SmeditProjectChangeCategory(category, count, details.take(25))
+        }
+        val roomNames = roomInfos().associate { it.getRoomIdAsInt() to it.name }
+        val editedRooms = project.rooms.values.filter { it.hasEdits }
+        add("edited_rooms", editedRooms.size, editedRooms.map { "${formatRoomId(it.roomId)} · ${roomNames[it.roomId] ?: "Room"}" })
+        add("new_rooms", project.newRooms.size, project.newRooms.map { "${it.id} · ${it.name}" })
+        val enabledPatches = project.patches.filter { it.enabled }
+        add("enabled_patches", enabledPatches.size, enabledPatches.map { "${it.id} · ${it.name}" })
+        add("tile_defaults", project.tileDefaults.size, project.tileDefaults.keys.sorted())
+        val graphics = buildList {
+            addAll(project.customGfx.varGfx.keys.map { "tileset $it variable graphics" })
+            if (project.customGfx.creGfx != null) add("shared CRE graphics")
+            addAll(project.customGfx.tileTables.keys.map { "tileset $it metatiles" })
+            if (project.customGfx.creTileTable != null) add("shared CRE metatiles")
+            addAll(project.customGfx.enemyGfx.keys.map { "enemy $it graphics" })
+            addAll(project.customGfx.spriteTileBlocks.keys.map { "$it sprite tiles" })
+            addAll(project.customGfx.palettes.keys.map { "tileset $it palette" })
+            addAll(project.customGfx.spritePalettes.keys.map { "$it sprite palette" })
+            addAll(project.customGfx.visualTileBlocks.keys.map { "$it visual tiles" })
+            addAll(project.customGfx.visualPalettes.keys.map { "$it visual palette" })
+            addAll(project.customGfx.paletteEffects.keys.map { "$it palette effect" })
+            if (project.customGfx.samusCommunitySource != null) add("Samus community sprite source")
+        }
+        add("graphics_and_palettes", graphics.size, graphics)
+        add("tile_patterns", project.patterns.size, project.patterns.map { "${it.id} · ${it.name}" })
+        val minimapCount = project.minimapEdits.values.sumOf { it.size } + project.mapStationEdits.values.sumOf { it.size }
+        add("minimap", minimapCount, (project.minimapEdits.keys + project.mapStationEdits.keys).distinct().sorted().map { "area $it" })
+        add("text", project.textEdits.size, project.textEdits.keys.sorted())
+        add("credits", project.creditsGroups.size, project.creditsGroups.mapIndexed { index, group -> group.header.ifBlank { "group ${index + 1}" } })
+        add("room_names", project.roomNameOverrides.size, project.roomNameOverrides.keys.sorted())
+        add("custom_asm", project.customAsm.size, project.customAsm.keys.sorted())
+        val musicCount = project.musicEdits.size + project.musicBanks.size + project.musicTracks.size +
+            project.musicInstrumentBanks.size + project.musicInstrumentNames.size + project.musicSampleNames.size
+        add("music", musicCount, (project.musicEdits.keys + project.musicTracks.keys + project.musicInstrumentBanks.keys).distinct().sorted())
+        add("sound_effects", project.soundEffectEdits.size + project.soundEffectPrograms.size,
+            (project.soundEffectEdits.keys + project.soundEffectPrograms.keys).distinct().sorted())
+        add("source_images", project.sourceImages.size, project.sourceImages.values.map { it.relativePath }.sorted())
+
+        val warnings = mutableListOf<String>()
+        val semanticIndex = parser()?.let { currentParser ->
+            runCatching { AsmSemanticBridge.buildIndex(currentParser) }.getOrElse {
+                warnings += "ASM semantic ownership index was unavailable: ${it.message ?: "unknown error"}"
+                null
+            }
+        }
+        val asmSources = runCatching { asmWorkspaceState.projectSourceChangesSnapshot(semanticIndex) }
+            .getOrElse {
+                warnings += "ASM source change inventory was unavailable: ${it.message ?: "unknown error"}"
+                emptyList()
+            }.map { change ->
+                SmeditAsmSourceChangeSummary(
+                    fileId = change.fileId,
+                    kind = change.semantic.kind.label,
+                    title = change.semantic.title,
+                    detail = change.semantic.detail,
+                    origin = change.semantic.origin.label,
+                    projectModule = change.projectModule,
+                    enabled = change.enabled,
+                    savedOverride = change.savedBankOverride,
+                    unsaved = change.unsavedBuffer,
+                )
+            }
+        val asmAssets = runCatching { asmWorkspaceState.projectAssetChangesSnapshot(semanticIndex) }
+            .getOrElse {
+                warnings += "ASM asset change inventory was unavailable: ${it.message ?: "unknown error"}"
+                emptyList()
+            }.map { change ->
+                SmeditAsmAssetChangeSummary(
+                    path = change.assetPath,
+                    kind = change.semantic.kind.label,
+                    title = change.semantic.title,
+                    detail = change.semantic.detail,
+                    origin = change.semantic.origin.label,
+                    sizeBytes = change.size,
+                    changedBytes = change.changedBytes,
+                    managed = change.managed,
+                )
+            }
+        return SmeditProjectChanges(
+            dirty = editorState.dirty,
+            projectCategoryCount = categories.size,
+            projectChangeCount = categories.sumOf { it.count },
+            categories = categories,
+            asmSources = asmSources,
+            asmAssets = asmAssets,
+            warnings = warnings,
+        )
+    }
+
+    override fun validateProject(limit: Int): SmeditValidationReport {
+        val currentParser = parser()
+        if (currentParser == null) {
+            val issue = SmeditValidationIssue("ERROR", "Workspace", null, "Project", "No ROM is loaded for validation.")
+            return SmeditValidationReport(0, 1, 0, 0, false, listOf(issue))
+        }
+        val roomIds = roomInfos().map(RoomInfo::getRoomIdAsInt)
+        val issues = RomValidator.validate(currentParser, roomIds, editorState.project)
+        val bounded = issues.take(limit.coerceIn(1, 100)).map { issue ->
+            SmeditValidationIssue(
+                severity = issue.severity.name,
+                category = issue.category,
+                roomId = issue.roomId?.let(::formatRoomId),
+                roomName = issue.roomName,
+                message = issue.message,
+            )
+        }
+        return SmeditValidationReport(
+            roomCount = roomIds.size,
+            errorCount = issues.count { it.severity == RomValidator.Severity.ERROR },
+            warningCount = issues.count { it.severity == RomValidator.Severity.WARNING },
+            infoCount = issues.count { it.severity == RomValidator.Severity.INFO },
+            truncated = bounded.size < issues.size,
+            issues = bounded,
+        )
+    }
+
+    override fun findResourceUsages(resourceType: String, identifier: String, limit: Int): List<SmeditResourceUsage> {
+        val currentParser = parser()
+        val project = editorState.project
+        val maxResults = limit.coerceIn(1, 100)
+        val results = mutableListOf<SmeditResourceUsage>()
+        fun add(usage: SmeditResourceUsage) {
+            if (results.size < maxResults) results += usage
+        }
+        fun roomId(raw: String): Int? = raw.trim().removePrefix("0x").removePrefix("0X").removePrefix("\$")
+            .toIntOrNull(16)?.takeIf { it in 0..0xFFFF }
+        val inferredType = when {
+            resourceType != "auto" -> resourceType
+            roomId(identifier)?.let { id -> roomInfos().any { it.getRoomIdAsInt() == id } } == true -> "room"
+            Regex("(?i)[0-9a-f]{2}:[0-9a-f]{2}").matches(identifier.trim()) -> "music_track"
+            identifier.startsWith("tileset:", true) || identifier.startsWith("sprite:", true) -> "palette"
+            resolveProjectPatch(project, identifier) != null -> "patch"
+            else -> "asm_text"
+        }
+
+        when (inferredType) {
+            "room" -> {
+                val targetId = roomId(identifier) ?: roomInfos().singleOrNull {
+                    it.name.equals(identifier, true) || it.handle.equals(identifier, true)
+                }?.getRoomIdAsInt()
+                if (targetId != null && currentParser != null) {
+                    for (sourceInfo in roomInfos()) {
+                        val sourceId = sourceInfo.getRoomIdAsInt()
+                        val header = currentParser.readRoomHeader(sourceId) ?: continue
+                        val nativeDoors = currentParser.parseDoorList(header.doorOut)
+                        val editedDoors = project.rooms[project.roomKey(sourceId)]?.effectiveDoorChanges.orEmpty()
+                            .associateBy { it.doorIndex }
+                        val doorIndices = (nativeDoors.indices + editedDoors.keys).distinct().sorted()
+                        doorIndices.forEach { index ->
+                            val edited = editedDoors[index]
+                            val native = nativeDoors.getOrNull(index)
+                            val destination = edited?.destRoomPtr ?: native?.takeIf { it.isConnection }?.destRoomPtr
+                            if (destination == targetId) add(SmeditResourceUsage(
+                                "room", formatRoomId(targetId), "incoming_door", "room", formatRoomId(sourceId),
+                                sourceInfo.name,
+                                "${if (edited != null) "Edited door" else "Door"} ${index + 1} leads to ${formatRoomId(targetId)}.",
+                            ))
+                        }
+                    }
+                    project.newRooms.forEach { source ->
+                        source.doors.forEachIndexed { index, door ->
+                            if (door.destination.equals(project.romRoomDestination(targetId), true)) add(SmeditResourceUsage(
+                                "room", formatRoomId(targetId), "project_room_door", "project_room", source.id,
+                                source.name, "Door ${index + 1} leads to ${formatRoomId(targetId)}.",
+                            ))
+                        }
+                    }
+                }
+            }
+            "music_track" -> if (currentParser != null) {
+                val track = MusicAiSupport.track(currentParser, project, identifier)
+                if (track != null) for (info in roomInfos()) {
+                    val details = room(info.getRoomIdAsInt()) ?: continue
+                    details.states.filter {
+                        it.musicData == track.info.songSet && it.musicTrack == track.info.playIndex
+                    }.forEach { state -> add(SmeditResourceUsage(
+                        "music_track", MusicAiSupport.trackId(track.info.songSet, track.info.playIndex), "room_state_music",
+                        "room_state", "${details.id}:${state.id}", details.name,
+                        "State ${state.index + 1} (${state.condition}) uses ${track.info.name}.",
+                    )) }
+                }
+            }
+            "palette" -> {
+                val target = palette(identifier)
+                val tileset = target?.id?.removePrefix("tileset:")?.toIntOrNull()
+                if (tileset != null) for (info in roomInfos()) {
+                    val details = room(info.getRoomIdAsInt()) ?: continue
+                    details.states.filter { it.tileset == tileset }.forEach { state -> add(SmeditResourceUsage(
+                        "palette", target.id, "room_state_tileset", "room_state", "${details.id}:${state.id}",
+                        details.name, "State ${state.index + 1} (${state.condition}) uses tileset $tileset.",
+                    )) }
+                }
+                target?.relatedPaletteIds.orEmpty().forEach { related -> add(SmeditResourceUsage(
+                    "palette", target?.id ?: identifier, "related_palette", "palette", related, related,
+                    "Semantically related palette; it is not changed implicitly.",
+                )) }
+            }
+            "patch" -> {
+                val patch = resolveProjectPatch(project, identifier)
+                if (patch != null) {
+                    val itemIds = patch.customItems.flatMap { listOfNotNull(it.visiblePlmId, it.chozoPlmId, it.hiddenPlmId) }.toSet()
+                    if (itemIds.isNotEmpty()) for (info in roomInfos()) {
+                        val items = roomItems(info.getRoomIdAsInt()) ?: continue
+                        items.states.forEach { state -> state.items.filter { it.plmId in itemIds }.forEach { item -> add(
+                            SmeditResourceUsage(
+                                "patch", patch.id, "custom_item", "room_state", "${items.roomId}:${state.id}",
+                                items.roomName, "${item.name} at (${item.x}, ${item.y}) depends on ${patch.name}.",
+                            ),
+                        ) } }
+                    }
+                }
+            }
+        }
+        if (results.size < maxResults) {
+            findAsmSourceText(asmWorkspaceState.searchSourceTexts(), identifier, limit = maxResults - results.size).forEach { match ->
+                add(SmeditResourceUsage(
+                    inferredType, identifier, "asm_reference", "asm_file", match.fileId, match.displayName,
+                    "Line ${match.lineIndex + 1}, column ${match.columnIndex + 1}: ${match.line.trim().take(300)}",
+                ))
+            }
+        }
+        return results
+    }
+
     override fun searchAsm(query: String, limit: Int): List<SmeditAsmSearchMatch> =
         findAsmSourceText(asmWorkspaceState.searchSourceTexts(), query, limit = limit).map { match ->
             SmeditAsmSearchMatch(
@@ -1099,6 +1641,34 @@ internal class DesktopSmeditWorkspaceAccess(
                 text = match.line.trimEnd().take(500),
             )
         }
+
+    private fun projectRoot(): File? = editorState.projectFilePath.takeIf(String::isNotBlank)
+        ?.let { runCatching { File(it).canonicalFile.parentFile }.getOrNull() }
+
+    private fun readableProjectFiles(): List<File> {
+        val root = projectRoot() ?: return emptyList()
+        val rootPrefix = root.canonicalFile.path + File.separator
+        return root.walkTopDown().onEnter { directory ->
+            directory == root || directory.name !in PROJECT_IGNORED_DIRECTORIES && !directory.name.startsWith('.') &&
+                runCatching { directory.canonicalFile.path.startsWith(rootPrefix) }.getOrDefault(false)
+        }.filter { file ->
+            file.isFile && !file.name.startsWith('.') && file.length() <= MAX_PROJECT_TEXT_BYTES &&
+                file.extension.lowercase() in PROJECT_TEXT_EXTENSIONS &&
+                runCatching { file.canonicalFile.path.startsWith(rootPrefix) }.getOrDefault(false)
+        }.sortedBy { it.relativeTo(root).invariantSeparatorsPath }.toList()
+    }
+
+    private fun resolveProjectTextFile(root: File, path: String): File? {
+        val normalized = path.trim().replace('\\', '/')
+        if (normalized.startsWith('/') || normalized.split('/').any { it == ".." || it.startsWith('.') }) return null
+        val file = runCatching { File(root, normalized).canonicalFile }.getOrNull() ?: return null
+        val rootPrefix = root.canonicalFile.path + File.separator
+        return file.takeIf {
+            it.path.startsWith(rootPrefix) && it.isFile && it.length() <= MAX_PROJECT_TEXT_BYTES &&
+                it.extension.lowercase() in PROJECT_TEXT_EXTENSIONS &&
+                it.relativeTo(root).invariantSeparatorsPath.split('/').none(PROJECT_IGNORED_DIRECTORIES::contains)
+        }
+    }
 
     private fun documentationRoot(): File? {
         val seeds = buildList {
@@ -1165,11 +1735,17 @@ internal class DesktopSmeditWorkspaceAccess(
     }
 
     private companion object {
+        val SCROLL_VALUE_NAMES = listOf("Red", "Blue", "Green")
+        val DOOR_CLOSURE_NAMES = listOf("None", "Blue door", "Escape gate")
         val CONFIG_VALUE_ALIASES = setOf("seconds", "total_seconds", "totalSeconds")
         val DOCUMENTATION_EXTENSIONS = setOf("md", "txt")
+        val PROJECT_TEXT_EXTENSIONS = setOf("md", "txt", "rst", "adoc", "json", "toml", "yaml", "yml", "cfg", "ini", "csv")
+        val PROJECT_IGNORED_DIRECTORIES = setOf("states", "saves", "save-states", "build", "out")
         const val MAX_DOCUMENTATION_BYTES = 2L * 1024L * 1024L
+        const val MAX_PROJECT_TEXT_BYTES = 2L * 1024L * 1024L
         const val MAX_DOCUMENTATION_SNIPPET = 700
         const val MAX_DOCUMENTATION_EXCERPT = 30_000
+        const val MAX_ASM_EXCERPT = 40_000
     }
 }
 

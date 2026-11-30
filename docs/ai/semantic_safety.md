@@ -130,6 +130,81 @@ room-model snapshots. ASM-managed rooms receive an exact full-source replacement
 with a stale-source guard. Both routes remain approval-backed and participate in
 AI undo/redo.
 
+`edit_room_item` updates, moves, or removes an existing item only after
+`list_room_items`. The request must repeat the complete inspected PLM ID,
+coordinate, and collection parameter. A single-state edit requires the returned
+stable state ID; an all-state edit succeeds only when the exact item is present
+in every target state. This compare-and-set identity prevents a stale request
+from moving or removing a different item.
+
+## Room enemies and paired graphics
+
+`list_room_enemies` returns every effective state independently. Each actor has
+a state-local index and all eight native 16-bit population words: species, X,
+Y, initialization, properties, and three enemy-specific trailing parameters.
+It also returns the kill quota and the paired GFX/VRAM table. Indices are
+ephemeral: inspect again after every actor mutation.
+
+`edit_room_enemy` requires the latest index plus all eight expected words for
+an exact compare-and-set update or removal. It does not change species; replace
+a species with a separately inspected removal and addition. `add_room_enemy`
+and `edit_room_enemy` target one explicit state, validate the 32-actor native
+limit, and validate population and GFX together. A newly introduced species
+receives a safe transfer only when one can be proven without exceeding the
+four-entry GFX limit or colliding with native palette/VRAM constraints.
+
+Project-model changes use frozen approval snapshots and ASM-owned populations
+use checked full-source replacements. Unmanaged JSON enemy overrides are
+rejected in ASM-source build mode so two ownership systems cannot compete. Both
+routes remain approval-backed and participate in AI undo/redo.
+
+## Initial room-entry scroll grids
+
+`list_room_scrolls` exposes the initial per-screen camera grid for every room
+state. These cells are separate from scroll-trigger PLMs and their command
+streams: changing one does not rewrite the other. Values retain the native
+meaning: `0` is Red (camera blocked), `1` is Blue (normal), and `2` is Green
+(open with the lower vertical clamp offset).
+
+`set_room_scrolls` requires the stable state ID, zero-based screen coordinate,
+and exact value from the latest inspection. The expected value is checked again
+before staging, duplicate state/coordinate targets are rejected, and up to 256
+cell changes across multiple states form one atomic approval. A state-local edit
+does not silently modify sibling states; when states share a native table, the
+project resource model or managed ASM codec safely represents the divergence.
+
+Project-model changes use frozen room snapshots. ASM-owned grids use a checked
+full-source replacement, so approval, undo, and redo fail closed if the source
+has changed. In ASM-source build mode, a native grid must first be adopted into
+managed project ASM; unmanaged JSON scroll overrides are rejected with
+`source_adoption_required`.
+
+## Existing room-door fields
+
+`list_room_doors` returns every native door-list slot, including connection
+index, stable authored identity, DoorDef pointer, destination, direction/flag
+word, packed closing-cap coordinate, destination screen, spawn distance, and
+arrival routine. It also identifies engine elevator-routing placeholders,
+symbolic managed arrivals, and native DoorDefs shared by multiple rooms.
+
+`edit_room_door` updates fields on one existing connection only after all of
+those native values are repeated from the latest inspection. This complete
+compare-and-set handle prevents a reordered list, replaced source declaration,
+or intervening manual edit from changing the wrong DoorDef. Destination screen
+and closing-cap geometry are checked against the effective destination room;
+cross-area transitions must carry the native `0x40` flag.
+
+The tool deliberately does not add or remove connections, edit doorway BTS
+indices, create a reciprocal connection, or rewrite an arrival-ASM body.
+Elevator-routing placeholders are read-only. Shared native DoorDefs must first
+be made independent in the visual door editor, and symbolic managed arrivals
+retain their source label rather than accepting a numeric replacement.
+
+Project-model edits use frozen room snapshots. ASM-owned DoorDefs use a checked
+full-source replacement. Both paths remain approval-backed and participate in
+AI undo/redo. Unmanaged JSON door overrides are rejected in ASM-source mode
+with `source_adoption_required`.
+
 ## Room tiles, metatiles, and palette provenance
 
 A visible 16x16 room block does not directly name one palette color. Its room
@@ -165,9 +240,17 @@ affect many rooms.
 Use the smallest authoritative context that answers the question:
 
 1. Structured workspace tools for live project, room, patch, and state data.
-2. `search_docs` and `read_doc` for curated SMEDIT/ROM constraints and verified behavior.
-3. `search_asm` for the loaded source workspace, including unsaved buffers, when ASM mode is relevant.
-4. Explicit build/export/emulator validation before claiming runtime behavior.
+2. `list_project_files`, `search_project_files`, and `read_project_file` for
+   hack-specific intent beside the `.smedit` file. Project `README.md` files are
+   discoverable automatically; ROMs, images, save states, hidden workspace
+   internals, and the raw project payload are excluded.
+3. `search_docs` and `read_doc` for curated SMEDIT/ROM constraints and verified behavior.
+4. `list_asm_files`, `read_asm_file`, and `search_asm` for the loaded source
+   workspace. Live unsaved buffers take precedence over saved text.
+5. `get_project_changes` for bounded semantic edit and ASM source/asset
+   inventory, `find_resource_usages` before shared-resource edits, and
+   `validate_project` for the same ROM-wide checks exposed by the editor.
+6. Explicit build/export/emulator validation before claiming runtime behavior.
 
 Do not inject the entire documentation tree or ASM corpus into every prompt. Retrieval keeps context current, focused, attributable, and within provider limits.
 

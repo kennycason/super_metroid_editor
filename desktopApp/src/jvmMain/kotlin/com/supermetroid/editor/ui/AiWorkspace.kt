@@ -74,6 +74,10 @@ import com.supermetroid.editor.ai.StoredAiPaletteColorChange
 import com.supermetroid.editor.ai.StoredAiPaletteMutationPlan
 import com.supermetroid.editor.ai.StoredAiPaletteTargetMutationPlan
 import com.supermetroid.editor.ai.StoredAiItemMutationPlan
+import com.supermetroid.editor.ai.StoredAiEnemyMutationPlan
+import com.supermetroid.editor.ai.StoredAiRoomScrollChangePlan
+import com.supermetroid.editor.ai.StoredAiRoomScrollsMutationPlan
+import com.supermetroid.editor.ai.StoredAiDoorMutationPlan
 import com.supermetroid.editor.ai.StoredAiRoomTileChangePlan
 import com.supermetroid.editor.ai.StoredAiRoomTilesMutationPlan
 import com.supermetroid.editor.ai.StoredAiMusicMutationPlan
@@ -93,6 +97,10 @@ import com.supermetroid.editor.api.SmeditPaletteColorChange
 import com.supermetroid.editor.api.SmeditPaletteMutationPlan
 import com.supermetroid.editor.api.SmeditPaletteTargetMutationPlan
 import com.supermetroid.editor.api.SmeditItemMutationPlan
+import com.supermetroid.editor.api.SmeditEnemyMutationPlan
+import com.supermetroid.editor.api.SmeditRoomScrollChangePlan
+import com.supermetroid.editor.api.SmeditRoomScrollsMutationPlan
+import com.supermetroid.editor.api.SmeditDoorMutationPlan
 import com.supermetroid.editor.api.SmeditRoomTileChangePlan
 import com.supermetroid.editor.api.SmeditRoomTilesMutationPlan
 import com.supermetroid.editor.api.SmeditMusicMutationPlan
@@ -516,6 +524,49 @@ class AiWorkspaceState(
                 sourceManaged = item.sourceManaged,
             )
         },
+        enemy = enemy?.let { enemy ->
+            StoredAiEnemyMutationPlan(
+                operation = enemy.operation,
+                roomId = enemy.roomId,
+                roomName = enemy.roomName,
+                stateId = enemy.stateId,
+                stateCondition = enemy.stateCondition,
+                enemyIndex = enemy.enemyIndex,
+                before = enemy.before,
+                after = enemy.after,
+                sourceManaged = enemy.sourceManaged,
+            )
+        },
+        roomScrolls = roomScrolls?.let { scrolls ->
+            StoredAiRoomScrollsMutationPlan(
+                roomId = scrolls.roomId,
+                roomName = scrolls.roomName,
+                widthScreens = scrolls.widthScreens,
+                heightScreens = scrolls.heightScreens,
+                sourceManaged = scrolls.sourceManaged,
+                changes = scrolls.changes.map { change ->
+                    StoredAiRoomScrollChangePlan(
+                        stateId = change.stateId,
+                        stateCondition = change.stateCondition,
+                        x = change.x,
+                        y = change.y,
+                        beforeValue = change.beforeValue,
+                        beforeName = change.beforeName,
+                        afterValue = change.afterValue,
+                        afterName = change.afterName,
+                    )
+                },
+            )
+        },
+        door = door?.let { door ->
+            StoredAiDoorMutationPlan(
+                roomId = door.roomId,
+                roomName = door.roomName,
+                sourceManaged = door.sourceManaged,
+                before = door.before,
+                after = door.after,
+            )
+        },
         roomTiles = roomTiles?.let { tiles ->
             StoredAiRoomTilesMutationPlan(
                 roomId = tiles.roomId,
@@ -666,6 +717,49 @@ class AiWorkspaceState(
                 stateScope = item.stateScope,
                 stateIds = item.stateIds,
                 sourceManaged = item.sourceManaged,
+            )
+        },
+        enemy = enemy?.let { enemy ->
+            SmeditEnemyMutationPlan(
+                operation = enemy.operation,
+                roomId = enemy.roomId,
+                roomName = enemy.roomName,
+                stateId = enemy.stateId,
+                stateCondition = enemy.stateCondition,
+                enemyIndex = enemy.enemyIndex,
+                before = enemy.before,
+                after = enemy.after,
+                sourceManaged = enemy.sourceManaged,
+            )
+        },
+        roomScrolls = roomScrolls?.let { scrolls ->
+            SmeditRoomScrollsMutationPlan(
+                roomId = scrolls.roomId,
+                roomName = scrolls.roomName,
+                widthScreens = scrolls.widthScreens,
+                heightScreens = scrolls.heightScreens,
+                sourceManaged = scrolls.sourceManaged,
+                changes = scrolls.changes.map { change ->
+                    SmeditRoomScrollChangePlan(
+                        stateId = change.stateId,
+                        stateCondition = change.stateCondition,
+                        x = change.x,
+                        y = change.y,
+                        beforeValue = change.beforeValue,
+                        beforeName = change.beforeName,
+                        afterValue = change.afterValue,
+                        afterName = change.afterName,
+                    )
+                },
+            )
+        },
+        door = door?.let { door ->
+            SmeditDoorMutationPlan(
+                roomId = door.roomId,
+                roomName = door.roomName,
+                sourceManaged = door.sourceManaged,
+                before = door.before,
+                after = door.after,
             )
         },
         roomTiles = roomTiles?.let { tiles ->
@@ -1952,6 +2046,85 @@ private fun AiMutationApprovalCard(
                     )
                     Text(
                         if (item.sourceManaged) "Writes project ASM object source" else "Writes the project room model",
+                        fontSize = fs.detail,
+                    )
+                }
+                SmeditMutationPlanKind.ENEMY -> plan.enemy?.let { enemy ->
+                    AiSmartText(
+                        "${enemy.roomName} (${enemy.roomId}) · state ${enemy.stateId} · ${enemy.stateCondition}",
+                        smartLinkRoomIds,
+                        asmSmartLinksEnabled,
+                        onSmartLink,
+                        fontSize = fs.detail,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    val before = enemy.before
+                    val after = enemy.after
+                    when {
+                        before == null && after != null -> Text(
+                            "Add [${after.index}] ${after.name} ${after.enemyIdHex} at (${after.x}, ${after.y})",
+                            fontSize = fs.detail,
+                        )
+                        before != null && after == null -> Text(
+                            "Remove [${before.index}] ${before.name} ${before.enemyIdHex} at (${before.x}, ${before.y})",
+                            fontSize = fs.detail,
+                        )
+                        before != null && after != null -> Text(
+                            "Update [${before.index}] ${before.name}: (${before.x}, ${before.y}) → (${after.x}, ${after.y})",
+                            fontSize = fs.detail,
+                        )
+                    }
+                    Text(
+                        if (enemy.sourceManaged) "Writes paired project ASM enemy/GFX source" else "Writes the project room model",
+                        fontSize = fs.detail,
+                    )
+                }
+                SmeditMutationPlanKind.ROOM_SCROLLS -> plan.roomScrolls?.let { scrolls ->
+                    AiSmartText(
+                        "${scrolls.roomName} (${scrolls.roomId}) · ${scrolls.widthScreens}×${scrolls.heightScreens} screens · ${scrolls.changes.size} cell change(s)",
+                        smartLinkRoomIds,
+                        asmSmartLinksEnabled,
+                        onSmartLink,
+                        fontSize = fs.detail,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    scrolls.changes.take(30).forEach { change ->
+                        Text(
+                            "${change.stateId} · (${change.x},${change.y}) ${change.beforeName} → ${change.afterName}",
+                            fontSize = fs.detail,
+                        )
+                    }
+                    if (scrolls.changes.size > 30) {
+                        Text("…and ${scrolls.changes.size - 30} more", fontSize = fs.detail)
+                    }
+                    Text(
+                        if (scrolls.sourceManaged) "Writes project ASM initial-scroll source" else "Writes state-local project room grids",
+                        fontSize = fs.detail,
+                    )
+                }
+                SmeditMutationPlanKind.DOOR -> plan.door?.let { door ->
+                    val before = door.before
+                    val after = door.after
+                    AiSmartText(
+                        "${door.roomName} (${door.roomId}) · door ${before.index + 1} → ${after.destinationRoomName ?: "room"} (${after.destinationRoomId})",
+                        smartLinkRoomIds,
+                        asmSmartLinksEnabled,
+                        onSmartLink,
+                        fontSize = fs.detail,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    val changes = buildList {
+                        if (before.destinationRoomId != after.destinationRoomId) add("Destination: ${before.destinationRoomId} → ${after.destinationRoomId}")
+                        if (before.directionName != after.directionName || before.closureName != after.closureName) add("Travel: ${before.directionName}/${before.closureName} → ${after.directionName}/${after.closureName}")
+                        if (before.screenX != after.screenX || before.screenY != after.screenY) add("Screen: (${before.screenX},${before.screenY}) → (${after.screenX},${after.screenY})")
+                        if (before.bitflag != after.bitflag) add("Flags: ${before.bitflagHex} → ${after.bitflagHex}")
+                        if (before.doorCapCode != after.doorCapCode) add("Door cap: ${before.doorCapCodeHex} → ${after.doorCapCodeHex}")
+                        if (before.distanceFromDoor != after.distanceFromDoor) add("Distance: ${before.distanceFromDoorHex} → ${after.distanceFromDoorHex}")
+                        if (before.entryCode != after.entryCode) add("Entry ASM: ${before.entryCodeHex} → ${after.entryCodeHex}")
+                    }
+                    changes.forEach { change -> Text(change, fontSize = fs.detail) }
+                    Text(
+                        if (door.sourceManaged) "Writes project ASM DoorDef source" else "Writes the project room model",
                         fontSize = fs.detail,
                     )
                 }

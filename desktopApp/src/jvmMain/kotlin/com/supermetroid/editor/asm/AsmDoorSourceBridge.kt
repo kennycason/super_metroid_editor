@@ -257,6 +257,23 @@ internal class AsmDoorSourceBridge(private val catalog: AsmPlmSourceCatalog, pri
         workspace.replaceProjectSource(DOOR_SOURCE_FILE, before, document(before).edit(room, context.parser, index, entry, ::dimensions))
         refreshAll()
     }
+
+    /** Build a checked DoorDef source transition without publishing it. */
+    fun planEdit(roomId: Int, index: Int, entry: RomParser.DoorEntry): String {
+        val view = view(roomId)
+        require(view.problem == null && view.resource != null) { view.problem ?: "Door source is invalid." }
+        val room = project().rooms.getValue(project().roomKey(roomId))
+        val before = sourceText()
+        val after = document(before).edit(room, context.parser, index, entry, ::dimensions)
+        document(after).resource(room, context.parser, ::dimensions)
+        return after
+    }
+
+    fun replaceManagedSource(expected: String, replacement: String) {
+        require(sourceText() == expected) { "Door source changed after the AI plan was created. Nothing was changed." }
+        workspace.replaceProjectSource(DOOR_SOURCE_FILE, expected, replacement)
+        refreshAll()
+    }
     fun line(roomId: Int, index: Int = 0) = document().line(roomId, index)
 
     /** An explicit cross-bank transaction; no source/model mutation while preparing its scaffold. */

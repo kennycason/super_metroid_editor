@@ -72,6 +72,30 @@ class AsmInitialScrollSourceTest {
         assertTrue(room.scrollChanges.isEmpty())
     }
 
+    @Test fun `AI planning stages atomic state local source edits with a stale source guard`() = runBlocking {
+        val f = fixture()
+        f.bridge.initialScrolls.migrate(0x91F8, "Landing Site")
+        val room = f.project.rooms.getValue("91F8")
+        val before = f.bridge.initialScrolls.sourceText()
+        val first = room.states.first().id
+        val last = room.states.last().id
+
+        val after = f.bridge.initialScrolls.planEdits(
+            room.roomId,
+            listOf(Triple(first, 0, 0), Triple(last, 3, 0)),
+        )
+
+        assertEquals(before, f.bridge.initialScrolls.sourceText(), "Planning must not publish source")
+        f.bridge.initialScrolls.replaceManagedSource(before, after)
+        assertEquals(0, f.bridge.initialScrolls.view(room.roomId, first).resource!!.values[0])
+        assertEquals(0, f.bridge.initialScrolls.view(room.roomId, last).resource!!.values[3])
+        assertNotEquals(
+            f.bridge.initialScrolls.view(room.roomId, first).resource!!.identity,
+            f.bridge.initialScrolls.view(room.roomId, last).resource!!.identity,
+        )
+        assertFails { f.bridge.initialScrolls.replaceManagedSource(before, after) }
+    }
+
     @Test fun `GUI edits detach shared state tables and ASM edits update live grid with shared undo`() = runBlocking {
         val f = fixture()
         val editor = f.editor()

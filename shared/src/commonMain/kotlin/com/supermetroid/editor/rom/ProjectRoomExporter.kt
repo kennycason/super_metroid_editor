@@ -1467,13 +1467,22 @@ class ProjectRoomExporter(
                         change.extra3,
                     )
                 )
-                "remove" -> modified.removeAll {
-                    it.id == change.enemyId && it.x == change.origX && it.y == change.origY
-                }
-                "update" -> {
-                    val index = modified.indexOfFirst {
+                "remove" -> if (change.origIndex != null) {
+                    val index = modified.indexOfEnemyChangeOriginal(change)
+                    if (index < 0) failExport(
+                        "Room 0x$roomKey exact enemy removal no longer matches its inspected state-local slot"
+                    )
+                    modified.removeAt(index)
+                } else {
+                    modified.removeAll {
                         it.id == change.enemyId && it.x == change.origX && it.y == change.origY
                     }
+                }
+                "update" -> {
+                    val index = modified.indexOfEnemyChangeOriginal(change)
+                    if (change.origIndex != null && index < 0) failExport(
+                        "Room 0x$roomKey exact enemy update no longer matches its inspected state-local slot"
+                    )
                     if (index >= 0) {
                         modified[index] = RomParser.EnemyEntry(
                             change.enemyId,
@@ -1602,8 +1611,16 @@ class ProjectRoomExporter(
         for (change in roomEdits.enemyChanges) {
             when (change.action) {
                 "add" -> finalPopulation.add(RomParser.EnemyEntry(change.enemyId, change.x, change.y, change.initParam, change.properties))
-                "remove" -> finalPopulation.removeAll {
-                    it.id == change.enemyId && it.x == change.origX && it.y == change.origY
+                "remove" -> if (change.origIndex != null) {
+                    val index = finalPopulation.indexOfEnemyChangeOriginal(change)
+                    if (index < 0) failExport(
+                        "Room 0x$roomKey exact enemy removal no longer matches its inspected state-local slot"
+                    )
+                    finalPopulation.removeAt(index)
+                } else {
+                    finalPopulation.removeAll {
+                        it.id == change.enemyId && it.x == change.origX && it.y == change.origY
+                    }
                 }
             }
         }

@@ -65,6 +65,7 @@ import com.supermetroid.editor.data.SaveStationSpawnChange
 import com.supermetroid.editor.data.ScrollChange
 import com.supermetroid.editor.data.ScrollCommand
 import com.supermetroid.editor.rom.SourceSaveResource
+import com.supermetroid.editor.rom.indexOfEnemyChangeOriginal
 import com.supermetroid.editor.rom.words
 import com.supermetroid.editor.data.SmEditProject
 import com.supermetroid.editor.data.SmPatch
@@ -668,6 +669,33 @@ class EditorState(
                 _editVersionState.value++
             }
         }
+    }
+
+    /** Refresh enemy overlays after an approved population/GFX or source transition. */
+    internal fun recordExternalEnemyMutation(roomId: Int) {
+        dirty = true
+        editVersion++
+        _roomEditOrder[roomId] = ++_editCounter
+        if (currentRoomId == roomId) refreshEnemies()
+    }
+
+    /** Refresh the initial camera grid after an approved project/source transition. */
+    internal fun recordExternalInitialScrollMutation(roomId: Int) {
+        dirty = true
+        editVersion++
+        _roomEditOrder[roomId] = ++_editCounter
+        if (currentRoomId == roomId) refreshInitialScrolls()
+    }
+
+    /** Refresh connection and incoming-door state semantics after an approved DoorDef transition. */
+    internal fun recordExternalDoorMutation(roomId: Int) {
+        dirty = true
+        editVersion++
+        _roomEditOrder[roomId] = ++_editCounter
+        if (currentRoomId != roomId) return
+        if (hasManagedDoors(roomId)) refreshDoorSource()
+        else currentRomParser?.let { doorEntries = effectiveDoorsForRoom(roomId, it) }
+        refreshSelectors()
     }
 
     /** Refresh the active canvas after an approved external room-layout transition. */
@@ -8377,13 +8405,16 @@ class EditorState(
                     RomParser.EnemyEntry(ec.enemyId, ec.x, ec.y, ec.initParam, ec.properties,
                         ec.extra1, ec.extra2, ec.extra3)
                 )
-                "remove" -> _workingEnemies.removeAll {
-                    it.id == ec.enemyId && it.x == ec.origX && it.y == ec.origY
-                }
-                "update" -> {
-                    val idx = _workingEnemies.indexOfFirst {
+                "remove" -> if (ec.origIndex != null) {
+                    val index = _workingEnemies.indexOfEnemyChangeOriginal(ec)
+                    if (index >= 0) _workingEnemies.removeAt(index)
+                } else {
+                    _workingEnemies.removeAll {
                         it.id == ec.enemyId && it.x == ec.origX && it.y == ec.origY
                     }
+                }
+                "update" -> {
+                    val idx = _workingEnemies.indexOfEnemyChangeOriginal(ec)
                     if (idx >= 0) {
                         _workingEnemies[idx] = RomParser.EnemyEntry(
                             ec.enemyId, ec.x, ec.y, ec.initParam, ec.properties,
@@ -8446,13 +8477,16 @@ class EditorState(
                         change.extra1, change.extra2, change.extra3,
                     )
                 )
-                "remove" -> _workingEnemies.removeAll {
-                    it.id == change.enemyId && it.x == change.origX && it.y == change.origY
-                }
-                "update" -> {
-                    val index = _workingEnemies.indexOfFirst {
+                "remove" -> if (change.origIndex != null) {
+                    val index = _workingEnemies.indexOfEnemyChangeOriginal(change)
+                    if (index >= 0) _workingEnemies.removeAt(index)
+                } else {
+                    _workingEnemies.removeAll {
                         it.id == change.enemyId && it.x == change.origX && it.y == change.origY
                     }
+                }
+                "update" -> {
+                    val index = _workingEnemies.indexOfEnemyChangeOriginal(change)
                     if (index >= 0) {
                         _workingEnemies[index] = RomParser.EnemyEntry(
                             change.enemyId, change.x, change.y, change.initParam, change.properties,

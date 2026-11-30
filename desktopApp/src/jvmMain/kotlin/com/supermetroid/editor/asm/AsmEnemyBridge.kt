@@ -123,6 +123,12 @@ internal class AsmEnemyBridge(private val catalog: AsmPlmSourceCatalog, private 
         return after
     }
     fun edit(roomId: Int, stateId: String, transform: (List<RomParser.EnemyEntry>) -> List<RomParser.EnemyEntry>) {
+        val before = sourceText()
+        workspace.replaceProjectSource(ENEMY_SOURCE_FILE, before, planEdit(roomId, stateId, transform))
+    }
+
+    /** Build a complete paired population/GFX source transition without publishing it. */
+    fun planEdit(roomId: Int, stateId: String, transform: (List<RomParser.EnemyEntry>) -> List<RomParser.EnemyEntry>): String {
         val current = view(roomId, stateId)
         require(current.problem == null) { current.problem ?: "Resolve the enemy source draft first." }
         val room = project().rooms.getValue(project().roomKey(roomId))
@@ -137,7 +143,12 @@ internal class AsmEnemyBridge(private val catalog: AsmPlmSourceCatalog, private 
         val tidy = AsmEnemySource(changed, catalog.symbols, context.identities()).tidy(room, outside)
         val after = AsmEnemySource(tidy, catalog.symbols, context.identities()).withComments(room)
         AsmEnemySource(after, catalog.symbols, context.identities()).resources(room).forEach { (state, resource) -> validate(room, state, resource) }
-        workspace.replaceProjectSource(ENEMY_SOURCE_FILE, source.text, after)
+        return after
+    }
+
+    fun replaceManagedSource(expected: String, replacement: String) {
+        require(sourceText() == expected) { "Enemy source changed after the AI plan was created. Nothing was changed." }
+        workspace.replaceProjectSource(ENEMY_SOURCE_FILE, expected, replacement)
     }
     fun line(roomId: Int, stateId: String, index: Int? = null, graphics: Boolean = false) = source().line(roomId, stateId, index, graphics)
     fun hasState(roomId: Int, id: String) = isManaged(roomId) && source().hasState(roomId, id)

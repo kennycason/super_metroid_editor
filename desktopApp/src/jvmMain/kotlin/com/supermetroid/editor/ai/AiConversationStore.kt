@@ -1,5 +1,7 @@
 package com.supermetroid.editor.ai
 
+import com.supermetroid.editor.api.SmeditPlacedEnemy
+import com.supermetroid.editor.api.SmeditRoomDoor
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
@@ -96,6 +98,50 @@ data class StoredAiItemMutationPlan(
 )
 
 @Serializable
+data class StoredAiEnemyMutationPlan(
+    val operation: String,
+    val roomId: String,
+    val roomName: String,
+    val stateId: String,
+    val stateCondition: String,
+    val enemyIndex: Int,
+    val before: SmeditPlacedEnemy? = null,
+    val after: SmeditPlacedEnemy? = null,
+    val sourceManaged: Boolean,
+)
+
+@Serializable
+data class StoredAiRoomScrollChangePlan(
+    val stateId: String,
+    val stateCondition: String,
+    val x: Int,
+    val y: Int,
+    val beforeValue: Int,
+    val beforeName: String,
+    val afterValue: Int,
+    val afterName: String,
+)
+
+@Serializable
+data class StoredAiRoomScrollsMutationPlan(
+    val roomId: String,
+    val roomName: String,
+    val widthScreens: Int,
+    val heightScreens: Int,
+    val sourceManaged: Boolean,
+    val changes: List<StoredAiRoomScrollChangePlan> = emptyList(),
+)
+
+@Serializable
+data class StoredAiDoorMutationPlan(
+    val roomId: String,
+    val roomName: String,
+    val sourceManaged: Boolean,
+    val before: SmeditRoomDoor,
+    val after: SmeditRoomDoor,
+)
+
+@Serializable
 data class StoredAiRoomTileChangePlan(
     val stateId: String,
     val layoutResourceId: String,
@@ -169,6 +215,9 @@ data class StoredAiMutationPlan(
     val fx: StoredAiRoomFxMutationPlan? = null,
     val palette: StoredAiPaletteMutationPlan? = null,
     val item: StoredAiItemMutationPlan? = null,
+    val enemy: StoredAiEnemyMutationPlan? = null,
+    val roomScrolls: StoredAiRoomScrollsMutationPlan? = null,
+    val door: StoredAiDoorMutationPlan? = null,
     val roomTiles: StoredAiRoomTilesMutationPlan? = null,
     val music: StoredAiMusicMutationPlan? = null,
 )

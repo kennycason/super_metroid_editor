@@ -18,6 +18,8 @@ import com.supermetroid.editor.rom.EnvironmentalDamagePatch
 import com.supermetroid.editor.rom.LZ5Compressor
 import com.supermetroid.editor.rom.NativeLiquidOptions
 import com.supermetroid.editor.rom.RomParser
+import com.supermetroid.editor.rom.SourceEnemyGraphics
+import com.supermetroid.editor.rom.SourceEnemyPopulation
 import com.supermetroid.editor.rom.TestRomHelper
 import com.supermetroid.editor.rom.ensureStateManifest
 import com.supermetroid.editor.rom.projectRoomStateCondition
@@ -1206,6 +1208,301 @@ class SmeditMutationControllerTest {
     }
 
     @Test
+    fun `item update uses exact inspected identity and round trips all states`() {
+        val editor = editor()
+        val parser = RomParser(objectSourceTestRom())
+        val item = SmeditPlacedItem("Missile", 0xEEDB, "0xEEDB", 4, 6, 0x51, "0x0051")
+        val controller = DesktopSmeditMutationController(
+            editor,
+            FakeWorkspace(placedItemsByRoom = mapOf(0x91F8 to listOf(item))),
+            parser = { parser },
+        )
+
+        val planning = controller.plan("edit_room_item", buildJsonObject {
+            put("operation", "update")
+            put("room_id", "0x91F8")
+            put("state_scope", "all_states")
+            put("expected_plm_id", 0xEEDB)
+            put("expected_x", 4)
+            put("expected_y", 6)
+            put("expected_item_parameter", 0x51)
+            put("x", 8)
+        })
+
+        assertFalse(planning.result.isError, planning.result.output.toString())
+        assertTrue(editor.project.rooms.isEmpty())
+        controller.approve(planning.plan!!.id)
+        assertEquals(
+            listOf(
+                PlmChange("remove", 0xEEDB, 4, 6, 0x51),
+                PlmChange("add", 0xEEDB, 8, 6, 0x51),
+            ),
+            editor.project.rooms.getValue("91F8").plmChanges,
+        )
+        controller.undo()
+        assertFalse(editor.project.rooms.containsKey("91F8"))
+        controller.redo()
+        assertEquals(8, editor.project.rooms.getValue("91F8").plmChanges.last().x)
+    }
+
+    @Test
+    fun `item removal rejects stale identity before staging`() {
+        val editor = editor()
+        val parser = RomParser(objectSourceTestRom())
+        val item = SmeditPlacedItem("Missile", 0xEEDB, "0xEEDB", 4, 6, 0x51, "0x0051")
+        val controller = DesktopSmeditMutationController(
+            editor,
+            FakeWorkspace(placedItemsByRoom = mapOf(0x91F8 to listOf(item))),
+            parser = { parser },
+        )
+
+        val stale = controller.plan("edit_room_item", buildJsonObject {
+            put("operation", "remove")
+            put("room_id", "0x91F8")
+            put("state_scope", "single_state")
+            put("state_id", "state-1")
+            put("expected_plm_id", 0xEEDB)
+            put("expected_x", 4)
+            put("expected_y", 6)
+            put("expected_item_parameter", 0x52)
+        })
+
+        assertEquals("stale_item", stale.errorCode())
+        assertTrue(editor.project.rooms.isEmpty())
+    }
+
+    @Test
+    fun `enemy update validates paired resources and round trips one state`() {
+        val actor = RomParser.EnemyEntry(0xD13F, 40, 56, 0x1234, 0x2800, 0x5678, 0x9ABC, 0xDEF0)
+        val parser = RomParser(enemyMutationTestRom(actor))
+        val detail = actor.toTestEnemy(0)
+        val editor = editor()
+        val controller = DesktopSmeditMutationController(
+            editor,
+            FakeWorkspace(placedEnemiesByRoom = mapOf(0x91F8 to listOf(detail))),
+            parser = { parser },
+        )
+
+        val planning = controller.plan("edit_room_enemy", enemyEditArguments(detail, x = 64))
+
+        assertFalse(planning.result.isError, planning.result.output.toString())
+        assertEquals(SmeditMutationPlanKind.ENEMY, planning.plan?.kind)
+        assertTrue(editor.project.rooms.isEmpty())
+        controller.approve(planning.plan!!.id)
+        val change = editor.project.rooms.getValue("91F8").states.single { it.id == "state-1" }.enemyChanges.single()
+        assertEquals("update", change.action)
+        assertEquals(64, change.x)
+        assertEquals(40, change.origX)
+        controller.undo()
+        assertFalse(editor.project.rooms.containsKey("91F8"))
+        controller.redo()
+        assertEquals(64, editor.project.rooms.getValue("91F8").states.first().enemyChanges.single().x)
+    }
+
+    @Test
+    fun `enemy edit rejects stale eight word handle`() {
+        val actor = RomParser.EnemyEntry(0xD13F, 40, 56, 0x1234, 0x2800, 0x5678, 0x9ABC, 0xDEF0)
+        val parser = RomParser(enemyMutationTestRom(actor))
+        val detail = actor.toTestEnemy(0)
+        val editor = editor()
+        val controller = DesktopSmeditMutationController(
+            editor,
+            FakeWorkspace(placedEnemiesByRoom = mapOf(0x91F8 to listOf(detail))),
+            parser = { parser },
+        )
+        val staleArguments = JsonObject(enemyEditArguments(detail).toMap() + ("expected_extra3" to JsonPrimitive(1)))
+
+        val planning = controller.plan("edit_room_enemy", staleArguments)
+
+        assertEquals("stale_enemy", planning.errorCode())
+        assertTrue(editor.project.rooms.isEmpty())
+    }
+
+    @Test
+    fun `enemy update preserves inspected slot when placements share species and coordinates`() {
+        val first = RomParser.EnemyEntry(0xD13F, 40, 56, 0x1234, 0x2800, 0x5678, 0x9ABC, 0x1111)
+        val second = first.copy(extra3 = 0x2222)
+        val parser = RomParser(enemyMutationTestRom(first, second))
+        val details = listOf(first.toTestEnemy(0), second.toTestEnemy(1))
+        val editor = editor()
+        val controller = DesktopSmeditMutationController(
+            editor,
+            FakeWorkspace(placedEnemiesByRoom = mapOf(0x91F8 to details)),
+            parser = { parser },
+        )
+
+        val planning = controller.plan("edit_room_enemy", enemyEditArguments(details[1], x = 64))
+
+        assertFalse(planning.result.isError, planning.result.output.toString())
+        controller.approve(planning.plan!!.id)
+        val change = editor.project.rooms.getValue("91F8").states.first().enemyChanges.single()
+        assertEquals(1, change.origIndex)
+        val applied = com.supermetroid.editor.rom.applyEnemyChanges(listOf(first, second), listOf(change))
+        assertEquals(first, applied[0])
+        assertEquals(second.copy(x = 64), applied[1])
+    }
+
+    @Test
+    fun `enemy add validates paired resources and round trips one state`() {
+        val actor = RomParser.EnemyEntry(0xD13F, 40, 56, 0x1234, 0x2800, 0x5678, 0x9ABC, 0xDEF0)
+        val parser = RomParser(enemyMutationTestRom(actor))
+        val detail = actor.toTestEnemy(0)
+        val editor = editor()
+        val controller = DesktopSmeditMutationController(
+            editor,
+            FakeWorkspace(placedEnemiesByRoom = mapOf(0x91F8 to listOf(detail))),
+            parser = { parser },
+        )
+
+        val planning = controller.plan("add_room_enemy", buildJsonObject {
+            put("room_id", "0x91F8")
+            put("state_id", "state-1")
+            put("enemy_id", actor.id)
+            put("x", 80)
+            put("y", 96)
+            put("init_param", 0x4321)
+            put("properties", 0x2800)
+            put("extra1", 1)
+            put("extra2", 2)
+            put("extra3", 3)
+        })
+
+        assertFalse(planning.result.isError, planning.result.output.toString())
+        assertTrue(editor.project.rooms.isEmpty())
+        controller.approve(planning.plan!!.id)
+        val change = editor.project.rooms.getValue("91F8").states.single { it.id == "state-1" }.enemyChanges.single()
+        assertEquals("add", change.action)
+        assertEquals(80, change.x)
+        assertEquals(0x4321, change.initParam)
+        controller.undo()
+        assertFalse(editor.project.rooms.containsKey("91F8"))
+        controller.redo()
+        assertEquals(80, editor.project.rooms.getValue("91F8").states.first().enemyChanges.single().x)
+    }
+
+    @Test
+    fun `initial scroll edits are exact state local atomic and undoable`() {
+        val editor = editor()
+        val parser = RomParser(objectSourceTestRom())
+        val details = testRoomScrolls()
+        val controller = DesktopSmeditMutationController(
+            editor,
+            FakeWorkspace(roomScrollsByRoom = mapOf(0x91F8 to details)),
+            parser = { parser },
+        )
+        val planning = controller.plan("set_room_scrolls", buildJsonObject {
+            put("room_id", "0x91F8")
+            put("scroll_edits", JsonArray(listOf(
+                buildJsonObject {
+                    put("state_id", "state-1")
+                    put("x", 0)
+                    put("y", 0)
+                    put("expected_value", 0)
+                    put("value", 1)
+                },
+                buildJsonObject {
+                    put("state_id", "state-2")
+                    put("x", 1)
+                    put("y", 1)
+                    put("expected_value", 0)
+                    put("value", 2)
+                },
+            )))
+        })
+
+        assertFalse(planning.result.isError, planning.result.output.toString())
+        assertEquals(SmeditMutationPlanKind.ROOM_SCROLLS, planning.plan?.kind)
+        assertEquals(2, planning.plan?.roomScrolls?.changes?.size)
+        assertTrue(editor.project.rooms.isEmpty(), "Planning must not materialize the room model")
+
+        controller.approve(planning.plan!!.id)
+        val edited = editor.project.rooms.getValue("91F8")
+        assertEquals(1, edited.states.single { it.id == "state-1" }.scrollChanges.single().newValue)
+        assertEquals(2, edited.states.single { it.id == "state-2" }.scrollChanges.single().newValue)
+        controller.undo()
+        assertFalse(editor.project.rooms.containsKey("91F8"))
+        controller.redo()
+        val redone = editor.project.rooms.getValue("91F8")
+        assertEquals(1, redone.states.single { it.id == "state-1" }.scrollChanges.single().newValue)
+        assertEquals(2, redone.states.single { it.id == "state-2" }.scrollChanges.single().newValue)
+    }
+
+    @Test
+    fun `initial scroll edit rejects a stale inspected cell`() {
+        val editor = editor()
+        val controller = DesktopSmeditMutationController(
+            editor,
+            FakeWorkspace(roomScrollsByRoom = mapOf(0x91F8 to testRoomScrolls())),
+            parser = { RomParser(objectSourceTestRom()) },
+        )
+
+        val planning = controller.plan("set_room_scrolls", buildJsonObject {
+            put("room_id", "91F8")
+            put("scroll_edits", JsonArray(listOf(buildJsonObject {
+                put("state_id", "state-1")
+                put("x", 0)
+                put("y", 0)
+                put("expected_value", 1)
+                put("value", 2)
+            })))
+        })
+
+        assertEquals("stale_room_scroll", planning.errorCode())
+        assertTrue(editor.project.rooms.isEmpty())
+    }
+
+    @Test
+    fun `door field edit uses an exact handle and round trips project state`() {
+        val editor = editor()
+        val parser = RomParser(doorMutationTestRom())
+        val controller = DesktopSmeditMutationController(
+            editor,
+            FakeWorkspace(roomDoorsByRoom = mapOf(0x91F8 to testRoomDoors())),
+            parser = { parser },
+        )
+
+        val planning = controller.plan("edit_room_door", doorEditArguments(distanceFromDoor = 0x9000))
+
+        assertFalse(planning.result.isError, planning.result.output.toString())
+        assertEquals(SmeditMutationPlanKind.DOOR, planning.plan?.kind)
+        assertEquals(0x9000, planning.plan?.door?.after?.distanceFromDoor)
+        assertTrue(editor.project.rooms.isEmpty(), "Planning must not materialize a room edit")
+        controller.approve(planning.plan!!.id)
+        assertEquals(0x9000, editor.project.rooms.getValue("91F8").doorChanges.single().distFromDoor)
+        controller.undo()
+        assertFalse(editor.project.rooms.containsKey("91F8"))
+        controller.redo()
+        assertEquals(0x9000, editor.project.rooms.getValue("91F8").doorChanges.single().distFromDoor)
+    }
+
+    @Test
+    fun `door field edit rejects stale and shared records before staging`() {
+        val parser = RomParser(doorMutationTestRom())
+        val staleEditor = editor()
+        val staleController = DesktopSmeditMutationController(
+            staleEditor,
+            FakeWorkspace(roomDoorsByRoom = mapOf(0x91F8 to testRoomDoors())),
+            parser = { parser },
+        )
+        val stale = staleController.plan(
+            "edit_room_door",
+            JsonObject(doorEditArguments(distanceFromDoor = 0x9000).toMap() + ("expected_entry_code" to JsonPrimitive(0x9000))),
+        )
+        assertEquals("stale_room_door", stale.errorCode())
+        assertTrue(staleEditor.project.rooms.isEmpty())
+
+        val sharedEditor = editor()
+        val sharedController = DesktopSmeditMutationController(
+            sharedEditor,
+            FakeWorkspace(roomDoorsByRoom = mapOf(0x91F8 to testRoomDoors(shared = true))),
+            parser = { parser },
+        )
+        val shared = sharedController.plan("edit_room_door", doorEditArguments(distanceFromDoor = 0x9000))
+        assertEquals("shared_door_requires_independent", shared.errorCode())
+        assertTrue(sharedEditor.project.rooms.isEmpty())
+    }
+
+    @Test
     fun `single state room tile edit forks shared layout and is undoable`() {
         val editor = editor()
         val parser = RomParser(roomTileTestRom())
@@ -1376,6 +1673,67 @@ class SmeditMutationControllerTest {
         long(0x79300, 0xA08000)
     }
 
+    private fun enemyMutationTestRom(vararg actors: RomParser.EnemyEntry): ByteArray = objectSourceTestRom().also { rom ->
+        fun word(pc: Int, value: Int) {
+            rom[pc] = value.toByte()
+            rom[pc + 1] = (value ushr 8).toByte()
+        }
+        for (stateDataPc in listOf(0x791F8 + 18, 0x79300)) {
+            word(stateDataPc + 8, 0x8800)
+            word(stateDataPc + 10, 0x8800)
+        }
+        SourceEnemyPopulation("test population", actors.toList(), 1).bytes().copyInto(rom, 0x108800)
+        SourceEnemyGraphics(
+            "test graphics",
+            actors.distinctBy(RomParser.EnemyEntry::id).mapIndexed { index, actor ->
+                RomParser.EnemyGfxEntry(actor.id, index + 1)
+            },
+        ).bytes()
+            .copyInto(rom, 0x1A0800)
+        actors.distinctBy(RomParser.EnemyEntry::id).forEach { actor ->
+            val speciesPc = 0x100000 + (actor.id and 0x7FFF)
+            word(speciesPc, 32)
+            rom[speciesPc + 12] = 0xA2.toByte()
+            word(speciesPc + 54, actor.id)
+            rom[speciesPc + 56] = 0xAD.toByte()
+        }
+    }
+
+    private fun RomParser.EnemyEntry.toTestEnemy(index: Int) = SmeditPlacedEnemy(
+        index = index,
+        enemyId = id,
+        enemyIdHex = "0x%04X".format(id),
+        name = RomParser.enemyName(id),
+        x = x,
+        y = y,
+        initParam = initParam,
+        initParamHex = "0x%04X".format(initParam),
+        properties = properties,
+        propertiesHex = "0x%04X".format(properties),
+        extra1 = extra1,
+        extra1Hex = "0x%04X".format(extra1),
+        extra2 = extra2,
+        extra2Hex = "0x%04X".format(extra2),
+        extra3 = extra3,
+        extra3Hex = "0x%04X".format(extra3),
+    )
+
+    private fun enemyEditArguments(enemy: SmeditPlacedEnemy, x: Int? = null) = buildJsonObject {
+        put("operation", "update")
+        put("room_id", "0x91F8")
+        put("state_id", "state-1")
+        put("enemy_index", enemy.index)
+        put("expected_enemy_id", enemy.enemyId)
+        put("expected_x", enemy.x)
+        put("expected_y", enemy.y)
+        put("expected_init_param", enemy.initParam)
+        put("expected_properties", enemy.properties)
+        put("expected_extra1", enemy.extra1)
+        put("expected_extra2", enemy.extra2)
+        put("expected_extra3", enemy.extra3)
+        x?.let { put("x", it) }
+    }
+
     private fun levelWord(data: ByteArray, x: Int, y: Int): Int {
         val offset = 2 + (y * 16 + x) * 2
         return (data[offset].toInt() and 0xFF) or ((data[offset + 1].toInt() and 0xFF) shl 8)
@@ -1491,6 +1849,97 @@ class SmeditMutationControllerTest {
         configType = EnvironmentalDamagePatch.CONFIG_TYPE,
     )
 
+    private fun testRoomScrolls() = SmeditRoomScrollsDetails(
+        roomId = "0x91F8",
+        roomName = "Landing Site",
+        widthScreens = 2,
+        heightScreens = 2,
+        sourceManaged = false,
+        states = listOf("state-1", "state-2").mapIndexed { index, id ->
+            SmeditRoomScrollState(
+                id = id,
+                index = index,
+                condition = if (index == 0) "Event" else "Standard (default)",
+                resourceId = "scrolls-1",
+                cells = List(4) { cellIndex ->
+                    SmeditRoomScrollCell(cellIndex % 2, cellIndex / 2, 0, "Red")
+                },
+            )
+        },
+    )
+
+    private fun testRoomDoors(shared: Boolean = false) = SmeditRoomDoorsDetails(
+        roomId = "0x91F8",
+        roomName = "Landing Site",
+        sourceManaged = false,
+        doors = listOf(
+            SmeditRoomDoor(
+                index = 0,
+                identity = 0,
+                kind = "connection",
+                editable = !shared,
+                doorDefPointer = 0x9000,
+                doorDefPointerHex = "0x9000",
+                destinationRoomId = "0x91F8",
+                destinationRoomName = "Landing Site",
+                bitflag = 0,
+                bitflagHex = "0x0000",
+                direction = 0,
+                directionName = "Right",
+                closure = 0,
+                closureName = "None",
+                elevator = false,
+                crossArea = false,
+                doorCapCode = 0x0101,
+                doorCapCodeHex = "0x0101",
+                doorCapX = 1,
+                doorCapY = 1,
+                screenX = 0,
+                screenY = 0,
+                distanceFromDoor = 0x8000,
+                distanceFromDoorHex = "0x8000",
+                entryCode = 0,
+                entryCodeHex = "0x0000",
+                shared = shared,
+                sharedConsumers = if (shared) listOf(
+                    SmeditDoorConsumer("0x91F8", "Landing Site", 0),
+                    SmeditDoorConsumer("0x9AD9", "Green Brinstar", 1),
+                ) else emptyList(),
+            ),
+        ),
+    )
+
+    private fun doorEditArguments(distanceFromDoor: Int) = buildJsonObject {
+        put("room_id", "91F8")
+        put("door_index", 0)
+        put("door_identity", 0)
+        put("expected_door_def_pointer", 0x9000)
+        put("expected_destination_room_id", "91F8")
+        put("expected_bitflag", 0)
+        put("expected_door_cap_code", 0x0101)
+        put("expected_screen_x", 0)
+        put("expected_screen_y", 0)
+        put("expected_distance_from_door", 0x8000)
+        put("expected_entry_code", 0)
+        put("distance_from_door", distanceFromDoor)
+    }
+
+    private fun doorMutationTestRom(): ByteArray = objectSourceTestRom().also { rom ->
+        fun word(pc: Int, value: Int) {
+            rom[pc] = value.toByte()
+            rom[pc + 1] = (value ushr 8).toByte()
+        }
+        word(0x791F8 + 9, 0x8800)
+        word(0x78800, 0x9000)
+        word(0x78802, 0)
+        val door = 0x19000
+        word(door, 0x91F8)
+        word(door + 2, 0)
+        word(door + 4, 0x0101)
+        word(door + 8, 0x8000)
+        word(door + 10, 0)
+    }
+
     private fun SmeditMutationPlanningResult.errorCode(): String =
         result.output.getValue("error").jsonObject.getValue("code").jsonPrimitive.content
 
@@ -1499,6 +1948,10 @@ class SmeditMutationControllerTest {
         includeTourianRoom: Boolean = false,
         private val unreadableItemRoomIds: Set<Int> = emptySet(),
         private val roomAreaOverrides: Map<Int, String> = emptyMap(),
+        private val placedItemsByRoom: Map<Int, List<SmeditPlacedItem>> = emptyMap(),
+        private val placedEnemiesByRoom: Map<Int, List<SmeditPlacedEnemy>> = emptyMap(),
+        private val roomScrollsByRoom: Map<Int, SmeditRoomScrollsDetails> = emptyMap(),
+        private val roomDoorsByRoom: Map<Int, SmeditRoomDoorsDetails> = emptyMap(),
     ) : SmeditWorkspaceAccess {
         private val roomList = buildList {
             add(SmeditRoomSummary("0x91F8", "Landing Site", area = roomAreaOverrides[0x91F8] ?: "Crateria"))
@@ -1646,10 +2099,42 @@ class SmeditMutationControllerTest {
                 heightBlocks = room.heightScreens * 16,
                 sourceManaged = false,
                 states = room.states.map { state ->
-                    SmeditRoomItemState(state.id, state.index, state.condition, emptyList())
+                    SmeditRoomItemState(state.id, state.index, state.condition, placedItemsByRoom[roomId].orEmpty())
                 },
             )
         }
+        override fun roomEnemies(roomId: Int): SmeditRoomEnemiesDetails? {
+            val room = room(roomId) ?: return null
+            val enemies = placedEnemiesByRoom[roomId].orEmpty()
+            return SmeditRoomEnemiesDetails(
+                roomId = room.id,
+                roomName = room.name,
+                widthPixels = room.widthScreens * 256,
+                heightPixels = room.heightScreens * 256,
+                sourceManaged = false,
+                states = room.states.map { state ->
+                    SmeditRoomEnemyState(
+                        id = state.id,
+                        index = state.index,
+                        condition = state.condition,
+                        killCount = enemies.size,
+                        enemies = enemies,
+                        graphics = enemies.distinctBy(SmeditPlacedEnemy::enemyId).map { enemy ->
+                            SmeditEnemyGraphicsEntry(
+                                enemyId = enemy.enemyId,
+                                enemyIdHex = enemy.enemyIdHex,
+                                name = enemy.name,
+                                vramDestination = 1,
+                                vramDestinationHex = "0x0001",
+                                paletteOffset = 1,
+                            )
+                        },
+                    )
+                },
+            )
+        }
+        override fun roomScrolls(roomId: Int): SmeditRoomScrollsDetails? = roomScrollsByRoom[roomId]
+        override fun roomDoors(roomId: Int): SmeditRoomDoorsDetails? = roomDoorsByRoom[roomId]
         override fun editorSettings() = SmeditEditorSettingsSummary(
             theme = "DARK",
             fontSize = "MEDIUM",
