@@ -498,6 +498,9 @@ compose.desktop {
         mainClass = "com.supermetroid.editor.MainKt"
         // macOS trackpad pinch-to-zoom (magnification gesture)
         jvmArgs(*(macGestureJvmArgs + appLoggingJvmArgs).toTypedArray())
+        buildTypes.release.proguard {
+            configurationFiles.from(project.file("compose-desktop.pro"))
+        }
         nativeDistributions {
             includeAllModules = true
             appResourcesRootDir.set(project.layout.buildDirectory.dir("appResources"))

@@ -25,6 +25,35 @@ import kotlinx.serialization.json.put
 
 internal data class AiHttpResponse(val statusCode: Int, val body: String)
 
+private val SMEDIT_OPENAI_EXCLUDED_MODEL_MARKERS = listOf(
+    "audio", "realtime", "transcribe", "tts", "whisper", "image", "dall-e",
+    "embedding", "moderation", "search-preview", "deep-research", "sora",
+)
+
+/** Models known to support the Responses API text/function-tool contract used by SMEDIT. */
+internal fun isSmeditOpenAiModelId(modelId: String): Boolean {
+    val normalized = modelId.trim().lowercase()
+    if (SMEDIT_OPENAI_EXCLUDED_MODEL_MARKERS.any(normalized::contains)) return false
+    val gptMajor = Regex("^gpt-(\\d+)").find(normalized)?.groupValues?.get(1)?.toIntOrNull()
+    return normalized.startsWith("gpt-4.1") ||
+        normalized.startsWith("gpt-4o") ||
+        (gptMajor != null && gptMajor >= 5) ||
+        Regex("^o[1-9](?:-|$)").containsMatchIn(normalized)
+}
+
+/** Prefer the newest full-size general GPT alias; retain a compatible fallback for limited accounts. */
+internal fun recommendedOpenAiModelId(models: List<AiModel>): String? {
+    val compatible = models.filter { isSmeditOpenAiModelId(it.id) }
+    val general = compatible.filter { model ->
+        val id = model.id.lowercase()
+        id.startsWith("gpt-") && listOf("mini", "nano", "pro", "codex", "chat", "preview")
+            .none(id::contains) && !Regex("-\\d{4}-\\d{2}-\\d{2}$").containsMatchIn(id)
+    }
+    return (general.ifEmpty { compatible }).maxWithOrNull(
+        compareBy<AiModel> { it.createdAtEpochSeconds ?: Long.MIN_VALUE }.thenBy(AiModel::id),
+    )?.id
+}
+
 internal fun interface AiHttpTransport {
     suspend fun send(
         method: String,
@@ -93,6 +122,7 @@ class OpenAiProvider internal constructor(
                 )
             }
             .distinctBy(AiModel::id)
+            .filter { isSmeditOpenAiModelId(it.id) }
             .sortedBy(AiModel::id)
     }
 

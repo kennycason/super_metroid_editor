@@ -2,6 +2,9 @@
 
 SMEDIT AI operates through the same provider-neutral semantic API intended for the desktop UI, CLI, MCP, and future web clients. Models may propose work, inspect structured state, and stage mutations. SMEDIT—not the model—owns validation, exact planning, approval, atomic application, and undo/redo.
 
+For user setup, provider data disclosure, supported workflows, and current Beta
+limits, see the [AI Assistant guide](README.md).
+
 ## State-sensitive room music
 
 A room-level music edit is exported to every native runtime state. That is safe only when those states are semantically interchangeable for music.
@@ -70,6 +73,28 @@ call the dedicated latest inspection tool such as `list_room_objects`,
 `list_room_enemies`, or `list_room_doors` and copy its complete compare-and-set
 handle.
 
+## Project-owned room creation
+
+`create_room` stages one blank project-owned room in an explicitly empty room
+and minimap footprint. The seed contains editable Layer 1/BTS/embedded Layer 2,
+blue initial scroll cells, default None FX, automatic pause-map outline tiles,
+and no objects, actors, doors, or save station.
+
+`clone_room` requires the complete latest state order and exact typed condition
+from `get_room_state_graph`, then snapshots one explicit effective state. It
+does not copy the full state graph. Layout, scalar fields, default FX, objects,
+typed scroll-trigger streams, enemies/GFX, initial scrolls, background and
+X-ray/setup/main ASM pointers are included. Save stations, door-selected FX,
+incoming doors, and reciprocal links are excluded. Optional outgoing doors are
+materialized as independent DoorDefs.
+
+Planning occurs in an isolated editor/project snapshot and cannot change live
+selection, project data, minimap data, ROM bytes, or ASM source. Approval,
+undo, and redo compare complete project snapshots, SHA-256 ROM revisions, and
+all saved/unsaved ASM source buffers. A successful transition rebuilds the live
+workspace and retains the durable project-room identity across allocation
+changes. Any materialization failure restores the prior project graph.
+
 ## Room-state lifecycle
 
 `add_room_state` and `duplicate_room_state` clone one exact template state's
@@ -122,6 +147,25 @@ The canonical `fxBitC` meanings are `flow_left=0x01`,
 `small_tide=0x80`. Tides are independent from the BG2 shimmer. For an invisible
 lava heat wave, use Lava with `$FFFF/$FFFF`, `bg_animate`, and no tide. See
 [`rom/lava_acid_fx_rendering.md`](../rom/lava_acid_fx_rendering.md).
+
+## Music tracks and instrument banks
+
+`list_music_tracks`, `get_music_track`, and `get_music_instruments` expose the
+project's effective arrangement, notes/commands, and bank-local playback
+configuration. Note indices are channel-local ephemeral handles. Update and
+delete requests repeat the exact inspected index, tick, and note value, and a
+new inspection is required after every index-changing mutation.
+
+Track cloning can retain or deliberately isolate an instrument bank. Rename,
+arrangement replacement, and note/command edits preserve validated native
+limits. Cross-bank arrangement replacement is rejected because instrument and
+sample numbers have bank-local meaning.
+
+Instrument source, envelope, tuning, and display-name edits compare every
+relevant current field. The approval plan reports every track sharing the bank
+and requires an explicit shared-bank acknowledgement when applicable. Planning
+validates an isolated project copy; approval and AI undo/redo use frozen music
+catalog snapshots and rebuild the editor's derived music state.
 
 ## Palette edits
 

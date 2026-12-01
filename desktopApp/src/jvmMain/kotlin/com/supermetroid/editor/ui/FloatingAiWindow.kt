@@ -121,7 +121,7 @@ fun FloatingAiWindow(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    Text("SMEDIT AI", fontSize = fs.body, fontWeight = FontWeight.Bold)
+                    Text("SMEDIT AI · Beta", fontSize = fs.body, fontWeight = FontWeight.Bold)
                     AiCompactModelPicker(state)
                     Spacer(Modifier.weight(1f))
                     TextButton(

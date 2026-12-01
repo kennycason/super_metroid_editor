@@ -26,14 +26,16 @@ class OpenAiProviderTest {
     }
 
     @Test
-    fun `models are populated only from the provider response without name assumptions`() = runBlocking {
+    fun `model list keeps only Responses function-tool compatible families`() = runBlocking {
         val transport = RecordingTransport(
             AiHttpResponse(
                 200,
                 """{"data":[
-                    {"id":"future-text-model","created":42,"owned_by":"provider"},
-                    {"id":"alpha-model","created":1,"owned_by":"provider"},
-                    {"id":"future-text-model","created":42,"owned_by":"provider"}
+                    {"id":"gpt-5.2","created":42,"owned_by":"provider"},
+                    {"id":"o3","created":1,"owned_by":"provider"},
+                    {"id":"gpt-5.2","created":42,"owned_by":"provider"},
+                    {"id":"text-embedding-3-small","created":99,"owned_by":"provider"},
+                    {"id":"gpt-image-1","created":100,"owned_by":"provider"}
                 ]}""",
             ),
         )
@@ -41,9 +43,24 @@ class OpenAiProviderTest {
 
         val models = provider.listModels("top-secret")
 
-        assertEquals(listOf("alpha-model", "future-text-model"), models.map(AiModel::id))
+        assertEquals(listOf("gpt-5.2", "o3"), models.map(AiModel::id))
         assertEquals("https://example.invalid/v1/models", transport.requests.single().url)
         assertEquals("Bearer top-secret", transport.requests.single().headers["Authorization"])
+    }
+
+    @Test
+    fun `recommendation prefers newest full general model over specialized or small models`() {
+        val models = listOf(
+            AiModel("o3", createdAtEpochSeconds = 100),
+            AiModel("gpt-5-mini", createdAtEpochSeconds = 200),
+            AiModel("gpt-5.1", createdAtEpochSeconds = 50),
+            AiModel("gpt-5.2", createdAtEpochSeconds = 75),
+            AiModel("gpt-5.2-codex", createdAtEpochSeconds = 300),
+        )
+
+        assertEquals("gpt-5.2", recommendedOpenAiModelId(models))
+        assertTrue(isSmeditOpenAiModelId("gpt-6"))
+        assertFalse(isSmeditOpenAiModelId("gpt-image-1"))
     }
 
     @Test

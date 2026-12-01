@@ -132,6 +132,7 @@ $A1:8000 → PC 0x108000    $B4:8000 → PC 0x1A0000
 
 | File | Contents |
 |------|----------|
+| [`ai/README.md`](ai/README.md) | User-facing AI Beta setup, provider data/cost disclosure, supported workflows, explicit limitations, and release smoke checklist. |
 | [`ai/semantic_safety.md`](ai/semantic_safety.md) | Semantic tool boundaries, state-sensitive room music protection, approval requirements, context retrieval, and the rule for turning incidents into deterministic safeguards. |
 
 ### Images (`docs/images/`)

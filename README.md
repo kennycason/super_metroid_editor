@@ -50,6 +50,7 @@ Focus the emulator for keyboard input, or use an SDL-compatible controller.
 - **ASM Workspace** — Annotated disassembly, code completion, definitions and usages, split views, custom modules, an instruction library, and integrated Asar builds.
 - **Emulator & Hex Editor** — Play with controller support and save states; inspect and edit live game memory with named bookmarks.
 - **Sound & Text** — Browse and preview SPC music and edit in-game text.
+- **AI Assistant (Beta)** — Inspect project/room/ASM context and stage guarded room, state, tile, actor, palette, patch, and music edits through OpenAI with explicit approval and AI Undo/Redo.
 - **Projects & Export** — Non-destructive `.smedit` projects, Undo/Redo, validation, and ROM or IPS export.
 
 ## Screenshots
@@ -240,6 +241,7 @@ and [validation matrix](docs/validation/README.md) for setup, focused checks, an
 - [CLI and headless patch building](CLI.md).
 - [Learned room-generation workflow](room_model/README.md).
 - [ROM write safety](docs/rom/write_safety.md).
+- [AI Assistant Beta setup, privacy, supported tools, and limits](docs/ai/README.md).
 - [Development roadmap](docs/project/roadmap.md) and [open issues](https://github.com/kennycason/super_metroid_editor/issues).
 
 ## Contributing

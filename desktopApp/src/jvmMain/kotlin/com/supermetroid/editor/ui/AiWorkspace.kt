@@ -60,6 +60,7 @@ import com.supermetroid.editor.ai.AiModel
 import com.supermetroid.editor.ai.AiProvider
 import com.supermetroid.editor.ai.AiProviderId
 import com.supermetroid.editor.ai.OpenAiProvider
+import com.supermetroid.editor.ai.recommendedOpenAiModelId
 import com.supermetroid.editor.ai.retainedProviderModelId
 import com.supermetroid.editor.ai.AiToolCall
 import com.supermetroid.editor.ai.StoredAiConversation
@@ -214,6 +215,8 @@ class AiWorkspaceState(
         private set
     val interactionInFlight: Boolean
         get() = requestInFlight || mutationActionInFlight != null
+    val recommendedModelId: String?
+        get() = if (selectedProvider == AiProviderId.OPENAI) recommendedOpenAiModelId(models) else null
     var canUndoAiMutation by mutableStateOf(false)
         private set
     var canRedoAiMutation by mutableStateOf(false)
@@ -1072,6 +1075,7 @@ class AiWorkspaceState(
             models = fetched
             val saved = AppConfig.load().aiSelectedModels[selectedProvider.configId]
             selectedModelId = retainedProviderModelId(saved, fetched)
+                ?: if (saved == null) recommendedModelId else null
             if (conversationItems.isEmpty() && conversationModelId == null) {
                 conversationModelId = selectedModelId
             }
@@ -1080,7 +1084,9 @@ class AiWorkspaceState(
                     copy(aiSelectedModels = aiSelectedModels - selectedProvider.configId)
                 }
             }
-            if (fetched.isEmpty()) errorMessage = "The provider returned no models for this account."
+            if (fetched.isEmpty()) {
+                errorMessage = "OpenAI returned no models compatible with SMEDIT text and function tools for this account."
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -1457,6 +1463,37 @@ fun AiSettingsTab(state: AiWorkspaceState, fontSize: FontSize) {
     val activePreview = state.credentialPreview(provider, credentialMode)
 
     Text(
+        "SMEDIT AI · Beta",
+        fontSize = fontSize.body,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.onSurface,
+    )
+    Surface(
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        shape = RoundedCornerShape(6.dp),
+    ) {
+        Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+                "OpenAI access, privacy, and cost",
+                fontSize = fontSize.detail,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+            )
+            Text(
+                "Prompts and requested tool results are sent to OpenAI and billed to your OpenAI API account. " +
+                    "Tool results may include structured project data, project notes, and live ASM text. " +
+                    "SMEDIT does not directly upload ROM bytes, save states, images, hidden files, or the raw .smedit file.",
+                fontSize = fontSize.detail,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+            )
+            Text(
+                "Mutations always stop at a frozen approval card; rejection changes nothing, and applied AI edits support guarded Undo/Redo.",
+                fontSize = fontSize.detail,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+            )
+        }
+    }
+    Text(
         "OpenAI",
         fontSize = fontSize.body,
         fontWeight = FontWeight.SemiBold,
@@ -1584,7 +1621,7 @@ fun AiSettingsTab(state: AiWorkspaceState, fontSize: FontSize) {
     }
     if (state.models.isNotEmpty()) {
         Text(
-            "Model (${state.models.size} returned by OpenAI)",
+            "Compatible model (${state.models.size} available; the recommended model is selected automatically)",
             fontSize = fontSize.detail,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -1631,7 +1668,7 @@ fun AiWorkspaceCanvas(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Text("SMEDIT AI", fontSize = fs.heading, fontWeight = FontWeight.Bold)
+                Text("SMEDIT AI · Beta", fontSize = fs.heading, fontWeight = FontWeight.Bold)
                 AiModelPicker(state)
                 if (state.modelsLoading) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                 Spacer(Modifier.weight(1f))
@@ -1673,11 +1710,23 @@ fun AiWorkspaceCanvas(
             ) {
                     if (conversationItems.isEmpty()) {
                         item {
-                            Text(
-                                "Ask about the project, rooms, music tracks, patches, palettes, items, settings, or loaded ASM source. You can also request track renames, room music, song arrangement/note, FX, patch, palette, and item changes; SMEDIT will preview the exact scope for approval.",
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                fontSize = fs.body,
-                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(
+                                    "Ask SMEDIT AI to inspect rooms and states, tiles, objects, items, enemies, scrolls, doors, FX, palettes, patches, music, project notes, documentation, or live ASM source.",
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontSize = fs.body,
+                                )
+                                Text(
+                                    "It can stage room creation/cloning, state lifecycle, tile and actor edits, existing-door fields, palettes, patches, and music changes. Every mutation requires your approval and supports guarded Undo/Redo.",
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontSize = fs.detail,
+                                )
+                                Text(
+                                    "Beta limits: no arbitrary ASM writes, save-station changes, structural or reciprocal door creation, room move/resize/delete, build/export, or emulator control.",
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontSize = fs.detail,
+                                )
+                            }
                         }
                     }
                     items(conversationItems, key = { it.sequence }) { item ->
@@ -2547,7 +2596,12 @@ internal fun AiCompactModelPicker(state: AiWorkspaceState) {
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             state.models.forEach { model ->
                 DropdownMenuItem(
-                    text = { Text(model.id, fontSize = fs.body) },
+                    text = {
+                        Text(
+                            if (model.id == state.recommendedModelId) "${model.id} · Recommended" else model.id,
+                            fontSize = fs.body,
+                        )
+                    },
                     onClick = {
                         state.selectModel(model.id)
                         expanded = false
@@ -2576,7 +2630,12 @@ private fun AiModelPicker(state: AiWorkspaceState) {
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             state.models.forEach { model ->
                 DropdownMenuItem(
-                    text = { Text(model.id, fontSize = fs.body) },
+                    text = {
+                        Text(
+                            if (model.id == state.recommendedModelId) "${model.id} · Recommended" else model.id,
+                            fontSize = fs.body,
+                        )
+                    },
                     onClick = {
                         state.selectModel(model.id)
                         expanded = false
