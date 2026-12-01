@@ -1069,7 +1069,7 @@ object SmeditPatchCatalog {
                     min = 0,
                     max = EnvironmentalDamagePatch.MAX_SCALED_ENERGY_PER_SECOND,
                     category = "${presetField.presetKey.uppercase()} · ${presetField.area.label}",
-                    description = "Optional exact ${presetField.presetKey.uppercase()} override stored in hundredths of energy/sec; omit it to use the preset's scaled default.",
+                    description = "Optional exact ${presetField.presetKey.uppercase()} override stored in hundredths of energy/sec; omit it to use the preset's scaled default (or the HOT safety default for Crateria/Brinstar above HOT).",
                     unit = "0.01 energy/sec",
                 )
             },

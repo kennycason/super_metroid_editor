@@ -132,15 +132,18 @@ object EnvironmentalTemperatureMenuPatch {
                             hazard.defaultEnergyPerSecond,
                         )
                         Preset.HOT -> hotRate
-                        else -> if (region.index <= 1 && preset.ordinal > Preset.HOT.ordinal) {
-                            hotRate // Crateria and Brinstar never exceed the authored HOT rates.
-                        } else {
-                            config[EnvironmentalDamagePatch.temperatureRateKey(
+                        else -> {
+                            val override = config[EnvironmentalDamagePatch.temperatureRateKey(
                                 requireNotNull(preset.configKey),
                                 region,
                                 hazard,
-                            )]?.let(EnvironmentalDamagePatch::encodeScaledEnergyPerSecond)
-                                ?: scale(hotRate, preset.numerator, preset.denominator)
+                            )]
+                            override?.let(EnvironmentalDamagePatch::encodeScaledEnergyPerSecond)
+                                ?: if (region.index <= 1 && preset.ordinal > Preset.HOT.ordinal) {
+                                    hotRate // Early regions keep the HOT safety default until explicitly customized.
+                                } else {
+                                    scale(hotRate, preset.numerator, preset.denominator)
+                                }
                         }
                     }
                 }

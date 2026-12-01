@@ -144,8 +144,9 @@ Left/right or A/Start cycles eight per-save presets: `ZERO`, `VANILLA`, `WARM`,
 per-area table, including exact inherited 16.16 words. The initial derived table
 uses 50%, 75%, 100%, 125%, 150%, and 200% of HOT for WARM through HELL. Scaling
 is applied to fixed-point increments, so a HOT rate of 1/sec can become 0.5/sec.
-Crateria and Brinstar are capped at their HOT heat/lava/acid rates for every
-hotter preset.
+Crateria and Brinstar default to their HOT heat/lava/acid rates for every hotter
+preset as an early-game safety measure. Their HOTTER, HOTTEST, and HELL cells are
+editable, so an explicit value overrides that default cap.
 
 `ZERO` makes heat, lava, and acid harmless. `VANILLA` uses the native 15/30/90
 rates and native room scope. WARM and above add the native heat object throughout
@@ -233,8 +234,9 @@ The visual editor exposes the complete table used by every preset. `ZERO` and
 `VANILLA` are fixed definitions. `WARM`, `WARMER`, `HOT`, `HOTTER`, `HOTTEST`,
 and `HELL` can override any region/hazard cell with two decimal places. Missing
 overrides retain the normal HOT-derived scaling, so existing projects preserve
-their behavior. Crateria and ordinary Brinstar remain capped at HOT on the three
-hotter presets.
+their behavior. Crateria and ordinary Brinstar default to HOT on the three hotter
+presets, but explicit overrides are supported for projects that make those rates
+appropriate.
 
 Headless overrides use
 `temperature_<preset>_<hazard>_<region>_per_second_x100`; the stored integer is

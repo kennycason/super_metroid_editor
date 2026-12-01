@@ -108,6 +108,10 @@ internal fun parseEnvironmentalTemperatureRate(value: String): Int? {
         .takeIf { it <= EnvironmentalDamagePatch.MAX_SCALED_ENERGY_PER_SECOND }
 }
 
+internal fun isEnvironmentalTemperaturePresetEditable(
+    preset: EnvironmentalTemperatureMenuPatch.Preset,
+): Boolean = preset.configKey != null
+
 @Composable
 fun EnvironmentalDamageEditor(
     patch: SmPatch,
@@ -209,12 +213,6 @@ fun EnvironmentalDamageEditor(
             scaledValue.coerceIn(0, EnvironmentalDamagePatch.MAX_SCALED_ENERGY_PER_SECOND),
         )
     }
-    fun presetCellEditable(
-        preset: EnvironmentalTemperatureMenuPatch.Preset,
-        area: EnvironmentalDamagePatch.RateRegion,
-    ): Boolean = preset.configKey != null &&
-        !(area.index <= EnvironmentalDamagePatch.BRINSTAR_AREA_INDEX &&
-            preset.ordinal > EnvironmentalTemperatureMenuPatch.Preset.HOT.ordinal)
     fun openSource(key: String? = null) {
         if (editorState.openEnvironmentalDamageSource(key)) onNavigateToAsm?.invoke()
     }
@@ -437,7 +435,7 @@ fun EnvironmentalDamageEditor(
                                         selectedTemperaturePreset == EnvironmentalTemperatureMenuPatch.Preset.HOT ->
                                             "HOT inherits the authored regional table until a value is customized."
                                         selectedTemperaturePreset.ordinal > EnvironmentalTemperatureMenuPatch.Preset.HOT.ordinal ->
-                                            "Crateria and Brinstar remain capped at HOT for early-game safety."
+                                            "Crateria and Brinstar default to HOT for early-game safety; customize either region to override that cap."
                                         else -> "Unchanged values follow this preset's default HOT scaling."
                                     },
                                     modifier = Modifier.weight(1f),
@@ -497,7 +495,7 @@ fun EnvironmentalDamageEditor(
                                     if (temperatureMenu) {
                                         TemperatureDamageRateInput(
                                             display = presetDisplay(selectedTemperaturePreset, area, field),
-                                            enabled = presetCellEditable(selectedTemperaturePreset, area),
+                                            enabled = isEnvironmentalTemperaturePresetEditable(selectedTemperaturePreset),
                                             onChange = { applyPresetArea(selectedTemperaturePreset, area, field, it) },
                                             modifier = Modifier.testTag(
                                                 "environmental-preset-${selectedTemperaturePreset.name.lowercase()}-${area.key}-${field.key}",

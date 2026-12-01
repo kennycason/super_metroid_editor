@@ -8,6 +8,7 @@ import com.supermetroid.editor.rom.EnvironmentalTemperatureMenuPatch
 import com.supermetroid.editor.rom.RomParser
 import com.supermetroid.editor.rom.TestRomHelper
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
@@ -36,7 +37,7 @@ class EnvironmentalDamageEditorTest {
     }
 
     @Test
-    fun `temperature presets preserve HOT scale fixed point and cap early areas`() {
+    fun `temperature presets preserve HOT scale fixed point and default early areas to HOT`() {
         val heat = EnvironmentalDamagePatch.FIELDS.single { it.key == EnvironmentalDamagePatch.HEAT_KEY }
         val crateria = EnvironmentalDamagePatch.RATE_REGIONS.single { it.key == "crateria" }
         val brinstar = EnvironmentalDamagePatch.RATE_REGIONS.single { it.key == "brinstar" }
@@ -87,8 +88,9 @@ class EnvironmentalDamageEditorTest {
     }
 
     @Test
-    fun `temperature preset overrides author exact displayed rates and retain early caps`() {
+    fun `temperature preset overrides author exact displayed rates including early areas`() {
         val heat = EnvironmentalDamagePatch.FIELDS.single { it.key == EnvironmentalDamagePatch.HEAT_KEY }
+        val crateria = EnvironmentalDamagePatch.RATE_REGIONS.single { it.key == "crateria" }
         val brinstar = EnvironmentalDamagePatch.RATE_REGIONS.single { it.key == "brinstar" }
         val kraid = EnvironmentalDamagePatch.RATE_REGIONS.single { it.key == "kraid" }
         val norfair = EnvironmentalDamagePatch.RATE_REGIONS.single { it.key == "norfair" }
@@ -97,8 +99,9 @@ class EnvironmentalDamageEditorTest {
             EnvironmentalDamagePatch.areaRateKey(kraid, heat) to 2,
             EnvironmentalDamagePatch.areaRateKey(norfair, heat) to 3,
             EnvironmentalDamagePatch.temperatureRateKey("hot", norfair, heat) to 350,
+            EnvironmentalDamagePatch.temperatureRateKey("hotter", crateria, heat) to 225,
             EnvironmentalDamagePatch.temperatureRateKey("hottest", kraid, heat) to 275,
-            EnvironmentalDamagePatch.temperatureRateKey("hottest", brinstar, heat) to 999_900,
+            EnvironmentalDamagePatch.temperatureRateKey("hottest", brinstar, heat) to 425,
         )
 
         val tables = EnvironmentalTemperatureMenuPatch.presetTables(config)
@@ -110,13 +113,31 @@ class EnvironmentalDamageEditorTest {
         assertEquals(350, displayed(EnvironmentalTemperatureMenuPatch.Preset.HOT, norfair))
         assertEquals(700, displayed(EnvironmentalTemperatureMenuPatch.Preset.HELL, norfair),
             "Uncustomized presets scale the customized HOT table")
+        assertEquals(225, displayed(EnvironmentalTemperatureMenuPatch.Preset.HOTTER, crateria),
+            "Crateria can explicitly override its HOT safety default")
         assertEquals(275, displayed(EnvironmentalTemperatureMenuPatch.Preset.HOTTEST, kraid))
-        assertEquals(100, displayed(EnvironmentalTemperatureMenuPatch.Preset.HOTTEST, brinstar),
-            "Crateria and ordinary Brinstar remain capped at HOT even if stale override data exists")
+        assertEquals(425, displayed(EnvironmentalTemperatureMenuPatch.Preset.HOTTEST, brinstar),
+            "Brinstar can explicitly override its HOT safety default")
         assertEquals("3.75", formatEnvironmentalTemperatureRate(375))
         assertEquals(375, parseEnvironmentalTemperatureRate("3.75"))
         assertEquals(50, parseEnvironmentalTemperatureRate(".5"))
         assertEquals(null, parseEnvironmentalTemperatureRate("10000"))
+    }
+
+    @Test
+    fun `all authored temperature presets are editable in every region`() {
+        assertFalse(isEnvironmentalTemperaturePresetEditable(EnvironmentalTemperatureMenuPatch.Preset.ZERO))
+        assertFalse(isEnvironmentalTemperaturePresetEditable(EnvironmentalTemperatureMenuPatch.Preset.VANILLA))
+        listOf(
+            EnvironmentalTemperatureMenuPatch.Preset.WARM,
+            EnvironmentalTemperatureMenuPatch.Preset.WARMER,
+            EnvironmentalTemperatureMenuPatch.Preset.HOT,
+            EnvironmentalTemperatureMenuPatch.Preset.HOTTER,
+            EnvironmentalTemperatureMenuPatch.Preset.HOTTEST,
+            EnvironmentalTemperatureMenuPatch.Preset.HELL,
+        ).forEach { preset ->
+            assertTrue(isEnvironmentalTemperaturePresetEditable(preset), "${preset.name} must remain editable")
+        }
     }
 
     @Test
