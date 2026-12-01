@@ -71,6 +71,27 @@ data class StoredAiRoomStateGraphMutationPlan(
 )
 
 @Serializable
+data class StoredAiRoomCreationMutationPlan(
+    val operation: String,
+    val projectRoomId: String,
+    val roomName: String,
+    val areaIndex: Int,
+    val areaName: String,
+    val mapX: Int,
+    val mapY: Int,
+    val widthScreens: Int,
+    val heightScreens: Int,
+    val tileset: Int,
+    val sourceRoomId: String? = null,
+    val sourceRoomName: String? = null,
+    val sourceStateId: String? = null,
+    val sourceStateCondition: String? = null,
+    val copyDoors: Boolean = false,
+    val copiedDoorCount: Int = 0,
+    val resourceBehavior: List<String> = emptyList(),
+)
+
+@Serializable
 data class StoredAiPaletteColorChange(
     val index: Int,
     val row: Int,
@@ -241,6 +262,7 @@ data class StoredAiMutationPlan(
     val kind: String = "ROOM_MUSIC",
     val roomStateFields: StoredAiRoomStateFieldsMutationPlan? = null,
     val stateGraph: StoredAiRoomStateGraphMutationPlan? = null,
+    val roomCreation: StoredAiRoomCreationMutationPlan? = null,
     val patch: StoredAiPatchMutationPlan? = null,
     val fx: StoredAiRoomFxMutationPlan? = null,
     val palette: StoredAiPaletteMutationPlan? = null,

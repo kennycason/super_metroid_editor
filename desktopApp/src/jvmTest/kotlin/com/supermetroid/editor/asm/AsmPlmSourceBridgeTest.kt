@@ -900,6 +900,97 @@ class AsmPlmSourceBridgeTest {
         assertEquals(addedGraph.states.map { it.id }, project.rooms.getValue("91F8").states.map { it.id })
     }
 
+    @Test fun `AI room clone snapshots source managed runtime without changing live source`() = runBlocking {
+        val (workspace, bridge, project) = fixture(withLevelData = true)
+        bridge.migrateRoom(0x91F8, "Landing Site")
+        val editor = scopeEditor(bridge, project)
+        val access = DesktopSmeditWorkspaceAccess(
+            editorState = editor,
+            asmWorkspaceState = workspace,
+            parser = { bridge.catalog.parser },
+            roomInfos = { listOf(RoomInfo("0x91F8", "landing-site", "Landing Site")) },
+            selectedRoom = { null },
+        )
+        var currentParser = bridge.catalog.parser
+        val controller = DesktopSmeditMutationController(
+            editorState = editor,
+            workspace = access,
+            workspaceRebuilt = { currentParser = it },
+            parser = { currentParser },
+        )
+        val graph = assertNotNull(access.roomStateGraph(0x91F8))
+        val sourceState = graph.states.first()
+        val condition = Json { encodeDefaults = false }
+            .encodeToJsonElement(com.supermetroid.editor.api.SmeditRoomStateCondition.serializer(), sourceState.condition!!)
+        val beforeSource = bridge.sourceText()
+
+        val planning = controller.plan("clone_room", buildJsonObject {
+            put("source_room_id", "0x91F8")
+            put("source_state_id", sourceState.id)
+            put("expected_state_ids", JsonArray(graph.states.map { JsonPrimitive(it.id) }))
+            put("expected_source_condition", condition)
+            put("name", "Managed Object Clone")
+            put("area", 1)
+            put("map_x", 10)
+            put("map_y", 10)
+            put("copy_doors", false)
+        })
+
+        assertFalse(planning.result.isError, planning.result.output.toString())
+        assertEquals(beforeSource, bridge.sourceText(), "Detached clone planning must not publish ASM source")
+        assertTrue(project.newRooms.isEmpty())
+        assertFails { controller.approve(planning.plan!!.id) }
+        assertTrue(project.newRooms.isEmpty(), "A materialization failure must roll back the staged clone")
+        assertEquals(beforeSource, bridge.sourceText(), "Room planning and rollback must not rewrite the source owner")
+    }
+
+    @Test fun `AI room clone approval rejects an unsaved ASM edit made after planning`() = runBlocking {
+        val (workspace, bridge, project) = fixture(withLevelData = true)
+        bridge.migrateRoom(0x91F8, "Landing Site")
+        val editor = scopeEditor(bridge, project)
+        val access = DesktopSmeditWorkspaceAccess(
+            editorState = editor,
+            asmWorkspaceState = workspace,
+            parser = { bridge.catalog.parser },
+            roomInfos = { listOf(RoomInfo("0x91F8", "landing-site", "Landing Site")) },
+            selectedRoom = { null },
+        )
+        var currentParser = bridge.catalog.parser
+        val controller = DesktopSmeditMutationController(
+            editorState = editor,
+            workspace = access,
+            workspaceRebuilt = { currentParser = it },
+            parser = { currentParser },
+        )
+        val graph = assertNotNull(access.roomStateGraph(0x91F8))
+        val sourceState = graph.states.first()
+        val condition = Json { encodeDefaults = false }
+            .encodeToJsonElement(com.supermetroid.editor.api.SmeditRoomStateCondition.serializer(), sourceState.condition!!)
+        val planning = controller.plan("clone_room", buildJsonObject {
+            put("source_room_id", "0x91F8")
+            put("source_state_id", sourceState.id)
+            put("expected_state_ids", JsonArray(graph.states.map { JsonPrimitive(it.id) }))
+            put("expected_source_condition", condition)
+            put("name", "Stale Managed Clone")
+            put("area", 1)
+            put("map_x", 10)
+            put("map_y", 10)
+            put("copy_doors", false)
+        })
+        assertFalse(planning.result.isError, planning.result.output.toString())
+
+        workspace.updateSourceEditText(
+            "main.asm",
+            workspace.projectSourceText("main.asm") + "; unsaved edit after AI planning\n",
+        )
+
+        val problem = assertFailsWith<IllegalArgumentException> {
+            controller.approve(planning.plan!!.id)
+        }
+        assertTrue(problem.message.orEmpty().contains("live ASM source changed"))
+        assertTrue(project.newRooms.isEmpty(), "Stale approval must not partially create the room")
+    }
+
     @Test fun `cached projections stay live in both directions and unrelated source edits reuse the room model`() = runBlocking {
         val (workspace, bridge, project) = fixture()
         bridge.migrateRoom(0x91F8, "Landing Site")

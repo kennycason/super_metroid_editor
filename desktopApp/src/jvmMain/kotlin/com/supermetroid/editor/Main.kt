@@ -460,7 +460,20 @@ fun main() = application {
                 AiWorkspaceState(
                     credentialStore = aiCredentialStore,
                     toolRegistry = SmeditToolRegistry(workspaceAccess),
-                    mutationController = DesktopSmeditMutationController(editorState, workspaceAccess) { romParser },
+                    mutationController = DesktopSmeditMutationController(
+                        editorState = editorState,
+                        workspace = workspaceAccess,
+                        workspaceRebuilt = { rebuilt ->
+                            val selectedHandle = selectedRoom?.handle
+                            val selectedId = selectedRoom?.getRoomIdAsInt()
+                            romParser = rebuilt
+                            rooms = rebuilt.roomCatalog.rooms
+                            selectedRoom = selectedHandle?.let { handle -> rooms.firstOrNull { it.handle == handle } }
+                                ?: selectedId?.let { roomId -> rooms.firstOrNull { it.getRoomIdAsInt() == roomId } }
+                                ?: rooms.firstOrNull()
+                        },
+                        parser = { romParser },
+                    ),
                 )
             }
             var aiWindowFloating by remember { mutableStateOf(false) }

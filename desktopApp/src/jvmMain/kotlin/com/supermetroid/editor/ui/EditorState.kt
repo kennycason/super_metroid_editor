@@ -648,6 +648,19 @@ class EditorState(
         roomIds.forEach { roomId -> _roomEditOrder[roomId] = ++_editCounter }
     }
 
+    /** Rebuild project-owned room pointers after an approval-backed room graph transition. */
+    internal fun rebuildAfterExternalRoomGraphMutation(fallbackParser: RomParser): RomParser {
+        dirty = true
+        editVersion++
+        return if (sourceRomData == null) prepareWorkspaceParser(fallbackParser) else prepareWorkspaceParser()
+    }
+
+    /** Install an isolated project snapshot before a detached AI planning editor loads any room. */
+    internal fun installDetachedAiPlanningProject(snapshot: SmEditProject) {
+        check(currentRoomId == 0 && currentRomParser == null) { "Detached AI planning must start from an unused editor state." }
+        project = snapshot
+    }
+
     /** Notify patch UI and save-race tracking after an approved external semantic edit. */
     internal fun recordExternalPatchMutation() {
         dirty = true
@@ -6878,6 +6891,7 @@ class EditorState(
             name = name,
             handle = handle,
             origin = if (sourceRoom == null) ProjectNewRoomOrigin.BLANK else ProjectNewRoomOrigin.CLONED,
+            sourceProjectRoomId = sourceRoom?.roomId?.let(project::newRoomForPreviewId)?.id,
             sourceRoomId = sourceRoom?.roomId,
             header = ProjectNewRoomHeader(
                 index = roomIndex,

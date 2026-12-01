@@ -28,7 +28,7 @@ class SmeditToolRegistryTest {
                 "list_palettes", "get_palette", "list_item_types", "list_room_items", "list_room_objects", "list_room_enemies", "list_room_scrolls", "list_room_doors",
                 "inspect_room_tiles", "find_room_tiles", "get_tileset_metatile",
                 "list_music_tracks", "get_music_track", "get_music_instruments",
-                "set_room_music", "set_room_state_fields", "set_room_state_condition", "add_room_state", "duplicate_room_state", "delete_room_state", "reorder_room_states",
+                "create_room", "clone_room", "set_room_music", "set_room_state_fields", "set_room_state_condition", "add_room_state", "duplicate_room_state", "delete_room_state", "reorder_room_states",
                 "configure_patch", "set_room_fx", "set_palette_colors", "place_item", "edit_room_item",
                 "add_room_object", "edit_room_object", "set_room_scroll_trigger_commands",
                 "add_room_enemy", "edit_room_enemy", "set_room_scrolls", "edit_room_door", "set_room_tiles",
@@ -37,6 +37,8 @@ class SmeditToolRegistryTest {
             registry.definitions.mapTo(mutableSetOf(), SmeditToolDefinition::name),
         )
         assertEquals(SmeditToolEffect.MUTATION, registry.definition("set_room_music")?.effect)
+        assertEquals(SmeditToolEffect.MUTATION, registry.definition("create_room")?.effect)
+        assertEquals(SmeditToolEffect.MUTATION, registry.definition("clone_room")?.effect)
         assertEquals(SmeditToolEffect.MUTATION, registry.definition("set_room_state_fields")?.effect)
         assertEquals(SmeditToolEffect.MUTATION, registry.definition("set_room_state_condition")?.effect)
         assertEquals(SmeditToolEffect.MUTATION, registry.definition("add_room_state")?.effect)
@@ -99,7 +101,7 @@ class SmeditToolRegistryTest {
         assertTrue(
             registry.definitions.filterNot {
                 it.name in setOf(
-                    "set_room_music", "set_room_state_fields", "set_room_state_condition", "add_room_state", "duplicate_room_state", "delete_room_state", "reorder_room_states",
+                    "create_room", "clone_room", "set_room_music", "set_room_state_fields", "set_room_state_condition", "add_room_state", "duplicate_room_state", "delete_room_state", "reorder_room_states",
                     "configure_patch", "set_room_fx", "set_palette_colors",
                     "place_item", "edit_room_item", "add_room_object", "edit_room_object", "set_room_scroll_trigger_commands",
                     "add_room_enemy", "edit_room_enemy", "set_room_scrolls", "edit_room_door", "set_room_tiles", "clone_music_track", "rename_music_track", "replace_music_track", "edit_music_track",

@@ -1057,6 +1057,8 @@ data class SmeditResourceUsage(
 
 /** Semantic workspace reads implemented by desktop today and reusable by MCP/CLI adapters later. */
 interface SmeditWorkspaceAccess {
+    /** Opaque revision of live external workspace inputs, including unsaved source buffers. */
+    fun mutationRevision(): String? = null
     fun workspaceSummary(): SmeditWorkspaceSummary
     fun rooms(): List<SmeditRoomSummary>
     fun room(roomId: Int): SmeditRoomDetails?
@@ -1497,6 +1499,45 @@ class SmeditToolRegistry(private val access: SmeditWorkspaceAccess) {
                 required = listOf("identifier"),
             ),
             effect = SmeditToolEffect.READ_ONLY,
+        ),
+        SmeditToolDefinition(
+            name = "create_room",
+            description = "Stage creation of one blank project-owned room for approval. Placement must be an explicitly empty room/minimap footprint. The new room has a durable project identity, an empty editable layout with embedded Layer 2, default None FX, blue initial scrolls, automatic pause-map outline tiles, and no objects, enemies, doors, or save station.",
+            inputSchema = objectSchema(
+                properties = mapOf(
+                    "name" to stringSchema("New room display name; SMEDIT derives a unique handle."),
+                    "area" to integerSchema("Area index: 0=Crateria, 1=Brinstar, 2=Norfair, 3=Wrecked Ship, 4=Maridia, 5=Tourian, 6=Ceres.", 0, 6),
+                    "map_x" to integerSchema("Left room-coordinate column on the 64-wide area map.", 0, 63),
+                    "map_y" to integerSchema("Top room-coordinate row on the engine-safe 31-row area map.", 0, 30),
+                    "width" to integerSchema("Room width in screens.", 1, 16),
+                    "height" to integerSchema("Room height in screens.", 1, 16),
+                    "tileset" to integerSchema("Initial tileset id.", 0, 28),
+                ),
+                required = listOf("name", "area", "map_x", "map_y", "width", "height", "tileset"),
+            ),
+            effect = SmeditToolEffect.MUTATION,
+        ),
+        SmeditToolDefinition(
+            name = "clone_room",
+            description = "Stage a new project-owned room cloned from one explicit effective source state. First call get_room_state_graph and copy the complete ordered state ids and source condition. The clone receives one default state, not the full source graph. Effective layout/scalars/default FX/objects/scroll commands/enemies/GFX/initial scrolls/background pointers are copied; save stations and door-selected FX are not. Optional outgoing doors become independent DoorDefs, while incoming or reciprocal doors are never created.",
+            inputSchema = objectSchema(
+                properties = mapOf(
+                    "source_room_id" to stringSchema("Source room id in hexadecimal."),
+                    "source_state_id" to stringSchema("Exact source state id from get_room_state_graph."),
+                    "expected_state_ids" to stringArraySchema("Complete current ordered source state-id list from get_room_state_graph."),
+                    "expected_source_condition" to stateConditionSchema("Complete current typed condition of the source state."),
+                    "name" to stringSchema("New room display name; SMEDIT derives a unique handle."),
+                    "area" to integerSchema("Destination area index: 0=Crateria through 6=Ceres.", 0, 6),
+                    "map_x" to integerSchema("Left destination room-coordinate column.", 0, 63),
+                    "map_y" to integerSchema("Top destination room-coordinate row.", 0, 30),
+                    "copy_doors" to booleanSchema("Copy outgoing connections into independent DoorDefs. Defaults to true."),
+                ),
+                required = listOf(
+                    "source_room_id", "source_state_id", "expected_state_ids", "expected_source_condition",
+                    "name", "area", "map_x", "map_y",
+                ),
+            ),
+            effect = SmeditToolEffect.MUTATION,
         ),
         SmeditToolDefinition(
             name = "set_room_music",

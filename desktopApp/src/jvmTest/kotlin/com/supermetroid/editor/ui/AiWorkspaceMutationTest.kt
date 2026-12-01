@@ -39,6 +39,7 @@ import com.supermetroid.editor.api.SmeditPatchValueChange
 import com.supermetroid.editor.api.SmeditRoomStateFieldChange
 import com.supermetroid.editor.api.SmeditRoomStateFieldsMutationPlan
 import com.supermetroid.editor.api.SmeditRoomStateGraphMutationPlan
+import com.supermetroid.editor.api.SmeditRoomCreationMutationPlan
 import com.supermetroid.editor.api.SmeditPaletteColorChange
 import com.supermetroid.editor.api.SmeditPaletteMutationPlan
 import com.supermetroid.editor.api.SmeditPaletteTargetMutationPlan
@@ -400,6 +401,37 @@ class AiWorkspaceMutationTest {
         assertEquals("state-new-1", graph?.stateId)
         assertEquals(listOf("state-1", "state-new-1", "state-2"), graph?.afterOrder)
         assertTrue(graph?.resourceBehavior.orEmpty().single().contains("copy-on-write"))
+    }
+
+    @Test
+    fun `room creation approval details survive restart`() {
+        val registry = SmeditToolRegistry(EmptyWorkspace())
+        val state = AiWorkspaceState(
+            credentialStore = AiCredentialStore(temporary) { null },
+            conversationStore = AiConversationStore(temporary),
+            providerList = emptyList(),
+            toolRegistry = registry,
+            mutationController = FakeMutationController(),
+        )
+        state.executeToolCall(
+            registry,
+            AiToolCall("room-creation-call", "clone_room", buildJsonObject {}, "{}"),
+        )
+
+        val restored = AiWorkspaceState(
+            credentialStore = AiCredentialStore(temporary) { null },
+            conversationStore = AiConversationStore(temporary),
+            providerList = emptyList(),
+            toolRegistry = registry,
+            mutationController = FakeMutationController(),
+        )
+        val creation = (restored.conversationItems.first() as AiMutationPlanMessage).plan.roomCreation
+
+        assertEquals("clone", creation?.operation)
+        assertEquals("room-stable-test", creation?.projectRoomId)
+        assertEquals("state-1", creation?.sourceStateId)
+        assertEquals(3, creation?.copiedDoorCount)
+        assertTrue(creation?.resourceBehavior.orEmpty().single().contains("save stations"))
     }
 
     @Test
@@ -1086,6 +1118,29 @@ class AiWorkspaceMutationTest {
                         afterOrder = listOf("state-1", "state-new-1", "state-2"),
                         afterCondition = projectRoomStateCondition(ProjectRoomStateConditionKind.EVENT_SET, 7),
                         resourceBehavior = listOf("Template resources retain copy-on-write sharing."),
+                    ),
+                )
+                "clone_room" -> base.copy(
+                    title = "Clone Landing Site as Landing Site Copy",
+                    kind = SmeditMutationPlanKind.ROOM_CREATION,
+                    roomCreation = SmeditRoomCreationMutationPlan(
+                        operation = "clone",
+                        projectRoomId = "room-stable-test",
+                        roomName = "Landing Site Copy",
+                        areaIndex = 0,
+                        areaName = "Crateria",
+                        mapX = 1,
+                        mapY = 2,
+                        widthScreens = 5,
+                        heightScreens = 5,
+                        tileset = 0,
+                        sourceRoomId = "0x91F8",
+                        sourceRoomName = "Landing Site",
+                        sourceStateId = "state-1",
+                        sourceStateCondition = "Event 1 set",
+                        copyDoors = true,
+                        copiedDoorCount = 3,
+                        resourceBehavior = listOf("Does not copy save stations."),
                     ),
                 )
                 else -> base

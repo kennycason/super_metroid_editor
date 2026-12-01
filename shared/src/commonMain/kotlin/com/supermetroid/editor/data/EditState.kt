@@ -244,6 +244,9 @@ data class ProjectNewRoom(
     var name: String,
     var handle: String,
     val origin: ProjectNewRoomOrigin,
+    /** Durable clone provenance when the source is another project-owned room. */
+    val sourceProjectRoomId: String? = null,
+    /** Native/preview pointer retained for ROM-room provenance and older projects. */
     val sourceRoomId: Int? = null,
     val header: ProjectNewRoomHeader,
     val initialState: ProjectNewRoomState,

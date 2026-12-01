@@ -71,6 +71,7 @@ import com.supermetroid.editor.ai.StoredAiRoomFxMutationPlan
 import com.supermetroid.editor.ai.StoredAiRoomStateFieldChange
 import com.supermetroid.editor.ai.StoredAiRoomStateFieldsMutationPlan
 import com.supermetroid.editor.ai.StoredAiRoomStateGraphMutationPlan
+import com.supermetroid.editor.ai.StoredAiRoomCreationMutationPlan
 import com.supermetroid.editor.ai.StoredAiPaletteColorChange
 import com.supermetroid.editor.ai.StoredAiPaletteMutationPlan
 import com.supermetroid.editor.ai.StoredAiPaletteTargetMutationPlan
@@ -96,6 +97,7 @@ import com.supermetroid.editor.api.SmeditRoomFxMutationPlan
 import com.supermetroid.editor.api.SmeditRoomStateFieldChange
 import com.supermetroid.editor.api.SmeditRoomStateFieldsMutationPlan
 import com.supermetroid.editor.api.SmeditRoomStateGraphMutationPlan
+import com.supermetroid.editor.api.SmeditRoomCreationMutationPlan
 import com.supermetroid.editor.api.SmeditPaletteColorChange
 import com.supermetroid.editor.api.SmeditPaletteMutationPlan
 import com.supermetroid.editor.api.SmeditPaletteTargetMutationPlan
@@ -479,6 +481,27 @@ class AiWorkspaceState(
                 resourceBehavior = graph.resourceBehavior,
             )
         },
+        roomCreation = roomCreation?.let { creation ->
+            StoredAiRoomCreationMutationPlan(
+                operation = creation.operation,
+                projectRoomId = creation.projectRoomId,
+                roomName = creation.roomName,
+                areaIndex = creation.areaIndex,
+                areaName = creation.areaName,
+                mapX = creation.mapX,
+                mapY = creation.mapY,
+                widthScreens = creation.widthScreens,
+                heightScreens = creation.heightScreens,
+                tileset = creation.tileset,
+                sourceRoomId = creation.sourceRoomId,
+                sourceRoomName = creation.sourceRoomName,
+                sourceStateId = creation.sourceStateId,
+                sourceStateCondition = creation.sourceStateCondition,
+                copyDoors = creation.copyDoors,
+                copiedDoorCount = creation.copiedDoorCount,
+                resourceBehavior = creation.resourceBehavior,
+            )
+        },
         patch = patch?.let { patch ->
             StoredAiPatchMutationPlan(
                 patchId = patch.patchId,
@@ -699,6 +722,27 @@ class AiWorkspaceState(
                 beforeCondition = graph.beforeCondition,
                 afterCondition = graph.afterCondition,
                 resourceBehavior = graph.resourceBehavior,
+            )
+        },
+        roomCreation = roomCreation?.let { creation ->
+            SmeditRoomCreationMutationPlan(
+                operation = creation.operation,
+                projectRoomId = creation.projectRoomId,
+                roomName = creation.roomName,
+                areaIndex = creation.areaIndex,
+                areaName = creation.areaName,
+                mapX = creation.mapX,
+                mapY = creation.mapY,
+                widthScreens = creation.widthScreens,
+                heightScreens = creation.heightScreens,
+                tileset = creation.tileset,
+                sourceRoomId = creation.sourceRoomId,
+                sourceRoomName = creation.sourceRoomName,
+                sourceStateId = creation.sourceStateId,
+                sourceStateCondition = creation.sourceStateCondition,
+                copyDoors = creation.copyDoors,
+                copiedDoorCount = creation.copiedDoorCount,
+                resourceBehavior = creation.resourceBehavior,
             )
         },
         patch = patch?.let { patch ->
@@ -2057,6 +2101,32 @@ private fun AiMutationApprovalCard(
                         if (graph.sourceManaged) "Writes the checked project ASM room lifecycle" else "Writes the project room-state graph",
                         fontSize = fs.detail,
                     )
+                }
+                SmeditMutationPlanKind.ROOM_CREATION -> plan.roomCreation?.let { creation ->
+                    Text(
+                        "${creation.roomName} · ${creation.areaName} (${creation.areaIndex}) · " +
+                            "map (${creation.mapX}, ${creation.mapY}) · ${creation.widthScreens}×${creation.heightScreens} screens · " +
+                            "tileset ${creation.tileset}",
+                        fontSize = fs.detail,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text("Stable project id: ${creation.projectRoomId}", fontSize = fs.detail)
+                    if (creation.operation == "clone") {
+                        AiSmartText(
+                            "Source: ${creation.sourceRoomName ?: "room"} (${creation.sourceRoomId ?: "unknown"}) · " +
+                                "state ${creation.sourceStateId ?: "unknown"} · ${creation.sourceStateCondition ?: "condition unavailable"}",
+                            smartLinkRoomIds,
+                            asmSmartLinksEnabled,
+                            onSmartLink,
+                            fontSize = fs.detail,
+                        )
+                        Text(
+                            if (creation.copyDoors) "Copies ${creation.copiedDoorCount} independent outgoing door(s)"
+                            else "Copies no doors",
+                            fontSize = fs.detail,
+                        )
+                    }
+                    creation.resourceBehavior.forEach { Text(it, fontSize = fs.detail) }
                 }
                 SmeditMutationPlanKind.PATCH -> plan.patch?.let { patch ->
                     Text(

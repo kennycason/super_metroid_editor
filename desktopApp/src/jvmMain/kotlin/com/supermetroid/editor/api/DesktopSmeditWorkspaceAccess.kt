@@ -44,6 +44,7 @@ import com.supermetroid.editor.ui.MusicSampleCatalog
 import com.supermetroid.editor.ui.NativeInstrumentSound
 import com.supermetroid.editor.ui.resizeScrollGrid
 import java.io.File
+import java.security.MessageDigest
 import kotlin.math.roundToInt
 
 internal class DesktopSmeditWorkspaceAccess(
@@ -54,6 +55,26 @@ internal class DesktopSmeditWorkspaceAccess(
     private val selectedRoom: () -> RoomInfo?,
     private val credentialStore: AiCredentialStore = AiCredentialStore(),
 ) : SmeditWorkspaceAccess {
+    override fun mutationRevision(): String? {
+        val sources = asmWorkspaceState.sourceTexts().takeIf { it.isNotEmpty() } ?: return null
+        val digest = MessageDigest.getInstance("SHA-256")
+        fun update(value: String) {
+            val bytes = value.encodeToByteArray()
+            digest.update((bytes.size ushr 24).toByte())
+            digest.update((bytes.size ushr 16).toByte())
+            digest.update((bytes.size ushr 8).toByte())
+            digest.update(bytes.size.toByte())
+            digest.update(bytes)
+        }
+        sources.sortedBy { it.fileId }.forEach { source ->
+            update(source.fileId)
+            update(source.text)
+        }
+        return digest.digest().joinToString("") { byte ->
+            (byte.toInt() and 0xFF).toString(16).padStart(2, '0')
+        }
+    }
+
     override fun workspaceSummary(): SmeditWorkspaceSummary {
         val currentParser = parser()
         val project = editorState.project

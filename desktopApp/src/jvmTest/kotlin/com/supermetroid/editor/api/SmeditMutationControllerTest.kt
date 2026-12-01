@@ -13,6 +13,7 @@ import com.supermetroid.editor.data.ProjectRoomStateConditionKind
 import com.supermetroid.editor.data.RoomStateEdits
 import com.supermetroid.editor.data.RoomStateResourceLinks
 import com.supermetroid.editor.data.SmPatch
+import com.supermetroid.editor.data.SmEditProject
 import com.supermetroid.editor.data.StateDataChange
 import com.supermetroid.editor.rom.EnvironmentalDamagePatch
 import com.supermetroid.editor.rom.LZ5Compressor
@@ -26,11 +27,16 @@ import com.supermetroid.editor.rom.projectRoomStateCondition
 import com.supermetroid.editor.asm.objectSourceTestRom
 import com.supermetroid.editor.ui.EditorState
 import com.supermetroid.editor.ui.MusicAiSupport
+import com.supermetroid.editor.ui.effectiveMapStationData
+import com.supermetroid.editor.ui.effectiveMinimapData
+import com.supermetroid.editor.ui.findAvailableRoomMapPosition
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -744,6 +750,183 @@ class SmeditMutationControllerTest {
             stateLifecycleDeleteArguments("state-2", expectedArgument = null, expectedKind = "DEFAULT", order = listOf("state-1", "state-2")),
         )
         assertEquals("default_state_immutable", defaultDelete.errorCode())
+    }
+
+    @Test
+    fun `blank room creation is detached approval backed and round trips workspace undo redo`() {
+        val source = TestRomHelper.loadRomParser() ?: return
+        val editor = editor().also {
+            it.installDetachedAiPlanningProject(SmEditProject(romPath = "test.sfc"))
+        }
+        val area = 1
+        val (mapX, mapY) = availableRoomPosition(source, editor, area, 2, 1)
+        var currentParser = source
+        val workspace = FakeWorkspace(mutationRevisionValue = "source-v1")
+        val controller = DesktopSmeditMutationController(
+            editor,
+            workspace,
+            workspaceRebuilt = { currentParser = it },
+            parser = { currentParser },
+        )
+
+        val planning = controller.plan("create_room", buildJsonObject {
+            put("name", "AI Test Chamber")
+            put("area", area)
+            put("map_x", mapX)
+            put("map_y", mapY)
+            put("width", 2)
+            put("height", 1)
+            put("tileset", 5)
+        })
+
+        assertFalse(planning.result.isError, planning.result.output.toString())
+        assertEquals(SmeditMutationPlanKind.ROOM_CREATION, planning.plan?.kind)
+        assertTrue(editor.project.newRooms.isEmpty(), "Planning must not create or materialize a room")
+        val stableId = planning.plan!!.roomCreation!!.projectRoomId
+
+        controller.approve(planning.plan!!.id)
+        val created = editor.project.newRooms.single()
+        assertEquals(stableId, created.id)
+        assertTrue(created.previewRoomId != 0)
+        assertEquals(2, currentParser.readRoomHeader(created.previewRoomId)?.width)
+        assertEquals(5, created.initialState.tileset)
+
+        workspace.mutationRevisionValue = "source-v2"
+        assertFailsWith<IllegalArgumentException> { controller.undo() }
+        assertEquals(stableId, editor.project.newRooms.single().id)
+        workspace.mutationRevisionValue = "source-v1"
+        controller.undo()
+        assertTrue(editor.project.newRooms.isEmpty())
+
+        workspace.mutationRevisionValue = "source-v2"
+        assertFailsWith<IllegalArgumentException> { controller.redo() }
+        assertTrue(editor.project.newRooms.isEmpty())
+        workspace.mutationRevisionValue = "source-v1"
+        controller.redo()
+        assertEquals(stableId, editor.project.newRooms.single().id)
+        assertTrue(editor.project.newRooms.single().previewRoomId != 0)
+    }
+
+    @Test
+    fun `room clone targets the inspected state and preserves explicit resource exclusions`() {
+        val source = TestRomHelper.loadRomParser() ?: return
+        val sourceRoomId = 0x91F8
+        val sourceHeader = assertNotNull(source.readRoomHeader(sourceRoomId))
+        val editor = editor().also {
+            it.installDetachedAiPlanningProject(SmEditProject(romPath = "test.sfc"))
+        }
+        val sourceEdits = editor.project.getOrCreateRoom(sourceRoomId).also { it.ensureStateManifest(source) }
+        sourceEdits.states.first().stateDataChange = StateDataChange(musicData = 0x24, musicTrack = 3)
+        val nativeState = source.parseRoomStatesWithData(sourceRoomId).first()
+        val runtimeState = SmeditRoomRuntimeState(
+            id = "state-1",
+            index = 0,
+            details = SmeditRoomStateDetails(
+                id = "state-1",
+                index = 0,
+                sourceIndex = 0,
+                condition = "Event 1 set",
+                conditionKind = "EVENT_SET",
+                defaultState = false,
+                readable = true,
+                projectEdited = true,
+                projectFxEdited = false,
+                fxSourceManaged = false,
+                tileset = nativeState.tileset,
+                musicData = 0x24,
+                musicTrack = 3,
+                bgScrolling = nativeState.bgScrolling,
+                xraySpecialCasingPointer = nativeState.xraySpecialCasingPtr,
+                mainAsmPointer = nativeState.mainAsmPtr,
+                backgroundPointer = nativeState.bgDataPtr,
+                setupAsmPointer = nativeState.setupAsmPtr,
+            ),
+            killCount = 0,
+            initialScrollCells = source.parseScrollData(nativeState.scrollPtr, sourceHeader.width, sourceHeader.height)
+                .mapIndexed { index, value ->
+                    SmeditRoomScrollCell(index % sourceHeader.width, index / sourceHeader.width, value, "")
+                },
+        )
+        val runtime = SmeditRoomRuntimeDetails(
+            roomId = "0x91F8",
+            roomName = "Landing Site",
+            area = "Crateria",
+            widthScreens = sourceHeader.width,
+            heightScreens = sourceHeader.height,
+            stateCount = 2,
+            sources = SmeditRoomRuntimeSources(false, false, false, false, false, false, false),
+            states = listOf(runtimeState),
+            doors = emptyList(),
+            totalProblemCount = 0,
+            problemsTruncated = false,
+            problems = emptyList(),
+        )
+        val destination = (0..6).firstNotNullOf { area ->
+            runCatching { area to availableRoomPosition(source, editor, area, sourceHeader.width, sourceHeader.height) }
+                .getOrNull()
+        }
+        var currentParser = source
+        val controller = DesktopSmeditMutationController(
+            editor,
+            FakeWorkspace(roomRuntimesByRoom = mapOf(sourceRoomId to runtime)),
+            workspaceRebuilt = { currentParser = it },
+            parser = { currentParser },
+        )
+
+        val planning = controller.plan("clone_room", buildJsonObject {
+            put("source_room_id", "91F8")
+            put("source_state_id", "state-1")
+            put("expected_state_ids", JsonArray(listOf("state-1", "state-2").map(::JsonPrimitive)))
+            put("expected_source_condition", buildJsonObject {
+                put("kind", "EVENT_SET")
+                put("argument", 1)
+            })
+            put("name", "Landing Site State One")
+            put("area", destination.first)
+            put("map_x", destination.second.first)
+            put("map_y", destination.second.second)
+            put("copy_doors", true)
+        })
+
+        assertFalse(planning.result.isError, planning.result.output.toString())
+        val preview = assertNotNull(planning.plan?.roomCreation)
+        assertEquals("state-1", preview.sourceStateId)
+        assertTrue(preview.resourceBehavior.any { it.contains("single default state") })
+        assertTrue(preview.resourceBehavior.any { it.contains("Does not copy save stations") })
+        controller.approve(planning.plan!!.id)
+        val clone = editor.project.newRooms.single()
+        assertEquals(0x24, clone.initialState.musicData)
+        assertEquals(3, clone.initialState.musicTrack)
+        assertEquals(preview.copiedDoorCount, clone.doors.size)
+        if (clone.doors.isNotEmpty()) {
+            assertNotEquals(source.parseDoorList(sourceHeader.doorOut).first().doorDefPtr, clone.previewDoorDefPtrs.first())
+        }
+    }
+
+    @Test
+    fun `room creation approval rejects a newer project revision without partial creation`() {
+        val source = TestRomHelper.loadRomParser() ?: return
+        val editor = editor().also {
+            it.installDetachedAiPlanningProject(SmEditProject(romPath = "test.sfc"))
+        }
+        val area = 1
+        val (mapX, mapY) = availableRoomPosition(source, editor, area, 1, 1)
+        val controller = DesktopSmeditMutationController(editor, FakeWorkspace(), parser = { source })
+        val planning = controller.plan("create_room", buildJsonObject {
+            put("name", "Stale Chamber")
+            put("area", area)
+            put("map_x", mapX)
+            put("map_y", mapY)
+            put("width", 1)
+            put("height", 1)
+            put("tileset", 0)
+        })
+        assertFalse(planning.result.isError, planning.result.output.toString())
+        editor.project.buildName = "newer edit"
+
+        assertFailsWith<IllegalStateException> { controller.approve(planning.plan!!.id) }
+        assertTrue(editor.project.newRooms.isEmpty())
+        assertEquals("newer edit", editor.project.buildName)
     }
 
     @Test
@@ -2123,6 +2306,25 @@ class SmeditMutationControllerTest {
 
     private fun editor() = EditorState()
 
+    private fun availableRoomPosition(
+        parser: RomParser,
+        editor: EditorState,
+        area: Int,
+        width: Int,
+        height: Int,
+    ): Pair<Int, Int> = requireNotNull(
+        findAvailableRoomMapPosition(
+            mapData = effectiveMinimapData(parser, editor.project, area),
+            stationData = effectiveMapStationData(parser, editor.project, area),
+            rooms = parser.roomCatalog.rooms.mapNotNull { parser.readRoomHeader(it.getRoomIdAsInt()) }
+                .filter { it.area == area },
+            width = width,
+            height = height,
+            preferredX = 0,
+            preferredY = 0,
+        ),
+    ) { "Area $area has no empty ${width}x$height test footprint" }
+
     private fun installProjectMusicFixtures(editor: EditorState) {
         fun baseline(pitch: Int) = MusicNativeBaselineEdit(
             tempo = 36,
@@ -2438,11 +2640,13 @@ class SmeditMutationControllerTest {
         result.output.getValue("error").jsonObject.getValue("code").jsonPrimitive.content
 
     private class FakeWorkspace(
+        var mutationRevisionValue: String? = null,
         private val distinctMusicRoomIds: Set<Int> = emptySet(),
         includeTourianRoom: Boolean = false,
         private val unreadableItemRoomIds: Set<Int> = emptySet(),
         private val roomAreaOverrides: Map<Int, String> = emptyMap(),
         private val roomStateGraphsByRoom: Map<Int, SmeditRoomStateGraphDetails> = emptyMap(),
+        private val roomRuntimesByRoom: Map<Int, SmeditRoomRuntimeDetails> = emptyMap(),
         private val placedItemsByRoom: Map<Int, List<SmeditPlacedItem>> = emptyMap(),
         private val roomObjectsByRoom: Map<Int, SmeditRoomObjectsDetails> = emptyMap(),
         private val placedEnemiesByRoom: Map<Int, List<SmeditPlacedEnemy>> = emptyMap(),
@@ -2462,6 +2666,7 @@ class SmeditMutationControllerTest {
             if (includeTourianRoom) put(0xDCB1, 2)
         }
 
+        override fun mutationRevision(): String? = mutationRevisionValue
         override fun workspaceSummary() = SmeditWorkspaceSummary(projectLoaded = true, roomCount = roomList.size)
         override fun rooms() = roomList
         override fun room(roomId: Int) = stateCounts[roomId]?.let { count ->
@@ -2540,6 +2745,7 @@ class SmeditMutationControllerTest {
                     sharedResources = emptyList(),
                 )
             }
+        override fun roomRuntime(roomId: Int): SmeditRoomRuntimeDetails? = roomRuntimesByRoom[roomId]
         override fun patches() = emptyList<SmeditPatchSummary>()
         override fun patch(identifier: String): SmeditPatchDetails? = null
         override fun palettes() = listOf(

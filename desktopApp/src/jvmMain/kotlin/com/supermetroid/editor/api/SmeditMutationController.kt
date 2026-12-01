@@ -1,6 +1,14 @@
 package com.supermetroid.editor.api
 
 import com.supermetroid.editor.data.ProjectRomBuildMode
+import com.supermetroid.editor.data.ProjectNewRoom
+import com.supermetroid.editor.data.ProjectNewRoomOrigin
+import com.supermetroid.editor.data.ProjectNewRoomState
+import com.supermetroid.editor.data.ProjectEnemyEntry
+import com.supermetroid.editor.data.ProjectEnemyGfxEntry
+import com.supermetroid.editor.data.ProjectFxEntry
+import com.supermetroid.editor.data.ProjectPlmEntry
+import com.supermetroid.editor.data.ProjectDoorDefinition
 import com.supermetroid.editor.data.FxChange
 import com.supermetroid.editor.data.EditOperation
 import com.supermetroid.editor.data.EnemyChange
@@ -18,6 +26,7 @@ import com.supermetroid.editor.data.MusicInstrumentEdit
 import com.supermetroid.editor.data.MusicTrackEdit
 import com.supermetroid.editor.data.SmPatch
 import com.supermetroid.editor.data.SmEditProject
+import com.supermetroid.editor.data.SmEditProjectFormat
 import com.supermetroid.editor.data.StateDataChange
 import com.supermetroid.editor.data.TILE_EDIT_LAYER_1
 import com.supermetroid.editor.data.TILE_EDIT_LAYER_2
@@ -35,6 +44,7 @@ import com.supermetroid.editor.headless.SmeditPatchCatalog
 import com.supermetroid.editor.headless.ZEBES_ESCAPE_CONFIG_TYPE
 import com.supermetroid.editor.rom.RomValidator
 import com.supermetroid.editor.rom.NativeLiquidOptions
+import com.supermetroid.editor.rom.MinimapData
 import com.supermetroid.editor.rom.RomParser
 import com.supermetroid.editor.rom.NspcSequence
 import com.supermetroid.editor.rom.NspcRenderer
@@ -57,6 +67,7 @@ import com.supermetroid.editor.rom.projectRoomStateCondition
 import com.supermetroid.editor.asm.snapshotRoomForResize
 import com.supermetroid.editor.asm.AsmRoomStatePlan
 import com.supermetroid.editor.ui.EditorState
+import com.supermetroid.editor.ui.NewRoomCreationRequest
 import com.supermetroid.editor.ui.AiPaletteMutation
 import com.supermetroid.editor.ui.MusicAiSupport
 import com.supermetroid.editor.ui.MusicBankTransitions
@@ -71,7 +82,14 @@ import com.supermetroid.editor.ui.NativeInstrumentSound
 import com.supermetroid.editor.ui.MusicRomExporter
 import com.supermetroid.editor.ui.MusicTrackRenaming
 import com.supermetroid.editor.ui.resizeScrollGrid
+import com.supermetroid.editor.ui.extractRoomTiles
+import com.supermetroid.editor.ui.hasVisibleMinimapTile
+import com.supermetroid.editor.ui.placeRoomTilesNonEmpty
+import com.supermetroid.editor.ui.persistMinimapData
+import com.supermetroid.editor.ui.roomMapOwnershipMask
+import java.util.Base64
 import java.util.UUID
+import java.security.MessageDigest
 import kotlin.math.roundToInt
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -82,7 +100,7 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.put
 
-enum class SmeditMutationPlanKind { ROOM_MUSIC, ROOM_STATE_FIELDS, STATE_GRAPH, PATCH, ROOM_FX, PALETTE, ITEM, OBJECT, ENEMY, ROOM_SCROLLS, DOOR, ROOM_TILES, MUSIC }
+enum class SmeditMutationPlanKind { ROOM_MUSIC, ROOM_STATE_FIELDS, STATE_GRAPH, ROOM_CREATION, PATCH, ROOM_FX, PALETTE, ITEM, OBJECT, ENEMY, ROOM_SCROLLS, DOOR, ROOM_TILES, MUSIC }
 
 data class SmeditRoomStateFieldChange(
     val field: String,
@@ -111,6 +129,26 @@ data class SmeditRoomStateGraphMutationPlan(
     val afterOrder: List<String> = emptyList(),
     val beforeCondition: ProjectRoomStateCondition? = null,
     val afterCondition: ProjectRoomStateCondition? = null,
+    val resourceBehavior: List<String> = emptyList(),
+)
+
+data class SmeditRoomCreationMutationPlan(
+    val operation: String,
+    val projectRoomId: String,
+    val roomName: String,
+    val areaIndex: Int,
+    val areaName: String,
+    val mapX: Int,
+    val mapY: Int,
+    val widthScreens: Int,
+    val heightScreens: Int,
+    val tileset: Int,
+    val sourceRoomId: String? = null,
+    val sourceRoomName: String? = null,
+    val sourceStateId: String? = null,
+    val sourceStateCondition: String? = null,
+    val copyDoors: Boolean = false,
+    val copiedDoorCount: Int = 0,
     val resourceBehavior: List<String> = emptyList(),
 )
 
@@ -293,6 +331,7 @@ data class SmeditMutationPlan(
     val kind: SmeditMutationPlanKind = SmeditMutationPlanKind.ROOM_MUSIC,
     val roomStateFields: SmeditRoomStateFieldsMutationPlan? = null,
     val stateGraph: SmeditRoomStateGraphMutationPlan? = null,
+    val roomCreation: SmeditRoomCreationMutationPlan? = null,
     val patch: SmeditPatchMutationPlan? = null,
     val fx: SmeditRoomFxMutationPlan? = null,
     val palette: SmeditPaletteMutationPlan? = null,
@@ -333,6 +372,7 @@ internal class DesktopSmeditMutationController(
     private val editorState: EditorState,
     private val workspace: SmeditWorkspaceAccess,
     private val musicProjectValidator: ((RomParser, SmEditProject) -> Unit)? = null,
+    private val workspaceRebuilt: (RomParser) -> Unit = {},
     private val parser: () -> RomParser? = { editorState.roomSourceParser },
 ) : SmeditMutationController {
     private sealed interface PendingPlan {
@@ -412,6 +452,28 @@ internal class DesktopSmeditMutationController(
 
     private data class AppliedStateLifecycleAction(
         val plan: StateLifecyclePlan,
+    ) : AppliedAction {
+        override val presentation: SmeditMutationPlan get() = plan.presentation
+        override val projectId: String get() = plan.projectId
+    }
+
+    private data class RoomCreationPlan(
+        override val presentation: SmeditMutationPlan,
+        override val projectId: String,
+        val before: SmEditProject,
+        val after: SmEditProject,
+        val sourceRomDigest: String,
+        val workspaceRevisionDigest: String?,
+    ) : PendingPlan
+
+    private data class AppliedRoomCreationAction(
+        val plan: RoomCreationPlan,
+        var applied: SmEditProject,
+        var appliedRomDigest: String,
+        var appliedWorkspaceRevisionDigest: String?,
+        var undone: SmEditProject? = null,
+        var undoneRomDigest: String? = null,
+        var undoneWorkspaceRevisionDigest: String? = null,
     ) : AppliedAction {
         override val presentation: SmeditMutationPlan get() = plan.presentation
         override val projectId: String get() = plan.projectId
@@ -590,6 +652,8 @@ internal class DesktopSmeditMutationController(
             DUPLICATE_ROOM_STATE -> planAddRoomState("duplicate", arguments)
             DELETE_ROOM_STATE -> planDeleteRoomState(arguments)
             REORDER_ROOM_STATES -> planRoomStateOrder(arguments)
+            CREATE_ROOM -> planRoomCreation("blank", arguments)
+            CLONE_ROOM -> planRoomCreation("clone", arguments)
             CONFIGURE_PATCH -> planPatch(arguments)
             SET_ROOM_FX -> planRoomFx(arguments)
             SET_PALETTE_COLORS -> planPalette(arguments)
@@ -1571,6 +1635,387 @@ internal class DesktopSmeditMutationController(
             order = listOf("candidate", "default"),
             conditions = mapOf("candidate" to condition, "default" to fallback),
         )
+    }
+
+    private fun planRoomCreation(operation: String, arguments: JsonObject): SmeditMutationPlanningResult {
+        require(operation == "blank" || operation == "clone")
+        val toolName = if (operation == "clone") CLONE_ROOM else CREATE_ROOM
+        val summary = workspace.workspaceSummary()
+        if (!summary.projectLoaded) return failure("workspace_unavailable", "Open a project or editable ROM before creating a room.")
+        if (summary.readOnly) return failure("workspace_read_only", "The current workspace is read-only.")
+        val currentParser = parser()
+            ?: return failure("workspace_unavailable", "The room source ROM is unavailable.")
+        val sourceWorkspaceRevision = workspace.mutationRevision()
+        val name = arguments.string("name")?.trim()?.takeIf(String::isNotEmpty)
+            ?: return failure("invalid_arguments", "name is required and cannot be blank.")
+        val area = arguments.intIn("area", 0, 6)
+            ?: return failure("invalid_arguments", "area must be an integer from 0 (Crateria) through 6 (Ceres).")
+        val mapX = arguments.intIn("map_x", 0, MinimapData.MAP_WIDTH - 1)
+            ?: return failure("invalid_arguments", "map_x must be an integer from 0 through ${MinimapData.MAP_WIDTH - 1}.")
+        val mapY = arguments.intIn("map_y", 0, MinimapData.ROOM_MAP_HEIGHT - 1)
+            ?: return failure("invalid_arguments", "map_y must be an integer from 0 through ${MinimapData.ROOM_MAP_HEIGHT - 1}.")
+        val copyDoors = if (operation == "clone") {
+            arguments.optionalBoolean("copy_doors")
+                ?: if ("copy_doors" in arguments) {
+                    return failure("invalid_arguments", "copy_doors must be true or false.")
+                } else true
+        } else false
+        val width = if (operation == "blank") arguments.intIn("width", 1, 16)
+            ?: return failure("invalid_arguments", "width must be an integer from 1 through 16.") else 1
+        val height = if (operation == "blank") arguments.intIn("height", 1, 16)
+            ?: return failure("invalid_arguments", "height must be an integer from 1 through 16.") else 1
+        val tileset = if (operation == "blank") arguments.intIn("tileset", 0, 28)
+            ?: return failure("invalid_arguments", "tileset must be an integer from 0 through 28.") else 0
+
+        var sourceRoomId: Int? = null
+        var sourceRoomName: String? = null
+        var sourceStateId: String? = null
+        var sourceStateCondition: String? = null
+        if (operation == "clone") {
+            val rawSourceRoomId = arguments.string("source_room_id")
+                ?: return failure("invalid_arguments", "source_room_id is required.")
+            sourceRoomId = parseRoomId(rawSourceRoomId)
+                ?: return failure("invalid_room_id", "'$rawSourceRoomId' is not a 16-bit hexadecimal room id.")
+            val graph = workspace.roomStateGraph(sourceRoomId)
+                ?: return failure("room_state_graph_unavailable", "The state graph for ${formatRoomId(sourceRoomId)} is not safely readable.")
+            sourceRoomName = graph.roomName
+            sourceStateId = arguments.string("source_state_id")?.trim()?.takeIf(String::isNotEmpty)
+                ?: return failure("invalid_arguments", "source_state_id is required.")
+            val sourceState = graph.states.singleOrNull { it.id == sourceStateId }
+                ?: return failure("state_not_found", "No state '$sourceStateId' exists in ${graph.roomName}.")
+            val expectedOrder = arguments.stringList("expected_state_ids")
+                ?: return failure("invalid_arguments", "expected_state_ids must be a complete array of state ids.")
+            if (expectedOrder != graph.states.map { it.id }) {
+                return failure("stale_state_order", "The source state order changed after inspection. Re-run get_room_state_graph and copy the complete ordered id list.")
+            }
+            val currentCondition = sourceState.condition?.let {
+                runCatching { it.toProjectRoomStateCondition() }.getOrElse {
+                    return failure("room_state_graph_unavailable", "State '$sourceStateId' has an invalid typed condition projection.")
+                }
+            } ?: return failure(
+                "asm_predicate_unsupported",
+                "State '$sourceStateId' uses executable ASM predicate '${sourceState.executablePredicate}'. Clone a typed state, or materialize that predicate as a typed condition first.",
+            )
+            val expectedCondition = parseStateCondition(arguments["expected_source_condition"])
+                .getOrElse { return failure("invalid_arguments", "expected_source_condition: ${it.message}") }
+            if (expectedCondition != currentCondition) {
+                return failure("stale_state_condition", "Source state '$sourceStateId' changed after inspection. Re-run get_room_state_graph and copy its complete condition tree.")
+            }
+            sourceStateCondition = sourceState.summary
+        }
+
+        val project = editorState.project
+        val before = try {
+            snapshotProject(project)
+        } catch (problem: Exception) {
+            return failure("room_creation_plan_failed", problem.message ?: "The project could not be snapshotted for room creation.")
+        }
+        val detached = EditorState().also { it.installDetachedAiPlanningProject(snapshotProject(before)) }
+        val created: ProjectNewRoom
+        try {
+            if (sourceRoomId != null) {
+                val runtime = workspace.roomRuntime(sourceRoomId)
+                created = if (runtime != null) {
+                    stageRuntimeRoomClone(
+                        detached = detached,
+                        parser = currentParser,
+                        runtime = runtime,
+                        sourceRoomId = sourceRoomId,
+                        sourceStateId = requireNotNull(sourceStateId),
+                        name = name,
+                        area = area,
+                        mapX = mapX,
+                        mapY = mapY,
+                        copyDoors = copyDoors,
+                    )
+                } else {
+                    val header = currentParser.readRoomHeader(sourceRoomId)
+                        ?: return failure("room_not_found", "No readable room exists at ${formatRoomId(sourceRoomId)}.")
+                    detached.loadRoom(sourceRoomId, currentParser, header)
+                    detached.switchRoomState(requireNotNull(sourceStateId), currentParser)
+                    require(detached.currentStateId == sourceStateId) {
+                        "The exact source state '$sourceStateId' could not be loaded. Reinspect the room before cloning."
+                    }
+                    detached.createNewRoom(
+                        NewRoomCreationRequest(name, true, copyDoors, area, mapX, mapY, width, height, tileset),
+                        currentParser,
+                    )
+                }
+            } else created = detached.createNewRoom(
+                NewRoomCreationRequest(name, false, false, area, mapX, mapY, width, height, tileset),
+                currentParser,
+            )
+        } catch (problem: Exception) {
+            return failure("room_creation_plan_failed", problem.message ?: "The room could not be safely staged.")
+        }
+        val after = snapshotProject(detached.project)
+        val behavior = if (operation == "blank") {
+            listOf(
+                "Creates an empty Layer 1/BTS/embedded Layer 2 layout, blue initial scroll cells, default None FX, and no objects, enemies, doors, or save station.",
+                "Adds automatic vanilla pause-map outline tiles inside the requested empty footprint.",
+            )
+        } else {
+            buildList {
+                add("Copies only source state '$sourceStateId' into the new room's single default state; it does not copy the source room's state graph.")
+                add("Copies the effective layout, scalar fields, default FX, objects, scroll-trigger commands, enemies/GFX, initial scrolls, background, and X-ray/setup/main ASM pointers.")
+                if (copyDoors) add("Copies ${created.doors.size} outgoing connection(s) as independent DoorDefs; incoming and reciprocal connections are not created.")
+                else add("Does not copy outgoing, incoming, or reciprocal connections.")
+                add("Does not copy save stations. Door-selected FX records are excluded; only the selected state's default FX record is copied.")
+            }
+        }
+        val presentation = SmeditMutationPlan(
+            id = UUID.randomUUID().toString(),
+            toolName = toolName,
+            title = if (operation == "clone") "Clone ${sourceRoomName ?: "room"} as $name" else "Create room $name",
+            musicData = created.initialState.musicData,
+            musicTrack = created.initialState.musicTrack,
+            affectedRoomCount = 1,
+            affectedStateCount = 1,
+            affectedRoomPreview = listOf("$name (${created.id})"),
+            excludedRoomIds = emptyList(),
+            excludedAreas = emptyList(),
+            warnings = emptyList(),
+            kind = SmeditMutationPlanKind.ROOM_CREATION,
+            roomCreation = SmeditRoomCreationMutationPlan(
+                operation = operation,
+                projectRoomId = created.id,
+                roomName = created.name,
+                areaIndex = created.header.area,
+                areaName = MinimapData.AREA_NAMES[created.header.area],
+                mapX = created.header.mapX,
+                mapY = created.header.mapY,
+                widthScreens = created.header.width,
+                heightScreens = created.header.height,
+                tileset = created.initialState.tileset,
+                sourceRoomId = sourceRoomId?.let(::formatRoomId),
+                sourceRoomName = sourceRoomName,
+                sourceStateId = sourceStateId,
+                sourceStateCondition = sourceStateCondition,
+                copyDoors = copyDoors,
+                copiedDoorCount = created.doors.size,
+                resourceBehavior = behavior,
+            ),
+        )
+        if (workspace.mutationRevision() != sourceWorkspaceRevision) {
+            return failure(
+                "room_creation_plan_stale",
+                "Live ASM source changed while the room plan was being staged. Reinspect the source room and try again.",
+            )
+        }
+        pending = RoomCreationPlan(
+            presentation = presentation,
+            projectId = project.projectId,
+            before = before,
+            after = after,
+            sourceRomDigest = romDigest(currentParser),
+            workspaceRevisionDigest = sourceWorkspaceRevision,
+        )
+        return SmeditMutationPlanningResult(
+            SmeditToolResult(buildJsonObject {
+                put("ok", true)
+                put("status", "approval_required")
+                put("plan_id", presentation.id)
+                put("tool", toolName)
+                put("project_room_id", created.id)
+                put("room_name", created.name)
+                put("area", created.header.area)
+                put("map_x", created.header.mapX)
+                put("map_y", created.header.mapY)
+                put("width", created.header.width)
+                put("height", created.header.height)
+                put("copied_door_count", created.doors.size)
+                put("message", "The detached room snapshot is waiting for user approval. No project, ROM, minimap, or ASM source data has changed.")
+            }, false),
+            presentation,
+        )
+    }
+
+    /** Snapshot one explicit effective runtime state without changing the live editor selection. */
+    private fun stageRuntimeRoomClone(
+        detached: EditorState,
+        parser: RomParser,
+        runtime: SmeditRoomRuntimeDetails,
+        sourceRoomId: Int,
+        sourceStateId: String,
+        name: String,
+        area: Int,
+        mapX: Int,
+        mapY: Int,
+        copyDoors: Boolean,
+    ): ProjectNewRoom {
+        val errors = runtime.problems.filter { it.severity.equals("error", ignoreCase = true) }
+        require(errors.isEmpty()) {
+            "Clone blocked by ${errors.first().category}: ${errors.first().message}"
+        }
+        val sourceRuntime = requireNotNull(runtime.states.singleOrNull { it.id == sourceStateId }) {
+            "The exact source state '$sourceStateId' is no longer available."
+        }
+        val details = sourceRuntime.details
+        require(details.readable) { "Source state '$sourceStateId' is not completely readable." }
+        val stateModel = editorState.roomSourceSnapshot(sourceRoomId).let { room ->
+            room to requireNotNull(room.states.singleOrNull { it.id == sourceStateId }) {
+                "The source state manifest changed while the clone was being planned."
+            }
+        }
+        val levelData = requireNotNull(editorState.effectiveLevelDataForAi(stateModel.first, stateModel.second, parser)) {
+            "The source state's effective layout is unavailable."
+        }
+        val tileset = requireNotNull(details.tileset) { "The source state's tileset is unavailable." }
+        val baseHeader = requireNotNull(parser.readRoomHeader(sourceRoomId)) { "The source room header is unavailable." }
+        val sourceHeader = editorState.applyHeaderChanges(baseHeader)
+        require(runtime.widthScreens == sourceHeader.width && runtime.heightScreens == sourceHeader.height) {
+            "The source room dimensions changed while the clone was being planned."
+        }
+
+        val destinationMap = detached.effectiveProjectMinimapData(parser, area).first
+        val blank = detached.createNewRoom(
+            NewRoomCreationRequest(
+                name = name,
+                cloneCurrentRoom = false,
+                copyDoors = false,
+                area = area,
+                mapX = mapX,
+                mapY = mapY,
+                width = runtime.widthScreens,
+                height = runtime.heightScreens,
+                tileset = tileset,
+            ),
+            parser,
+        )
+
+        val objects = sourceRuntime.objects.sortedBy(SmeditRoomObject::index).filterNot { it.plmId == 0xB76F }
+        val scrollCommands = linkedMapOf<Int, List<ScrollCommand>>()
+        val plms = objects.mapIndexed { index, objectEntry ->
+            if (objectEntry.plmId == 0xB703) {
+                val commands = requireNotNull(objectEntry.scrollCommands) {
+                    "Clone needs a readable command stream for scroll trigger ${objectEntry.index}."
+                }.map { ScrollCommand(it.screenIndex, it.value) }
+                validateScrollCommands(commands, runtime.widthScreens * runtime.heightScreens)
+                scrollCommands[index] = commands
+            }
+            ProjectPlmEntry(
+                id = objectEntry.plmId,
+                x = objectEntry.x,
+                y = objectEntry.y,
+                param = if (index in scrollCommands) 0 else objectEntry.parameter,
+            )
+        }
+        val enemies = sourceRuntime.enemies.sortedBy(SmeditPlacedEnemy::index).map { enemy ->
+            ProjectEnemyEntry(
+                enemy.enemyId,
+                enemy.x,
+                enemy.y,
+                enemy.initParam,
+                enemy.properties,
+                enemy.extra1,
+                enemy.extra2,
+                enemy.extra3,
+            )
+        }
+        val enemyGfx = sourceRuntime.enemyGraphics.map { gfx ->
+            ProjectEnemyGfxEntry(gfx.enemyId, gfx.vramDestination)
+        }
+        val missingGfxSpecies = enemies.map { it.id }.toSet() - enemyGfx.map { it.speciesId }.toSet()
+        require(missingGfxSpecies.isEmpty()) {
+            "Clone source is missing enemy graphics for ${missingGfxSpecies.joinToString { formatWord(it) }}."
+        }
+        val scrolls = MutableList(runtime.widthScreens * runtime.heightScreens) { 1 }
+        sourceRuntime.initialScrollCells.forEach { cell ->
+            require(cell.x in 0 until runtime.widthScreens && cell.y in 0 until runtime.heightScreens && cell.value in 0..2) {
+                "The source state's initial scroll grid is invalid."
+            }
+            scrolls[cell.y * runtime.widthScreens + cell.x] = cell.value
+        }
+        require(sourceRuntime.initialScrollCells.size == scrolls.size) {
+            "The source state's complete initial scroll grid is unavailable."
+        }
+        val fxEntries = editorState.effectiveFxEntries(sourceRoomId, parser, sourceStateId)
+            .filter(RomParser.FxEntry::isDefault)
+            .map { fx ->
+                ProjectFxEntry(
+                    fx.doorSelect,
+                    fx.liquidSurfaceStart,
+                    fx.liquidSurfaceNew,
+                    fx.liquidSpeed,
+                    fx.liquidDelay,
+                    fx.fxType,
+                    fx.fxBitA,
+                    fx.fxBitB,
+                    fx.fxBitC,
+                    fx.paletteFxBitflags,
+                    fx.tileAnimBitflags,
+                    fx.paletteBlend,
+                )
+            }.ifEmpty { listOf(ProjectFxEntry()) }
+        val doors = if (copyDoors) runtime.doors.map { door ->
+            require(door.kind == "connection" && door.destinationRoomId != null) {
+                "Door ${door.index + 1} is a ${door.kind} placeholder and cannot be cloned as an independent connection."
+            }
+            val destinationId = requireNotNull(parseRoomId(requireNotNull(door.destinationRoomId)))
+            val projectDestination = detached.project.newRoomForPreviewId(destinationId)
+            ProjectDoorDefinition(
+                destination = projectDestination?.let { detached.project.newRoomDestination(it.id) }
+                    ?: detached.project.romRoomDestination(destinationId),
+                bitflag = door.bitflag,
+                doorCapCode = door.doorCapCode,
+                screenX = door.screenX,
+                screenY = door.screenY,
+                distFromDoor = door.distanceFromDoor,
+                entryCode = door.entryCode,
+                sourceDoorDefPtr = door.doorDefPointer,
+                arrivalAsmLabel = door.arrivalLabel,
+            )
+        } else emptyList()
+        val initialState = ProjectNewRoomState(
+            levelDataBase64 = Base64.getEncoder().encodeToString(levelData),
+            tileset = tileset,
+            musicData = details.musicData ?: 0,
+            musicTrack = details.musicTrack ?: 0,
+            fxEntries = fxEntries.toMutableList(),
+            enemies = enemies.toMutableList(),
+            enemyGfx = enemyGfx.toMutableList(),
+            bgScrolling = details.bgScrolling ?: 0,
+            scrollData = scrolls,
+            xraySpecialCasingPtr = details.xraySpecialCasingPointer ?: 0,
+            mainAsmPtr = details.mainAsmPointer ?: 0,
+            plms = plms.toMutableList(),
+            bgDataPtr = details.backgroundPointer ?: 0,
+            setupAsmPtr = details.setupAsmPointer ?: 0,
+            enemyKillCount = sourceRuntime.killCount ?: 0,
+            scrollCommands = scrollCommands,
+        )
+        val sourceAreaRooms = parser.roomCatalog.rooms.mapNotNull { info ->
+            parser.readRoomHeader(info.getRoomIdAsInt())?.let(editorState::applyHeaderChanges)
+        }.filter { it.area == sourceHeader.area }
+        val sourceTiles = extractRoomTiles(
+            editorState.effectiveProjectMinimapData(parser, sourceHeader.area).first,
+            sourceHeader.mapX,
+            sourceHeader.mapY,
+            sourceHeader.width,
+            sourceHeader.height,
+            roomMapOwnershipMask(sourceHeader, sourceAreaRooms),
+        )
+        if (sourceTiles.hasVisibleMinimapTile()) {
+            persistMinimapData(
+                parser,
+                detached.project,
+                placeRoomTilesNonEmpty(destinationMap, mapX, mapY, runtime.widthScreens, runtime.heightScreens, sourceTiles),
+            )
+        }
+        val clone = blank.copy(
+            origin = ProjectNewRoomOrigin.CLONED,
+            sourceProjectRoomId = detached.project.newRoomForPreviewId(sourceRoomId)?.id,
+            sourceRoomId = sourceRoomId,
+            header = blank.header.copy(
+                upScroller = sourceHeader.upScroller,
+                downScroller = sourceHeader.downScroller,
+                creBitflag = sourceHeader.creBitflag,
+            ),
+            initialState = initialState,
+            doors = doors.toMutableList(),
+        )
+        detached.project.newRooms[detached.project.newRooms.indexOfFirst { it.id == blank.id }] = clone
+        return clone
     }
 
     private fun planPatch(arguments: JsonObject) = try {
@@ -4893,6 +5338,36 @@ internal class DesktopSmeditMutationController(
                 editorState.recordExternalRoomMutation(listOf(plan.roomId))
                 transition(plan.presentation, "Applied")
             }
+            is RoomCreationPlan -> {
+                requireProject(plan.projectId)
+                val currentParser = parser() ?: error("The room source ROM is unavailable.")
+                requireProjectSnapshot(plan.before, "approval")
+                require(romDigest(currentParser) == plan.sourceRomDigest) {
+                    "AI approval was blocked because the room workspace changed after this clone/create plan was staged. Nothing was changed."
+                }
+                require(workspace.mutationRevision() == plan.workspaceRevisionDigest) {
+                    "AI approval was blocked because live ASM source changed after this clone/create plan was staged. Nothing was changed."
+                }
+                val rollback = snapshotProject(editorState.project)
+                val rebuilt = try {
+                    restoreRoomCreationFields(plan.after)
+                    editorState.rebuildAfterExternalRoomGraphMutation(currentParser)
+                } catch (problem: Throwable) {
+                    restoreRoomCreationFields(rollback)
+                    runCatching { editorState.rebuildAfterExternalRoomGraphMutation(currentParser) }
+                    throw problem
+                }
+                workspaceRebuilt(rebuilt)
+                undoStack += AppliedRoomCreationAction(
+                    plan = plan,
+                    applied = snapshotProject(editorState.project),
+                    appliedRomDigest = romDigest(rebuilt),
+                    appliedWorkspaceRevisionDigest = workspace.mutationRevision(),
+                )
+                redoStack.clear()
+                pending = null
+                transition(plan.presentation, "Applied")
+            }
             is PatchPlan -> {
                 requireProject(plan.projectId)
                 requirePatchSnapshot(plan.before, "approval")
@@ -5113,6 +5588,30 @@ internal class DesktopSmeditMutationController(
                 }
                 editorState.recordExternalRoomMutation(listOf(plan.roomId))
             }
+            is AppliedRoomCreationAction -> {
+                requireProject(action.projectId)
+                val currentParser = parser() ?: error("The room source ROM is unavailable.")
+                requireProjectSnapshot(action.applied, "undo")
+                require(romDigest(currentParser) == action.appliedRomDigest) {
+                    "AI undo was blocked because the room workspace changed after room creation. Nothing was changed."
+                }
+                require(workspace.mutationRevision() == action.appliedWorkspaceRevisionDigest) {
+                    "AI undo was blocked because live ASM source changed after room creation. Nothing was changed."
+                }
+                val rollback = snapshotProject(editorState.project)
+                val rebuilt = try {
+                    restoreRoomCreationFields(action.plan.before)
+                    editorState.rebuildAfterExternalRoomGraphMutation(currentParser)
+                } catch (problem: Throwable) {
+                    restoreRoomCreationFields(rollback)
+                    runCatching { editorState.rebuildAfterExternalRoomGraphMutation(currentParser) }
+                    throw problem
+                }
+                workspaceRebuilt(rebuilt)
+                action.undone = snapshotProject(editorState.project)
+                action.undoneRomDigest = romDigest(rebuilt)
+                action.undoneWorkspaceRevisionDigest = workspace.mutationRevision()
+            }
             is AppliedPatchAction -> {
                 requireProject(action.projectId)
                 requirePatchSnapshot(action.plan.after, "undo")
@@ -5292,6 +5791,31 @@ internal class DesktopSmeditMutationController(
                 }
                 editorState.recordExternalRoomMutation(listOf(plan.roomId))
             }
+            is AppliedRoomCreationAction -> {
+                requireProject(action.projectId)
+                val currentParser = parser() ?: error("The room source ROM is unavailable.")
+                val undone = requireNotNull(action.undone) { "The room-creation action has not been undone." }
+                requireProjectSnapshot(undone, "redo")
+                require(romDigest(currentParser) == action.undoneRomDigest) {
+                    "AI redo was blocked because the room workspace changed after undo. Nothing was changed."
+                }
+                require(workspace.mutationRevision() == action.undoneWorkspaceRevisionDigest) {
+                    "AI redo was blocked because live ASM source changed after undo. Nothing was changed."
+                }
+                val rollback = snapshotProject(editorState.project)
+                val rebuilt = try {
+                    restoreRoomCreationFields(action.plan.after)
+                    editorState.rebuildAfterExternalRoomGraphMutation(currentParser)
+                } catch (problem: Throwable) {
+                    restoreRoomCreationFields(rollback)
+                    runCatching { editorState.rebuildAfterExternalRoomGraphMutation(currentParser) }
+                    throw problem
+                }
+                workspaceRebuilt(rebuilt)
+                action.applied = snapshotProject(editorState.project)
+                action.appliedRomDigest = romDigest(rebuilt)
+                action.appliedWorkspaceRevisionDigest = workspace.mutationRevision()
+            }
             is AppliedPatchAction -> {
                 requireProject(action.projectId)
                 requirePatchSnapshot(action.plan.before, "redo")
@@ -5402,6 +5926,33 @@ internal class DesktopSmeditMutationController(
         check(editorState.project.projectId == expectedId) {
             "The project changed after this AI action was planned. Nothing was changed."
         }
+    }
+
+    private fun snapshotProject(project: SmEditProject): SmEditProject =
+        SmEditProjectFormat.decode(SmEditProjectFormat.encode(project))
+
+    private fun projectFingerprint(project: SmEditProject): String =
+        digest(SmEditProjectFormat.encode(project).encodeToByteArray())
+
+    private fun romDigest(parser: RomParser): String = digest(parser.copyRomData())
+
+    private fun digest(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256")
+        .digest(bytes)
+        .joinToString("") { byte -> (byte.toInt() and 0xFF).toString(16).padStart(2, '0') }
+
+    private fun requireProjectSnapshot(expected: SmEditProject, operation: String) {
+        check(projectFingerprint(editorState.project) == projectFingerprint(expected)) {
+            "AI $operation was blocked because the project changed after the room plan was staged. Nothing was changed."
+        }
+    }
+
+    /** Room creation owns only the stable room definitions and pause-map overlay. */
+    private fun restoreRoomCreationFields(snapshot: SmEditProject) {
+        val detached = snapshotProject(snapshot)
+        editorState.project.newRooms.clear()
+        editorState.project.newRooms.addAll(detached.newRooms)
+        editorState.project.minimapEdits.clear()
+        editorState.project.minimapEdits.putAll(detached.minimapEdits)
     }
 
     private fun requireSnapshots(expected: List<RoomMusicSnapshot>, operation: String) {
@@ -5540,6 +6091,7 @@ internal class DesktopSmeditMutationController(
             SmeditMutationPlanKind.ROOM_STATE_FIELDS ->
                 "$verb ${plan.title.lowercase()} with ${plan.roomStateFields?.changes?.size ?: 0} field change(s)."
             SmeditMutationPlanKind.STATE_GRAPH -> "$verb ${plan.title.lowercase()}."
+            SmeditMutationPlanKind.ROOM_CREATION -> "$verb ${plan.title.lowercase()}."
             SmeditMutationPlanKind.PATCH -> "$verb ${plan.title.lowercase()}."
             SmeditMutationPlanKind.ROOM_FX ->
                 "$verb room FX for ${plan.affectedRoomCount} room(s) and ${plan.affectedStateCount} state(s)."
@@ -5745,6 +6297,8 @@ internal class DesktopSmeditMutationController(
         const val DUPLICATE_ROOM_STATE = "duplicate_room_state"
         const val DELETE_ROOM_STATE = "delete_room_state"
         const val REORDER_ROOM_STATES = "reorder_room_states"
+        const val CREATE_ROOM = "create_room"
+        const val CLONE_ROOM = "clone_room"
         const val CONFIGURE_PATCH = "configure_patch"
         const val SET_ROOM_FX = "set_room_fx"
         const val SET_PALETTE_COLORS = "set_palette_colors"
