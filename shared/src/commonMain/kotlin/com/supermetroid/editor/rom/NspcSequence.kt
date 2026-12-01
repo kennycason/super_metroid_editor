@@ -23,6 +23,7 @@ object NspcSequence {
     const val NOTE_TIE = 0xC8
     const val NOTE_REST = 0xC9
     const val CMD_END = 0x00
+    private const val CONDUCTOR_INFINITE_LOOP = 0x00FF
 
     // Semitone names for display
     val SEMITONE_NAMES = arrayOf("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
@@ -91,16 +92,17 @@ object NspcSequence {
         val channels: Array<Channel> = Array(8) { Channel() },
         var tempo: Int = 36,
         var title: String = "",
-        var isModified: Boolean = false
+        var isModified: Boolean = false,
+        var looping: Boolean = false,
     ) {
         val totalTicks: Int get() = channels.maxOf { it.totalTicks }
 
         override fun equals(other: Any?): Boolean {
             if (this === other) return true
             if (other !is Song) return false
-            return tempo == other.tempo && channels.contentEquals(other.channels)
+            return tempo == other.tempo && looping == other.looping && channels.contentEquals(other.channels)
         }
-        override fun hashCode() = 31 * tempo + channels.contentHashCode()
+        override fun hashCode() = 31 * (31 * tempo + looping.hashCode()) + channels.contentHashCode()
     }
 
     // ─── Parsing ────────────────────────────────────────────────────
@@ -141,6 +143,7 @@ object NspcSequence {
                 word == 0x0000 -> break
                 word == 0x0080 || word == 0x0081 -> continue
                 word < 0x0100 -> {
+                    if (word > 0x0081) song.looping = true
                     loopCount++
                     if (loopCount > 1) break // only parse one loop iteration
                     cPtr = readWord(spcRam, cPtr)
@@ -465,15 +468,16 @@ object NspcSequence {
         val originalConductorAddr = if (spcRam != null) {
             readWord(spcRam, 0x581E + playIndex * 2)
         } else 0
+        val conductorSize = if (song.looping) 6 else 4
 
         // Use original conductor location if valid, otherwise use a safe default.
         // The sequence data area is $5820-$6BFF; lower addresses are SPC engine RAM.
         val conductorAddr = when {
             conductorAddrOverride != null -> conductorAddrOverride
-            isSafeSequenceWrite(originalConductorAddr, 4) -> originalConductorAddr
+            isSafeSequenceWrite(originalConductorAddr, conductorSize) -> originalConductorAddr
             else -> DEFAULT_CONDUCTOR_ADDR
         }
-        if (!isSafeSequenceWrite(conductorAddr, 20, maxDataAddr)) {
+        if (!isSafeSequenceWrite(conductorAddr, conductorSize + 16, maxDataAddr)) {
             val warning = "conductor at 0x${conductorAddr.toString(16)} is outside sequence RAM"
             if (failOnOverflow) {
                 EditorLog.warn("[NSPC-ENCODE] $warning. Refusing native re-encode.")
@@ -485,7 +489,8 @@ object NspcSequence {
             "using 0x${conductorAddr.toString(16)}")
 
         // Reuse the original first block table when possible. Some songs have a
-        // longer conductor list, so conductor+4 may still be conductor data.
+        // longer conductor list, so the bytes immediately after this header may
+        // still be conductor data.
         val originalBlockTableAddr = if (
             conductorAddrOverride == null &&
             spcRam != null &&
@@ -495,12 +500,14 @@ object NspcSequence {
         } else {
             0
         }
+        val originalTableOverlapsConductor = originalBlockTableAddr < conductorAddr + conductorSize &&
+            originalBlockTableAddr + 16 > conductorAddr
         var blockTableAddr = if (conductorAddrOverride != null) {
-            conductorAddr + 4
-        } else if (isSafeSequenceWrite(originalBlockTableAddr, 16)) {
+            conductorAddr + conductorSize
+        } else if (!originalTableOverlapsConductor && isSafeSequenceWrite(originalBlockTableAddr, 16)) {
             originalBlockTableAddr
         } else {
-            conductorAddr + 4
+            conductorAddr + conductorSize
         }
         if (!isSafeSequenceWrite(blockTableAddr, 16, maxDataAddr)) {
             val warning = "block table at 0x${blockTableAddr.toString(16)} is outside sequence RAM"
@@ -509,7 +516,7 @@ object NspcSequence {
                 throw IllegalStateException(warning)
             }
             EditorLog.warn("[NSPC-ENCODE] $warning. Using default sequence area.")
-            blockTableAddr = DEFAULT_CONDUCTOR_ADDR + 4
+            blockTableAddr = DEFAULT_CONDUCTOR_ADDR + conductorSize
         }
 
         // Channel data starts after block pointer table (8 channels * 2 bytes = 16 bytes)
@@ -575,12 +582,17 @@ object NspcSequence {
         }
         writes[blockTableAddr] = blockTable
 
-        // Write conductor: [blockTableAddr] [0x0000 end]
-        val conductor = ByteArray(4)
+        // Looping songs jump back to their first block forever; one-shot sequences stop.
+        // Native N-SPC represents the infinite loop as [0x00FF] [conductorAddr].
+        val conductor = ByteArray(conductorSize)
         conductor[0] = (blockTableAddr and 0xFF).toByte()
         conductor[1] = ((blockTableAddr shr 8) and 0xFF).toByte()
-        conductor[2] = 0x00
-        conductor[3] = 0x00
+        if (song.looping) {
+            conductor[2] = (CONDUCTOR_INFINITE_LOOP and 0xFF).toByte()
+            conductor[3] = ((CONDUCTOR_INFINITE_LOOP shr 8) and 0xFF).toByte()
+            conductor[4] = (conductorAddr and 0xFF).toByte()
+            conductor[5] = ((conductorAddr shr 8) and 0xFF).toByte()
+        }
         writes[conductorAddr] = conductor
 
         // Update conductor pointer in song table
@@ -602,11 +614,13 @@ object NspcSequence {
     fun encodingStats(song: Song): EncodingStats {
         val channels = (0 until 8).map { ch -> if (isChannelActive(song.channels[ch])) encodeChannel(song, ch) else null }
         val plan = NspcPhrasePacking.pack(channels)
-        return EncodingStats(20 + plan.size, 20 + plan.flatBytes, plan.phrases.size, plan.calls)
+        val headerSize = 16 + if (song.looping) 6 else 4
+        return EncodingStats(headerSize + plan.size, headerSize + plan.flatBytes, plan.phrases.size, plan.calls)
     }
 
     fun encodedSequenceSize(song: Song, compact: Boolean = true): Int = if (compact) encodingStats(song).bytes
-        else 20 + (0 until 8).sumOf { ch -> if (isChannelActive(song.channels[ch])) encodeChannel(song, ch).size else 0 }
+        else 16 + (if (song.looping) 6 else 4) +
+            (0 until 8).sumOf { ch -> if (isChannelActive(song.channels[ch])) encodeChannel(song, ch).size else 0 }
 
     /** Encode one monophonic voice; ties preserve held notes across lengths and timed commands. */
     private fun encodeChannel(song: Song, channelIndex: Int): ByteArray {

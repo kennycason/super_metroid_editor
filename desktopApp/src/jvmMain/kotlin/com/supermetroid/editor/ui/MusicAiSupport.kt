@@ -43,6 +43,7 @@ internal object MusicAiSupport {
         tempo = song.tempo,
         title = song.title,
         isModified = song.isModified,
+        looping = song.looping,
     ).also { copy ->
         song.channels.forEachIndexed { channelIndex, channel ->
             copy.channels[channelIndex].notes += channel.notes.map { note ->
@@ -75,13 +76,17 @@ internal object MusicAiSupport {
         val key = trackId(info.songSet, info.playIndex)
         val edit = project.musicEdits[key]
         val baseline = MusicCatalog.baseline(project, info.songSet, info.playIndex)
+        fun nativeSong(): NspcSequence.Song = NspcSequence.parse(
+            resolvedRams.getOrPut(info.songSet) { MusicBankResolver.resolve(parser, project, info.songSet).ram },
+            info.playIndex,
+        )
         val song = when {
-            edit != null -> MusicEditConversion.toSong(edit)
-            baseline != null -> baseline
-            else -> NspcSequence.parse(
-                resolvedRams.getOrPut(info.songSet) { MusicBankResolver.resolve(parser, project, info.songSet).ram },
-                info.playIndex,
+            edit != null -> MusicEditConversion.toSong(
+                edit,
+                fallbackLooping = baseline?.looping ?: nativeSong().looping,
             )
+            baseline != null -> baseline
+            else -> nativeSong()
         }
         song.title = info.name
         return Track(

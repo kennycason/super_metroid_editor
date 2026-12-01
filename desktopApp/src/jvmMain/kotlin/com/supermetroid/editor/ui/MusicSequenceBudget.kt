@@ -285,7 +285,12 @@ internal object MusicSequenceBudget {
     }
 
     private fun truncateSongAtTick(song: NspcSequence.Song, cutoffTick: Int): NspcSequence.Song {
-        val out = NspcSequence.Song(tempo = song.tempo, title = song.title, isModified = song.isModified)
+        val out = NspcSequence.Song(
+            tempo = song.tempo,
+            title = song.title,
+            isModified = song.isModified,
+            looping = song.looping,
+        )
         for (ch in 0 until 8) {
             for (note in song.channels[ch].notes) {
                 if (note.tick >= cutoffTick) continue

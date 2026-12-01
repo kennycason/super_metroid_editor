@@ -944,6 +944,8 @@ data class MusicTransferBlockEdit(
 data class MusicNativeBaselineEdit(
     val tempo: Int,
     val channels: MutableList<MusicChannelEdit> = mutableListOf(),
+    /** Null only for projects saved before loop metadata was introduced. */
+    val looping: Boolean? = null,
 )
 
 @Serializable
@@ -967,6 +969,8 @@ data class MusicTrackEdit(
     val tempo: Int,
     val channels: MutableList<MusicChannelEdit> = mutableListOf(),
     val nativePayload: MusicNativePayloadEdit? = null,
+    /** Null only for projects saved before loop metadata was introduced. */
+    val looping: Boolean? = null,
 ) {
     companion object {
         fun key(songSet: Int, playIndex: Int): String =

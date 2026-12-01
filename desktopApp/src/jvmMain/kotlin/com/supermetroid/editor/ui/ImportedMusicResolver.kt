@@ -2,6 +2,7 @@ package com.supermetroid.editor.ui
 
 import com.supermetroid.editor.data.MusicNativePayloadEdit
 import com.supermetroid.editor.data.MusicTrackEdit
+import com.supermetroid.editor.rom.NspcSequence
 import com.supermetroid.editor.rom.RomParser
 import com.supermetroid.editor.rom.SpcData
 
@@ -43,8 +44,9 @@ internal object ImportedMusicResolver {
         val sourceBlocks = sourceWrites.map { (at, data) -> SpcData.TransferBlock(at, data) }
         val ram = original.copyOf().also { apply(it, sourceWrites) }
 
-        val song = MusicEditConversion.toSong(edit)
-        val changedSequence = song != MusicEditConversion.nativeBaselineSong(edit)
+        val sourceLooping = NspcSequence.parse(ram, edit.playIndex).looping
+        val song = MusicEditConversion.toSong(edit, fallbackLooping = sourceLooping)
+        val changedSequence = song != MusicEditConversion.nativeBaselineSong(edit, fallbackLooping = sourceLooping)
         val sequence = if (changedSequence) {
             val occupied = occupiedRanges +
                 MusicSequenceBudget.buildProtectedSpcOccupancy(baseBlocks, songBlocks, original, protectedPlayIndexes) +

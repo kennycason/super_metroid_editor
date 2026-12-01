@@ -151,7 +151,7 @@ class MusicTrackInterchangeTest {
 
     @Test
     fun `nspc track bundle preserves notes commands and instruments`() {
-        val song = NspcSequence.Song(tempo = 33, title = "Bundle")
+        val song = NspcSequence.Song(tempo = 33, title = "Bundle", looping = false)
         song.channels[1].notes += NspcSequence.Note(
             tick = 12,
             duration = 36,
@@ -187,6 +187,7 @@ class MusicTrackInterchangeTest {
         assertEquals(1, imported.report.noteCount)
         assertTrue(imported.report.warnings.isEmpty())
         assertEquals(33, imported.song.tempo)
+        assertEquals(false, imported.song.looping)
         assertEquals(NspcSequence.NOTE_MIN + 18, imported.song.channels[1].notes.single().noteValue)
         assertEquals(0xED, imported.song.channels[1].commands.single().command)
         assertArrayEquals(intArrayOf(0x70), imported.song.channels[1].commands.single().params)

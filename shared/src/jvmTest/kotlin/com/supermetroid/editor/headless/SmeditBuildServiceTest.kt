@@ -1423,13 +1423,13 @@ class SmeditBuildServiceTest {
         assertEquals(0, temperatureMenu.defaultValue)
         assertEquals(listOf("Disabled", "Enabled"), temperatureMenu.choices.map { it.label })
         assertEquals(
-            30,
+            EnvironmentalDamagePatch.AREA_RATE_FIELDS.size,
             environmentalDamage.fields.count { field ->
                 EnvironmentalDamagePatch.AREA_RATE_FIELDS.any { it.key == field.key }
             },
         )
         assertEquals(
-            EnvironmentalDamagePatch.TEMPERATURE_RATE_PRESET_KEYS.size * 30,
+            EnvironmentalDamagePatch.TEMPERATURE_RATE_FIELDS.size,
             environmentalDamage.fields.count { field ->
                 EnvironmentalDamagePatch.TEMPERATURE_RATE_FIELDS.any { it.key == field.key }
             },
@@ -1437,6 +1437,18 @@ class SmeditBuildServiceTest {
         assertTrue(environmentalDamage.fields.any {
             it.key == EnvironmentalDamagePatch.areaRateKey("lower_norfair", EnvironmentalDamagePatch.HEAT_KEY) &&
                 it.category == "Lower Norfair"
+        })
+        assertTrue(environmentalDamage.fields.any {
+            it.key == EnvironmentalDamagePatch.areaRateKey("green_brinstar", EnvironmentalDamagePatch.HEAT_KEY) &&
+                it.category == "Green Brinstar"
+        })
+        assertTrue(environmentalDamage.fields.any {
+            it.key == EnvironmentalDamagePatch.areaRateKey("pink_brinstar", EnvironmentalDamagePatch.HEAT_KEY) &&
+                it.category == "Pink Brinstar"
+        })
+        assertTrue(environmentalDamage.fields.any {
+            it.key == EnvironmentalDamagePatch.areaRateKey("red_brinstar", EnvironmentalDamagePatch.HEAT_KEY) &&
+                it.category == "Red Brinstar"
         })
         assertTrue(environmentalDamage.supportsPatchOnly)
         assertEquals("config_zebes_escape_time", SmeditPatchCatalog.resolvePatchKey("end_game_escape_timer"))

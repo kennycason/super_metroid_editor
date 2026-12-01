@@ -182,6 +182,14 @@ fun EnvironmentalDamageEditor(
         patch.configData?.get(EnvironmentalDamagePatch.areaRateKey(area, field))?.toString()
             ?: scalarDisplay(field)
     fun applyArea(area: EnvironmentalDamagePatch.RateRegion, field: EnvironmentalDamagePatch.Field, value: Int) {
+        if (area in EnvironmentalDamagePatch.BRINSTAR_DIFFICULTY_REGIONS) {
+            EnvironmentalDamagePatch.missingBrinstarAreaRates(
+                config = patch.configData.orEmpty(),
+                fallbackRates = romRates,
+            ).forEach { (key, inheritedValue) ->
+                editorState.setPatchConfigData(patch.id, key, inheritedValue)
+            }
+        }
         apply(EnvironmentalDamagePatch.areaRateKey(area, field), value)
     }
     val temperatureTables = EnvironmentalTemperatureMenuPatch.presetTables(
@@ -207,6 +215,15 @@ fun EnvironmentalDamageEditor(
         scaledValue: Int,
     ) {
         val presetKey = preset.configKey ?: return
+        if (area in EnvironmentalDamagePatch.BRINSTAR_DIFFICULTY_REGIONS) {
+            EnvironmentalTemperatureMenuPatch.missingBrinstarPresetRates(
+                config = patch.configData.orEmpty(),
+                preset = preset,
+                tables = temperatureTables,
+            ).forEach { (key, inheritedValue) ->
+                editorState.setPatchConfigData(patch.id, key, inheritedValue)
+            }
+        }
         editorState.setPatchConfigData(
             patch.id,
             EnvironmentalDamagePatch.temperatureRateKey(presetKey, area, field),
@@ -284,7 +301,7 @@ fun EnvironmentalDamageEditor(
                 Column(Modifier.weight(1f)) {
                     Text("Per-Area Rates", fontWeight = FontWeight.SemiBold)
                     Text(
-                        "Give each region its own heat, lava, and acid rate, including separate Kraid's Lair and Upper/Lower Norfair rows. Positive heat applies throughout that region.",
+                        "Give each region its own heat, lava, and acid rate, including independent Blue, Green, Pink, and Red Brinstar rows. Positive heat applies throughout that region.",
                         fontSize = LocalEditorTheme.current.fontSize.value.body,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -433,9 +450,9 @@ fun EnvironmentalDamageEditor(
                                 Text(
                                     when {
                                         selectedTemperaturePreset == EnvironmentalTemperatureMenuPatch.Preset.HOT ->
-                                            "HOT inherits the authored regional table until a value is customized."
+                                            "HOT uses authored regional values; missing Green, Pink, and Red rows interpolate between Blue and Kraid."
                                         selectedTemperaturePreset.ordinal > EnvironmentalTemperatureMenuPatch.Preset.HOT.ordinal ->
-                                            "Crateria and Brinstar default to HOT for early-game safety; customize either region to override that cap."
+                                            "Crateria and Blue Brinstar default to HOT for early-game safety; customize either region to override that cap."
                                         else -> "Unchanged values follow this preset's default HOT scaling."
                                     },
                                     modifier = Modifier.weight(1f),

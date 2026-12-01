@@ -36,11 +36,12 @@ class SmEditProjectMusicTest {
                 formatLabel = "Raw N-SPC",
                 sourceFileName = "musicdata.nspc",
                 sourcePlayIndex = 5,
-                baseline = MusicNativeBaselineEdit(tempo = 27),
+                baseline = MusicNativeBaselineEdit(tempo = 27, looping = true),
                 blocks = mutableListOf(
                     MusicTransferBlockEdit(destAddr = 0x5830, dataBase64 = "AQIDBA==")
                 )
-            )
+            ),
+            looping = false,
         )
         project.musicInstrumentBanks["0F"] = MusicInstrumentBankEdit(mutableMapOf(
             2 to MusicInstrumentEdit(index = 2, tableAddr = 0x6C0C, srcn = 4, adsr1 = 0x8F, adsr2 = 0xE4, gain = 0x7F, pitchAdj = 0x1234)))
@@ -52,6 +53,8 @@ class SmEditProjectMusicTest {
         assertEquals(0x0F, edit.songSet)
         assertEquals(5, edit.playIndex)
         assertEquals(27, edit.tempo)
+        assertEquals(false, edit.looping)
+        assertEquals(true, edit.nativePayload?.baseline?.looping)
         assertEquals(0x94, edit.channels.single().notes.single().noteValue)
         assertEquals(listOf(27), edit.channels.single().commands.single().params)
         assertEquals(0x1234, decoded.musicInstrumentBanks.getValue("0F").instruments.getValue(2).pitchAdj)
@@ -74,6 +77,21 @@ class SmEditProjectMusicTest {
         assertTrue(decoded.musicInstrumentBanks.isEmpty())
         assertTrue(decoded.musicInstrumentNames.isEmpty())
         assertTrue(decoded.musicSampleNames.isEmpty())
+    }
+
+    @Test
+    fun `legacy music data without loop metadata remains distinguishable for source inference`() {
+        val edit = json.decodeFromString(
+            MusicTrackEdit.serializer(),
+            """{"songSet":24,"playIndex":14,"trackName":"Lower Norfair 2","tempo":36,"channels":[]}""",
+        )
+        val baseline = json.decodeFromString(
+            MusicNativeBaselineEdit.serializer(),
+            """{"tempo":36,"channels":[]}""",
+        )
+
+        assertEquals(null, edit.looping)
+        assertEquals(null, baseline.looping)
     }
 
     @Test

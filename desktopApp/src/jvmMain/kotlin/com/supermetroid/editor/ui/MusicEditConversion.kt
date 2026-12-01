@@ -28,7 +28,8 @@ internal object MusicEditConversion {
             trackName = track.name,
             tempo = song.tempo,
             channels = channelsOf(song),
-            nativePayload = copyNativePayload(nativePayload)
+            nativePayload = copyNativePayload(nativePayload),
+            looping = song.looping,
         )
     }
 
@@ -55,9 +56,16 @@ internal object MusicEditConversion {
         )
     }
 
-    fun nativeBaselineSong(edit: MusicTrackEdit): NspcSequence.Song {
+    fun nativeBaselineSong(edit: MusicTrackEdit, fallbackLooping: Boolean = false): NspcSequence.Song {
         val baseline = requireNotNull(edit.nativePayload) { "No retained native import" }.baseline
-        return toSong(edit.copy(tempo = baseline.tempo, channels = baseline.channels))
+        return toSong(
+            edit.copy(
+                tempo = baseline.tempo,
+                channels = baseline.channels,
+                looping = baseline.looping ?: edit.looping,
+            ),
+            fallbackLooping,
+        )
     }
 
     fun copyNativePayload(payload: MusicNativePayloadEdit?): MusicNativePayloadEdit? = payload?.copy(
@@ -71,8 +79,13 @@ internal object MusicEditConversion {
         }.toMutableList())
     }.toMutableList()
 
-    fun toSong(edit: MusicTrackEdit): NspcSequence.Song {
-        val song = NspcSequence.Song(tempo = edit.tempo, title = edit.trackName, isModified = true)
+    fun toSong(edit: MusicTrackEdit, fallbackLooping: Boolean = false): NspcSequence.Song {
+        val song = NspcSequence.Song(
+            tempo = edit.tempo,
+            title = edit.trackName,
+            isModified = true,
+            looping = edit.looping ?: fallbackLooping,
+        )
         for (ch in 0 until 8) {
             val source = edit.channels.getOrNull(ch) ?: continue
             song.channels[ch].notes.addAll(source.notes.map {
@@ -103,7 +116,7 @@ internal object MusicEditConversion {
             formatLabel = payload.formatLabel,
             sourceFileName = payload.sourceFileName,
             sourcePlayIndex = payload.sourcePlayIndex,
-            baseline = MusicNativeBaselineEdit(tempo = song.tempo, channels = channelsOf(song)),
+            baseline = MusicNativeBaselineEdit(tempo = song.tempo, channels = channelsOf(song), looping = song.looping),
             blocks = payload.blocks.map {
                 MusicTransferBlockEdit(
                     destAddr = it.destAddr,

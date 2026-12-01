@@ -32,6 +32,29 @@ object EnvironmentalDamagePatch {
     const val NORFAIR_AREA_INDEX = 2
     const val LOWER_NORFAIR_REGION_INDEX = 8
     const val KRAID_REGION_INDEX = 9
+    const val GREEN_BRINSTAR_REGION_INDEX = 10
+    const val PINK_BRINSTAR_REGION_INDEX = 11
+    const val RED_BRINSTAR_REGION_INDEX = 12
+    const val GREEN_BRINSTAR_MAIN_SHAFT_ROOM_INDEX = 0x00
+    const val GREEN_BRINSTAR_NORTH_FIRST_ROOM_INDEX = 0x02
+    const val GREEN_BRINSTAR_NORTH_LAST_ROOM_INDEX = 0x07
+    const val GREEN_BRINSTAR_GREEN_HILL_ROOM_INDEX = 0x0D
+    const val GREEN_BRINSTAR_NOOB_BRIDGE_ROOM_INDEX = 0x11
+    const val GREEN_BRINSTAR_ETECOON_FIRST_ROOM_INDEX = 0x12
+    const val GREEN_BRINSTAR_ETECOON_LAST_ROOM_INDEX = 0x14
+    const val GREEN_BRINSTAR_SAVE_FIRST_ROOM_INDEX = 0x1E
+    const val GREEN_BRINSTAR_SAVE_LAST_ROOM_INDEX = 0x1F
+    const val PINK_BRINSTAR_SPORE_SUPER_ROOM_INDEX = 0x01
+    const val PINK_BRINSTAR_NORTH_FIRST_ROOM_INDEX = 0x08
+    const val PINK_BRINSTAR_NORTH_LAST_ROOM_INDEX = 0x0C
+    const val PINK_BRINSTAR_SOUTH_FIRST_ROOM_INDEX = 0x15
+    const val PINK_BRINSTAR_SOUTH_LAST_ROOM_INDEX = 0x17
+    const val PINK_BRINSTAR_EAST_FIRST_ROOM_INDEX = 0x19
+    const val PINK_BRINSTAR_EAST_LAST_ROOM_INDEX = 0x1B
+    const val RED_BRINSTAR_FIRST_ROOM_INDEX = 0x20
+    const val RED_BRINSTAR_LAST_ROOM_INDEX = 0x29
+    const val RED_BRINSTAR_REFILL_ROOM_INDEX = 0x31
+    const val RED_BRINSTAR_SAVE_ROOM_INDEX = 0x37
     const val KRAID_FIRST_WAREHOUSE_ROOM_INDEX = 0x2A
     const val KRAID_LAST_WAREHOUSE_ROOM_INDEX = 0x2F
     const val KRAID_REFILL_ROOM_INDEX = 0x32
@@ -65,8 +88,8 @@ object EnvironmentalDamagePatch {
     const val PER_AREA_HEAT_HELPER_SNES = 0xDFFF00
     const val PER_AREA_TABLES_PC = 0x2FF800
     const val PER_AREA_TABLES_SNES = 0xDFF800
-    const val PER_AREA_TABLES_END_EXCLUSIVE_PC = 0x2FFC00
-    const val REGION_INDEX_ROUTINE_SNES = 0xDFFE5A
+    const val PER_AREA_TABLES_END_EXCLUSIVE_PC = 0x2FFD80
+    const val REGION_INDEX_ROUTINE_SNES = 0xDFFE1A
     const val NATIVE_FX_LOADER_SNES = 0x89AB82
     const val NATIVE_PALETTE_FX_SPAWNER_SNES = 0x8DC4E9
     const val NATIVE_HEAT_OBJECT_ID = 0xF761
@@ -268,9 +291,11 @@ object EnvironmentalDamagePatch {
     )
 
     /**
-     * Damage tables use the eight native areas plus logical Kraid and Lower
-     * Norfair rows. Kraid's lair shares native area 1 with Brinstar, so its
-     * explicit room-index set is classified separately at runtime.
+     * Damage tables use the eight native areas plus logical Green, Pink, and
+     * Red Brinstar, Kraid, and Lower Norfair rows. All four Brinstar sections
+     * and Kraid's lair share native area 1, so their explicit room-index sets
+     * are classified separately at runtime. The stable native `brinstar` key
+     * represents Blue Brinstar for project compatibility.
      *
      * Norfair's native room indexes are not contiguous: Lava Dive is $25, the
      * Lower Norfair elevator is $26, Upper Norfair continues at $27-$33, and the
@@ -280,7 +305,11 @@ object EnvironmentalDamagePatch {
         RateRegion(
             index = area.index,
             key = area.key,
-            label = if (area.index == NORFAIR_AREA_INDEX) "Upper Norfair" else area.label,
+            label = when (area.index) {
+                BRINSTAR_AREA_INDEX -> "Blue Brinstar"
+                NORFAIR_AREA_INDEX -> "Upper Norfair"
+                else -> area.label
+            },
         )
     } + RateRegion(
         index = LOWER_NORFAIR_REGION_INDEX,
@@ -290,12 +319,32 @@ object EnvironmentalDamagePatch {
         index = KRAID_REGION_INDEX,
         key = "kraid",
         label = "Kraid's Lair",
+    ) + RateRegion(
+        index = GREEN_BRINSTAR_REGION_INDEX,
+        key = "green_brinstar",
+        label = "Green Brinstar",
+    ) + RateRegion(
+        index = PINK_BRINSTAR_REGION_INDEX,
+        key = "pink_brinstar",
+        label = "Pink Brinstar",
+    ) + RateRegion(
+        index = RED_BRINSTAR_REGION_INDEX,
+        key = "red_brinstar",
+        label = "Red Brinstar",
     )
 
-    /** Human-facing order keeps Kraid beside Brinstar and the two Norfair rows adjacent. */
-    val DISPLAY_RATE_REGIONS: List<RateRegion> = listOf(0, 1, 9, 2, 8, 3, 4, 5, 6, 7).map { index ->
+    /** Human-facing order keeps the Brinstar and Norfair subdivisions adjacent. */
+    val DISPLAY_RATE_REGIONS: List<RateRegion> = listOf(0, 1, 10, 11, 12, 9, 2, 8, 3, 4, 5, 6, 7).map { index ->
         RATE_REGIONS.single { it.index == index }
     }
+
+    val BRINSTAR_DIFFICULTY_REGIONS: List<RateRegion> = listOf(
+        BRINSTAR_AREA_INDEX,
+        GREEN_BRINSTAR_REGION_INDEX,
+        PINK_BRINSTAR_REGION_INDEX,
+        RED_BRINSTAR_REGION_INDEX,
+        KRAID_REGION_INDEX,
+    ).map { index -> RATE_REGIONS.single { it.index == index } }
 
     data class AreaRateField(
         val area: RateRegion,
@@ -365,13 +414,43 @@ object EnvironmentalDamagePatch {
     fun temperatureMenuEnabled(config: Map<String, Int>): Boolean =
         config[TEMPERATURE_MENU_ENABLED_KEY] == 1
 
+    internal fun configuredAreaRate(
+        config: Map<String, Int>,
+        area: RateRegion,
+        hazard: Field,
+    ): Int? = config[areaRateKey(area, hazard)]
+        ?: config[hazard.key]
+
+    internal fun configuredTemperatureRate(
+        config: Map<String, Int>,
+        presetKey: String,
+        area: RateRegion,
+        hazard: Field,
+    ): Int? = config[temperatureRateKey(presetKey, area, hazard)]
+
+    /**
+     * Snapshot every Brinstar/Kraid row before the first UI edit. This converts
+     * inherited legacy values into independent fields so editing Blue cannot
+     * silently move Green, Pink, or Red on the same interaction.
+     */
+    fun missingBrinstarAreaRates(
+        config: Map<String, Int>,
+        fallbackRates: Map<String, Int> = FIELDS.associate { it.key to it.defaultEnergyPerSecond },
+    ): Map<String, Int> = buildMap {
+        BRINSTAR_DIFFICULTY_REGIONS.forEach { area ->
+            FIELDS.forEach { hazard ->
+                val key = areaRateKey(area, hazard)
+                if (key !in config) put(key, resolvedAreaRate(config, area, hazard, fallbackRates))
+            }
+        }
+    }
+
     fun resolvedAreaRate(
         config: Map<String, Int>,
         area: RateRegion,
         hazard: Field,
         fallbackRates: Map<String, Int> = FIELDS.associate { it.key to it.defaultEnergyPerSecond },
-    ): Int = config[areaRateKey(area, hazard)]
-        ?: config[hazard.key]
+    ): Int = configuredAreaRate(config, area, hazard)
         ?: fallbackRates[hazard.key]
         ?: hazard.defaultEnergyPerSecond
 
@@ -390,9 +469,31 @@ object EnvironmentalDamagePatch {
             roomIndex == KRAID_REFILL_ROOM_INDEX ||
             roomIndex in KRAID_GAUNTLET_FIRST_ROOM_INDEX..KRAID_GAUNTLET_LAST_ROOM_INDEX
 
+    fun isGreenBrinstarRoomIndex(roomIndex: Int): Boolean =
+        roomIndex == GREEN_BRINSTAR_MAIN_SHAFT_ROOM_INDEX ||
+            roomIndex in GREEN_BRINSTAR_NORTH_FIRST_ROOM_INDEX..GREEN_BRINSTAR_NORTH_LAST_ROOM_INDEX ||
+            roomIndex == GREEN_BRINSTAR_GREEN_HILL_ROOM_INDEX ||
+            roomIndex == GREEN_BRINSTAR_NOOB_BRIDGE_ROOM_INDEX ||
+            roomIndex in GREEN_BRINSTAR_ETECOON_FIRST_ROOM_INDEX..GREEN_BRINSTAR_ETECOON_LAST_ROOM_INDEX ||
+            roomIndex in GREEN_BRINSTAR_SAVE_FIRST_ROOM_INDEX..GREEN_BRINSTAR_SAVE_LAST_ROOM_INDEX
+
+    fun isPinkBrinstarRoomIndex(roomIndex: Int): Boolean =
+        roomIndex == PINK_BRINSTAR_SPORE_SUPER_ROOM_INDEX ||
+            roomIndex in PINK_BRINSTAR_NORTH_FIRST_ROOM_INDEX..PINK_BRINSTAR_NORTH_LAST_ROOM_INDEX ||
+            roomIndex in PINK_BRINSTAR_SOUTH_FIRST_ROOM_INDEX..PINK_BRINSTAR_SOUTH_LAST_ROOM_INDEX ||
+            roomIndex in PINK_BRINSTAR_EAST_FIRST_ROOM_INDEX..PINK_BRINSTAR_EAST_LAST_ROOM_INDEX
+
+    fun isRedBrinstarRoomIndex(roomIndex: Int): Boolean =
+        roomIndex in RED_BRINSTAR_FIRST_ROOM_INDEX..RED_BRINSTAR_LAST_ROOM_INDEX ||
+            roomIndex == RED_BRINSTAR_REFILL_ROOM_INDEX ||
+            roomIndex == RED_BRINSTAR_SAVE_ROOM_INDEX
+
     fun rateRegionIndex(areaIndex: Int, roomIndex: Int): Int = when {
         areaIndex !in AREAS.indices -> 0
         areaIndex == BRINSTAR_AREA_INDEX && isKraidRoomIndex(roomIndex) -> KRAID_REGION_INDEX
+        areaIndex == BRINSTAR_AREA_INDEX && isRedBrinstarRoomIndex(roomIndex) -> RED_BRINSTAR_REGION_INDEX
+        areaIndex == BRINSTAR_AREA_INDEX && isPinkBrinstarRoomIndex(roomIndex) -> PINK_BRINSTAR_REGION_INDEX
+        areaIndex == BRINSTAR_AREA_INDEX && isGreenBrinstarRoomIndex(roomIndex) -> GREEN_BRINSTAR_REGION_INDEX
         areaIndex == NORFAIR_AREA_INDEX &&
             (roomIndex == LOWER_NORFAIR_ELEVATOR_ROOM_INDEX || roomIndex >= LOWER_NORFAIR_MAIN_ROOM_INDEX) ->
             LOWER_NORFAIR_REGION_INDEX
@@ -424,8 +525,8 @@ object EnvironmentalDamagePatch {
      * The generated routines live immediately before the per-area heat
      * helper in checked vanilla bank $DF free space.
      */
-    const val PER_AREA_CODE_PC = 0x2FFE00
-    const val PER_AREA_CODE_SNES = 0xDFFE00
+    const val PER_AREA_CODE_PC = 0x2FFDC0
+    const val PER_AREA_CODE_SNES = 0xDFFDC0
     private const val DAMAGE_BLOCK_SIZE = 19
 
     data class DamageHook(
@@ -489,6 +590,7 @@ object EnvironmentalDamagePatch {
         val tableSnesByHazard: Map<String, Int>,
         val temperatureIndexRoutineSnes: Int,
         val regionRoutineSnes: Int,
+        val brinstarRegionTableSnes: Int,
         val presetOffsetsSnes: Int,
     )
 
@@ -535,22 +637,45 @@ object EnvironmentalDamagePatch {
         }
         val placeholder = temperatureAreaRoutine(0, 0, temperatureIndexRoutineSnes, 0)
         val regionRoutineSnes = PER_AREA_CODE_SNES + placeholder.size * FIELDS.size
-        val presetOffsetsSnes = regionRoutineSnes + regionIndexRoutine().size
+        val regionRoutineSize = regionIndexRoutine(0).size
+        val brinstarRegionTableSnes = regionRoutineSnes + regionRoutineSize
+        val presetOffsetsSnes = brinstarRegionTableSnes + BRINSTAR_REGION_TABLE.size
         return TemperatureRuntime(
             tableSnesByHazard = tableSnesByHazard,
             temperatureIndexRoutineSnes = temperatureIndexRoutineSnes,
             regionRoutineSnes = regionRoutineSnes,
+            brinstarRegionTableSnes = brinstarRegionTableSnes,
             presetOffsetsSnes = presetOffsetsSnes,
         )
     }
 
-    private fun regionIndexRoutine(): List<Int> = BranchBuilder().apply {
+    private val BRINSTAR_REGION_TABLE: List<Int> = MutableList(RED_BRINSTAR_SAVE_ROOM_INDEX + 2) {
+        BRINSTAR_AREA_INDEX
+    }.apply {
+        indices.forEach { roomIndex ->
+            this[roomIndex] = when {
+                isKraidRoomIndex(roomIndex) -> KRAID_REGION_INDEX
+                isRedBrinstarRoomIndex(roomIndex) -> RED_BRINSTAR_REGION_INDEX
+                isPinkBrinstarRoomIndex(roomIndex) -> PINK_BRINSTAR_REGION_INDEX
+                isGreenBrinstarRoomIndex(roomIndex) -> GREEN_BRINSTAR_REGION_INDEX
+                else -> BRINSTAR_AREA_INDEX
+            }
+        }
+    }
+
+    private fun regionIndexRoutine(brinstarRegionTableSnes: Int): List<Int> = BranchBuilder().apply {
         emit(0xAD, 0x9F, 0x07)                                         // LDA $079F (AreaIndex)
         emit(0xC9, BRINSTAR_AREA_INDEX, 0x00)
         branch(0xF0, "brinstarRooms")                                 // BEQ
         emit(0xC9, NORFAIR_AREA_INDEX, 0x00)
-        branch(0xD0, "nativeArea")                                    // BNE
+        branch(0xF0, "norfairRooms")                                  // BEQ
+        emit(0xC9, 0x08, 0x00)
+        branch(0x90, "validNativeArea")                               // Native area 0-7
+        emit(0xA9, 0x00, 0x00)                                         // Invalid uses Crateria
+        label("validNativeArea")
+        emit(0x60)
 
+        label("norfairRooms")
         emit(0xAD, 0x9D, 0x07)                                         // Norfair: LDA RoomIndex
         emit(0xC9, LOWER_NORFAIR_ELEVATOR_ROOM_INDEX, 0x00)
         branch(0xF0, "lowerNorfair")
@@ -562,27 +687,14 @@ object EnvironmentalDamagePatch {
 
         label("brinstarRooms")
         emit(0xAD, 0x9D, 0x07)                                         // LDA $079D (RoomIndex)
-        emit(0xC9, KRAID_FIRST_WAREHOUSE_ROOM_INDEX, 0x00)
-        branch(0x90, "ordinaryBrinstar")                              // Before $2A
-        emit(0xC9, KRAID_LAST_WAREHOUSE_ROOM_INDEX + 1, 0x00)
-        branch(0x90, "kraid")                                         // $2A-$2F
-        emit(0xC9, KRAID_REFILL_ROOM_INDEX, 0x00)
-        branch(0xF0, "kraid")
-        emit(0xC9, KRAID_GAUNTLET_FIRST_ROOM_INDEX, 0x00)
-        branch(0x90, "ordinaryBrinstar")                              // $30, $31, $33
-        emit(0xC9, KRAID_GAUNTLET_LAST_ROOM_INDEX + 1, 0x00)
-        branch(0x90, "kraid")                                         // $34-$36
+        emit(0xC9, RED_BRINSTAR_SAVE_ROOM_INDEX + 1, 0x00)
+        branch(0xB0, "ordinaryBrinstar")                              // Invalid/future rooms use Blue
+        emit(0xAA)                                                      // TAX
+        emit(0xBF, *longAddress(brinstarRegionTableSnes).toIntArray()) // LDA.l byte lookup,X
+        emit(0x29, 0xFF, 0x00)                                         // AND #$00FF
+        emit(0x60)
         label("ordinaryBrinstar")
         emit(0xA9, BRINSTAR_AREA_INDEX, 0x00, 0x60)
-        label("kraid")
-        emit(0xA9, KRAID_REGION_INDEX, 0x00, 0x60)
-
-        label("nativeArea")
-        emit(0xC9, 0x08, 0x00)
-        branch(0x90, "valid")                                         // Native area 0-7
-        emit(0xA9, 0x00, 0x00)                                         // Invalid uses Crateria
-        label("valid")
-        emit(0x60)
     }.finish()
 
     private fun fixedRateBytes(fixed: FixedRate): List<Int> = listOf(
@@ -620,11 +732,13 @@ object EnvironmentalDamagePatch {
         val routineAddresses = FIELDS.mapIndexed { index, field ->
             field.key to (PER_AREA_CODE_SNES + index * placeholderRoutine.size)
         }.toMap()
-        val regionRoutine = regionIndexRoutine()
+        val regionRoutinePrototype = regionIndexRoutine(0)
         val regionRoutineAddress = PER_AREA_CODE_SNES + placeholderRoutine.size * FIELDS.size
+        val brinstarRegionTableAddress = regionRoutineAddress + regionRoutinePrototype.size
         require(temperatureRuntime != null || regionRoutineAddress == REGION_INDEX_ROUTINE_SNES) {
             "Per-area region classifier moved without updating its room-load caller."
         }
+        val regionRoutine = regionIndexRoutine(brinstarRegionTableAddress)
         val tableStart = PER_AREA_TABLES_SNES
         val tableAddresses = temperatureRuntime?.tableSnesByHazard ?: FIELDS.mapIndexed { index, field ->
             field.key to (tableStart + index * RATE_REGIONS.size * 4)
@@ -643,9 +757,11 @@ object EnvironmentalDamagePatch {
                 })
             }
             addAll(regionRoutine)
+            addAll(BRINSTAR_REGION_TABLE)
             if (temperatureRuntime != null) {
                 require(regionRoutineAddress == temperatureRuntime.regionRoutineSnes &&
-                    regionRoutineAddress + regionRoutine.size == temperatureRuntime.presetOffsetsSnes) {
+                    brinstarRegionTableAddress == temperatureRuntime.brinstarRegionTableSnes &&
+                    brinstarRegionTableAddress + BRINSTAR_REGION_TABLE.size == temperatureRuntime.presetOffsetsSnes) {
                     "Temperature runtime addresses moved after the damage routines were planned."
                 }
                 repeat(EnvironmentalTemperatureMenuPatch.PRESETS.size) { presetIndex ->
@@ -658,7 +774,7 @@ object EnvironmentalDamagePatch {
         val tablePayload = if (temperatureRuntime == null) buildList {
             FIELDS.forEach { field ->
                 RATE_REGIONS.forEach { area ->
-                    val configured = config[areaRateKey(area, field)] ?: config[field.key]
+                    val configured = configuredAreaRate(config, area, field)
                     addAll(if (configured != null) {
                         rateBytes(configured)
                     } else {

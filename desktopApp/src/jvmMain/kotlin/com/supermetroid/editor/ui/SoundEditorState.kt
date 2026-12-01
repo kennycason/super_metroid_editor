@@ -199,7 +199,7 @@ class SoundEditorState(private val instrumentPlayer: SoundPlayer = SoundPlayer()
         originalPianoRollSong = PianoRollPreviewLogic.deepCopySong(originalSong)
 
         val savedEdit = editorState?.getMusicEdit(track.songSet, track.playIndex)
-        val song = savedEdit?.let { MusicEditConversion.toSong(it) } ?: originalSong
+        val song = savedEdit?.let { MusicEditConversion.toSong(it, fallbackLooping = originalSong.looping) } ?: originalSong
         setPianoRollSoundBank(savedEdit?.nativePayload, originalInstruments)
         song.title = track.name
         song.isModified = hasPianoRollEdits(song)
@@ -922,7 +922,7 @@ class SoundEditorState(private val instrumentPlayer: SoundPlayer = SoundPlayer()
             }
             val originalInstruments = NspcRenderer.readInstrumentTable(ram)
             val savedEdit = editorState?.getMusicEdit(track.songSet, track.playIndex)
-            val song = savedEdit?.let { MusicEditConversion.toSong(it) } ?: originalSong
+            val song = savedEdit?.let { MusicEditConversion.toSong(it, fallbackLooping = originalSong.looping) } ?: originalSong
             song.title = track.name
             TrackInterchangeData(track, song, originalSong, originalInstruments, savedEdit?.nativePayload)
         } catch (e: Exception) {
@@ -2228,8 +2228,13 @@ class SoundEditorState(private val instrumentPlayer: SoundPlayer = SoundPlayer()
         }
         // Invalid or overlapping source data must not substitute a different bank or stock song.
         val ram = bank?.ram ?: MusicBankResolver.sourceRam(parser, project, track.songSet)
-        val song = project.musicEdits[MusicEditConversion.key(track.songSet, track.playIndex)]?.let { MusicEditConversion.toSong(it) }
-            ?: MusicCatalog.baseline(project, track.songSet, track.playIndex) ?: NspcSequence.parse(ram, track.playIndex)
+        val baseline = MusicCatalog.baseline(project, track.songSet, track.playIndex)
+        val song = project.musicEdits[MusicEditConversion.key(track.songSet, track.playIndex)]?.let {
+            MusicEditConversion.toSong(
+                it,
+                fallbackLooping = baseline?.looping ?: NspcSequence.parse(ram, track.playIndex).looping,
+            )
+        } ?: baseline ?: NspcSequence.parse(ram, track.playIndex)
         val events = song.channels.flatMapIndexed { ch, channel -> channel.notes.map { PianoRollPreviewLogic.noteEvent(ch, it) } }
         return NspcRenderer.renderToWav(events, ram, tempo = song.tempo, sampleRate = rate, maxSeconds = 120.0)
     }

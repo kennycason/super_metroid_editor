@@ -17,7 +17,19 @@ internal object MusicCatalog {
     fun baseSet(project: SmEditProject, set: Int) = project.musicBanks[MusicInstrumentBanks.key(set)]?.sourceSongSet ?: set
     fun blocks(parser: RomParser, project: SmEditProject, set: Int) = SpcData.findSongSetTransferData(parser, baseSet(project, set))
     fun baseline(project: SmEditProject, set: Int, play: Int): NspcSequence.Song? = project.musicTracks[MusicTrackEdit.key(set, play)]?.let {
-        MusicEditConversion.toSong(MusicTrackEdit(set, play, it.name, it.baseline.tempo, it.baseline.channels))
+        MusicEditConversion.toSong(
+            MusicTrackEdit(
+                set,
+                play,
+                it.name,
+                it.baseline.tempo,
+                it.baseline.channels,
+                looping = it.baseline.looping,
+            ),
+            // Authored tracks created before loop metadata were room music and must
+            // retain the background-music behavior users originally expected.
+            fallbackLooping = true,
+        )
     }
     fun paletteWrites(project: SmEditProject, set: Int): Map<Int, ByteArray> {
         val blocks = project.musicBanks[MusicInstrumentBanks.key(set)]?.sourceBlocks.orEmpty()

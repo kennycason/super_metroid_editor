@@ -83,18 +83,25 @@ matching routines in the local Super Metroid disassembly:
 
 ## Per-area rates
 
-Enable **Per-Area Rates** to replace the three global controls with a ten-row
-Crateria/Brinstar/Kraid's Lair/Upper Norfair/Lower Norfair/Wrecked
-Ship/Maridia/Tourian/Ceres/Debug table. Every row has independent Heat, Lava, and
-Acid values. Missing area values independently inherit the corresponding
-global/source value. Kraid's Lair and the two Norfair rows never inherit from
-their neighboring rows, so editing any one leaves the others unchanged.
+Enable **Per-Area Rates** to replace the three global controls with a thirteen-row
+Crateria/Blue Brinstar/Green Brinstar/Pink Brinstar/Red Brinstar/Kraid's
+Lair/Upper Norfair/Lower Norfair/Wrecked Ship/Maridia/Tourian/Ceres/Debug table.
+Every row has independent Heat, Lava, and Acid values. Missing area values inherit
+only the corresponding global/source value; changing one Brinstar row never changes
+another. The stable `brinstar` configuration key now represents Blue Brinstar so
+existing projects and API clients retain a canonical key.
 
-Kraid's Lair shares native area index 1 with Brinstar. SMEDIT classifies the
-complete connected cluster explicitly: Warehouse/Kraid room indexes `$2A-$2F`,
-Kraid refill `$32`, and the gauntlet entrance, Varia, and save rooms `$34-$36`.
-Red Tower refill (`$31`), the Crateria statue rooms, and ordinary Brinstar retain
-their native rows.
+All Brinstar sections and Kraid's Lair share native area index 1. SMEDIT classifies
+them by room index:
+
+- Green: Main Shaft `$00`, `$02-$07`, Green Hill `$0D`, Noob Bridge `$11`, the
+  Beetom/Etecoon cluster `$12-$14`, and saves `$1E-$1F`.
+- Pink: Spore Supers `$01`, `$08-$0C`, `$15-$17`, and `$19-$1B`.
+- Blue: `$0E-$10`, `$18`, and `$1C-$1D`.
+- Red: `$20-$29`, Red Tower refill `$31`, and Red save `$37`.
+- Kraid: Warehouse/Kraid `$2A-$2F`, refill `$32`, and `$34-$36`.
+
+The Crateria statue rooms keep their native Crateria row.
 
 The engine exposes only one Norfair area index, so the runtime additionally reads
 `RoomIndex` at `$7E:079D`. Lava Dive (`$25`) remains Upper Norfair. The Lower
@@ -113,17 +120,17 @@ the two safety exclusions below. Native suit checks and liquid movement remain
 outside the new hooks.
 
 At runtime, three checked 19-byte accumulator blocks call compact routines in
-vanilla free space at `$DF:FE00`. The generated rate tables occupy a separate
+vanilla free space at `$DF:FDC0`. The generated rate tables occupy a separate
 checked block beginning at `$DF:F800`. The routines use the current engine
 `AreaIndex` at `$7E:079F` and `RoomIndex` at `$7E:079D` to select 16.16 values from
-three ten-entry region tables. The generated routines and shared region classifier
+three thirteen-entry region tables. The generated routines and shared region classifier
 end before the separate per-area heat helper at `$DF:FF00`. When any regional heat
 value is positive, compiler/native-resolved
 room-load calls use that helper to run the native FX loader and add the heat object
 only in regions with positive heat, subject to Tourian's exclusions. The
 heat-palette suit synchronization helper
 uses the preceding checked range at `$DF:FD80`; it does not overlap the per-area
-runtime at `$DF:FE00`. Invalid area indexes safely use Crateria's entry.
+runtime at `$DF:FDC0`. Invalid area indexes safely use Crateria's entry.
 
 ## In-game temperature menu
 
@@ -140,13 +147,19 @@ SPECIAL SETTING MODE
 ```
 
 Left/right or A/Start cycles eight per-save presets: `ZERO`, `VANILLA`, `WARM`,
-`WARMER`, `HOT`, `HOTTER`, `HOTTEST`, and `HELL`. `HOT` is the exact authored
-per-area table, including exact inherited 16.16 words. The initial derived table
-uses 50%, 75%, 100%, 125%, 150%, and 200% of HOT for WARM through HELL. Scaling
-is applied to fixed-point increments, so a HOT rate of 1/sec can become 0.5/sec.
-Crateria and Brinstar default to their HOT heat/lava/acid rates for every hotter
-preset as an early-game safety measure. Their HOTTER, HOTTEST, and HELL cells are
-editable, so an explicit value overrides that default cap.
+`WARMER`, `HOT`, `HOTTER`, `HOTTEST`, and `HELL`. `HOT` starts from the authored
+per-area table. Missing non-Brinstar entries retain exact inherited 16.16 words;
+the three new Brinstar rows use the linear default described below. The initial
+derived table uses 50%, 75%, 100%, 125%, 150%, and 200% of HOT for WARM through
+HELL. Scaling is applied to fixed-point increments, so a HOT rate of 1/sec can
+become 0.5/sec.
+Crateria and Blue Brinstar default to their HOT heat/lava/acid rates for every
+hotter preset as an early-game safety measure.
+Their HOTTER, HOTTEST, and HELL cells are editable, so an explicit value overrides
+that default cap. When Green, Pink, or Red has no authored value, SMEDIT places it
+25%, 50%, or 75% of the way from the current Blue value to the current Kraid value
+for that hazard and preset. This keeps the default progression linear in UI order;
+an explicit regional or preset value overrides the interpolation.
 
 `ZERO` makes heat, lava, and acid harmless. `VANILLA` uses the native 15/30/90
 rates and native room scope. WARM and above add the native heat object throughout
@@ -166,7 +179,7 @@ composable.
 
 The managed menu code uses checked vanilla bank-$82 free space beginning at
 `$82:F70F` and ending before the existing bytes at `$82:FE7C`. Its eight
-10-region × 3-hazard fixed-point tables live in the checked `$DF:F800-$DF:FBFF`
+13-region × 3-hazard fixed-point tables live in the checked `$DF:F800-$DF:FCDF`
 data block shared with ordinary per-area rate tables. Checked hooks cover the
 options handler, dynamic row rendering, new-save defaults, and the native
 file-select time renderer. The original compressed options tilemap is not
@@ -221,8 +234,9 @@ form `<hazard>_<region>_per_second`, for example:
 }
 ```
 
-Supported region names are `crateria`, `brinstar`, `kraid`, `norfair` (Upper
-Norfair), `lower_norfair`, `wrecked_ship`, `maridia`, `tourian`, `ceres`, and `debug`.
+Supported region names are `crateria`, `brinstar` (Blue), `green_brinstar`,
+`pink_brinstar`, `red_brinstar`, `kraid`, `norfair` (Upper Norfair),
+`lower_norfair`, `wrecked_ship`, `maridia`, `tourian`, `ceres`, and `debug`.
 Per-area mode supports patched-ROM, patch-only, and compiler-checked ASM-source
 builds.
 
@@ -234,9 +248,9 @@ The visual editor exposes the complete table used by every preset. `ZERO` and
 `VANILLA` are fixed definitions. `WARM`, `WARMER`, `HOT`, `HOTTER`, `HOTTEST`,
 and `HELL` can override any region/hazard cell with two decimal places. Missing
 overrides retain the normal HOT-derived scaling, so existing projects preserve
-their behavior. Crateria and ordinary Brinstar default to HOT on the three hotter
-presets, but explicit overrides are supported for projects that make those rates
-appropriate.
+their behavior. Crateria and Blue Brinstar default to HOT on the three hotter
+presets, but explicit overrides are supported. Green, Pink, and Red use normal
+HOT-derived scaling and can be customized independently.
 
 Headless overrides use
 `temperature_<preset>_<hazard>_<region>_per_second_x100`; the stored integer is

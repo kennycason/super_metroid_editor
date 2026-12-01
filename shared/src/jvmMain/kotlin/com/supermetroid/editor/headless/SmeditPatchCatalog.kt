@@ -1006,7 +1006,7 @@ object SmeditPatchCatalog {
                 min = 0,
                 max = 1,
                 defaultValue = 0,
-                description = "Use region-specific heat, lava, and acid tables. Kraid's Lair is separate from Brinstar; Upper and Lower Norfair are independent. Positive heat applies throughout its region.",
+                description = "Use region-specific heat, lava, and acid tables. Blue, Green, Pink, and Red Brinstar and Kraid's Lair are independent; Upper and Lower Norfair are independent. Positive heat applies throughout its region.",
                 category = "Scope",
                 choices = listOf(
                     SmeditConfigChoiceSchema("Disabled", 0),
@@ -1069,7 +1069,7 @@ object SmeditPatchCatalog {
                     min = 0,
                     max = EnvironmentalDamagePatch.MAX_SCALED_ENERGY_PER_SECOND,
                     category = "${presetField.presetKey.uppercase()} · ${presetField.area.label}",
-                    description = "Optional exact ${presetField.presetKey.uppercase()} override stored in hundredths of energy/sec; omit it to use the preset's scaled default (or the HOT safety default for Crateria/Brinstar above HOT).",
+                    description = "Optional exact ${presetField.presetKey.uppercase()} override stored in hundredths of energy/sec; omit it to use the preset's scaled default (or the HOT safety default for Crateria/Blue Brinstar above HOT).",
                     unit = "0.01 energy/sec",
                 )
             },

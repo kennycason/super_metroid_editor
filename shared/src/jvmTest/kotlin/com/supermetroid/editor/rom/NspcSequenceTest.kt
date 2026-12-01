@@ -102,6 +102,39 @@ class NspcSequenceTest {
     }
 
     @Test
+    fun `looping songs encode a native infinite conductor loop and parse as one bounded iteration`() {
+        val song = NspcSequence.Song(tempo = 36, looping = true)
+        song.channels[0].notes += NspcSequence.Note(0, 48, 0x94, instrument = 0x1E)
+        val ram = ByteArray(65536)
+        NspcSequence.encode(song, 5).forEach { (at, data) -> data.copyInto(ram, at) }
+        fun word(at: Int) = (ram[at].toInt() and 0xFF) or ((ram[at + 1].toInt() and 0xFF) shl 8)
+
+        val conductor = word(0x581E + 5 * 2)
+        assertEquals(conductor + 6, word(conductor))
+        assertEquals(0x00FF, word(conductor + 2))
+        assertEquals(conductor, word(conductor + 4))
+
+        val parsed = NspcSequence.parse(ram, 5)
+        assertTrue(parsed.looping)
+        assertEquals(1, parsed.channels[0].notes.size, "The editor must parse only one loop iteration")
+        assertEquals(48, parsed.totalTicks)
+    }
+
+    @Test
+    fun `one-shot songs retain the stop conductor`() {
+        val song = NspcSequence.Song(tempo = 36, looping = false)
+        song.channels[0].notes += NspcSequence.Note(0, 48, 0x94, instrument = 0x1E)
+        val ram = ByteArray(65536)
+        NspcSequence.encode(song, 5).forEach { (at, data) -> data.copyInto(ram, at) }
+        fun word(at: Int) = (ram[at].toInt() and 0xFF) or ((ram[at + 1].toInt() and 0xFF) shl 8)
+
+        val conductor = word(0x581E + 5 * 2)
+        assertEquals(conductor + 4, word(conductor))
+        assertEquals(0, word(conductor + 2))
+        assertFalse(NspcSequence.parse(ram, 5).looping)
+    }
+
+    @Test
     fun `parse applies E0 instrument command to subsequent notes`() {
         val spcRam = ByteArray(65536)
         val conductorAddr = 0x5830
@@ -356,6 +389,7 @@ class NspcSequenceTest {
         SpcData.applyTransferBlocks(spcRam, blocks)
 
         val song = NspcSequence.parse(spcRam, 5)
+        assertTrue(song.looping, "Lower Norfair's native infinite conductor loop must be retained")
         val originalNotes = song.channels.sumOf { it.notes.size }
         val estimatedSeconds = song.totalTicks * 512.0 / song.tempo.coerceAtLeast(1) / 1000.0
 

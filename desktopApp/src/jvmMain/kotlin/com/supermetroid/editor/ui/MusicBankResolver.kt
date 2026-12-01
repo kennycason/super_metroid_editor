@@ -60,7 +60,12 @@ internal object MusicBankResolver {
                 resolved.allocation?.let { occupied += it }
                 resolved.writes
             } else {
-                val song = MusicEditConversion.toSong(edit)
+                val authoredBaseline = MusicCatalog.baseline(project, edit.songSet, edit.playIndex)
+                val song = MusicEditConversion.toSong(
+                    edit,
+                    fallbackLooping = authoredBaseline?.looping
+                        ?: NspcSequence.parse(source, edit.playIndex).looping,
+                )
                 if (key !in project.musicTracks && song == NspcSequence.parse(source, edit.playIndex)) continue
                 val created = project.musicTracks.values.filter { it.songSet == songSet }.map { it.playIndex }.toSet()
                 val siblings = NativeSoundUsage.inspect(source, (known + setOf(1, 2, 3, 4) - edit.playIndex - created).toList())

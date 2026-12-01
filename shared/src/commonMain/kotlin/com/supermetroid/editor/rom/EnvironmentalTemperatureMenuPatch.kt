@@ -102,29 +102,76 @@ object EnvironmentalTemperatureMenuPatch {
         val tablePayloadSize: Int,
     )
 
+    private fun interpolate(
+        first: EnvironmentalDamagePatch.FixedRate,
+        last: EnvironmentalDamagePatch.FixedRate,
+        numerator: Int,
+        denominator: Int,
+    ): EnvironmentalDamagePatch.FixedRate {
+        val firstScaled = EnvironmentalDamagePatch.decodeScaledEnergyPerSecond(
+            first.lowWord,
+            first.highWord,
+        )
+        val lastScaled = EnvironmentalDamagePatch.decodeScaledEnergyPerSecond(
+            last.lowWord,
+            last.highWord,
+        )
+        val scaled = (
+            firstScaled.toLong() * (denominator - numerator) +
+                lastScaled.toLong() * numerator +
+                denominator / 2
+            ) / denominator
+        return EnvironmentalDamagePatch.encodeScaledEnergyPerSecond(scaled.toInt())
+    }
+
+    private fun linearBrinstarDefaults(
+        config: Map<String, Int>,
+        presetKey: String,
+        hazard: EnvironmentalDamagePatch.Field,
+        rates: List<EnvironmentalDamagePatch.FixedRate>,
+    ): List<EnvironmentalDamagePatch.FixedRate> {
+        val blue = rates[EnvironmentalDamagePatch.BRINSTAR_AREA_INDEX]
+        val kraid = rates[EnvironmentalDamagePatch.KRAID_REGION_INDEX]
+        val result = rates.toMutableList()
+        listOf(
+            EnvironmentalDamagePatch.GREEN_BRINSTAR_REGION_INDEX to 1,
+            EnvironmentalDamagePatch.PINK_BRINSTAR_REGION_INDEX to 2,
+            EnvironmentalDamagePatch.RED_BRINSTAR_REGION_INDEX to 3,
+        ).forEach { (regionIndex, step) ->
+            val region = EnvironmentalDamagePatch.RATE_REGIONS.single { it.index == regionIndex }
+            val hasAuthoredHot = EnvironmentalDamagePatch.areaRateKey(region, hazard) in config ||
+                EnvironmentalDamagePatch.temperatureRateKey("hot", region, hazard) in config
+            val hasPresetOverride = EnvironmentalDamagePatch.temperatureRateKey(presetKey, region, hazard) in config
+            if (!hasAuthoredHot && !hasPresetOverride) {
+                result[regionIndex] = interpolate(blue, kraid, step, 4)
+            }
+        }
+        return result
+    }
+
     fun presetTables(
         config: Map<String, Int>,
         fallbackFixedRates: Map<String, EnvironmentalDamagePatch.FixedRate> = emptyMap(),
     ): PresetTables {
         val authoredHot = EnvironmentalDamagePatch.FIELDS.associate { hazard ->
             hazard.key to EnvironmentalDamagePatch.RATE_REGIONS.map { region ->
-                config[EnvironmentalDamagePatch.areaRateKey(region, hazard)]
+                EnvironmentalDamagePatch.configuredAreaRate(config, region, hazard)
                     ?.let(EnvironmentalDamagePatch::encodeEnergyPerSecond)
-                    ?: config[hazard.key]?.let(EnvironmentalDamagePatch::encodeEnergyPerSecond)
                     ?: fallbackFixedRates[hazard.key]
                     ?: EnvironmentalDamagePatch.encodeEnergyPerSecond(hazard.defaultEnergyPerSecond)
             }
         }
         val hot = EnvironmentalDamagePatch.FIELDS.associate { hazard ->
-            hazard.key to EnvironmentalDamagePatch.RATE_REGIONS.map { region ->
-                config[EnvironmentalDamagePatch.temperatureRateKey("hot", region, hazard)]
+            val configured = EnvironmentalDamagePatch.RATE_REGIONS.map { region ->
+                EnvironmentalDamagePatch.configuredTemperatureRate(config, "hot", region, hazard)
                     ?.let(EnvironmentalDamagePatch::encodeScaledEnergyPerSecond)
                     ?: authoredHot.getValue(hazard.key)[region.index]
             }
+            hazard.key to linearBrinstarDefaults(config, "hot", hazard, configured)
         }
         val values = PRESETS.associateWith { preset ->
             EnvironmentalDamagePatch.FIELDS.associate { hazard ->
-                hazard.key to EnvironmentalDamagePatch.RATE_REGIONS.map { region ->
+                val configured = EnvironmentalDamagePatch.RATE_REGIONS.map { region ->
                     val hotRate = hot.getValue(hazard.key)[region.index]
                     when (preset) {
                         Preset.ZERO -> EnvironmentalDamagePatch.FixedRate(0, 0)
@@ -133,11 +180,12 @@ object EnvironmentalTemperatureMenuPatch {
                         )
                         Preset.HOT -> hotRate
                         else -> {
-                            val override = config[EnvironmentalDamagePatch.temperatureRateKey(
+                            val override = EnvironmentalDamagePatch.configuredTemperatureRate(
+                                config,
                                 requireNotNull(preset.configKey),
                                 region,
                                 hazard,
-                            )]
+                            )
                             override?.let(EnvironmentalDamagePatch::encodeScaledEnergyPerSecond)
                                 ?: if (region.index <= 1 && preset.ordinal > Preset.HOT.ordinal) {
                                     hotRate // Early regions keep the HOT safety default until explicitly customized.
@@ -147,9 +195,39 @@ object EnvironmentalTemperatureMenuPatch {
                         }
                     }
                 }
+                hazard.key to if (preset.configKey == null || preset == Preset.HOT) {
+                    configured
+                } else {
+                    linearBrinstarDefaults(config, preset.configKey, hazard, configured)
+                }
             }
         }
         return PresetTables(values)
+    }
+
+    fun missingBrinstarPresetRates(
+        config: Map<String, Int>,
+        preset: Preset,
+        tables: PresetTables = presetTables(config),
+    ): Map<String, Int> {
+        val presetKey = preset.configKey ?: return emptyMap()
+        return buildMap {
+            EnvironmentalDamagePatch.BRINSTAR_DIFFICULTY_REGIONS.forEach { area ->
+                EnvironmentalDamagePatch.FIELDS.forEach { hazard ->
+                    val key = EnvironmentalDamagePatch.temperatureRateKey(presetKey, area, hazard)
+                    if (key !in config) {
+                        val fixed = tables.rate(preset, hazard.key, area.index)
+                        put(
+                            key,
+                            EnvironmentalDamagePatch.decodeScaledEnergyPerSecond(
+                                fixed.lowWord,
+                                fixed.highWord,
+                            ),
+                        )
+                    }
+                }
+            }
+        }
     }
 
     fun build(

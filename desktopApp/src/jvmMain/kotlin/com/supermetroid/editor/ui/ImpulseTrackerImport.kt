@@ -740,7 +740,7 @@ internal object ImpulseTrackerImport {
             }
         }
 
-        val song = NspcSequence.Song(tempo = tempo, title = title, isModified = true)
+        val song = NspcSequence.Song(tempo = tempo, title = title, isModified = true, looping = true)
         song.channels[0].commands += tempoCommands.map { it.copy(params = it.params.copyOf()) }
         val channelEndTick = IntArray(EDITOR_CHANNEL_LIMIT) { 0 }
         val channelLoad = IntArray(EDITOR_CHANNEL_LIMIT) { 0 }
@@ -777,7 +777,8 @@ internal object ImpulseTrackerImport {
         val out = NspcSequence.Song(
             tempo = sourceSong.tempo,
             title = sourceSong.title,
-            isModified = sourceSong.isModified
+            isModified = sourceSong.isModified,
+            looping = sourceSong.looping,
         )
         for (channelIndex in 0 until EDITOR_CHANNEL_LIMIT) {
             out.channels[channelIndex].notes += sourceSong.channels[channelIndex].notes.map { note ->

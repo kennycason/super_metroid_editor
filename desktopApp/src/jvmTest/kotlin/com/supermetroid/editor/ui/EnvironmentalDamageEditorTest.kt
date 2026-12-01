@@ -41,14 +41,20 @@ class EnvironmentalDamageEditorTest {
         val heat = EnvironmentalDamagePatch.FIELDS.single { it.key == EnvironmentalDamagePatch.HEAT_KEY }
         val crateria = EnvironmentalDamagePatch.RATE_REGIONS.single { it.key == "crateria" }
         val brinstar = EnvironmentalDamagePatch.RATE_REGIONS.single { it.key == "brinstar" }
+        val greenBrinstar = EnvironmentalDamagePatch.RATE_REGIONS.single { it.key == "green_brinstar" }
+        val pinkBrinstar = EnvironmentalDamagePatch.RATE_REGIONS.single { it.key == "pink_brinstar" }
+        val redBrinstar = EnvironmentalDamagePatch.RATE_REGIONS.single { it.key == "red_brinstar" }
         val kraid = EnvironmentalDamagePatch.RATE_REGIONS.single { it.key == "kraid" }
         val norfair = EnvironmentalDamagePatch.RATE_REGIONS.single { it.key == "norfair" }
         val config = mapOf(
             EnvironmentalDamagePatch.PER_AREA_RATES_KEY to 1,
             EnvironmentalDamagePatch.areaRateKey(crateria, heat) to 1,
-            EnvironmentalDamagePatch.areaRateKey(brinstar, heat) to 2,
-            EnvironmentalDamagePatch.areaRateKey(kraid, heat) to 2,
-            EnvironmentalDamagePatch.areaRateKey(norfair, heat) to 3,
+            EnvironmentalDamagePatch.areaRateKey(brinstar, heat) to 1,
+            EnvironmentalDamagePatch.areaRateKey(greenBrinstar, heat) to 2,
+            EnvironmentalDamagePatch.areaRateKey(pinkBrinstar, heat) to 3,
+            EnvironmentalDamagePatch.areaRateKey(redBrinstar, heat) to 4,
+            EnvironmentalDamagePatch.areaRateKey(kraid, heat) to 5,
+            EnvironmentalDamagePatch.areaRateKey(norfair, heat) to 6,
         )
 
         val tables = EnvironmentalTemperatureMenuPatch.presetTables(config)
@@ -59,7 +65,7 @@ class EnvironmentalDamageEditorTest {
             tables.rate(EnvironmentalTemperatureMenuPatch.Preset.VANILLA, heat.key, norfair.index),
         )
         assertEquals(
-            EnvironmentalDamagePatch.encodeEnergyPerSecond(3),
+            EnvironmentalDamagePatch.encodeEnergyPerSecond(6),
             tables.rate(EnvironmentalTemperatureMenuPatch.Preset.HOT, heat.key, norfair.index),
             "HOT must preserve the authored table exactly",
         )
@@ -77,12 +83,25 @@ class EnvironmentalDamageEditorTest {
             tables.rate(EnvironmentalTemperatureMenuPatch.Preset.HOTTEST, heat.key, brinstar.index),
         )
         assertEquals(
+            EnvironmentalDamagePatch.encodeEnergyPerSecond(2).raw * 2,
+            tables.rate(EnvironmentalTemperatureMenuPatch.Preset.HELL, heat.key, greenBrinstar.index).raw,
+            "Green Brinstar scales above HOT independently of the early Brinstar safety cap",
+        )
+        assertEquals(
+            EnvironmentalDamagePatch.encodeEnergyPerSecond(3).raw * 2,
+            tables.rate(EnvironmentalTemperatureMenuPatch.Preset.HELL, heat.key, pinkBrinstar.index).raw,
+        )
+        assertEquals(
+            EnvironmentalDamagePatch.encodeEnergyPerSecond(4).raw * 2,
+            tables.rate(EnvironmentalTemperatureMenuPatch.Preset.HELL, heat.key, redBrinstar.index).raw,
+        )
+        assertEquals(
             (tables.rate(EnvironmentalTemperatureMenuPatch.Preset.HOT, heat.key, kraid.index).raw * 3 + 1) / 2,
             tables.rate(EnvironmentalTemperatureMenuPatch.Preset.HOTTEST, heat.key, kraid.index).raw,
             "Kraid is a distinct post-Brinstar region and is not capped above HOT",
         )
         assertEquals(
-            EnvironmentalDamagePatch.encodeEnergyPerSecond(3).raw * 2,
+            EnvironmentalDamagePatch.encodeEnergyPerSecond(6).raw * 2,
             tables.rate(EnvironmentalTemperatureMenuPatch.Preset.HELL, heat.key, norfair.index).raw,
         )
     }
@@ -92,14 +111,21 @@ class EnvironmentalDamageEditorTest {
         val heat = EnvironmentalDamagePatch.FIELDS.single { it.key == EnvironmentalDamagePatch.HEAT_KEY }
         val crateria = EnvironmentalDamagePatch.RATE_REGIONS.single { it.key == "crateria" }
         val brinstar = EnvironmentalDamagePatch.RATE_REGIONS.single { it.key == "brinstar" }
+        val greenBrinstar = EnvironmentalDamagePatch.RATE_REGIONS.single { it.key == "green_brinstar" }
+        val pinkBrinstar = EnvironmentalDamagePatch.RATE_REGIONS.single { it.key == "pink_brinstar" }
+        val redBrinstar = EnvironmentalDamagePatch.RATE_REGIONS.single { it.key == "red_brinstar" }
         val kraid = EnvironmentalDamagePatch.RATE_REGIONS.single { it.key == "kraid" }
         val norfair = EnvironmentalDamagePatch.RATE_REGIONS.single { it.key == "norfair" }
         val config = mapOf(
             EnvironmentalDamagePatch.areaRateKey(brinstar, heat) to 1,
+            EnvironmentalDamagePatch.areaRateKey(greenBrinstar, heat) to 2,
+            EnvironmentalDamagePatch.areaRateKey(pinkBrinstar, heat) to 3,
+            EnvironmentalDamagePatch.areaRateKey(redBrinstar, heat) to 4,
             EnvironmentalDamagePatch.areaRateKey(kraid, heat) to 2,
             EnvironmentalDamagePatch.areaRateKey(norfair, heat) to 3,
             EnvironmentalDamagePatch.temperatureRateKey("hot", norfair, heat) to 350,
             EnvironmentalDamagePatch.temperatureRateKey("hotter", crateria, heat) to 225,
+            EnvironmentalDamagePatch.temperatureRateKey("hotter", greenBrinstar, heat) to 525,
             EnvironmentalDamagePatch.temperatureRateKey("hottest", kraid, heat) to 275,
             EnvironmentalDamagePatch.temperatureRateKey("hottest", brinstar, heat) to 425,
         )
@@ -115,13 +141,71 @@ class EnvironmentalDamageEditorTest {
             "Uncustomized presets scale the customized HOT table")
         assertEquals(225, displayed(EnvironmentalTemperatureMenuPatch.Preset.HOTTER, crateria),
             "Crateria can explicitly override its HOT safety default")
+        assertEquals(525, displayed(EnvironmentalTemperatureMenuPatch.Preset.HOTTER, greenBrinstar))
+        assertEquals(300, displayed(EnvironmentalTemperatureMenuPatch.Preset.HOTTEST, greenBrinstar),
+            "A Blue Brinstar override must not leak into Green Brinstar")
+        assertEquals(450, displayed(EnvironmentalTemperatureMenuPatch.Preset.HOTTEST, pinkBrinstar))
+        assertEquals(600, displayed(EnvironmentalTemperatureMenuPatch.Preset.HOTTEST, redBrinstar))
         assertEquals(275, displayed(EnvironmentalTemperatureMenuPatch.Preset.HOTTEST, kraid))
         assertEquals(425, displayed(EnvironmentalTemperatureMenuPatch.Preset.HOTTEST, brinstar),
             "Brinstar can explicitly override its HOT safety default")
+        val materialized = EnvironmentalTemperatureMenuPatch.missingBrinstarPresetRates(
+            config,
+            EnvironmentalTemperatureMenuPatch.Preset.HOTTEST,
+            tables,
+        )
+        assertEquals(300, materialized[EnvironmentalDamagePatch.temperatureRateKey("hottest", greenBrinstar, heat)])
+        assertEquals(450, materialized[EnvironmentalDamagePatch.temperatureRateKey("hottest", pinkBrinstar, heat)])
+        assertEquals(600, materialized[EnvironmentalDamagePatch.temperatureRateKey("hottest", redBrinstar, heat)])
+        val afterBlueEdit = EnvironmentalTemperatureMenuPatch.presetTables(
+            config + materialized +
+                (EnvironmentalDamagePatch.temperatureRateKey("hottest", brinstar, heat) to 900),
+        )
+        assertEquals(
+            300,
+            afterBlueEdit.rate(EnvironmentalTemperatureMenuPatch.Preset.HOTTEST, heat.key, greenBrinstar.index).let {
+                EnvironmentalDamagePatch.decodeScaledEnergyPerSecond(it.lowWord, it.highWord)
+            },
+            "First-edit materialization keeps Green fixed when Blue changes",
+        )
         assertEquals("3.75", formatEnvironmentalTemperatureRate(375))
         assertEquals(375, parseEnvironmentalTemperatureRate("3.75"))
         assertEquals(50, parseEnvironmentalTemperatureRate(".5"))
         assertEquals(null, parseEnvironmentalTemperatureRate("10000"))
+    }
+
+    @Test
+    fun `unconfigured Brinstar rows linearly interpolate existing Blue and Kraid difficulty`() {
+        val heat = EnvironmentalDamagePatch.FIELDS.single { it.key == EnvironmentalDamagePatch.HEAT_KEY }
+        val blue = EnvironmentalDamagePatch.RATE_REGIONS.single { it.key == "brinstar" }
+        val green = EnvironmentalDamagePatch.RATE_REGIONS.single { it.key == "green_brinstar" }
+        val pink = EnvironmentalDamagePatch.RATE_REGIONS.single { it.key == "pink_brinstar" }
+        val red = EnvironmentalDamagePatch.RATE_REGIONS.single { it.key == "red_brinstar" }
+        val kraid = EnvironmentalDamagePatch.RATE_REGIONS.single { it.key == "kraid" }
+        val config = mapOf(
+            EnvironmentalDamagePatch.areaRateKey(blue, heat) to 1,
+            EnvironmentalDamagePatch.areaRateKey(kraid, heat) to 2,
+            EnvironmentalDamagePatch.temperatureRateKey("hotter", blue, heat) to 110,
+            EnvironmentalDamagePatch.temperatureRateKey("hotter", kraid, heat) to 300,
+            EnvironmentalDamagePatch.temperatureRateKey("hottest", blue, heat) to 120,
+            EnvironmentalDamagePatch.temperatureRateKey("hottest", kraid, heat) to 400,
+            EnvironmentalDamagePatch.temperatureRateKey("hell", blue, heat) to 130,
+            EnvironmentalDamagePatch.temperatureRateKey("hell", kraid, heat) to 600,
+        )
+        val tables = EnvironmentalTemperatureMenuPatch.presetTables(config)
+        fun displayed(preset: EnvironmentalTemperatureMenuPatch.Preset, region: EnvironmentalDamagePatch.RateRegion): Int =
+            tables.rate(preset, heat.key, region.index).let {
+                EnvironmentalDamagePatch.decodeScaledEnergyPerSecond(it.lowWord, it.highWord)
+            }
+
+        assertEquals(listOf(100, 125, 150, 175, 200),
+            listOf(blue, green, pink, red, kraid).map { displayed(EnvironmentalTemperatureMenuPatch.Preset.HOT, it) })
+        assertEquals(listOf(110, 158, 205, 253, 300),
+            listOf(blue, green, pink, red, kraid).map { displayed(EnvironmentalTemperatureMenuPatch.Preset.HOTTER, it) })
+        assertEquals(listOf(120, 190, 260, 330, 400),
+            listOf(blue, green, pink, red, kraid).map { displayed(EnvironmentalTemperatureMenuPatch.Preset.HOTTEST, it) })
+        assertEquals(listOf(130, 248, 365, 483, 600),
+            listOf(blue, green, pink, red, kraid).map { displayed(EnvironmentalTemperatureMenuPatch.Preset.HELL, it) })
     }
 
     @Test
@@ -311,6 +395,10 @@ class EnvironmentalDamageEditorTest {
     fun `per-area payload installs three checked hooks and encodes area tables`() {
         val config = mutableMapOf(
             EnvironmentalDamagePatch.PER_AREA_RATES_KEY to 1,
+            EnvironmentalDamagePatch.areaRateKey("brinstar", EnvironmentalDamagePatch.HEAT_KEY) to 2,
+            EnvironmentalDamagePatch.areaRateKey("green_brinstar", EnvironmentalDamagePatch.HEAT_KEY) to 45,
+            EnvironmentalDamagePatch.areaRateKey("pink_brinstar", EnvironmentalDamagePatch.HEAT_KEY) to 46,
+            EnvironmentalDamagePatch.areaRateKey("red_brinstar", EnvironmentalDamagePatch.HEAT_KEY) to 47,
             EnvironmentalDamagePatch.areaRateKey("norfair", EnvironmentalDamagePatch.HEAT_KEY) to 60,
             EnvironmentalDamagePatch.areaRateKey("lower_norfair", EnvironmentalDamagePatch.HEAT_KEY) to 120,
             EnvironmentalDamagePatch.areaRateKey("kraid", EnvironmentalDamagePatch.HEAT_KEY) to 2,
@@ -321,9 +409,10 @@ class EnvironmentalDamageEditorTest {
         val writes = EnvironmentalDamagePatch.perAreaCheckedWrites(config)
 
         assertEquals(5, writes.size)
-        assertEquals(listOf(0x22, 0x00, 0xFE, 0xDF), writes[0].bytes.take(4))
-        assertEquals(listOf(0x22, 0x1E, 0xFE, 0xDF), writes[1].bytes.take(4))
-        assertEquals(listOf(0x22, 0x3C, 0xFE, 0xDF), writes[2].bytes.take(4))
+        fun jsl(address: Int) = listOf(0x22, address and 0xFF, address ushr 8 and 0xFF, address ushr 16 and 0xFF)
+        assertEquals(jsl(EnvironmentalDamagePatch.PER_AREA_CODE_SNES), writes[0].bytes.take(4))
+        assertEquals(jsl(EnvironmentalDamagePatch.PER_AREA_CODE_SNES + 0x1E), writes[1].bytes.take(4))
+        assertEquals(jsl(EnvironmentalDamagePatch.PER_AREA_CODE_SNES + 0x3C), writes[2].bytes.take(4))
         assertTrue(writes.take(3).all { it.bytes.size == 19 && it.bytes.drop(4).all { byte -> byte == 0xEA } })
         val payload = writes.last()
         assertEquals(EnvironmentalDamagePatch.PER_AREA_CODE_PC, payload.pcOffset)
@@ -343,14 +432,17 @@ class EnvironmentalDamageEditorTest {
             tables.bytes.subList(lowerNorfairHeat, lowerNorfairHeat + 4))
         val kraidHeat = tableStart + EnvironmentalDamagePatch.KRAID_REGION_INDEX * 4
         assertEquals(listOf(0x89, 0x08, 0x00, 0x00), tables.bytes.subList(kraidHeat, kraidHeat + 4))
+        val greenBrinstarHeat = tableStart + EnvironmentalDamagePatch.GREEN_BRINSTAR_REGION_INDEX * 4
+        assertEquals(listOf(0x00, 0xC0, 0x00, 0x00),
+            tables.bytes.subList(greenBrinstarHeat, greenBrinstarHeat + 4))
         val tableSize = EnvironmentalDamagePatch.RATE_REGIONS.size * 4
         val maridiaLava = tableStart + tableSize + 4 * 4
         assertEquals(listOf(0x33, 0x33, 0x00, 0x00), tables.bytes.subList(maridiaLava, maridiaLava + 4))
         val tourianAcid = tableStart + tableSize * 2 + 5 * 4
         assertEquals(listOf(0, 0, 0, 0), tables.bytes.subList(tourianAcid, tourianAcid + 4))
-        assertEquals(30, EnvironmentalDamagePatch.AREA_RATE_FIELDS.map { it.key }.distinct().size)
+        assertEquals(39, EnvironmentalDamagePatch.AREA_RATE_FIELDS.map { it.key }.distinct().size)
         assertEquals(
-            listOf("crateria", "brinstar", "kraid", "norfair", "lower_norfair", "wrecked_ship", "maridia", "tourian", "ceres", "debug"),
+            listOf("crateria", "brinstar", "green_brinstar", "pink_brinstar", "red_brinstar", "kraid", "norfair", "lower_norfair", "wrecked_ship", "maridia", "tourian", "ceres", "debug"),
             EnvironmentalDamagePatch.DISPLAY_RATE_REGIONS.map { it.key },
         )
 
@@ -383,12 +475,51 @@ class EnvironmentalDamageEditorTest {
             area = EnvironmentalDamagePatch.RATE_REGIONS.single { it.key == "lower_norfair" },
             hazard = EnvironmentalDamagePatch.FIELDS.single { it.key == EnvironmentalDamagePatch.HEAT_KEY },
         ))
+        val greenBrinstar = EnvironmentalDamagePatch.RATE_REGIONS.single { it.key == "green_brinstar" }
+        val heat = EnvironmentalDamagePatch.FIELDS.single { it.key == EnvironmentalDamagePatch.HEAT_KEY }
+        assertEquals(3, EnvironmentalDamagePatch.resolvedAreaRate(
+            config = mapOf(
+                heat.key to 3,
+                EnvironmentalDamagePatch.areaRateKey("brinstar", heat.key) to 7,
+            ),
+            area = greenBrinstar,
+            hazard = heat,
+        ), "Green Brinstar inherits the global rate, never Blue Brinstar")
+        assertEquals(9, EnvironmentalDamagePatch.resolvedAreaRate(
+            config = mapOf(
+                EnvironmentalDamagePatch.areaRateKey("brinstar", heat.key) to 7,
+                EnvironmentalDamagePatch.areaRateKey("green_brinstar", heat.key) to 9,
+            ),
+            area = greenBrinstar,
+            hazard = heat,
+        ))
+        val legacyConfig = mapOf(
+            heat.key to 3,
+            EnvironmentalDamagePatch.areaRateKey("brinstar", heat.key) to 7,
+        )
+        val materialized = EnvironmentalDamagePatch.missingBrinstarAreaRates(legacyConfig)
+        assertEquals(3, materialized[EnvironmentalDamagePatch.areaRateKey("green_brinstar", heat.key)])
+        assertEquals(3, materialized[EnvironmentalDamagePatch.areaRateKey("pink_brinstar", heat.key)])
+        assertEquals(3, materialized[EnvironmentalDamagePatch.areaRateKey("red_brinstar", heat.key)])
         assertEquals(
-            setOf(0, 1, 2, 4, 8, 9),
+            3,
+            EnvironmentalDamagePatch.resolvedAreaRate(
+                config = legacyConfig + materialized +
+                    (EnvironmentalDamagePatch.areaRateKey("brinstar", heat.key) to 11),
+                area = greenBrinstar,
+                hazard = heat,
+            ),
+            "Materializing the legacy display before editing Blue keeps Green independent",
+        )
+        assertEquals(
+            setOf(0, 1, 2, 4, 8, 9, 10, 11, 12),
             EnvironmentalDamagePatch.heatedRateRegionIndexes(mapOf(
                 EnvironmentalDamagePatch.HEAT_KEY to 0,
                 EnvironmentalDamagePatch.areaRateKey("crateria", EnvironmentalDamagePatch.HEAT_KEY) to 1,
                 EnvironmentalDamagePatch.areaRateKey("brinstar", EnvironmentalDamagePatch.HEAT_KEY) to 2,
+                EnvironmentalDamagePatch.areaRateKey("green_brinstar", EnvironmentalDamagePatch.HEAT_KEY) to 2,
+                EnvironmentalDamagePatch.areaRateKey("pink_brinstar", EnvironmentalDamagePatch.HEAT_KEY) to 3,
+                EnvironmentalDamagePatch.areaRateKey("red_brinstar", EnvironmentalDamagePatch.HEAT_KEY) to 4,
                 EnvironmentalDamagePatch.areaRateKey("kraid", EnvironmentalDamagePatch.HEAT_KEY) to 2,
                 EnvironmentalDamagePatch.areaRateKey("norfair", EnvironmentalDamagePatch.HEAT_KEY) to 3,
                 EnvironmentalDamagePatch.areaRateKey("lower_norfair", EnvironmentalDamagePatch.HEAT_KEY) to 6,
@@ -400,7 +531,28 @@ class EnvironmentalDamageEditorTest {
     }
 
     @Test
-    fun `per-area region lookup separates Kraid and Lower Norfair room clusters`() {
+    fun `per-area region lookup separates all Brinstar Kraid and Lower Norfair room clusters`() {
+        (listOf(0x00, 0x0D, 0x11) + (0x02..0x07) + (0x12..0x14) + (0x1E..0x1F)).forEach { roomIndex ->
+            assertEquals(
+                EnvironmentalDamagePatch.GREEN_BRINSTAR_REGION_INDEX,
+                EnvironmentalDamagePatch.rateRegionIndex(EnvironmentalDamagePatch.BRINSTAR_AREA_INDEX, roomIndex),
+                "Brinstar room ${roomIndex.toString(16)} belongs to Green Brinstar",
+            )
+        }
+        (listOf(0x01) + (0x08..0x0C) + (0x15..0x17) + (0x19..0x1B)).forEach { roomIndex ->
+            assertEquals(
+                EnvironmentalDamagePatch.PINK_BRINSTAR_REGION_INDEX,
+                EnvironmentalDamagePatch.rateRegionIndex(EnvironmentalDamagePatch.BRINSTAR_AREA_INDEX, roomIndex),
+                "Brinstar room ${roomIndex.toString(16)} belongs to Pink Brinstar",
+            )
+        }
+        ((0x20..0x29) + listOf(0x31, 0x37)).forEach { roomIndex ->
+            assertEquals(
+                EnvironmentalDamagePatch.RED_BRINSTAR_REGION_INDEX,
+                EnvironmentalDamagePatch.rateRegionIndex(EnvironmentalDamagePatch.BRINSTAR_AREA_INDEX, roomIndex),
+                "Brinstar room ${roomIndex.toString(16)} belongs to Red Brinstar",
+            )
+        }
         (0x2A..0x2F).plus(0x32).plus(0x34..0x36).forEach { roomIndex ->
             assertEquals(
                 EnvironmentalDamagePatch.KRAID_REGION_INDEX,
@@ -408,11 +560,11 @@ class EnvironmentalDamageEditorTest {
                 "Brinstar room ${roomIndex.toString(16)} belongs to Kraid's Lair",
             )
         }
-        listOf(0x29, 0x30, 0x31, 0x33, 0x37).forEach { roomIndex ->
+        listOf(0x0E, 0x0F, 0x10, 0x18, 0x1C, 0x1D, 0x30, 0x33, 0x38).forEach { roomIndex ->
             assertEquals(
                 EnvironmentalDamagePatch.BRINSTAR_AREA_INDEX,
                 EnvironmentalDamagePatch.rateRegionIndex(EnvironmentalDamagePatch.BRINSTAR_AREA_INDEX, roomIndex),
-                "Brinstar room ${roomIndex.toString(16)} must not be classified as Kraid's Lair",
+                "Brinstar room ${roomIndex.toString(16)} stays on the stable Blue row",
             )
         }
         assertEquals(EnvironmentalDamagePatch.NORFAIR_AREA_INDEX,
@@ -445,7 +597,7 @@ class EnvironmentalDamageEditorTest {
             "The native FX loader must run before any filtering")
         assertEquals(
             listOf(
-                0x20, 0x5A, 0xFE, 0xC9, 0x05, 0x00, 0xF0, 0x02, 0x80, 0x23,
+                0x20, 0x1A, 0xFE, 0xC9, 0x05, 0x00, 0xF0, 0x02, 0x80, 0x23,
                 0xAD, 0x9D, 0x07, 0xC9, 0x07, 0x00, 0x90, 0x05,
                 0xC9, 0x0D, 0x00, 0x90, 0x16,
             ),
@@ -484,7 +636,7 @@ class EnvironmentalDamageEditorTest {
             noHeatDuringEscape = false,
         ).last().bytes
         assertTrue(fullyHeated.size < helper.bytes.size)
-        assertEquals(listOf(0x20, 0x5A, 0xFE, 0xC9, 0x05, 0x00), fullyHeated.subList(10, 16))
+        assertEquals(listOf(0x20, 0x1A, 0xFE, 0xC9, 0x05, 0x00), fullyHeated.subList(10, 16))
 
         val regional = EnvironmentalDamagePatch.perAreaHeatCheckedWrites(setOf(0, 1, 2, 4, 5, 8)).last().bytes
         listOf(0, 1, 2, 4, 5, 8).forEachIndexed { selection, regionIndex ->

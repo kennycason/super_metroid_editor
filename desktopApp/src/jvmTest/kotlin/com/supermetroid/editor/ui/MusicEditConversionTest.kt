@@ -15,7 +15,7 @@ class MusicEditConversionTest {
             name = "Test Track",
             area = "test"
         )
-        val song = NspcSequence.Song(tempo = 31, title = "Test Track", isModified = true)
+        val song = NspcSequence.Song(tempo = 31, title = "Test Track", isModified = true, looping = true)
         song.channels[2].notes += NspcSequence.Note(
             tick = 24,
             duration = 96,
@@ -34,6 +34,7 @@ class MusicEditConversionTest {
 
         assertEquals("0F:05", MusicEditConversion.key(track.songSet, track.playIndex))
         assertEquals(31, restoredSong.tempo)
+        assertEquals(true, restoredSong.looping)
         assertEquals(1, restoredSong.channels[2].notes.size)
         assertEquals(0x9A, restoredSong.channels[2].notes.single().noteValue)
         assertEquals(10, restoredSong.channels[2].notes.single().velocity)

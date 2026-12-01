@@ -21,7 +21,12 @@ internal object PianoRollPreviewLogic {
     )
 
     fun deepCopySong(song: NspcSequence.Song): NspcSequence.Song {
-        val copy = NspcSequence.Song(tempo = song.tempo, title = song.title, isModified = song.isModified)
+        val copy = NspcSequence.Song(
+            tempo = song.tempo,
+            title = song.title,
+            isModified = song.isModified,
+            looping = song.looping,
+        )
         for (ch in 0 until 8) {
             copy.channels[ch].notes.addAll(song.channels[ch].notes.map { it.copy() })
             copy.channels[ch].commands.addAll(song.channels[ch].commands.map {

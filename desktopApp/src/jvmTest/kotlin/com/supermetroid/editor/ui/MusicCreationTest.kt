@@ -117,6 +117,34 @@ class MusicCreationTest {
             },
         )
     }
+    @Test fun `legacy authored Lower Norfair clone exports an infinite conductor loop`() {
+        val (parser, editor) = context()
+        val source = SpcData.KNOWN_TRACKS.first { it.songSet == 0x18 && it.playIndex == 5 }
+        val created = MusicCreation.plan(parser, editor.project, "Lower Norfair 2", 0x18, null, source)
+        editor.applyMusicCreation(created)
+        val key = MusicTrackEdit.key(created.track.songSet, created.track.playIndex)
+        val definition = editor.project.musicTracks.getValue(key)
+        editor.project.musicTracks[key] = definition.copy(
+            baseline = definition.baseline.copy(looping = null),
+        )
+        editor.project.musicEdits[key] = MusicEditConversion.toProjectEdit(
+            created.track,
+            MusicCatalog.baseline(editor.project, created.track.songSet, created.track.playIndex)!!,
+        ).copy(looping = null)
+
+        val rom = parser.copyRomData()
+        MusicRomExporter(editor.project, {}).applyMusicEditsToRom(rom)
+        val exported = RomParser(rom)
+        val ram = SpcData.buildInitialSpcRam(exported).also {
+            SpcData.applyTransferBlocks(it, SpcData.findSongSetTransferData(exported, created.track.songSet))
+        }
+        fun word(at: Int) = (ram[at].toInt() and 0xFF) or ((ram[at + 1].toInt() and 0xFF) shl 8)
+        val conductor = word(0x581E + created.track.playIndex * 2)
+
+        assertEquals(0x00FF, word(conductor + 2))
+        assertEquals(conductor, word(conductor + 4))
+        assertTrue(NspcSequence.parse(ram, created.track.playIndex).looping)
+    }
     @Test fun `lower Norfair clone instrument restoration composes every relocated expanded table pointer`() {
         val (parser, editor) = context()
         val source = SpcData.KNOWN_TRACKS.first { it.songSet == 0x18 && it.playIndex == 5 }

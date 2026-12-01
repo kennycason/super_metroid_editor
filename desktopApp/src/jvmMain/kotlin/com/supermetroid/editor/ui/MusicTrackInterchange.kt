@@ -16,7 +16,7 @@ import kotlin.math.roundToInt
 
 internal object MusicTrackInterchange {
     private const val MIDI_PPQ = 96
-    private const val NSPC_VERSION = 1
+    private const val NSPC_VERSION = 2
     private const val SMEDIT_MIDI_INSTRUMENT_PREFIX = "SMEDIT:INST"
     private val NSPC_MAGIC = byteArrayOf(
         'S'.code.toByte(), 'M'.code.toByte(), 'E'.code.toByte(), 'D'.code.toByte(),
@@ -118,7 +118,12 @@ internal object MusicTrackInterchange {
 
     fun readMidiWithReport(file: File, instruments: List<NspcRenderer.InstrumentEntry> = emptyList()): MidiReadResult {
         val sequence = MidiSystem.getSequence(file)
-        val song = NspcSequence.Song(tempo = readNspcTempo(sequence) ?: 36, title = file.nameWithoutExtension, isModified = true)
+        val song = NspcSequence.Song(
+            tempo = readNspcTempo(sequence) ?: 36,
+            title = file.nameWithoutExtension,
+            isModified = true,
+            looping = true,
+        )
         val tickScale = if (sequence.divisionType == Sequence.PPQ && sequence.resolution > 0) MIDI_PPQ.toDouble() / sequence.resolution else 1.0
         val programs = IntArray(16)
         val nativeSlots = IntArray(16) { -1 }
@@ -271,6 +276,7 @@ internal object MusicTrackInterchange {
         out.writeU16(songSet)
         out.writeU16(playIndex)
         out.writeU16(song.tempo)
+        out.writeU8(if (song.looping) 1 else 0)
         out.writeString(song.title)
         out.writeU16(instruments.size)
         for (entry in instruments) {
@@ -345,13 +351,17 @@ internal object MusicTrackInterchange {
     private fun readNspcTrack(data: ByteArray, file: File): NativeTrack {
         val input = LeReader(data, NSPC_MAGIC.size)
         val version = input.u16()
-        require(version == NSPC_VERSION) { "Unsupported N-SPC track version: $version" }
+        require(version in 1..NSPC_VERSION) { "Unsupported N-SPC track version: $version" }
         input.u16() // song set is advisory; selected track supplies the project key.
         val playIndex = input.u16()
+        val tempo = input.u16().coerceIn(1, 255)
+        val looping = if (version >= 2) input.u8() != 0 else true
         val song = NspcSequence.Song(
-            tempo = input.u16().coerceIn(1, 255),
+            tempo = tempo,
             title = input.string().ifBlank { file.nameWithoutExtension },
-            isModified = true
+            isModified = true,
+            // Version 1 predates explicit loop metadata and represented authored music.
+            looping = looping,
         )
         val instruments = MutableList(input.u16()) {
             val index = input.u16()

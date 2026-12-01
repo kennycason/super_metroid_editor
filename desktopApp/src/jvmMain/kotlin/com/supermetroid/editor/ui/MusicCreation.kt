@@ -43,16 +43,27 @@ internal object MusicCreation {
             id
         } else palette
         val play = MusicCatalog.freePlayIndex(parser, after, set)
-        val song = if (duplicate == null) NspcSequence.Song() else {
+        val song = if (duplicate == null) NspcSequence.Song(looping = true) else {
             require(MusicCatalog.tracks(before).any { it.id == duplicate.id }) { "The source track changed" }
-            before.musicEdits[MusicTrackEdit.key(duplicate.songSet, duplicate.playIndex)]?.let(MusicEditConversion::toSong)
-                ?: MusicCatalog.baseline(before, duplicate.songSet, duplicate.playIndex)
+            val baseline = MusicCatalog.baseline(before, duplicate.songSet, duplicate.playIndex)
+            before.musicEdits[MusicTrackEdit.key(duplicate.songSet, duplicate.playIndex)]?.let {
+                MusicEditConversion.toSong(
+                    it,
+                    fallbackLooping = baseline?.looping
+                        ?: NspcSequence.parse(MusicBankResolver.resolve(parser, before, duplicate.songSet).ram, duplicate.playIndex).looping,
+                )
+            } ?: baseline
                 ?: NspcSequence.parse(MusicBankResolver.resolve(parser, before, duplicate.songSet).ram, duplicate.playIndex)
         }
         song.title = title
         val track = SpcData.TrackInfo(set, play, title, MusicCatalog.bankName(after, set))
         val data = MusicEditConversion.toProjectEdit(track, song)
-        after.musicTracks[MusicTrackEdit.key(set, play)] = MusicTrackDefinition(set, play, title, MusicNativeBaselineEdit(data.tempo, data.channels))
+        after.musicTracks[MusicTrackEdit.key(set, play)] = MusicTrackDefinition(
+            set,
+            play,
+            title,
+            MusicNativeBaselineEdit(data.tempo, data.channels, data.looping),
+        )
         val resolved = MusicBankResolver.resolve(parser, after, set)
         MusicBankTransitions.inspect(parser, after).requireSafe()
         // A ready form must also fit the current ROM allocator and upload format.
