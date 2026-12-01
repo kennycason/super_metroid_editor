@@ -47,6 +47,29 @@ but Tourian's song-dependent audio constraint still applies. Any Tourian music
 change requires `overwrite_audio_sensitive_music=true` and carries the same
 runtime warning as the bulk music tool.
 
+## Unified room runtime inspection
+
+`inspect_room_runtime` is the preferred first read for a room-wide request or
+diagnosis. In one bounded response it joins the ordered selector graph, typed
+conditions, state scalar fields and FX, shared resource identities, effective
+PLMs, enemy populations and GFX transfers, initial scroll grids, doors, source
+ownership, and room-specific validator findings. State data is joined by stable
+state ID rather than list position; any component whose membership disagrees
+with the runtime graph is reported as an error instead of being silently
+misassociated.
+
+The inspection also reports actionable local problems, including unreadable
+components, executable ASM predicates, undecodable B703 command streams, and
+the existing project validator's findings for that room. Problems carry a
+severity, stable code, optional state ID, and suggested follow-up tool. Normal
+resource sharing is exposed as topology, not mislabeled as a problem.
+
+This tool intentionally omits full room tile payloads and its state-local
+indices remain snapshots. Before an index-based mutation, agents must still
+call the dedicated latest inspection tool such as `list_room_objects`,
+`list_room_enemies`, or `list_room_doors` and copy its complete compare-and-set
+handle.
+
 ## Room-state FX
 
 FX is state-scoped and one FX table can contain ordered incoming-door variants
@@ -178,6 +201,61 @@ full-source replacement, so approval, undo, and redo fail closed if the source
 has changed. In ASM-source build mode, a native grid must first be adopted into
 managed project ASM; unmanaged JSON scroll overrides are rejected with
 `source_adoption_required`.
+
+## Room-state selector graphs
+
+`get_room_state_graph` is the authority for state identity and selector
+priority. It returns states in execution order, with the mandatory default
+fallthrough last, and exposes each editable selector as a tool-facing typed
+condition tree. Derived engine fields are deliberately omitted, so the tree
+can be copied unchanged into `set_room_state_condition` as the complete
+`expected_condition` compare-and-set value.
+
+`set_room_state_condition` replaces one complete non-default tree. It rejects
+stale expected trees, malformed or oversized expressions, attempts to replace
+the default fallthrough, and conditions owned by executable handwritten ASM.
+`reorder_room_states` likewise requires both the complete current ordered ID
+list and a complete replacement permutation. It rejects missing or duplicate
+identities, stale order, a default state anywhere but last, and graphs that
+contain executable predicates. Selector order is semantically significant:
+the first true condition wins.
+
+The graph also reports resource identities for level data, FX, enemies,
+enemy graphics, initial scrolling, placed objects, backgrounds, and special
+X-ray data, plus every resource shared by multiple states. Reordering never
+changes those ownership links. Project-model and managed-ASM mutations are
+both staged without publication, require explicit approval, use checked
+replacement at application time, and participate in AI undo/redo.
+
+## State-local room objects and scroll-trigger streams
+
+`list_room_objects` exposes every effective PLM/object independently for every
+room state. Its object index is an ephemeral, state-local compare-and-set
+handle; agents must copy the index plus PLM ID, X, Y, and parameter from the
+latest inspection and inspect again after every mutation. Results include a
+semantic category and the correct mutation tool so generic editing does not
+bypass a more strongly typed workflow.
+
+`add_room_object` and `edit_room_object` operate on one exact state. Generic
+mutation rejects item PLMs because collection-bit allocation belongs to the
+item tools, save stations because their load-station spawn record must stay in
+sync, and B703 scroll triggers because their parameter owns a command stream.
+Exact duplicate rows fail closed. Project overrides that cannot distinguish
+same-ID rows at one coordinate also fail closed instead of deleting multiple
+objects accidentally.
+
+For a B703 trigger, inspection returns its typed ordered commands as
+`screen_index` plus Red/Blue/Green value. `set_room_scroll_trigger_commands`
+requires the complete current object identity and complete current command
+list, validates in-room indices and unique screen writes, then replaces the
+complete stream for that state. This is deliberately separate from
+`set_room_scrolls`: trigger commands run when Samus crosses the PLM, while the
+initial grid is loaded when the room state begins.
+
+Project-model command edits allocate a state-local `0xCCxx` resource and
+repoint only that trigger. ASM-managed edits allocate a named stream and fork
+shared state resources through a checked full-source replacement. Both routes
+remain preview/approval backed and participate in AI undo/redo.
 
 ## Existing room-door fields
 

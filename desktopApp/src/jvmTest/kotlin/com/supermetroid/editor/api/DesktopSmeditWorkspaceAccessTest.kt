@@ -100,6 +100,17 @@ class DesktopSmeditWorkspaceAccessTest {
         assertEquals(listOf("door_specific", "default"), room.states.last().fxEntries.map { it.selector })
         assertEquals(listOf("bg_animate"), room.states.last().fxEntries.last().liquidOptions)
         assertEquals(0x20, room.states.last().fxEntries.last().paletteBlend)
+        val graph = access.roomStateGraph(0x91F8)!!
+        assertEquals(listOf("state-1", "state-2"), graph.states.map { it.id })
+        assertEquals("EVENT_SET", graph.states.first().condition?.kind)
+        assertTrue(graph.states.last().defaultState)
+        assertTrue(graph.sharedResources.any { it.kind == "placed_objects" && it.stateIds.size == 2 })
+        val runtime = access.roomRuntime(0x91F8)!!
+        assertEquals(listOf("state-1", "state-2"), runtime.states.map { it.id })
+        assertEquals("EVENT_SET", runtime.states.first().selector?.condition?.kind)
+        assertTrue(runtime.states.first().sharedResources.any { it.kind == "placed_objects" })
+        assertEquals(room.states.last().fxEntries, runtime.states.last().details.fxEntries)
+        assertEquals(runtime.problems.size, runtime.totalProblemCount)
     }
 
     @Test
@@ -205,6 +216,13 @@ class DesktopSmeditWorkspaceAccessTest {
         val roomItems = access.roomItems(0x91F8)
         assertEquals(2, roomItems?.states?.size)
         assertEquals(32, roomItems?.widthBlocks)
+        val roomObjects = access.roomObjects(0x91F8)
+        assertEquals(2, roomObjects?.states?.size)
+        val itemObject = roomObjects?.states?.first()?.objects?.single()
+        assertEquals(0, itemObject?.index)
+        assertEquals("item", itemObject?.category)
+        assertFalse(itemObject?.genericEditable ?: true)
+        assertEquals("edit_room_item", itemObject?.mutationTool)
     }
 
     @Test

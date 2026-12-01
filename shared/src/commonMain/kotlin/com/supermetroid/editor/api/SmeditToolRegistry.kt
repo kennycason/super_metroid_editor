@@ -1,5 +1,10 @@
 package com.supermetroid.editor.api
 
+import com.supermetroid.editor.data.ProjectRoomStateCondition
+import com.supermetroid.editor.data.ProjectRoomStateConditionKind
+import com.supermetroid.editor.data.ProjectSourceDoorReference
+import com.supermetroid.editor.rom.projectRoomStateCondition
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -159,6 +164,166 @@ data class SmeditRoomDetails(
     val hasStateMusicEdits: Boolean = false,
     /** Ordered effective runtime states, including all default and door-specific FX records. */
     val states: List<SmeditRoomStateDetails> = emptyList(),
+)
+
+@Serializable
+data class SmeditRoomStateResourceLinks(
+    val level: String,
+    val effects: String,
+    val enemies: String,
+    val enemyGraphics: String,
+    val scrolling: String,
+    val placedObjects: String,
+    val background: String,
+    val specialXray: String,
+)
+
+@Serializable
+data class SmeditRoomStateDoorReference(
+    @SerialName("room_id") val roomId: String? = null,
+    @SerialName("project_room_id") val projectRoomId: String? = null,
+    val identity: Int,
+)
+
+/**
+ * Tool-facing condition tree. This intentionally omits derived engine fields
+ * such as argumentKind and routineCode so its JSON can be copied unchanged
+ * into set_room_state_condition's compare-and-set arguments.
+ */
+@Serializable
+data class SmeditRoomStateCondition(
+    val kind: String,
+    val argument: Int? = null,
+    val negated: Boolean = false,
+    val children: List<SmeditRoomStateCondition> = emptyList(),
+    @SerialName("source_door") val sourceDoor: SmeditRoomStateDoorReference? = null,
+)
+
+fun ProjectRoomStateCondition.toSmeditRoomStateCondition(): SmeditRoomStateCondition =
+    SmeditRoomStateCondition(
+        kind = kind.name,
+        argument = argument,
+        negated = negated,
+        children = children.map(ProjectRoomStateCondition::toSmeditRoomStateCondition),
+        sourceDoor = sourceDoor?.let { reference ->
+            SmeditRoomStateDoorReference(
+                roomId = reference.roomId.takeIf { reference.projectRoomId == null }?.let(::formatToolRoomId),
+                projectRoomId = reference.projectRoomId,
+                identity = reference.identity,
+            )
+        },
+    )
+
+fun SmeditRoomStateCondition.toProjectRoomStateCondition(): ProjectRoomStateCondition {
+    val conditionKind = ProjectRoomStateConditionKind.entries.singleOrNull { it.name == kind }
+        ?: error("Unknown room-state condition kind '$kind'.")
+    val door = sourceDoor?.let { reference ->
+        val nativeRoomId = reference.roomId?.let(::parseToolRoomId)
+        require((nativeRoomId == null) != (reference.projectRoomId == null)) {
+            "A source door requires exactly one owning room identity."
+        }
+        ProjectSourceDoorReference(nativeRoomId ?: 0, reference.identity, reference.projectRoomId)
+    }
+    return projectRoomStateCondition(
+        conditionKind,
+        argument,
+        negated,
+        children.map(SmeditRoomStateCondition::toProjectRoomStateCondition),
+        door,
+    )
+}
+
+private fun parseToolRoomId(value: String): Int {
+    val normalized = value.trim().removePrefix("0x").removePrefix("0X").removePrefix("\$")
+    return normalized.toIntOrNull(16)?.takeIf { it in 0..0xFFFF }
+        ?: error("'$value' is not a 16-bit hexadecimal room id.")
+}
+
+private fun formatToolRoomId(roomId: Int): String =
+    "0x" + roomId.toString(16).uppercase().padStart(4, '0')
+
+@Serializable
+data class SmeditRoomStateGraphState(
+    val id: String,
+    val index: Int,
+    val sourceIndex: Int? = null,
+    val summary: String,
+    val defaultState: Boolean,
+    val editable: Boolean,
+    /** Null only when authored executable ASM owns this selector. */
+    val condition: SmeditRoomStateCondition? = null,
+    val executablePredicate: String? = null,
+    val resources: SmeditRoomStateResourceLinks,
+)
+
+@Serializable
+data class SmeditRoomStateResourceGroup(
+    val kind: String,
+    val resourceId: String,
+    val stateIds: List<String>,
+)
+
+@Serializable
+data class SmeditRoomStateGraphDetails(
+    val roomId: String,
+    val roomName: String,
+    val area: String,
+    val selectorSourceManaged: Boolean,
+    val structuralSourceManaged: Boolean,
+    val states: List<SmeditRoomStateGraphState>,
+    val sharedResources: List<SmeditRoomStateResourceGroup>,
+)
+
+@Serializable
+data class SmeditRoomRuntimeSources(
+    val selectors: Boolean,
+    val structural: Boolean,
+    val effects: Boolean,
+    val objects: Boolean,
+    val enemies: Boolean,
+    val initialScrolls: Boolean,
+    val doors: Boolean,
+)
+
+@Serializable
+data class SmeditRoomRuntimeProblem(
+    val severity: String,
+    val category: String,
+    val code: String,
+    val message: String,
+    val stateId: String? = null,
+    val suggestedTool: String? = null,
+)
+
+@Serializable
+data class SmeditRoomRuntimeState(
+    val id: String,
+    val index: Int,
+    val details: SmeditRoomStateDetails,
+    val selector: SmeditRoomStateGraphState? = null,
+    val sharedResources: List<SmeditRoomStateResourceGroup> = emptyList(),
+    val objects: List<SmeditRoomObject> = emptyList(),
+    val killCount: Int? = null,
+    val enemies: List<SmeditPlacedEnemy> = emptyList(),
+    val enemyGraphics: List<SmeditEnemyGraphicsEntry> = emptyList(),
+    val initialScrollResourceId: String? = null,
+    val initialScrollCells: List<SmeditRoomScrollCell> = emptyList(),
+)
+
+@Serializable
+data class SmeditRoomRuntimeDetails(
+    val roomId: String,
+    val roomName: String,
+    val area: String,
+    val widthScreens: Int,
+    val heightScreens: Int,
+    val stateCount: Int,
+    val sources: SmeditRoomRuntimeSources,
+    val states: List<SmeditRoomRuntimeState>,
+    val doors: List<SmeditRoomDoor>,
+    val totalProblemCount: Int,
+    val problemsTruncated: Boolean,
+    val problems: List<SmeditRoomRuntimeProblem>,
 )
 
 @Serializable
@@ -432,6 +597,54 @@ data class SmeditRoomItemsDetails(
     val heightBlocks: Int,
     val sourceManaged: Boolean,
     val states: List<SmeditRoomItemState>,
+)
+
+@Serializable
+data class SmeditScrollTriggerCommand(
+    val screenIndex: Int,
+    val screenX: Int,
+    val screenY: Int,
+    val value: Int,
+    val valueName: String,
+)
+
+@Serializable
+data class SmeditRoomObject(
+    /** State-local compare-and-set handle. Reinspect after every object mutation. */
+    val index: Int,
+    val plmId: Int,
+    val plmIdHex: String,
+    val name: String,
+    val category: String,
+    val x: Int,
+    val y: Int,
+    val parameter: Int,
+    val parameterHex: String,
+    /** False when a dedicated item, save-station, or scroll-trigger workflow owns mutation safety. */
+    val genericEditable: Boolean,
+    val mutationTool: String,
+    /** Present only for B703 scroll triggers; null means the stream could not be decoded safely. */
+    val scrollCommands: List<SmeditScrollTriggerCommand>? = null,
+)
+
+@Serializable
+data class SmeditRoomObjectState(
+    val id: String,
+    val index: Int,
+    val condition: String,
+    val objects: List<SmeditRoomObject>,
+)
+
+@Serializable
+data class SmeditRoomObjectsDetails(
+    val roomId: String,
+    val roomName: String,
+    val widthBlocks: Int,
+    val heightBlocks: Int,
+    val widthScreens: Int,
+    val heightScreens: Int,
+    val sourceManaged: Boolean,
+    val states: List<SmeditRoomObjectState>,
 )
 
 @Serializable
@@ -847,6 +1060,8 @@ interface SmeditWorkspaceAccess {
     fun workspaceSummary(): SmeditWorkspaceSummary
     fun rooms(): List<SmeditRoomSummary>
     fun room(roomId: Int): SmeditRoomDetails?
+    fun roomRuntime(roomId: Int): SmeditRoomRuntimeDetails? = null
+    fun roomStateGraph(roomId: Int): SmeditRoomStateGraphDetails? = null
     fun musicTracks(): List<SmeditMusicTrackSummary> = emptyList()
     fun musicTrack(
         identifier: String,
@@ -863,6 +1078,7 @@ interface SmeditWorkspaceAccess {
     fun palette(identifier: String): SmeditPaletteDetails? = null
     fun itemTypes(): List<SmeditItemType> = emptyList()
     fun roomItems(roomId: Int): SmeditRoomItemsDetails? = null
+    fun roomObjects(roomId: Int): SmeditRoomObjectsDetails? = null
     fun roomEnemies(roomId: Int): SmeditRoomEnemiesDetails? = null
     fun roomScrolls(roomId: Int): SmeditRoomScrollsDetails? = null
     fun roomDoors(roomId: Int): SmeditRoomDoorsDetails? = null
@@ -927,6 +1143,24 @@ class SmeditToolRegistry(private val access: SmeditWorkspaceAccess) {
             description = "Get effective metadata for one room, including dimensions, map position, every runtime state's condition and state fields, and every effective default or door-specific FX record.",
             inputSchema = objectSchema(
                 properties = mapOf("room_id" to stringSchema("Room id in hexadecimal, such as 91F8, 0x91F8, or \$91F8.")),
+                required = listOf("room_id"),
+            ),
+            effect = SmeditToolEffect.READ_ONLY,
+        ),
+        SmeditToolDefinition(
+            name = "inspect_room_runtime",
+            description = "Inspect one room as a joined runtime system in a single bounded call: selector priority and typed conditions, scalar fields and FX, shared resource identities, PLMs, enemies and GFX, initial scroll grids, doors, source ownership, and room-specific actionable problems. Use targeted tools for large tile data or before any index-based mutation.",
+            inputSchema = objectSchema(
+                properties = mapOf("room_id" to stringSchema("Room id in hexadecimal, such as 91F8, 0x91F8, or \$91F8.")),
+                required = listOf("room_id"),
+            ),
+            effect = SmeditToolEffect.READ_ONLY,
+        ),
+        SmeditToolDefinition(
+            name = "get_room_state_graph",
+            description = "Inspect one room's ordered selector graph, complete typed condition trees, mandatory default fallthrough, executable-ASM predicates, stable state identities, and resource sharing across states. Use this before condition or order mutations.",
+            inputSchema = objectSchema(
+                properties = mapOf("room_id" to stringSchema("Room id in hexadecimal, such as 91F8, 0x91F8, or $91F8.")),
                 required = listOf("room_id"),
             ),
             effect = SmeditToolEffect.READ_ONLY,
@@ -1042,6 +1276,15 @@ class SmeditToolRegistry(private val access: SmeditWorkspaceAccess) {
         SmeditToolDefinition(
             name = "list_room_items",
             description = "Inspect effective item placements for every state of one room. Coordinates are zero-based 16x16 room-block coordinates.",
+            inputSchema = objectSchema(
+                properties = mapOf("room_id" to stringSchema("Room id in hexadecimal, such as 91F8, 0x91F8, or $91F8.")),
+                required = listOf("room_id"),
+            ),
+            effect = SmeditToolEffect.READ_ONLY,
+        ),
+        SmeditToolDefinition(
+            name = "list_room_objects",
+            description = "Inspect every effective state-local PLM/object in one room. Returns ephemeral indices, exact compare-and-set fields, semantic categories, dedicated mutation guidance, and typed B703 scroll-trigger command streams. Reinspect after every object mutation.",
             inputSchema = objectSchema(
                 properties = mapOf("room_id" to stringSchema("Room id in hexadecimal, such as 91F8, 0x91F8, or $91F8.")),
                 required = listOf("room_id"),
@@ -1300,6 +1543,33 @@ class SmeditToolRegistry(private val access: SmeditWorkspaceAccess) {
             effect = SmeditToolEffect.MUTATION,
         ),
         SmeditToolDefinition(
+            name = "set_room_state_condition",
+            description = "Stage complete replacement of one non-default typed room-state condition for approval. First call get_room_state_graph, then copy the complete expected condition tree. Authored executable ASM predicates and the mandatory default fallthrough are intentionally excluded.",
+            inputSchema = objectSchema(
+                properties = mapOf(
+                    "room_id" to stringSchema("Target room id in hexadecimal."),
+                    "state_id" to stringSchema("Exact stable state id from get_room_state_graph."),
+                    "expected_condition" to stateConditionSchema("Complete current typed condition tree from get_room_state_graph."),
+                    "condition" to stateConditionSchema("Complete replacement typed condition tree."),
+                ),
+                required = listOf("room_id", "state_id", "expected_condition", "condition"),
+            ),
+            effect = SmeditToolEffect.MUTATION,
+        ),
+        SmeditToolDefinition(
+            name = "reorder_room_states",
+            description = "Stage replacement of one room's complete selector order for approval. Copy expected_state_ids from get_room_state_graph. The same identities must appear exactly once and the mandatory default state must remain last; order changes priority because the first true condition wins.",
+            inputSchema = objectSchema(
+                properties = mapOf(
+                    "room_id" to stringSchema("Target room id in hexadecimal."),
+                    "expected_state_ids" to stringArraySchema("Complete current ordered state-id list from get_room_state_graph."),
+                    "state_ids" to stringArraySchema("Complete replacement order containing the same state ids exactly once."),
+                ),
+                required = listOf("room_id", "expected_state_ids", "state_ids"),
+            ),
+            effect = SmeditToolEffect.MUTATION,
+        ),
+        SmeditToolDefinition(
             name = "configure_patch",
             description = "Stage enabling, disabling, or configuring one existing patch for explicit user approval. Use get_patch first and send canonical configuration keys. This never applies the change itself.",
             inputSchema = objectSchema(
@@ -1402,6 +1672,69 @@ class SmeditToolRegistry(private val access: SmeditWorkspaceAccess) {
                 required = listOf(
                     "operation", "room_id", "state_scope", "expected_plm_id", "expected_x", "expected_y",
                     "expected_item_parameter",
+                ),
+            ),
+            effect = SmeditToolEffect.MUTATION,
+        ),
+        SmeditToolDefinition(
+            name = "add_room_object",
+            description = "Stage one generic PLM/object addition in one exact room state for approval. Item PLMs, save stations, and B703 scroll triggers are rejected because their dedicated workflows coordinate collection flags, spawn records, or typed command streams.",
+            inputSchema = objectSchema(
+                properties = mapOf(
+                    "room_id" to stringSchema("Target room id in hexadecimal."),
+                    "state_id" to stringSchema("Exact stable state id from list_room_objects."),
+                    "plm_id" to integerSchema("Native PLM id from 1 through 65535.", 1, 0xFFFF),
+                    "x" to integerSchema("Zero-based room-block X coordinate.", 0, 255),
+                    "y" to integerSchema("Zero-based room-block Y coordinate.", 0, 255),
+                    "parameter" to integerSchema("Native PLM parameter word.", 0, 0xFFFF),
+                ),
+                required = listOf("room_id", "state_id", "plm_id", "x", "y", "parameter"),
+            ),
+            effect = SmeditToolEffect.MUTATION,
+        ),
+        SmeditToolDefinition(
+            name = "edit_room_object",
+            description = "Stage an exact generic PLM/object update or removal in one room state. First call list_room_objects and copy its state-local index plus all four expected fields. Item PLMs, save stations, and scroll triggers remain owned by their dedicated workflows.",
+            inputSchema = objectSchema(
+                properties = mapOf(
+                    "operation" to enumSchema("Object edit operation.", listOf("update", "remove")),
+                    "room_id" to stringSchema("Target room id in hexadecimal."),
+                    "state_id" to stringSchema("Exact stable state id from list_room_objects."),
+                    "object_index" to integerSchema("Exact state-local object index from list_room_objects.", 0, 255),
+                    "expected_plm_id" to integerSchema("Exact current PLM id.", 1, 0xFFFF),
+                    "expected_x" to integerSchema("Exact current room-block X coordinate.", 0, 255),
+                    "expected_y" to integerSchema("Exact current room-block Y coordinate.", 0, 255),
+                    "expected_parameter" to integerSchema("Exact current parameter word.", 0, 0xFFFF),
+                    "plm_id" to integerSchema("Optional replacement PLM id.", 1, 0xFFFF),
+                    "x" to integerSchema("Optional replacement room-block X coordinate.", 0, 255),
+                    "y" to integerSchema("Optional replacement room-block Y coordinate.", 0, 255),
+                    "parameter" to integerSchema("Optional replacement parameter word.", 0, 0xFFFF),
+                ),
+                required = listOf(
+                    "operation", "room_id", "state_id", "object_index", "expected_plm_id", "expected_x",
+                    "expected_y", "expected_parameter",
+                ),
+            ),
+            effect = SmeditToolEffect.MUTATION,
+        ),
+        SmeditToolDefinition(
+            name = "set_room_scroll_trigger_commands",
+            description = "Stage replacement of one B703 scroll trigger's complete typed command stream in one exact state. This does not modify the room-entry Red/Blue/Green grid. First call list_room_objects and copy the trigger index, all four object fields, and the complete expected command list.",
+            inputSchema = objectSchema(
+                properties = mapOf(
+                    "room_id" to stringSchema("Target room id in hexadecimal."),
+                    "state_id" to stringSchema("Exact stable state id from list_room_objects."),
+                    "object_index" to integerSchema("Exact state-local B703 object index from list_room_objects.", 0, 255),
+                    "expected_plm_id" to integerSchema("Must be the exact current B703 PLM id.", 1, 0xFFFF),
+                    "expected_x" to integerSchema("Exact current room-block X coordinate.", 0, 255),
+                    "expected_y" to integerSchema("Exact current room-block Y coordinate.", 0, 255),
+                    "expected_parameter" to integerSchema("Exact current parameter word.", 0, 0xFFFF),
+                    "expected_commands" to scrollTriggerCommandsSchema("Complete current command list from list_room_objects."),
+                    "commands" to scrollTriggerCommandsSchema("Complete replacement command list. Values are 0=Red, 1=Blue, and 2=Green."),
+                ),
+                required = listOf(
+                    "room_id", "state_id", "object_index", "expected_plm_id", "expected_x", "expected_y",
+                    "expected_parameter", "expected_commands", "commands",
                 ),
             ),
             effect = SmeditToolEffect.MUTATION,
@@ -1585,6 +1918,7 @@ class SmeditToolRegistry(private val access: SmeditWorkspaceAccess) {
 
     private val definitionsByName = definitions.associateBy(SmeditToolDefinition::name)
     private val json = Json { encodeDefaults = true }
+    private val graphJson = Json { encodeDefaults = false }
 
     fun definition(name: String): SmeditToolDefinition? = definitionsByName[name]
 
@@ -1615,6 +1949,24 @@ class SmeditToolRegistry(private val access: SmeditWorkspaceAccess) {
                     val room = access.room(roomId)
                         ?: return failure("room_not_found", "No readable room exists at ${formatRoomId(roomId)}.")
                     success(json.encodeToJsonElement(SmeditRoomDetails.serializer(), room))
+                }
+                "inspect_room_runtime" -> {
+                    val rawId = arguments.string("room_id")
+                        ?: return failure("invalid_arguments", "room_id is required.")
+                    val roomId = parseRoomId(rawId)
+                        ?: return failure("invalid_room_id", "'$rawId' is not a 16-bit hexadecimal room id.")
+                    val runtime = access.roomRuntime(roomId)
+                        ?: return failure("room_runtime_unavailable", "The joined runtime view for ${formatRoomId(roomId)} is not safely readable.")
+                    success(graphJson.encodeToJsonElement(SmeditRoomRuntimeDetails.serializer(), runtime))
+                }
+                "get_room_state_graph" -> {
+                    val rawId = arguments.string("room_id")
+                        ?: return failure("invalid_arguments", "room_id is required.")
+                    val roomId = parseRoomId(rawId)
+                        ?: return failure("invalid_room_id", "'$rawId' is not a 16-bit hexadecimal room id.")
+                    val graph = access.roomStateGraph(roomId)
+                        ?: return failure("room_state_graph_unavailable", "The state graph for ${formatRoomId(roomId)} is not safely readable.")
+                    success(graphJson.encodeToJsonElement(SmeditRoomStateGraphDetails.serializer(), graph))
                 }
                 "list_music_tracks" -> {
                     val query = arguments.string("query")?.trim().orEmpty()
@@ -1742,6 +2094,15 @@ class SmeditToolRegistry(private val access: SmeditWorkspaceAccess) {
                     val details = access.roomItems(roomId)
                         ?: return failure("room_not_found", "No readable room exists at ${formatRoomId(roomId)}.")
                     success(json.encodeToJsonElement(SmeditRoomItemsDetails.serializer(), details))
+                }
+                "list_room_objects" -> {
+                    val rawId = arguments.string("room_id")
+                        ?: return failure("invalid_arguments", "room_id is required.")
+                    val roomId = parseRoomId(rawId)
+                        ?: return failure("invalid_room_id", "'$rawId' is not a 16-bit hexadecimal room id.")
+                    val details = access.roomObjects(roomId)
+                        ?: return failure("room_objects_unavailable", "Room objects for ${formatRoomId(roomId)} are not safely readable.")
+                    success(json.encodeToJsonElement(SmeditRoomObjectsDetails.serializer(), details))
                 }
                 "list_room_enemies" -> {
                     val rawId = arguments.string("room_id")
@@ -2135,6 +2496,54 @@ class SmeditToolRegistry(private val access: SmeditWorkspaceAccess) {
                 put("required", JsonArray(listOf("state_id", "x", "y", "expected_value", "value").map(::JsonPrimitive)))
                 put("additionalProperties", false)
             })
+        }
+
+        private fun scrollTriggerCommandsSchema(description: String) = buildJsonObject {
+            put("type", "array")
+            put("description", description)
+            put("maxItems", 128)
+            put("items", buildJsonObject {
+                put("type", "object")
+                put("properties", buildJsonObject {
+                    put("screen_index", integerSchema("Zero-based row-major room screen index.", 0, 255))
+                    put("value", integerSchema("Scroll value: 0=Red, 1=Blue, 2=Green.", 0, 2))
+                })
+                put("required", JsonArray(listOf("screen_index", "value").map(::JsonPrimitive)))
+                put("additionalProperties", false)
+            })
+        }
+
+        private fun stateConditionSchema(description: String, depth: Int = 0): JsonObject = buildJsonObject {
+            put("type", "object")
+            put("description", description)
+            put("properties", buildJsonObject {
+                put("kind", enumSchema("Typed condition kind.", ProjectRoomStateConditionKind.entries.map { it.name }))
+                put("argument", integerSchema("Optional native/semantic argument word.", 0, 0xFFFF))
+                put("negated", booleanSchema("Whether to invert this condition. Defaults to false."))
+                put("source_door", buildJsonObject {
+                    put("type", "object")
+                    put("description", "Optional stable authored DoorDef identity for INCOMING_DOOR; mutually exclusive with argument.")
+                    put("properties", buildJsonObject {
+                        put("room_id", stringSchema("Owning hexadecimal room id."))
+                        put("project_room_id", stringSchema("Owning project-room identity; mutually exclusive with room_id."))
+                        put("identity", integerSchema("Stable DoorDef declaration identity.", 0, 0xFFFF))
+                    })
+                    put("required", JsonArray(listOf("identity").map(::JsonPrimitive)))
+                    put("additionalProperties", false)
+                })
+                put("children", buildJsonObject {
+                    put("type", "array")
+                    put("description", "Child trees for ALL_OF/ANY_OF; omit or use an empty list for leaf conditions.")
+                    put("maxItems", 64)
+                    put("items", if (depth < 8) stateConditionSchema("Nested typed condition.", depth + 1) else buildJsonObject {
+                        put("type", "object")
+                        put("properties", buildJsonObject {})
+                        put("additionalProperties", false)
+                    })
+                })
+            })
+            put("required", JsonArray(listOf("kind").map(::JsonPrimitive)))
+            put("additionalProperties", false)
         }
 
         private fun musicNoteOperationsSchema() = buildJsonObject {

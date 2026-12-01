@@ -2,6 +2,8 @@ package com.supermetroid.editor.ai
 
 import com.supermetroid.editor.api.SmeditPlacedEnemy
 import com.supermetroid.editor.api.SmeditRoomDoor
+import com.supermetroid.editor.api.SmeditRoomObject
+import com.supermetroid.editor.data.ProjectRoomStateCondition
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
@@ -54,6 +56,19 @@ data class StoredAiRoomStateFieldsMutationPlan(
 )
 
 @Serializable
+data class StoredAiRoomStateGraphMutationPlan(
+    val operation: String,
+    val roomId: String,
+    val roomName: String,
+    val stateId: String? = null,
+    val sourceManaged: Boolean,
+    val beforeOrder: List<String> = emptyList(),
+    val afterOrder: List<String> = emptyList(),
+    val beforeCondition: ProjectRoomStateCondition? = null,
+    val afterCondition: ProjectRoomStateCondition? = null,
+)
+
+@Serializable
 data class StoredAiPaletteColorChange(
     val index: Int,
     val row: Int,
@@ -95,6 +110,18 @@ data class StoredAiItemMutationPlan(
     val stateScope: String,
     val stateIds: List<String> = emptyList(),
     val sourceManaged: Boolean,
+)
+
+@Serializable
+data class StoredAiRoomObjectMutationPlan(
+    val operation: String,
+    val roomId: String,
+    val roomName: String,
+    val stateId: String,
+    val stateCondition: String,
+    val sourceManaged: Boolean,
+    val before: SmeditRoomObject? = null,
+    val after: SmeditRoomObject? = null,
 )
 
 @Serializable
@@ -211,10 +238,12 @@ data class StoredAiMutationPlan(
     val protectedRoomPreview: List<String> = emptyList(),
     val kind: String = "ROOM_MUSIC",
     val roomStateFields: StoredAiRoomStateFieldsMutationPlan? = null,
+    val stateGraph: StoredAiRoomStateGraphMutationPlan? = null,
     val patch: StoredAiPatchMutationPlan? = null,
     val fx: StoredAiRoomFxMutationPlan? = null,
     val palette: StoredAiPaletteMutationPlan? = null,
     val item: StoredAiItemMutationPlan? = null,
+    val objectMutation: StoredAiRoomObjectMutationPlan? = null,
     val enemy: StoredAiEnemyMutationPlan? = null,
     val roomScrolls: StoredAiRoomScrollsMutationPlan? = null,
     val door: StoredAiDoorMutationPlan? = null,

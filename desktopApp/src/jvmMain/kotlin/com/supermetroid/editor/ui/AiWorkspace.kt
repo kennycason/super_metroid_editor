@@ -70,10 +70,12 @@ import com.supermetroid.editor.ai.StoredAiPatchValueChange
 import com.supermetroid.editor.ai.StoredAiRoomFxMutationPlan
 import com.supermetroid.editor.ai.StoredAiRoomStateFieldChange
 import com.supermetroid.editor.ai.StoredAiRoomStateFieldsMutationPlan
+import com.supermetroid.editor.ai.StoredAiRoomStateGraphMutationPlan
 import com.supermetroid.editor.ai.StoredAiPaletteColorChange
 import com.supermetroid.editor.ai.StoredAiPaletteMutationPlan
 import com.supermetroid.editor.ai.StoredAiPaletteTargetMutationPlan
 import com.supermetroid.editor.ai.StoredAiItemMutationPlan
+import com.supermetroid.editor.ai.StoredAiRoomObjectMutationPlan
 import com.supermetroid.editor.ai.StoredAiEnemyMutationPlan
 import com.supermetroid.editor.ai.StoredAiRoomScrollChangePlan
 import com.supermetroid.editor.ai.StoredAiRoomScrollsMutationPlan
@@ -93,10 +95,12 @@ import com.supermetroid.editor.api.SmeditPatchValueChange
 import com.supermetroid.editor.api.SmeditRoomFxMutationPlan
 import com.supermetroid.editor.api.SmeditRoomStateFieldChange
 import com.supermetroid.editor.api.SmeditRoomStateFieldsMutationPlan
+import com.supermetroid.editor.api.SmeditRoomStateGraphMutationPlan
 import com.supermetroid.editor.api.SmeditPaletteColorChange
 import com.supermetroid.editor.api.SmeditPaletteMutationPlan
 import com.supermetroid.editor.api.SmeditPaletteTargetMutationPlan
 import com.supermetroid.editor.api.SmeditItemMutationPlan
+import com.supermetroid.editor.api.SmeditRoomObjectMutationPlan
 import com.supermetroid.editor.api.SmeditEnemyMutationPlan
 import com.supermetroid.editor.api.SmeditRoomScrollChangePlan
 import com.supermetroid.editor.api.SmeditRoomScrollsMutationPlan
@@ -106,6 +110,8 @@ import com.supermetroid.editor.api.SmeditRoomTilesMutationPlan
 import com.supermetroid.editor.api.SmeditMusicMutationPlan
 import com.supermetroid.editor.api.SmeditMusicInstrumentMutationChange
 import com.supermetroid.editor.data.AppConfig
+import com.supermetroid.editor.data.ProjectRoomStateCondition
+import com.supermetroid.editor.data.ProjectRoomStateConditionKind
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -458,6 +464,19 @@ class AiWorkspaceState(
                 },
             )
         },
+        stateGraph = stateGraph?.let { graph ->
+            StoredAiRoomStateGraphMutationPlan(
+                operation = graph.operation,
+                roomId = graph.roomId,
+                roomName = graph.roomName,
+                stateId = graph.stateId,
+                sourceManaged = graph.sourceManaged,
+                beforeOrder = graph.beforeOrder,
+                afterOrder = graph.afterOrder,
+                beforeCondition = graph.beforeCondition,
+                afterCondition = graph.afterCondition,
+            )
+        },
         patch = patch?.let { patch ->
             StoredAiPatchMutationPlan(
                 patchId = patch.patchId,
@@ -522,6 +541,18 @@ class AiWorkspaceState(
                 stateScope = item.stateScope,
                 stateIds = item.stateIds,
                 sourceManaged = item.sourceManaged,
+            )
+        },
+        objectMutation = objectMutation?.let { objectPlan ->
+            StoredAiRoomObjectMutationPlan(
+                operation = objectPlan.operation,
+                roomId = objectPlan.roomId,
+                roomName = objectPlan.roomName,
+                stateId = objectPlan.stateId,
+                stateCondition = objectPlan.stateCondition,
+                sourceManaged = objectPlan.sourceManaged,
+                before = objectPlan.before,
+                after = objectPlan.after,
             )
         },
         enemy = enemy?.let { enemy ->
@@ -653,6 +684,19 @@ class AiWorkspaceState(
                 },
             )
         },
+        stateGraph = stateGraph?.let { graph ->
+            SmeditRoomStateGraphMutationPlan(
+                operation = graph.operation,
+                roomId = graph.roomId,
+                roomName = graph.roomName,
+                stateId = graph.stateId,
+                sourceManaged = graph.sourceManaged,
+                beforeOrder = graph.beforeOrder,
+                afterOrder = graph.afterOrder,
+                beforeCondition = graph.beforeCondition,
+                afterCondition = graph.afterCondition,
+            )
+        },
         patch = patch?.let { patch ->
             SmeditPatchMutationPlan(
                 patchId = patch.patchId,
@@ -717,6 +761,18 @@ class AiWorkspaceState(
                 stateScope = item.stateScope,
                 stateIds = item.stateIds,
                 sourceManaged = item.sourceManaged,
+            )
+        },
+        objectMutation = objectMutation?.let { objectPlan ->
+            SmeditRoomObjectMutationPlan(
+                operation = objectPlan.operation,
+                roomId = objectPlan.roomId,
+                roomName = objectPlan.roomName,
+                stateId = objectPlan.stateId,
+                stateCondition = objectPlan.stateCondition,
+                sourceManaged = objectPlan.sourceManaged,
+                before = objectPlan.before,
+                after = objectPlan.after,
             )
         },
         enemy = enemy?.let { enemy ->
@@ -1828,6 +1884,22 @@ private suspend fun LazyListState.scrollConversationToBottom(expectedItemCount: 
     if (hiddenBottom > 0) scrollBy(hiddenBottom.toFloat())
 }
 
+private fun ProjectRoomStateCondition.aiPreview(): String {
+    val body = when (kind) {
+        ProjectRoomStateConditionKind.ALL_OF,
+        ProjectRoomStateConditionKind.ANY_OF -> {
+            val separator = if (kind == ProjectRoomStateConditionKind.ALL_OF) " AND " else " OR "
+            children.joinToString(separator = separator, prefix = "(", postfix = ")") { it.aiPreview() }
+        }
+        else -> buildString {
+            append(kind.name.lowercase().replace('_', ' '))
+            sourceDoor?.let { append(" [${it.caption}]") }
+                ?: argument?.let { append(" [$it / 0x${it.toString(16).uppercase().padStart(4, '0')}]") }
+        }
+    }
+    return if (negated) "NOT $body" else body
+}
+
 @Composable
 private fun AiMutationApprovalCard(
     state: AiWorkspaceState,
@@ -1946,6 +2018,27 @@ private fun AiMutationApprovalCard(
                         fontSize = fs.detail,
                     )
                 }
+                SmeditMutationPlanKind.STATE_GRAPH -> plan.stateGraph?.let { graph ->
+                    AiSmartText(
+                        "${graph.roomName} (${graph.roomId})" + (graph.stateId?.let { " · state $it" } ?: ""),
+                        smartLinkRoomIds,
+                        asmSmartLinksEnabled,
+                        onSmartLink,
+                        fontSize = fs.detail,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    if (graph.operation == "reorder") {
+                        Text("Before: ${graph.beforeOrder.joinToString(" → ")}", fontSize = fs.detail)
+                        Text("After: ${graph.afterOrder.joinToString(" → ")}", fontSize = fs.detail)
+                    } else {
+                        Text("Before: ${graph.beforeCondition?.aiPreview() ?: "unavailable"}", fontSize = fs.detail)
+                        Text("After: ${graph.afterCondition?.aiPreview() ?: "unavailable"}", fontSize = fs.detail)
+                    }
+                    Text(
+                        if (graph.sourceManaged) "Writes project ASM selector source" else "Writes the project room-state graph",
+                        fontSize = fs.detail,
+                    )
+                }
                 SmeditMutationPlanKind.PATCH -> plan.patch?.let { patch ->
                     Text(
                         "${patch.patchName} · ${if (patch.beforeEnabled) "enabled" else "disabled"} → " +
@@ -2046,6 +2139,41 @@ private fun AiMutationApprovalCard(
                     )
                     Text(
                         if (item.sourceManaged) "Writes project ASM object source" else "Writes the project room model",
+                        fontSize = fs.detail,
+                    )
+                }
+                SmeditMutationPlanKind.OBJECT -> plan.objectMutation?.let { objectPlan ->
+                    AiSmartText(
+                        "${objectPlan.roomName} (${objectPlan.roomId}) · state ${objectPlan.stateId} · ${objectPlan.stateCondition}",
+                        smartLinkRoomIds,
+                        asmSmartLinksEnabled,
+                        onSmartLink,
+                        fontSize = fs.detail,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    val before = objectPlan.before
+                    val after = objectPlan.after
+                    when {
+                        before == null && after != null -> Text(
+                            "Add [${after.index}] ${after.name} ${after.plmIdHex} at (${after.x}, ${after.y}), parameter ${after.parameterHex}",
+                            fontSize = fs.detail,
+                        )
+                        before != null && after == null -> Text(
+                            "Remove [${before.index}] ${before.name} ${before.plmIdHex} at (${before.x}, ${before.y})",
+                            fontSize = fs.detail,
+                        )
+                        before != null && after != null && objectPlan.operation == "scroll_commands" -> Text(
+                            "Replace [${before.index}] scroll stream: ${before.scrollCommands?.size ?: 0} → ${after.scrollCommands?.size ?: 0} command(s)",
+                            fontSize = fs.detail,
+                        )
+                        before != null && after != null -> Text(
+                            "Update [${before.index}] ${before.plmIdHex} (${before.x}, ${before.y}) ${before.parameterHex} → " +
+                                "${after.plmIdHex} (${after.x}, ${after.y}) ${after.parameterHex}",
+                            fontSize = fs.detail,
+                        )
+                    }
+                    Text(
+                        if (objectPlan.sourceManaged) "Writes project ASM object/scroll source" else "Writes the state-local project room model",
                         fontSize = fs.detail,
                     )
                 }

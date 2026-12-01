@@ -160,6 +160,41 @@ class AsmRoomSelectorsSourceTest {
         assertFalse(f.editor.undo())
     }
 
+    @Test fun `AI selector planners stay unpublished and checked replacement rejects stale source`() = runBlocking {
+        val f = fixture()
+        val first = f.conditional()
+        val second = f.editor.addRoomState(
+            first,
+            projectRoomStateCondition(ProjectRoomStateConditionKind.EVENT_SET, 2),
+            f.parser,
+        )
+        f.adopt()
+        val selectors = f.bridge.selectors
+        val beforeCondition = selectors.sourceText()
+        val condition = projectRoomStateCondition(ProjectRoomStateConditionKind.EVENT_SET, 7, negated = true)
+
+        val plannedCondition = selectors.planCondition(0x91F8, first, condition)
+
+        assertEquals(beforeCondition, selectors.sourceText(), "Planning must not publish source")
+        assertEquals(condition, AsmRoomSelectorsSource(plannedCondition).resource(f.room).conditions.getValue(first))
+        selectors.replaceSource(beforeCondition, plannedCondition)
+        assertEquals(condition, selectors.view(0x91F8).resource!!.conditions.getValue(first))
+
+        val beforeOrder = selectors.sourceText()
+        val currentOrder = selectors.view(0x91F8).resource!!.order
+        val replacement = listOf(second, first, currentOrder.last())
+        val plannedOrder = selectors.planOrder(0x91F8, replacement)
+
+        assertEquals(beforeOrder, selectors.sourceText(), "Order planning must not publish source")
+        assertEquals(replacement, AsmRoomSelectorsSource(plannedOrder).resource(f.room).order)
+        selectors.replaceSource(beforeOrder, plannedOrder)
+        assertEquals(replacement, selectors.view(0x91F8).resource!!.order)
+        assertFailsWith<IllegalArgumentException> {
+            selectors.replaceSource(beforeOrder, beforeOrder)
+        }
+        assertEquals(plannedOrder, selectors.sourceText(), "A stale compare-and-set must not overwrite source")
+    }
+
     @Test fun `source branch order reorders stable identities without changing resource ownership and exports in source order`() = runBlocking {
         val f = fixture()
         val first = f.conditional()

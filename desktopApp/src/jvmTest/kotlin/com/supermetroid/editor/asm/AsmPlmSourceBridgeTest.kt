@@ -702,6 +702,29 @@ class AsmPlmSourceBridgeTest {
         assertEquals(commands, bridge.scrollCommands(0x91F8, "state-1", trigger))
     }
 
+    @Test fun `typed scroll planner is non publishing and checks the exact state local handle`() = runBlocking {
+        val (_, bridge, project) = fixture()
+        val room = project.getOrCreateRoom(0x91F8)
+        room.ensureStateManifest(bridge.catalog.parser)
+        bridge.migrateRoom(room.roomId, "Landing Site")
+        val stateId = room.states.first().id
+        bridge.editScroll(room.roomId, stateId, 4, 5, listOf(com.supermetroid.editor.data.ScrollCommand(0, 1)))
+        val document = assertNotNull(bridge.managedView(room.roomId, stateId).document)
+        val index = document.entries.indexOfFirst { it.id == 0xB703 }
+        val trigger = document.entries[index]
+        val before = bridge.sourceText()
+        val replacement = listOf(com.supermetroid.editor.data.ScrollCommand(1, 2))
+
+        val planned = bridge.planScrollEdit(room.roomId, stateId, index, trigger, replacement)
+
+        assertEquals(before, bridge.sourceText(), "Planning must not publish source")
+        assertNotEquals(before, planned)
+        assertFails { bridge.planScrollEdit(room.roomId, stateId, index + 1, trigger, replacement) }
+        bridge.replaceManagedSource(before, planned)
+        val updated = bridge.managedView(room.roomId, stateId).document!!.entries.single { it.id == 0xB703 }
+        assertEquals(replacement, bridge.scrollCommands(room.roomId, stateId, updated))
+    }
+
     private suspend fun fixture(withLevelData: Boolean = false, withSaveData: Boolean = false, withSecondArea: Boolean = false): Triple<AsmWorkspaceState, AsmPlmSourceBridge, SmEditProject> {
         val root = File(directory, "reference")
         val src = File(root, "src").apply { mkdirs() }

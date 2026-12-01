@@ -278,6 +278,41 @@ internal class AsmPlmSourceBridge(
         workspace.replaceProjectSource(PLM_SOURCE_FILE, source.text, AsmRoomObjectSource(result, catalog.symbols, context.identities()).withComments(roomId, describePlm))
     }
 
+    /** Build one state-local typed scroll-stream replacement without publishing source. */
+    fun planScrollEdit(
+        roomId: Int,
+        stateId: String,
+        objectIndex: Int,
+        expected: RomParser.PlmEntry,
+        commands: List<ScrollCommand>,
+    ): String {
+        require(expected.id == 0xB703) { "Only a B703 scroll trigger has a typed command stream." }
+        val view = managedView(roomId, stateId)
+        require(view.problem == null) { view.problem ?: "Invalid room object source." }
+        val document = requireNotNull(view.document) { "No current room object source." }
+        require(document.entries.getOrNull(objectIndex) == expected) {
+            "The scroll trigger changed after inspection; run list_room_objects again."
+        }
+        require(document.entries.count { it.id == 0xB703 && it.x == expected.x && it.y == expected.y } == 1) {
+            "Multiple scroll triggers occupy this tile; resolve them in ASM before editing commands."
+        }
+        val room = project().rooms.getValue(project().roomKey(roomId))
+        val (width, height) = dimensions(roomId)
+        val source = managedSource()
+        val result = source.editScroll(
+            room,
+            stateId,
+            expected.x,
+            expected.y,
+            commands,
+            width,
+            height,
+            externalObjectReferences(),
+            allStates = false,
+        )
+        return AsmRoomObjectSource(result, catalog.symbols, context.identities()).withComments(roomId, describePlm)
+    }
+
     fun saveResources(roomId: Int): List<SourceSaveResource> = managedSource().saveResources(roomId)
 
     /** The shared codecs validate bytes; this live lens also validates symbolic/retargeted doors. */

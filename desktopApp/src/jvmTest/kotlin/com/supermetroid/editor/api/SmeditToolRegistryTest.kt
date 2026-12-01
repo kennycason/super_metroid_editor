@@ -21,14 +21,16 @@ class SmeditToolRegistryTest {
     fun `registry publishes transport neutral read and approval backed mutation schemas`() {
         assertEquals(
             setOf(
-                "get_workspace_summary", "list_rooms", "get_room", "list_patches", "get_patch",
+                "get_workspace_summary", "list_rooms", "get_room", "inspect_room_runtime", "get_room_state_graph", "list_patches", "get_patch",
                 "list_room_fx", "get_editor_settings", "search_docs", "read_doc", "search_asm",
                 "list_project_files", "search_project_files", "read_project_file", "list_asm_files", "read_asm_file",
                 "get_project_changes", "validate_project", "find_resource_usages",
-                "list_palettes", "get_palette", "list_item_types", "list_room_items", "list_room_enemies", "list_room_scrolls", "list_room_doors",
+                "list_palettes", "get_palette", "list_item_types", "list_room_items", "list_room_objects", "list_room_enemies", "list_room_scrolls", "list_room_doors",
                 "inspect_room_tiles", "find_room_tiles", "get_tileset_metatile",
                 "list_music_tracks", "get_music_track", "get_music_instruments",
-                "set_room_music", "set_room_state_fields", "configure_patch", "set_room_fx", "set_palette_colors", "place_item", "edit_room_item",
+                "set_room_music", "set_room_state_fields", "set_room_state_condition", "reorder_room_states",
+                "configure_patch", "set_room_fx", "set_palette_colors", "place_item", "edit_room_item",
+                "add_room_object", "edit_room_object", "set_room_scroll_trigger_commands",
                 "add_room_enemy", "edit_room_enemy", "set_room_scrolls", "edit_room_door", "set_room_tiles",
                 "clone_music_track", "rename_music_track", "replace_music_track", "edit_music_track", "edit_music_instruments",
             ),
@@ -36,11 +38,16 @@ class SmeditToolRegistryTest {
         )
         assertEquals(SmeditToolEffect.MUTATION, registry.definition("set_room_music")?.effect)
         assertEquals(SmeditToolEffect.MUTATION, registry.definition("set_room_state_fields")?.effect)
+        assertEquals(SmeditToolEffect.MUTATION, registry.definition("set_room_state_condition")?.effect)
+        assertEquals(SmeditToolEffect.MUTATION, registry.definition("reorder_room_states")?.effect)
         assertEquals(SmeditToolEffect.MUTATION, registry.definition("configure_patch")?.effect)
         assertEquals(SmeditToolEffect.MUTATION, registry.definition("set_room_fx")?.effect)
         assertEquals(SmeditToolEffect.MUTATION, registry.definition("set_palette_colors")?.effect)
         assertEquals(SmeditToolEffect.MUTATION, registry.definition("place_item")?.effect)
         assertEquals(SmeditToolEffect.MUTATION, registry.definition("edit_room_item")?.effect)
+        assertEquals(SmeditToolEffect.MUTATION, registry.definition("add_room_object")?.effect)
+        assertEquals(SmeditToolEffect.MUTATION, registry.definition("edit_room_object")?.effect)
+        assertEquals(SmeditToolEffect.MUTATION, registry.definition("set_room_scroll_trigger_commands")?.effect)
         assertEquals(SmeditToolEffect.MUTATION, registry.definition("add_room_enemy")?.effect)
         assertEquals(SmeditToolEffect.MUTATION, registry.definition("edit_room_enemy")?.effect)
         assertEquals(SmeditToolEffect.MUTATION, registry.definition("set_room_scrolls")?.effect)
@@ -89,8 +96,10 @@ class SmeditToolRegistryTest {
         assertTrue(
             registry.definitions.filterNot {
                 it.name in setOf(
-                    "set_room_music", "set_room_state_fields", "configure_patch", "set_room_fx", "set_palette_colors",
-                    "place_item", "edit_room_item", "add_room_enemy", "edit_room_enemy", "set_room_scrolls", "edit_room_door", "set_room_tiles", "clone_music_track", "rename_music_track", "replace_music_track", "edit_music_track",
+                    "set_room_music", "set_room_state_fields", "set_room_state_condition", "reorder_room_states",
+                    "configure_patch", "set_room_fx", "set_palette_colors",
+                    "place_item", "edit_room_item", "add_room_object", "edit_room_object", "set_room_scroll_trigger_commands",
+                    "add_room_enemy", "edit_room_enemy", "set_room_scrolls", "edit_room_door", "set_room_tiles", "clone_music_track", "rename_music_track", "replace_music_track", "edit_music_track",
                     "edit_music_instruments",
                 )
             }
@@ -157,6 +166,50 @@ class SmeditToolRegistryTest {
     }
 
     @Test
+    fun `state graph exposes copyable typed trees order and shared resources`() {
+        val result = registry.execute("get_room_state_graph", buildJsonObject { put("room_id", "91F8") })
+
+        assertFalse(result.isError)
+        val graph = result.output.getValue("data").jsonObject
+        assertEquals(listOf("state-1", "state-2"), graph.getValue("states").jsonArray.map {
+            it.jsonObject.getValue("id").jsonPrimitive.content
+        })
+        val conditional = graph.getValue("states").jsonArray.first().jsonObject
+        val condition = conditional.getValue("condition").jsonObject
+        assertEquals("ALL_OF", condition.getValue("kind").jsonPrimitive.content)
+        assertFalse("argumentKind" in condition)
+        assertFalse("routineCode" in condition)
+        assertFalse("sourceDoor" in condition)
+        val incomingDoor = condition.getValue("children").jsonArray.last().jsonObject
+            .getValue("source_door").jsonObject
+        assertEquals("0x91F8", incomingDoor.getValue("room_id").jsonPrimitive.content)
+        assertFalse("project_room_id" in incomingDoor)
+        val group = graph.getValue("sharedResources").jsonArray.single().jsonObject
+        assertEquals("level", group.getValue("kind").jsonPrimitive.content)
+        assertEquals(listOf("state-1", "state-2"), group.getValue("stateIds").jsonArray.map {
+            it.jsonPrimitive.content
+        })
+    }
+
+    @Test
+    fun `runtime inspection joins state resources and actionable problems`() {
+        val result = registry.execute("inspect_room_runtime", buildJsonObject { put("room_id", "91F8") })
+
+        assertFalse(result.isError)
+        val runtime = result.output.getValue("data").jsonObject
+        val state = runtime.getValue("states").jsonArray.single().jsonObject
+        assertEquals("state-1", state.getValue("id").jsonPrimitive.content)
+        assertEquals(2, state.getValue("objects").jsonArray.size)
+        assertEquals(1, state.getValue("enemies").jsonArray.size)
+        assertEquals(4, state.getValue("initialScrollCells").jsonArray.size)
+        assertEquals(1, runtime.getValue("doors").jsonArray.size)
+        assertEquals("fixture_problem", runtime.getValue("problems").jsonArray.single().jsonObject
+            .getValue("code").jsonPrimitive.content)
+        assertEquals("validate_project", runtime.getValue("problems").jsonArray.single().jsonObject
+            .getValue("suggestedTool").jsonPrimitive.content)
+    }
+
+    @Test
     fun `enemy inspection returns exact state local handles and paired graphics`() {
         val result = registry.execute("list_room_enemies", buildJsonObject { put("room_id", "91F8") })
 
@@ -170,6 +223,25 @@ class SmeditToolRegistryTest {
         val graphics = state.getValue("graphics").jsonArray.single().jsonObject
         assertEquals(0xD13F, graphics.getValue("enemyId").jsonPrimitive.content.toInt())
         assertEquals(1, graphics.getValue("paletteOffset").jsonPrimitive.content.toInt())
+    }
+
+    @Test
+    fun `object inspection returns exact handles categories and typed trigger streams`() {
+        val result = registry.execute("list_room_objects", buildJsonObject { put("room_id", "91F8") })
+
+        assertFalse(result.isError)
+        val objects = result.output.getValue("data").jsonObject.getValue("states").jsonArray.single().jsonObject
+            .getValue("objects").jsonArray
+        val generic = objects.first().jsonObject
+        assertEquals(0, generic.getValue("index").jsonPrimitive.content.toInt())
+        assertEquals("generic", generic.getValue("category").jsonPrimitive.content)
+        assertTrue(generic.getValue("genericEditable").jsonPrimitive.content.toBoolean())
+        val trigger = objects.last().jsonObject
+        assertEquals("scroll_trigger", trigger.getValue("category").jsonPrimitive.content)
+        assertEquals("set_room_scroll_trigger_commands", trigger.getValue("mutationTool").jsonPrimitive.content)
+        val command = trigger.getValue("scrollCommands").jsonArray.single().jsonObject
+        assertEquals(3, command.getValue("screenIndex").jsonPrimitive.content.toInt())
+        assertEquals("Green", command.getValue("valueName").jsonPrimitive.content)
     }
 
     @Test
@@ -430,6 +502,97 @@ class SmeditToolRegistryTest {
             )
         } else null
 
+        override fun roomStateGraph(roomId: Int) = if (roomId == 0x91F8) {
+            val resources = SmeditRoomStateResourceLinks(
+                level = "level-1",
+                effects = "fx-1",
+                enemies = "enemies-1",
+                enemyGraphics = "gfx-1",
+                scrolling = "scrolls-1",
+                placedObjects = "plms-1",
+                background = "background-1",
+                specialXray = "xray-1",
+            )
+            SmeditRoomStateGraphDetails(
+                roomId = "0x91F8",
+                roomName = "Landing Site",
+                area = "Crateria",
+                selectorSourceManaged = false,
+                structuralSourceManaged = false,
+                states = listOf(
+                    SmeditRoomStateGraphState(
+                        id = "state-1",
+                        index = 0,
+                        sourceIndex = 0,
+                        summary = "All of: event 7; incoming door",
+                        defaultState = false,
+                        editable = true,
+                        condition = SmeditRoomStateCondition(
+                            kind = "ALL_OF",
+                            children = listOf(
+                                SmeditRoomStateCondition(kind = "EVENT_SET", argument = 7),
+                                SmeditRoomStateCondition(
+                                    kind = "INCOMING_DOOR",
+                                    sourceDoor = SmeditRoomStateDoorReference(roomId = "0x91F8", identity = 3),
+                                ),
+                            ),
+                        ),
+                        resources = resources,
+                    ),
+                    SmeditRoomStateGraphState(
+                        id = "state-2",
+                        index = 1,
+                        sourceIndex = 1,
+                        summary = "Standard (default)",
+                        defaultState = true,
+                        editable = false,
+                        condition = SmeditRoomStateCondition(kind = "DEFAULT"),
+                        resources = resources.copy(effects = "fx-2", enemies = "enemies-2", enemyGraphics = "gfx-2", scrolling = "scrolls-2", placedObjects = "plms-2", background = "background-2", specialXray = "xray-2"),
+                    ),
+                ),
+                sharedResources = listOf(SmeditRoomStateResourceGroup("level", "level-1", listOf("state-1", "state-2"))),
+            )
+        } else null
+
+        override fun roomRuntime(roomId: Int) = if (roomId == 0x91F8) {
+            val details = room(roomId)!!
+            val objectState = roomObjects(roomId)!!.states.single()
+            val enemyState = roomEnemies(roomId)!!.states.single()
+            val scrollState = roomScrolls(roomId)!!.states.single()
+            SmeditRoomRuntimeDetails(
+                roomId = details.id,
+                roomName = details.name,
+                area = details.area,
+                widthScreens = details.widthScreens,
+                heightScreens = details.heightScreens,
+                stateCount = 1,
+                sources = SmeditRoomRuntimeSources(false, false, false, false, false, false, false),
+                states = listOf(
+                    SmeditRoomRuntimeState(
+                        id = "state-1",
+                        index = 0,
+                        details = details.states.single(),
+                        selector = roomStateGraph(roomId)!!.states.first(),
+                        sharedResources = roomStateGraph(roomId)!!.sharedResources,
+                        objects = objectState.objects,
+                        killCount = enemyState.killCount,
+                        enemies = enemyState.enemies,
+                        enemyGraphics = enemyState.graphics,
+                        initialScrollResourceId = scrollState.resourceId,
+                        initialScrollCells = scrollState.cells,
+                    ),
+                ),
+                doors = roomDoors(roomId)!!.doors,
+                totalProblemCount = 1,
+                problemsTruncated = false,
+                problems = listOf(
+                    SmeditRoomRuntimeProblem(
+                        "WARNING", "Fixture", "fixture_problem", "Fixture problem", "state-1", "validate_project",
+                    ),
+                ),
+            )
+        } else null
+
         override fun musicTracks() = listOf(
             SmeditMusicTrackSummary(
                 id = "0C:05",
@@ -603,6 +766,33 @@ class SmeditToolRegistryTest {
                 heightBlocks = 32,
                 sourceManaged = false,
                 states = listOf(SmeditRoomItemState("state-1", 0, "Default", emptyList())),
+            )
+        } else null
+
+        override fun roomObjects(roomId: Int) = if (roomId == 0x91F8) {
+            SmeditRoomObjectsDetails(
+                roomId = "0x91F8",
+                roomName = "Landing Site",
+                widthBlocks = 32,
+                heightBlocks = 32,
+                widthScreens = 2,
+                heightScreens = 2,
+                sourceManaged = false,
+                states = listOf(
+                    SmeditRoomObjectState(
+                        id = "state-1",
+                        index = 0,
+                        condition = "Default",
+                        objects = listOf(
+                            SmeditRoomObject(0, 0xB700, "0xB700", "PLM 0xB700", "generic", 4, 5, 0, "0x0000", true, "edit_room_object"),
+                            SmeditRoomObject(
+                                1, 0xB703, "0xB703", "Scroll trigger", "scroll_trigger", 6, 7, 0x9000,
+                                "0x9000", false, "set_room_scroll_trigger_commands",
+                                listOf(SmeditScrollTriggerCommand(3, 1, 1, 2, "Green")),
+                            ),
+                        ),
+                    ),
+                ),
             )
         } else null
 

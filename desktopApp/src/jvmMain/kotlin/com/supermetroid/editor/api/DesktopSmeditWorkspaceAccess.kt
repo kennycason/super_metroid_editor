@@ -10,6 +10,7 @@ import com.supermetroid.editor.data.AppConfig
 import com.supermetroid.editor.data.Room
 import com.supermetroid.editor.data.RoomEdits
 import com.supermetroid.editor.data.RoomInfo
+import com.supermetroid.editor.data.ScrollCommand
 import com.supermetroid.editor.data.SmEditProject
 import com.supermetroid.editor.data.SmPatch
 import com.supermetroid.editor.data.MusicTrackEdit
@@ -143,6 +144,232 @@ internal class DesktopSmeditWorkspaceAccess(
             hasDistinctSourceMusic = sourceStateMusic.map { it.musicData to it.musicTrack }.distinct().size > 1,
             hasStateMusicEdits = hasStateMusicEdits,
             states = states,
+        )
+    }
+
+    override fun roomRuntime(roomId: Int): SmeditRoomRuntimeDetails? {
+        val currentParser = parser() ?: return null
+        val room = room(roomId) ?: return null
+        val graph = roomStateGraph(roomId)
+        val objects = roomObjects(roomId)
+        val enemies = roomEnemies(roomId)
+        val scrolls = roomScrolls(roomId)
+        val doors = roomDoors(roomId)
+        val problems = mutableListOf<SmeditRoomRuntimeProblem>()
+
+        fun unavailable(component: String, tool: String) {
+            problems += SmeditRoomRuntimeProblem(
+                severity = "ERROR",
+                category = "Runtime inspection",
+                code = "${component}_unavailable",
+                message = "The room's $component component could not be decoded safely.",
+                suggestedTool = tool,
+            )
+        }
+        if (graph == null) unavailable("state_graph", "get_room_state_graph")
+        if (objects == null) unavailable("objects", "list_room_objects")
+        if (enemies == null) unavailable("enemies", "list_room_enemies")
+        if (scrolls == null) unavailable("initial_scrolls", "list_room_scrolls")
+        if (doors == null) unavailable("doors", "list_room_doors")
+
+        val expectedStateIds = room.states.map { it.id }
+        fun reportStateMismatch(component: String, actual: List<String>, tool: String) {
+            if (actual == expectedStateIds) return
+            problems += SmeditRoomRuntimeProblem(
+                severity = "ERROR",
+                category = "Runtime inspection",
+                code = "${component}_state_mismatch",
+                message = "$component states ${actual.joinToString()} do not match runtime order ${expectedStateIds.joinToString()}.",
+                suggestedTool = tool,
+            )
+        }
+        graph?.let { reportStateMismatch("state_graph", it.states.map { state -> state.id }, "get_room_state_graph") }
+        objects?.let { reportStateMismatch("objects", it.states.map { state -> state.id }, "list_room_objects") }
+        enemies?.let { reportStateMismatch("enemies", it.states.map { state -> state.id }, "list_room_enemies") }
+        scrolls?.let { reportStateMismatch("initial_scrolls", it.states.map { state -> state.id }, "list_room_scrolls") }
+
+        val graphById = graph?.states.orEmpty().associateBy { it.id }
+        val objectsById = objects?.states.orEmpty().associateBy { it.id }
+        val enemiesById = enemies?.states.orEmpty().associateBy { it.id }
+        val scrollsById = scrolls?.states.orEmpty().associateBy { it.id }
+        val runtimeStates = room.states.map { state ->
+            val selector = graphById[state.id]
+            if (!state.readable) {
+                problems += SmeditRoomRuntimeProblem(
+                    "ERROR", "Room state", "state_unreadable",
+                    "State '${state.id}' is not safely readable.", state.id, "get_room",
+                )
+            }
+            selector?.executablePredicate?.let { predicate ->
+                problems += SmeditRoomRuntimeProblem(
+                    "INFO", "Room state", "executable_asm_predicate",
+                    "State '${state.id}' is selected by executable ASM predicate '$predicate'; typed selector mutation is intentionally unavailable.",
+                    state.id, "read_asm_file",
+                )
+            }
+            val stateObjects = objectsById[state.id]?.objects.orEmpty()
+            stateObjects.filter { it.category == "scroll_trigger" && it.scrollCommands == null }.forEach { trigger ->
+                problems += SmeditRoomRuntimeProblem(
+                    "WARNING", "Room objects", "scroll_trigger_stream_unreadable",
+                    "Scroll trigger [${trigger.index}] at (${trigger.x},${trigger.y}) has no safely decoded command stream.",
+                    state.id, "list_room_objects",
+                )
+            }
+            val stateEnemies = enemiesById[state.id]
+            val stateScrolls = scrollsById[state.id]
+            SmeditRoomRuntimeState(
+                id = state.id,
+                index = state.index,
+                details = state,
+                selector = selector,
+                sharedResources = graph?.sharedResources.orEmpty().filter { state.id in it.stateIds },
+                objects = stateObjects,
+                killCount = stateEnemies?.killCount,
+                enemies = stateEnemies?.enemies.orEmpty(),
+                enemyGraphics = stateEnemies?.graphics.orEmpty(),
+                initialScrollResourceId = stateScrolls?.resourceId,
+                initialScrollCells = stateScrolls?.cells.orEmpty(),
+            )
+        }
+
+        val validation = runCatching {
+            RomValidator.validate(currentParser, roomInfos().map(RoomInfo::getRoomIdAsInt), editorState.project)
+        }
+        validation.exceptionOrNull()?.let { problem ->
+            problems += SmeditRoomRuntimeProblem(
+                "WARNING", "Project validation", "validation_unavailable",
+                "Room-specific project validation could not complete: ${problem.message ?: "unknown validation failure"}.",
+                suggestedTool = "validate_project",
+            )
+        }
+        validation.getOrDefault(emptyList()).filter { issue -> issue.roomId == roomId }.forEach { issue ->
+            problems += SmeditRoomRuntimeProblem(
+                severity = issue.severity.name,
+                category = issue.category,
+                code = "project_validation",
+                message = issue.message,
+                suggestedTool = "validate_project",
+            )
+        }
+        val orderedProblems = problems.sortedWith(
+            compareBy<SmeditRoomRuntimeProblem> {
+                when (it.severity) {
+                    "ERROR" -> 0
+                    "WARNING" -> 1
+                    else -> 2
+                }
+            }.thenBy { it.stateId ?: "" }.thenBy { it.code },
+        )
+        val boundedProblems = orderedProblems.take(100)
+        return SmeditRoomRuntimeDetails(
+            roomId = room.id,
+            roomName = room.name,
+            area = room.area,
+            widthScreens = room.widthScreens,
+            heightScreens = room.heightScreens,
+            stateCount = room.states.size,
+            sources = SmeditRoomRuntimeSources(
+                selectors = graph?.selectorSourceManaged == true,
+                structural = graph?.structuralSourceManaged == true,
+                effects = room.states.any { it.fxSourceManaged },
+                objects = objects?.sourceManaged == true,
+                enemies = enemies?.sourceManaged == true,
+                initialScrolls = scrolls?.sourceManaged == true,
+                doors = doors?.sourceManaged == true,
+            ),
+            states = runtimeStates,
+            doors = doors?.doors.orEmpty(),
+            totalProblemCount = orderedProblems.size,
+            problemsTruncated = boundedProblems.size < orderedProblems.size,
+            problems = boundedProblems,
+        )
+    }
+
+    override fun roomStateGraph(roomId: Int): SmeditRoomStateGraphDetails? {
+        val currentParser = parser() ?: return null
+        val nativeHeader = currentParser.readRoomHeader(roomId) ?: return null
+        val header = effectiveRoom(nativeHeader, currentParser)
+        val live = editorState.project.rooms[editorState.project.roomKey(roomId)]
+        val room = snapshotRoomForResize(live ?: RoomEdits(roomId))
+        if (room.states.isEmpty()) {
+            if (!currentParser.inspectRoomStates(roomId).isComplete) return null
+            runCatching { room.ensureStateManifest(currentParser) }.getOrElse { return null }
+        }
+        val selectorSourceManaged = room.asmStateSelectorsSourceVersion != 0
+        val order: List<String>
+        val conditions: Map<String, com.supermetroid.editor.data.ProjectRoomStateCondition>
+        val routines: Map<String, com.supermetroid.editor.rom.SourceRoomSelectorRoutine>
+        if (selectorSourceManaged) {
+            val view = editorState.asmPlmSourceBridge?.selectors?.view(roomId) ?: return null
+            if (view.problem != null) return null
+            val resource = view.resource ?: return null
+            order = resource.order
+            conditions = resource.conditions
+            routines = resource.routines
+        } else {
+            order = room.effectiveStates.map { it.id }
+            conditions = room.effectiveStates.associate { it.id to it.effectiveCondition }
+            routines = emptyMap()
+        }
+        if (order.size != room.states.size || order.toSet() != room.states.map { it.id }.toSet()) return null
+        val states = order.mapIndexed { index, id ->
+            val state = room.states.single { it.id == id }
+            val condition = conditions[id]
+            val predicate = routines[id]
+            SmeditRoomStateGraphState(
+                id = id,
+                index = index,
+                sourceIndex = state.sourceStateIndex,
+                summary = condition?.displaySummary(header.area) ?: "ASM predicate ${predicate?.label ?: "unavailable"}",
+                defaultState = condition?.kind == com.supermetroid.editor.data.ProjectRoomStateConditionKind.DEFAULT,
+                editable = condition != null && condition.kind != com.supermetroid.editor.data.ProjectRoomStateConditionKind.DEFAULT,
+                condition = condition?.toSmeditRoomStateCondition(),
+                executablePredicate = predicate?.label,
+                resources = SmeditRoomStateResourceLinks(
+                    level = state.resources.level,
+                    effects = state.resources.effects,
+                    enemies = state.resources.enemies,
+                    enemyGraphics = state.resources.enemyGraphics,
+                    scrolling = state.resources.scrolling,
+                    placedObjects = state.resources.placedObjects,
+                    background = state.resources.background,
+                    specialXray = state.resources.specialXray,
+                ),
+            )
+        }
+        if (states.count(SmeditRoomStateGraphState::defaultState) != 1 || !states.last().defaultState) return null
+        val resources = buildList {
+            fun addGroups(kind: String, identity: (SmeditRoomStateGraphState) -> String) {
+                states.groupBy(identity).filterValues { it.size > 1 }.forEach { (resourceId, consumers) ->
+                    add(SmeditRoomStateResourceGroup(kind, resourceId, consumers.map { it.id }))
+                }
+            }
+            addGroups("level") { it.resources.level }
+            addGroups("effects") { it.resources.effects }
+            addGroups("enemies") { it.resources.enemies }
+            addGroups("enemy_graphics") { it.resources.enemyGraphics }
+            addGroups("scrolling") { it.resources.scrolling }
+            addGroups("placed_objects") { it.resources.placedObjects }
+            addGroups("background") { it.resources.background }
+            addGroups("special_xray") { it.resources.specialXray }
+        }
+        return SmeditRoomStateGraphDetails(
+            roomId = formatRoomId(roomId),
+            roomName = roomInfos().firstOrNull { it.getRoomIdAsInt() == roomId }?.name ?: header.name,
+            area = header.areaName,
+            selectorSourceManaged = selectorSourceManaged,
+            structuralSourceManaged = listOf(
+                room.asmStateSelectorsSourceVersion,
+                room.asmRoomPropertiesSourceVersion,
+                room.asmLayoutSourceVersion,
+                room.asmPlmSourceVersion,
+                room.asmInitialScrollSourceVersion,
+                room.asmFxSourceVersion,
+                room.asmEnemySourceVersion,
+                room.asmDoorSourceVersion,
+            ).any { it != 0 },
+            states = states,
+            sharedResources = resources,
         )
     }
 
@@ -743,6 +970,117 @@ internal class DesktopSmeditWorkspaceAccess(
             roomName = roomInfos().firstOrNull { it.getRoomIdAsInt() == roomId }?.name ?: header.name,
             widthBlocks = header.width * 16,
             heightBlocks = header.height * 16,
+            sourceManaged = sourceManaged,
+            states = states,
+        )
+    }
+
+    override fun roomObjects(roomId: Int): SmeditRoomObjectsDetails? {
+        val currentParser = parser() ?: return null
+        val nativeHeader = currentParser.readRoomHeader(roomId) ?: return null
+        val header = effectiveRoom(nativeHeader, currentParser)
+        val live = editorState.project.rooms[editorState.project.roomKey(roomId)]
+        val room = snapshotRoomForResize(live ?: RoomEdits(roomId))
+        if (room.states.isEmpty()) {
+            if (!currentParser.inspectRoomStates(roomId).isComplete) return null
+            room.ensureStateManifest(currentParser)
+        }
+        val runtimeStates = currentParser.parseRoomStatesWithData(roomId)
+        val sourceManaged = room.asmPlmSourceVersion != 0
+        val widthScreens = header.width
+        val heightScreens = header.height
+        val screenCount = widthScreens * heightScreens
+
+        fun commandsFor(
+            state: com.supermetroid.editor.data.RoomStateEdits,
+            entry: RomParser.PlmEntry,
+        ): List<ScrollCommand>? {
+            if (entry.id != 0xB703) return null
+            return runCatching {
+                if (sourceManaged) {
+                    requireNotNull(editorState.asmPlmSourceBridge).scrollCommands(roomId, state.id, entry)
+                } else if ((entry.param and 0xFF00) == 0xCC00) {
+                    val key = "cmd_${entry.param and 0xFF}"
+                    requireNotNull(state.customScrollCommands[key] ?: room.customScrollCommands[key]).toList()
+                } else {
+                    RomParser.decodeScrollCommands(currentParser, entry.param, widthScreens)
+                        .map { (screenIndex, _, value) -> ScrollCommand(screenIndex, value) }
+                }
+            }.getOrNull()?.takeIf { commands ->
+                commands.all { it.screenIndex in 0 until screenCount && it.scrollValue in 0..2 }
+            }
+        }
+
+        val states = room.effectiveStates.mapIndexedNotNull { stateIndex, state ->
+            val entries = if (sourceManaged) {
+                val view = editorState.asmPlmSourceBridge?.managedView(roomId, state.id)
+                    ?: return@mapIndexedNotNull null
+                if (view.problem != null) return@mapIndexedNotNull null
+                view.document?.entries ?: return@mapIndexedNotNull null
+            } else {
+                val sourceIndex = state.baseSourceStateIndex() ?: return@mapIndexedNotNull null
+                val base = runtimeStates.getOrNull(sourceIndex)?.plmSetPtr?.let(currentParser::parsePlmSet)
+                    ?: return@mapIndexedNotNull null
+                applyPlmChanges(applyPlmChanges(base, room.plmChanges), state.plmChanges)
+            }
+            SmeditRoomObjectState(
+                id = state.id,
+                index = stateIndex,
+                condition = state.effectiveCondition.displaySummary(header.area),
+                objects = entries.mapIndexed { objectIndex, entry ->
+                    val item = editorState.isEditorItemPlm(entry.id)
+                    val saveStation = entry.id == 0xB76F
+                    val scrollTrigger = entry.id == 0xB703
+                    val category = when {
+                        item -> "item"
+                        saveStation -> "save_station"
+                        scrollTrigger -> "scroll_trigger"
+                        RomParser.isStationPlm(entry.id) -> "station"
+                        RomParser.isGatePlm(entry.id) -> "gate"
+                        RomParser.isDoorCapPlm(entry.id) -> "door_cap"
+                        RomParser.isScrollPlm(entry.id) -> "scroll_control"
+                        else -> "generic"
+                    }
+                    val commandStream = commandsFor(state, entry)
+                    SmeditRoomObject(
+                        index = objectIndex,
+                        plmId = entry.id,
+                        plmIdHex = formatWord(entry.id),
+                        name = editorState.customItemNameForPlm(entry.id)
+                            ?: RomParser.plmDisplayName(entry.id, entry.param),
+                        category = category,
+                        x = entry.x,
+                        y = entry.y,
+                        parameter = entry.param,
+                        parameterHex = formatWord(entry.param),
+                        genericEditable = !item && !saveStation && !scrollTrigger,
+                        mutationTool = when {
+                            item -> "edit_room_item"
+                            saveStation -> "room_editor_save_station"
+                            scrollTrigger -> "set_room_scroll_trigger_commands"
+                            else -> "edit_room_object"
+                        },
+                        scrollCommands = if (scrollTrigger) commandStream?.map { command ->
+                            SmeditScrollTriggerCommand(
+                                screenIndex = command.screenIndex,
+                                screenX = command.screenIndex % widthScreens,
+                                screenY = command.screenIndex / widthScreens,
+                                value = command.scrollValue,
+                                valueName = SCROLL_VALUE_NAMES.getOrElse(command.scrollValue) { "Unknown" },
+                            )
+                        } else null,
+                    )
+                },
+            )
+        }
+        if (states.size != room.effectiveStates.size) return null
+        return SmeditRoomObjectsDetails(
+            roomId = formatRoomId(roomId),
+            roomName = roomInfos().firstOrNull { it.getRoomIdAsInt() == roomId }?.name ?: header.name,
+            widthBlocks = widthScreens * 16,
+            heightBlocks = heightScreens * 16,
+            widthScreens = widthScreens,
+            heightScreens = heightScreens,
             sourceManaged = sourceManaged,
             states = states,
         )

@@ -28,6 +28,7 @@ internal class AsmRoomSelectorsBridge(private val catalog: AsmPlmSourceCatalog, 
         return revision?.takeIf { it.first == text }?.second ?: AsmRoomSelectorsSource(text, identities).also { revision = text to it }
     }
     fun isManaged(roomId: Int) = (project().rooms[project().roomKey(roomId)]?.asmStateSelectorsSourceVersion ?: 0) != 0
+    fun sourceText(): String = workspace.projectSourceText(PLM_SOURCE_FILE)
     fun view(roomId: Int): AsmRoomSelectorsView = try {
         val value = source().resource(project().rooms.getValue(project().roomKey(roomId)))
         validateSelectorDoorReferences(value, roomId, project(), catalog, workspace)
@@ -97,6 +98,37 @@ internal class AsmRoomSelectorsBridge(private val catalog: AsmPlmSourceCatalog, 
         val after = current.editCondition(room, id, condition)
         validateSelectorDoorReferences(AsmRoomSelectorsSource(after, context.identities()).resource(room), roomId, project(), catalog, workspace, after)
         workspace.replaceProjectSource(PLM_SOURCE_FILE, current.text, after)
+        refreshAll()
+    }
+    /** Build an exact selector-source replacement for AI approval without publishing it. */
+    fun planCondition(roomId: Int, id: String, condition: ProjectRoomStateCondition): String {
+        val room = project().rooms.getValue(project().roomKey(roomId))
+        val inspected = view(roomId)
+        require(inspected.problem == null) { inspected.problem ?: "Invalid selectors." }
+        val current = source()
+        val after = current.editCondition(room, id, condition)
+        validateSelectorDoorReferences(
+            AsmRoomSelectorsSource(after, context.identities()).resource(room),
+            roomId,
+            project(),
+            catalog,
+            workspace,
+            after,
+        )
+        return after
+    }
+
+    /** Build an exact complete-order replacement for AI approval without publishing it. */
+    fun planOrder(roomId: Int, order: List<String>): String {
+        val room = project().rooms.getValue(project().roomKey(roomId))
+        val inspected = view(roomId)
+        require(inspected.problem == null) { inspected.problem ?: "Invalid selectors." }
+        return source().editOrder(room, order)
+    }
+
+    fun replaceSource(expected: String, replacement: String) {
+        require(sourceText() == expected) { "Room-selector source changed after the AI plan was created. Nothing was changed." }
+        workspace.replaceProjectSource(PLM_SOURCE_FILE, expected, replacement)
         refreshAll()
     }
     fun convert(roomId: Int, preview: AsmSelectorConversionPreview, afterTransition: (Boolean) -> Unit = {}) {

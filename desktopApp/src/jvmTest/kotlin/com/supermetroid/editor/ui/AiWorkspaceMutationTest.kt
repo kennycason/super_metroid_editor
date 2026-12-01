@@ -38,6 +38,7 @@ import com.supermetroid.editor.api.SmeditPatchDetails
 import com.supermetroid.editor.api.SmeditPatchValueChange
 import com.supermetroid.editor.api.SmeditRoomStateFieldChange
 import com.supermetroid.editor.api.SmeditRoomStateFieldsMutationPlan
+import com.supermetroid.editor.api.SmeditRoomStateGraphMutationPlan
 import com.supermetroid.editor.api.SmeditPaletteColorChange
 import com.supermetroid.editor.api.SmeditPaletteMutationPlan
 import com.supermetroid.editor.api.SmeditPaletteTargetMutationPlan
@@ -55,6 +56,8 @@ import com.supermetroid.editor.api.SmeditToolDefinition
 import com.supermetroid.editor.api.SmeditToolResult
 import com.supermetroid.editor.api.SmeditWorkspaceAccess
 import com.supermetroid.editor.api.SmeditWorkspaceSummary
+import com.supermetroid.editor.data.ProjectRoomStateConditionKind
+import com.supermetroid.editor.rom.projectRoomStateCondition
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -331,6 +334,40 @@ class AiWorkspaceMutationTest {
         assertEquals("state-1", fields?.stateId)
         assertEquals("Music data", fields?.changes?.first()?.label)
         assertEquals(0x24, fields?.changes?.first()?.after)
+        assertEquals(AiToolActivityStatus.APPLIED, message.status)
+    }
+
+    @Test
+    fun `state graph approval details and typed conditions survive restart`() {
+        val registry = SmeditToolRegistry(EmptyWorkspace())
+        val state = AiWorkspaceState(
+            credentialStore = AiCredentialStore(temporary) { null },
+            conversationStore = AiConversationStore(temporary),
+            providerList = emptyList(),
+            toolRegistry = registry,
+            mutationController = FakeMutationController(),
+        )
+        state.executeToolCall(
+            registry,
+            AiToolCall("state-graph-call", "set_room_state_condition", buildJsonObject {}, "{}"),
+        )
+        runBlocking { state.approvePendingMutation() }
+
+        val restored = AiWorkspaceState(
+            credentialStore = AiCredentialStore(temporary) { null },
+            conversationStore = AiConversationStore(temporary),
+            providerList = emptyList(),
+            toolRegistry = registry,
+            mutationController = FakeMutationController(),
+        )
+        val message = restored.conversationItems.first() as AiMutationPlanMessage
+        val graph = message.plan.stateGraph
+
+        assertEquals(SmeditMutationPlanKind.STATE_GRAPH, message.plan.kind)
+        assertEquals("state-1", graph?.stateId)
+        assertEquals(ProjectRoomStateConditionKind.EVENT_SET, graph?.beforeCondition?.kind)
+        assertEquals(ProjectRoomStateConditionKind.ALL_OF, graph?.afterCondition?.kind)
+        assertEquals(25, graph?.afterCondition?.children?.last()?.argument)
         assertEquals(AiToolActivityStatus.APPLIED, message.status)
     }
 
@@ -980,6 +1017,27 @@ class AiWorkspaceMutationTest {
                         changes = listOf(
                             SmeditRoomStateFieldChange("music_data", "Music data", 0, 0x24),
                             SmeditRoomStateFieldChange("music_track", "Music track", 0, 3),
+                        ),
+                    ),
+                )
+                "set_room_state_condition" -> base.copy(
+                    title = "Edit state condition in Landing Site",
+                    kind = SmeditMutationPlanKind.STATE_GRAPH,
+                    stateGraph = SmeditRoomStateGraphMutationPlan(
+                        operation = "condition",
+                        roomId = "0x91F8",
+                        roomName = "Landing Site",
+                        stateId = "state-1",
+                        sourceManaged = false,
+                        beforeOrder = listOf("state-1", "state-2"),
+                        afterOrder = listOf("state-1", "state-2"),
+                        beforeCondition = projectRoomStateCondition(ProjectRoomStateConditionKind.EVENT_SET, 1),
+                        afterCondition = projectRoomStateCondition(
+                            ProjectRoomStateConditionKind.ALL_OF,
+                            children = listOf(
+                                projectRoomStateCondition(ProjectRoomStateConditionKind.EVENT_SET, 7),
+                                projectRoomStateCondition(ProjectRoomStateConditionKind.CURRENT_MISSILES_AT_LEAST, 25),
+                            ),
                         ),
                     ),
                 )

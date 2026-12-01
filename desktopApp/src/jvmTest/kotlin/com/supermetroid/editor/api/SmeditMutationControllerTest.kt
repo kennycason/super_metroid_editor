@@ -535,6 +535,130 @@ class SmeditMutationControllerTest {
     }
 
     @Test
+    fun `state condition replacement uses full CAS and round trips through approval undo redo`() {
+        val editor = editor()
+        val parser = RomParser(objectSourceTestRom())
+        val controller = DesktopSmeditMutationController(editor, FakeWorkspace(), parser = { parser })
+        val planning = controller.plan("set_room_state_condition", stateConditionArguments(expectedArgument = 1, argument = 7))
+
+        assertFalse(planning.result.isError, planning.result.output.toString())
+        assertEquals(SmeditMutationPlanKind.STATE_GRAPH, planning.plan?.kind)
+        assertEquals(1, planning.plan?.stateGraph?.beforeCondition?.argument)
+        assertEquals(7, planning.plan?.stateGraph?.afterCondition?.argument)
+        assertTrue(editor.project.rooms.isEmpty(), "Planning must not mutate the state manifest")
+
+        controller.approve(planning.plan!!.id)
+        val applied = editor.project.rooms.getValue("91F8")
+        assertEquals(7, applied.states.single { it.id == "state-1" }.condition.argument)
+        assertEquals(ProjectRoomStateConditionKind.DEFAULT, applied.states.single { it.id == "state-2" }.condition.kind)
+        controller.undo()
+        assertFalse(editor.project.rooms.containsKey("91F8"))
+        controller.redo()
+        assertEquals(7, editor.project.rooms.getValue("91F8").states.first().condition.argument)
+
+        val stale = DesktopSmeditMutationController(editor(), FakeWorkspace(), parser = { parser })
+            .plan("set_room_state_condition", stateConditionArguments(expectedArgument = 2, argument = 7))
+        assertEquals("stale_state_condition", stale.errorCode())
+    }
+
+    @Test
+    fun `state reordering requires the full current order and keeps default last`() {
+        val editor = editor()
+        val parser = RomParser(objectSourceTestRom())
+        val room = editor.project.getOrCreateRoom(0x91F8)
+        room.ensureStateManifest(parser)
+        val first = room.states.first()
+        room.states.add(
+            1,
+            RoomStateEdits(
+                id = "state-extra",
+                templateSourceStateIndex = first.sourceStateIndex,
+                condition = projectRoomStateCondition(ProjectRoomStateConditionKind.EVENT_SET, 2),
+                resources = first.resources.copy(),
+            ),
+        )
+        val graph = testRoomStateGraph(
+            listOf(
+                "state-1" to SmeditRoomStateCondition("EVENT_SET", 1),
+                "state-extra" to SmeditRoomStateCondition("EVENT_SET", 2),
+                "state-2" to SmeditRoomStateCondition("DEFAULT"),
+            ),
+        )
+        val controller = DesktopSmeditMutationController(
+            editor,
+            FakeWorkspace(roomStateGraphsByRoom = mapOf(0x91F8 to graph)),
+            parser = { parser },
+        )
+        val planning = controller.plan(
+            "reorder_room_states",
+            stateOrderArguments(
+                expected = listOf("state-1", "state-extra", "state-2"),
+                replacement = listOf("state-extra", "state-1", "state-2"),
+            ),
+        )
+
+        assertFalse(planning.result.isError, planning.result.output.toString())
+        assertEquals(listOf("state-1", "state-extra", "state-2"), room.states.map { it.id })
+        controller.approve(planning.plan!!.id)
+        assertEquals(listOf("state-extra", "state-1", "state-2"), editor.project.rooms.getValue("91F8").states.map { it.id })
+        assertTrue(editor.project.rooms.getValue("91F8").stateGraphChanged)
+        controller.undo()
+        assertEquals(listOf("state-1", "state-extra", "state-2"), editor.project.rooms.getValue("91F8").states.map { it.id })
+        controller.redo()
+        assertEquals(listOf("state-extra", "state-1", "state-2"), editor.project.rooms.getValue("91F8").states.map { it.id })
+
+        val stale = DesktopSmeditMutationController(
+            editor(), FakeWorkspace(roomStateGraphsByRoom = mapOf(0x91F8 to graph)), parser = { parser },
+        ).plan(
+            "reorder_room_states",
+            stateOrderArguments(
+                expected = listOf("state-extra", "state-1", "state-2"),
+                replacement = listOf("state-1", "state-extra", "state-2"),
+            ),
+        )
+        assertEquals("stale_state_order", stale.errorCode())
+
+        val defaultFirst = DesktopSmeditMutationController(
+            editor(), FakeWorkspace(roomStateGraphsByRoom = mapOf(0x91F8 to graph)), parser = { parser },
+        ).plan(
+            "reorder_room_states",
+            stateOrderArguments(
+                expected = listOf("state-1", "state-extra", "state-2"),
+                replacement = listOf("state-2", "state-extra", "state-1"),
+            ),
+        )
+        assertEquals("invalid_state_order", defaultFirst.errorCode())
+    }
+
+    @Test
+    fun `executable ASM predicates reject typed condition and order mutations`() {
+        val parser = RomParser(objectSourceTestRom())
+        val graph = testRoomStateGraph(
+            listOf(
+                "state-1" to null,
+                "state-2" to SmeditRoomStateCondition("DEFAULT"),
+            ),
+            selectorSourceManaged = true,
+        )
+        val workspace = FakeWorkspace(roomStateGraphsByRoom = mapOf(0x91F8 to graph))
+        val editor = editor()
+        val controller = DesktopSmeditMutationController(editor, workspace, parser = { parser })
+
+        assertEquals(
+            "asm_predicate_immutable",
+            controller.plan("set_room_state_condition", stateConditionArguments(1, 7)).errorCode(),
+        )
+        assertEquals(
+            "asm_predicate_immutable",
+            controller.plan(
+                "reorder_room_states",
+                stateOrderArguments(listOf("state-1", "state-2"), listOf("state-1", "state-2")),
+            ).errorCode(),
+        )
+        assertTrue(editor.project.rooms.isEmpty())
+    }
+
+    @Test
     fun `exact room state fields validate scope no-ops and Tourian music independently`() {
         val editor = editor()
         val parser = RomParser(objectSourceTestRom())
@@ -1272,6 +1396,122 @@ class SmeditMutationControllerTest {
     }
 
     @Test
+    fun `generic room object add is state local approval backed and undoable`() {
+        val editor = editor()
+        val parser = RomParser(objectSourceTestRom())
+        val controller = DesktopSmeditMutationController(editor, FakeWorkspace(), parser = { parser })
+
+        val planning = controller.plan("add_room_object", buildJsonObject {
+            put("room_id", "0x91F8")
+            put("state_id", "state-1")
+            put("plm_id", 0xB6DF)
+            put("x", 4)
+            put("y", 6)
+            put("parameter", 0)
+        })
+
+        assertFalse(planning.result.isError, planning.result.output.toString())
+        assertEquals(SmeditMutationPlanKind.OBJECT, planning.plan?.kind)
+        assertTrue(editor.project.rooms.isEmpty())
+        controller.approve(planning.plan!!.id)
+        val edited = editor.project.rooms.getValue("91F8")
+        assertEquals(PlmChange("add", 0xB6DF, 4, 6, 0), edited.states.single { it.id == "state-1" }.plmChanges.single())
+        assertTrue(edited.states.single { it.id == "state-2" }.plmChanges.isEmpty())
+        controller.undo()
+        assertFalse(editor.project.rooms.containsKey("91F8"))
+        controller.redo()
+        assertEquals(0xB6DF, editor.project.rooms.getValue("91F8").states.first().plmChanges.single().plmId)
+    }
+
+    @Test
+    fun `generic room object tools reject dedicated item save and trigger workflows`() {
+        val parser = RomParser(objectSourceTestRom())
+        for (plmId in listOf(0xEEDB, 0xB76F, 0xB703)) {
+            val editor = editor()
+            val controller = DesktopSmeditMutationController(editor, FakeWorkspace(), parser = { parser })
+            val planning = controller.plan("add_room_object", buildJsonObject {
+                put("room_id", "91F8")
+                put("state_id", "state-1")
+                put("plm_id", plmId)
+                put("x", 4)
+                put("y", 6)
+                put("parameter", 0)
+            })
+            assertEquals("dedicated_object_workflow", planning.errorCode())
+            assertTrue(editor.project.rooms.isEmpty())
+        }
+    }
+
+    @Test
+    fun `typed scroll trigger commands use full CAS and do not touch initial grids`() {
+        val primaryEditor = editor()
+        val parser = RomParser(scrollTriggerMutationTestRom())
+        val objects = testRoomObjectsWithTrigger()
+        val controller = DesktopSmeditMutationController(
+            primaryEditor,
+            FakeWorkspace(roomObjectsByRoom = mapOf(0x91F8 to objects)),
+            parser = { parser },
+        )
+        val planning = controller.plan("set_room_scroll_trigger_commands", buildJsonObject {
+            put("room_id", "91F8")
+            put("state_id", "state-1")
+            put("object_index", 0)
+            put("expected_plm_id", 0xB703)
+            put("expected_x", 4)
+            put("expected_y", 6)
+            put("expected_parameter", 0x9000)
+            put("expected_commands", JsonArray(listOf(buildJsonObject {
+                put("screen_index", 0)
+                put("value", 1)
+            })))
+            put("commands", JsonArray(listOf(buildJsonObject {
+                put("screen_index", 0)
+                put("value", 2)
+            })))
+        })
+
+        assertFalse(planning.result.isError, planning.result.output.toString())
+        assertEquals(SmeditMutationPlanKind.OBJECT, planning.plan?.kind)
+        assertEquals("scroll_commands", planning.plan?.objectMutation?.operation)
+        controller.approve(planning.plan!!.id)
+        val state = primaryEditor.project.rooms.getValue("91F8").states.single { it.id == "state-1" }
+        assertEquals(listOf(com.supermetroid.editor.data.ScrollCommand(0, 2)), state.customScrollCommands.getValue("cmd_0"))
+        assertEquals(
+            listOf(
+                PlmChange("remove", 0xB703, 4, 6, 0x9000),
+                PlmChange("add", 0xB703, 4, 6, 0xCC00),
+            ),
+            state.plmChanges,
+        )
+        assertTrue(state.scrollChanges.isEmpty(), "Initial room-entry grids are a separate resource")
+        controller.undo()
+        assertFalse(primaryEditor.project.rooms.containsKey("91F8"))
+        controller.redo()
+        assertEquals(2, primaryEditor.project.rooms.getValue("91F8").states.first().customScrollCommands.getValue("cmd_0").single().scrollValue)
+
+        val staleController = DesktopSmeditMutationController(
+            editor(),
+            FakeWorkspace(roomObjectsByRoom = mapOf(0x91F8 to objects)),
+            parser = { parser },
+        )
+        val stale = staleController.plan("set_room_scroll_trigger_commands", buildJsonObject {
+            put("room_id", "91F8")
+            put("state_id", "state-1")
+            put("object_index", 0)
+            put("expected_plm_id", 0xB703)
+            put("expected_x", 4)
+            put("expected_y", 6)
+            put("expected_parameter", 0x9000)
+            put("expected_commands", JsonArray(listOf(buildJsonObject {
+                put("screen_index", 0)
+                put("value", 0)
+            })))
+            put("commands", JsonArray(emptyList()))
+        })
+        assertEquals("stale_scroll_commands", stale.errorCode())
+    }
+
+    @Test
     fun `enemy update validates paired resources and round trips one state`() {
         val actor = RomParser.EnemyEntry(0xD13F, 40, 56, 0x1234, 0x2800, 0x5678, 0x9ABC, 0xDEF0)
         val parser = RomParser(enemyMutationTestRom(actor))
@@ -1809,6 +2049,56 @@ class SmeditMutationControllerTest {
         overwriteAudioSensitiveMusic?.let { put("overwrite_audio_sensitive_music", it) }
     }
 
+    private fun stateConditionArguments(expectedArgument: Int, argument: Int) = buildJsonObject {
+        put("room_id", "91F8")
+        put("state_id", "state-1")
+        put("expected_condition", buildJsonObject {
+            put("kind", "EVENT_SET")
+            put("argument", expectedArgument)
+        })
+        put("condition", buildJsonObject {
+            put("kind", "EVENT_SET")
+            put("argument", argument)
+        })
+    }
+
+    private fun stateOrderArguments(expected: List<String>, replacement: List<String>) = buildJsonObject {
+        put("room_id", "91F8")
+        put("expected_state_ids", JsonArray(expected.map(::JsonPrimitive)))
+        put("state_ids", JsonArray(replacement.map(::JsonPrimitive)))
+    }
+
+    private fun testRoomStateGraph(
+        stateConditions: List<Pair<String, SmeditRoomStateCondition?>>,
+        selectorSourceManaged: Boolean = false,
+    ): SmeditRoomStateGraphDetails {
+        val resources = SmeditRoomStateResourceLinks(
+            "level", "effects", "enemies", "enemy-graphics", "scrolling", "objects", "background", "xray",
+        )
+        return SmeditRoomStateGraphDetails(
+            roomId = "0x91F8",
+            roomName = "Landing Site",
+            area = "Crateria",
+            selectorSourceManaged = selectorSourceManaged,
+            structuralSourceManaged = selectorSourceManaged,
+            states = stateConditions.mapIndexed { index, (id, condition) ->
+                val default = condition?.kind == "DEFAULT"
+                SmeditRoomStateGraphState(
+                    id = id,
+                    index = index,
+                    sourceIndex = index,
+                    summary = condition?.kind ?: "ASM predicate TestPredicate_$index",
+                    defaultState = default,
+                    editable = condition != null && !default,
+                    condition = condition,
+                    executablePredicate = "TestPredicate_$index".takeIf { condition == null },
+                    resources = resources,
+                )
+            },
+            sharedResources = emptyList(),
+        )
+    }
+
     private fun patchArguments(
         patch: String,
         enabled: Boolean? = null,
@@ -1867,6 +2157,47 @@ class SmeditMutationControllerTest {
             )
         },
     )
+
+    private fun testRoomObjectsWithTrigger() = SmeditRoomObjectsDetails(
+        roomId = "0x91F8",
+        roomName = "Landing Site",
+        widthBlocks = 16,
+        heightBlocks = 16,
+        widthScreens = 1,
+        heightScreens = 1,
+        sourceManaged = false,
+        states = listOf("state-1", "state-2").mapIndexed { stateIndex, id ->
+            SmeditRoomObjectState(
+                id = id,
+                index = stateIndex,
+                condition = if (stateIndex == 0) "Event" else "Standard (default)",
+                objects = listOf(
+                    SmeditRoomObject(
+                        index = 0,
+                        plmId = 0xB703,
+                        plmIdHex = "0xB703",
+                        name = "Scroll trigger",
+                        category = "scroll_trigger",
+                        x = 4,
+                        y = 6,
+                        parameter = 0x9000,
+                        parameterHex = "0x9000",
+                        genericEditable = false,
+                        mutationTool = "set_room_scroll_trigger_commands",
+                        scrollCommands = listOf(SmeditScrollTriggerCommand(0, 0, 0, 1, "Blue")),
+                    ),
+                ),
+            )
+        },
+    )
+
+    private fun scrollTriggerMutationTestRom() = objectSourceTestRom().also { rom ->
+        RomParser.serializePlmSet(listOf(RomParser.PlmEntry(0xB703, 4, 6, 0x9000)))
+            .forEachIndexed { index, value -> rom[0x78000 + index] = value.toByte() }
+        rom[0x79000] = 0
+        rom[0x79001] = 1
+        rom[0x79002] = 0x80.toByte()
+    }
 
     private fun testRoomDoors(shared: Boolean = false) = SmeditRoomDoorsDetails(
         roomId = "0x91F8",
@@ -1948,7 +2279,9 @@ class SmeditMutationControllerTest {
         includeTourianRoom: Boolean = false,
         private val unreadableItemRoomIds: Set<Int> = emptySet(),
         private val roomAreaOverrides: Map<Int, String> = emptyMap(),
+        private val roomStateGraphsByRoom: Map<Int, SmeditRoomStateGraphDetails> = emptyMap(),
         private val placedItemsByRoom: Map<Int, List<SmeditPlacedItem>> = emptyMap(),
+        private val roomObjectsByRoom: Map<Int, SmeditRoomObjectsDetails> = emptyMap(),
         private val placedEnemiesByRoom: Map<Int, List<SmeditPlacedEnemy>> = emptyMap(),
         private val roomScrollsByRoom: Map<Int, SmeditRoomScrollsDetails> = emptyMap(),
         private val roomDoorsByRoom: Map<Int, SmeditRoomDoorsDetails> = emptyMap(),
@@ -2015,6 +2348,35 @@ class SmeditMutationControllerTest {
                 },
             )
         }
+        override fun roomStateGraph(roomId: Int): SmeditRoomStateGraphDetails? =
+            roomStateGraphsByRoom[roomId] ?: room(roomId)?.let { details ->
+                val resources = SmeditRoomStateResourceLinks(
+                    "level", "effects", "enemies", "enemy-graphics", "scrolling", "objects", "background", "xray",
+                )
+                SmeditRoomStateGraphDetails(
+                    roomId = details.id,
+                    roomName = details.name,
+                    area = details.area,
+                    selectorSourceManaged = false,
+                    structuralSourceManaged = false,
+                    states = details.states.map { state ->
+                        SmeditRoomStateGraphState(
+                            id = state.id,
+                            index = state.index,
+                            sourceIndex = state.sourceIndex,
+                            summary = state.condition,
+                            defaultState = state.defaultState,
+                            editable = !state.defaultState,
+                            condition = SmeditRoomStateCondition(
+                                kind = if (state.defaultState) "DEFAULT" else "EVENT_SET",
+                                argument = if (state.defaultState) null else state.index + 1,
+                            ),
+                            resources = resources,
+                        )
+                    },
+                    sharedResources = emptyList(),
+                )
+            }
         override fun patches() = emptyList<SmeditPatchSummary>()
         override fun patch(identifier: String): SmeditPatchDetails? = null
         override fun palettes() = listOf(
@@ -2100,6 +2462,20 @@ class SmeditMutationControllerTest {
                 sourceManaged = false,
                 states = room.states.map { state ->
                     SmeditRoomItemState(state.id, state.index, state.condition, placedItemsByRoom[roomId].orEmpty())
+                },
+            )
+        }
+        override fun roomObjects(roomId: Int): SmeditRoomObjectsDetails? = roomObjectsByRoom[roomId] ?: room(roomId)?.let { room ->
+            SmeditRoomObjectsDetails(
+                roomId = room.id,
+                roomName = room.name,
+                widthBlocks = room.widthScreens * 16,
+                heightBlocks = room.heightScreens * 16,
+                widthScreens = room.widthScreens,
+                heightScreens = room.heightScreens,
+                sourceManaged = false,
+                states = room.states.map { state ->
+                    SmeditRoomObjectState(state.id, state.index, state.condition, emptyList())
                 },
             )
         }
