@@ -217,4 +217,76 @@ internal class AsmRoomStateLifecycle(
             afterUndo = { notify(true) }, afterRedo = { notify(false) },
             beforeApply = { setRoom(false) }, afterApply = { notify(false) })
     }
+
+    /**
+     * Apply one exact lifecycle transition for the AI approval boundary. Unlike [apply], this can
+     * also publish the inverse transition for AI Undo/Redo while retaining ordinary ASM history
+     * callbacks. Every direction compares the complete participating source/model state first.
+     */
+    fun applyAi(plan: AsmRoomStatePlan, forward: Boolean, requirePlannedRevision: Boolean = false) {
+        val projectId = plan.owner.newRoomForPreviewId(plan.original.roomId)?.id
+        fun activeRoom(): RoomEdits = if (projectId == null) plan.original else {
+            val id = requireNotNull(plan.owner.newRooms.singleOrNull { it.id == projectId }?.previewRoomId) {
+                "This project room no longer exists."
+            }
+            requireNotNull(plan.owner.rooms[plan.owner.roomKey(id)]) {
+                "This project's room-state ownership changed."
+            }
+        }
+        fun metadata(room: RoomEdits) = room.copy(
+            roomId = if (projectId == null) room.roomId else 0,
+            asmHeaderPropertiesProjection = null,
+            asmSelectorOrderProjection = null,
+            states = room.states.map {
+                it.copy(asmConditionProjection = null, asmStatePropertiesProjection = null)
+            }.toMutableList(),
+        )
+        val expected = snapshotRoomForResize(if (forward) plan.before else plan.after)
+        val target = snapshotRoomForResize(if (forward) plan.after else plan.before)
+        val replacements = plan.replacements.mapValues { (_, pair) ->
+            if (forward) pair else pair.second to pair.first
+        }
+        fun requireCurrent(snapshot: RoomEdits) {
+            val active = activeRoom()
+            require(project() === plan.owner &&
+                (projectId != null || plan.owner.rooms[plan.owner.roomKey(plan.original.roomId)] === plan.original) &&
+                metadata(active) == metadata(snapshot)
+            ) { "Room/state data changed; undo newer edits before restoring this state operation." }
+            require(workspace.projectSourceText("macros.asm") == plan.macros) {
+                "Macro definitions changed; restore them before this state operation."
+            }
+            val references = (workspace.projectSourceReadersExcept(plan.replacements.keys)
+                .flatMap { resetSourceReferences(it()) } +
+                plan.owner.newRooms.flatMap { it.doors.mapNotNull { door -> door.arrivalAsmLabel } }
+                    .flatMap(::resetSourceReferences)).toSet()
+            require(references == plan.externalReferences) {
+                "Custom source references changed; undo them before restoring this state operation."
+            }
+        }
+        fun setRoom(snapshot: RoomEdits) {
+            val copy = snapshotRoomForResize(snapshot)
+            val active = activeRoom()
+            active.states.clear(); active.states.addAll(copy.states)
+            active.stateGraphChanged = copy.stateGraphChanged
+            active.asmStateSelectorsSourceVersion = copy.asmStateSelectorsSourceVersion
+            active.asmSelectorOrderProjection = copy.asmSelectorOrderProjection
+            active.levelResourceOperations.clear()
+            active.levelResourceOperations.putAll(copy.levelResourceOperations)
+        }
+        requireCurrent(expected)
+        if (requirePlannedRevision) {
+            require(plan.revision == workspace.sourceBufferRevision) {
+                "Source changed while the state operation was waiting for approval; inspect and plan it again."
+            }
+        }
+        workspace.replaceProjectSources(
+            replacements,
+            beforeUndo = { requireCurrent(target); setRoom(expected) },
+            beforeRedo = { requireCurrent(expected); setRoom(target) },
+            afterUndo = { changed() },
+            afterRedo = { changed() },
+            beforeApply = { setRoom(target) },
+            afterApply = { changed() },
+        )
+    }
 }

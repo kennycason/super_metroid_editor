@@ -470,11 +470,13 @@ class AiWorkspaceState(
                 roomId = graph.roomId,
                 roomName = graph.roomName,
                 stateId = graph.stateId,
+                templateStateId = graph.templateStateId,
                 sourceManaged = graph.sourceManaged,
                 beforeOrder = graph.beforeOrder,
                 afterOrder = graph.afterOrder,
                 beforeCondition = graph.beforeCondition,
                 afterCondition = graph.afterCondition,
+                resourceBehavior = graph.resourceBehavior,
             )
         },
         patch = patch?.let { patch ->
@@ -690,11 +692,13 @@ class AiWorkspaceState(
                 roomId = graph.roomId,
                 roomName = graph.roomName,
                 stateId = graph.stateId,
+                templateStateId = graph.templateStateId,
                 sourceManaged = graph.sourceManaged,
                 beforeOrder = graph.beforeOrder,
                 afterOrder = graph.afterOrder,
                 beforeCondition = graph.beforeCondition,
                 afterCondition = graph.afterCondition,
+                resourceBehavior = graph.resourceBehavior,
             )
         },
         patch = patch?.let { patch ->
@@ -2027,15 +2031,30 @@ private fun AiMutationApprovalCard(
                         fontSize = fs.detail,
                         fontWeight = FontWeight.SemiBold,
                     )
-                    if (graph.operation == "reorder") {
-                        Text("Before: ${graph.beforeOrder.joinToString(" → ")}", fontSize = fs.detail)
-                        Text("After: ${graph.afterOrder.joinToString(" → ")}", fontSize = fs.detail)
-                    } else {
-                        Text("Before: ${graph.beforeCondition?.aiPreview() ?: "unavailable"}", fontSize = fs.detail)
-                        Text("After: ${graph.afterCondition?.aiPreview() ?: "unavailable"}", fontSize = fs.detail)
+                    when (graph.operation) {
+                        "reorder" -> {
+                            Text("Before: ${graph.beforeOrder.joinToString(" → ")}", fontSize = fs.detail)
+                            Text("After: ${graph.afterOrder.joinToString(" → ")}", fontSize = fs.detail)
+                        }
+                        "add", "duplicate" -> {
+                            Text("Template: ${graph.templateStateId ?: "unavailable"}", fontSize = fs.detail)
+                            Text("New state: ${graph.stateId ?: "unavailable"}", fontSize = fs.detail)
+                            Text("Condition: ${graph.afterCondition?.aiPreview() ?: "unavailable"}", fontSize = fs.detail)
+                            Text("Order: ${graph.afterOrder.joinToString(" → ")}", fontSize = fs.detail)
+                        }
+                        "delete" -> {
+                            Text("Deletes: ${graph.stateId ?: "unavailable"}", fontSize = fs.detail)
+                            Text("Condition: ${graph.beforeCondition?.aiPreview() ?: "unavailable"}", fontSize = fs.detail)
+                            Text("Order: ${graph.beforeOrder.joinToString(" → ")} → ${graph.afterOrder.joinToString(" → ")}", fontSize = fs.detail)
+                        }
+                        else -> {
+                            Text("Before: ${graph.beforeCondition?.aiPreview() ?: "unavailable"}", fontSize = fs.detail)
+                            Text("After: ${graph.afterCondition?.aiPreview() ?: "unavailable"}", fontSize = fs.detail)
+                        }
                     }
+                    graph.resourceBehavior.forEach { Text(it, fontSize = fs.detail) }
                     Text(
-                        if (graph.sourceManaged) "Writes project ASM selector source" else "Writes the project room-state graph",
+                        if (graph.sourceManaged) "Writes the checked project ASM room lifecycle" else "Writes the project room-state graph",
                         fontSize = fs.detail,
                     )
                 }

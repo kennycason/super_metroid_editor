@@ -631,6 +631,122 @@ class SmeditMutationControllerTest {
     }
 
     @Test
+    fun `state addition clones complete template content and round trips approval undo redo`() {
+        val editor = editor()
+        val parser = RomParser(objectSourceTestRom())
+        val room = editor.project.getOrCreateRoom(0x91F8).also { it.ensureStateManifest(parser) }
+        val template = room.states.first()
+        template.stateDataChange = StateDataChange(tileset = 5, musicData = 0x24, musicTrack = 3, bgScrolling = 0x0101)
+        template.plmChanges += PlmChange("add", 0xB6DF, 4, 6, 0x1234)
+        val controller = DesktopSmeditMutationController(editor, FakeWorkspace(), parser = { parser })
+
+        val planning = controller.plan(
+            "add_room_state",
+            stateLifecycleAddArguments("template_state_id", "expected_template_condition", 7),
+        )
+
+        assertFalse(planning.result.isError, planning.result.output.toString())
+        assertEquals("add", planning.plan?.stateGraph?.operation)
+        assertEquals("state-1", planning.plan?.stateGraph?.templateStateId)
+        assertEquals(listOf("state-1", "state-2"), room.states.map { it.id }, "Planning must not mutate membership")
+        val newId = planning.plan!!.stateGraph!!.stateId!!
+
+        controller.approve(planning.plan!!.id)
+        val applied = editor.project.rooms.getValue("91F8")
+        assertEquals(listOf("state-1", newId, "state-2"), applied.states.map { it.id })
+        val clone = applied.states.single { it.id == newId }
+        assertEquals(7, clone.condition.argument)
+        assertEquals(template.resources, clone.resources)
+        assertEquals(template.stateDataChange, clone.stateDataChange)
+        assertEquals(template.plmChanges, clone.plmChanges)
+        assertTrue(applied.stateGraphChanged)
+
+        controller.undo()
+        assertEquals(listOf("state-1", "state-2"), editor.project.rooms.getValue("91F8").states.map { it.id })
+        controller.redo()
+        assertEquals(listOf("state-1", newId, "state-2"), editor.project.rooms.getValue("91F8").states.map { it.id })
+    }
+
+    @Test
+    fun `state lifecycle approval rejects a newer room edit without partial mutation`() {
+        val editor = editor()
+        val parser = RomParser(objectSourceTestRom())
+        val room = editor.project.getOrCreateRoom(0x91F8).also { it.ensureStateManifest(parser) }
+        val controller = DesktopSmeditMutationController(editor, FakeWorkspace(), parser = { parser })
+        val planning = controller.plan(
+            "add_room_state",
+            stateLifecycleAddArguments("template_state_id", "expected_template_condition", 7),
+        )
+        assertFalse(planning.result.isError)
+        room.states.first().stateDataChange = StateDataChange(tileset = 6)
+
+        assertFailsWith<IllegalStateException> { controller.approve(planning.plan!!.id) }
+        assertEquals(listOf("state-1", "state-2"), room.states.map { it.id })
+        assertEquals(6, room.states.first().stateDataChange?.tileset)
+    }
+
+    @Test
+    fun `state duplicate and delete use full graph CAS and preserve shared survivors`() {
+        val parser = RomParser(objectSourceTestRom())
+        val duplicateEditor = editor()
+        val duplicateController = DesktopSmeditMutationController(duplicateEditor, FakeWorkspace(), parser = { parser })
+        val duplicate = duplicateController.plan(
+            "duplicate_room_state",
+            stateLifecycleAddArguments("source_state_id", "expected_source_condition", 7),
+        )
+        assertFalse(duplicate.result.isError, duplicate.result.output.toString())
+        assertEquals("duplicate", duplicate.plan?.stateGraph?.operation)
+
+        val editor = editor()
+        val room = editor.project.getOrCreateRoom(0x91F8).also { it.ensureStateManifest(parser) }
+        val source = room.states.first()
+        room.states.add(
+            1,
+            RoomStateEdits(
+                id = "state-extra",
+                templateSourceStateIndex = source.sourceStateIndex,
+                condition = projectRoomStateCondition(ProjectRoomStateConditionKind.EVENT_SET, 7),
+                resources = source.resources.copy(level = "unique-extra-level"),
+                plmChanges = mutableListOf(PlmChange("add", 0xB6DF, 2, 3, 0)),
+            ),
+        )
+        val graph = testRoomStateGraph(
+            listOf(
+                "state-1" to SmeditRoomStateCondition("EVENT_SET", 1),
+                "state-extra" to SmeditRoomStateCondition("EVENT_SET", 7),
+                "state-2" to SmeditRoomStateCondition("DEFAULT"),
+            ),
+        )
+        val controller = DesktopSmeditMutationController(
+            editor,
+            FakeWorkspace(roomStateGraphsByRoom = mapOf(0x91F8 to graph)),
+            parser = { parser },
+        )
+        val deletion = controller.plan("delete_room_state", stateLifecycleDeleteArguments("state-extra", 7))
+
+        assertFalse(deletion.result.isError, deletion.result.output.toString())
+        assertTrue(deletion.plan?.stateGraph?.resourceBehavior.orEmpty().any { it.contains("Preserves shared") })
+        assertEquals(3, room.states.size, "Planning must not delete the state")
+        controller.approve(deletion.plan!!.id)
+        assertEquals(listOf("state-1", "state-2"), editor.project.rooms.getValue("91F8").states.map { it.id })
+        assertEquals(source.resources, editor.project.rooms.getValue("91F8").states.first().resources)
+        controller.undo()
+        assertEquals(listOf("state-1", "state-extra", "state-2"), editor.project.rooms.getValue("91F8").states.map { it.id })
+        controller.redo()
+        assertEquals(listOf("state-1", "state-2"), editor.project.rooms.getValue("91F8").states.map { it.id })
+
+        val stale = DesktopSmeditMutationController(
+            editor(), FakeWorkspace(roomStateGraphsByRoom = mapOf(0x91F8 to graph)), parser = { parser },
+        ).plan("delete_room_state", stateLifecycleDeleteArguments("state-extra", 6))
+        assertEquals("stale_state_condition", stale.errorCode())
+        val defaultDelete = DesktopSmeditMutationController(editor(), FakeWorkspace(), parser = { parser }).plan(
+            "delete_room_state",
+            stateLifecycleDeleteArguments("state-2", expectedArgument = null, expectedKind = "DEFAULT", order = listOf("state-1", "state-2")),
+        )
+        assertEquals("default_state_immutable", defaultDelete.errorCode())
+    }
+
+    @Test
     fun `executable ASM predicates reject typed condition and order mutations`() {
         val parser = RomParser(objectSourceTestRom())
         val graph = testRoomStateGraph(
@@ -653,6 +769,20 @@ class SmeditMutationControllerTest {
             controller.plan(
                 "reorder_room_states",
                 stateOrderArguments(listOf("state-1", "state-2"), listOf("state-1", "state-2")),
+            ).errorCode(),
+        )
+        assertEquals(
+            "asm_predicate_immutable",
+            controller.plan(
+                "add_room_state",
+                stateLifecycleAddArguments("template_state_id", "expected_template_condition", 7),
+            ).errorCode(),
+        )
+        assertEquals(
+            "asm_predicate_immutable",
+            controller.plan(
+                "delete_room_state",
+                stateLifecycleDeleteArguments("state-1", 1, order = listOf("state-1", "state-2")),
             ).errorCode(),
         )
         assertTrue(editor.project.rooms.isEmpty())
@@ -2066,6 +2196,39 @@ class SmeditMutationControllerTest {
         put("room_id", "91F8")
         put("expected_state_ids", JsonArray(expected.map(::JsonPrimitive)))
         put("state_ids", JsonArray(replacement.map(::JsonPrimitive)))
+    }
+
+    private fun stateLifecycleAddArguments(
+        stateField: String,
+        expectedConditionField: String,
+        argument: Int,
+    ) = buildJsonObject {
+        put("room_id", "91F8")
+        put(stateField, "state-1")
+        put("expected_state_ids", JsonArray(listOf("state-1", "state-2").map(::JsonPrimitive)))
+        put(expectedConditionField, buildJsonObject {
+            put("kind", "EVENT_SET")
+            put("argument", 1)
+        })
+        put("condition", buildJsonObject {
+            put("kind", "EVENT_SET")
+            put("argument", argument)
+        })
+    }
+
+    private fun stateLifecycleDeleteArguments(
+        stateId: String,
+        expectedArgument: Int?,
+        expectedKind: String = "EVENT_SET",
+        order: List<String> = listOf("state-1", "state-extra", "state-2"),
+    ) = buildJsonObject {
+        put("room_id", "91F8")
+        put("state_id", stateId)
+        put("expected_state_ids", JsonArray(order.map(::JsonPrimitive)))
+        put("expected_condition", buildJsonObject {
+            put("kind", expectedKind)
+            expectedArgument?.let { put("argument", it) }
+        })
     }
 
     private fun testRoomStateGraph(

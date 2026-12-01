@@ -153,6 +153,7 @@ class OpenAiProviderTest {
         assertTrue(firstPayload.getValue("instructions").jsonPrimitive.content.contains("get_room_state_graph"))
         assertTrue(firstPayload.getValue("instructions").jsonPrimitive.content.contains("inspect_room_runtime as the preferred first read"))
         assertTrue(firstPayload.getValue("instructions").jsonPrimitive.content.contains("mandatory default must stay last"))
+        assertTrue(firstPayload.getValue("instructions").jsonPrimitive.content.contains("add_room_state, duplicate_room_state, delete_room_state"))
         assertTrue(firstPayload.getValue("instructions").jsonPrimitive.content.contains("Door field edits do not create reciprocal connections"))
         val continuation = Json.parseToJsonElement(transport.requests[1].body!!).jsonObject
         assertEquals("resp_tool", continuation.getValue("previous_response_id").jsonPrimitive.content)

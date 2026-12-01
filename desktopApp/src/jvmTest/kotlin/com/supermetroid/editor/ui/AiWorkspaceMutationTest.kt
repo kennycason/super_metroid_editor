@@ -372,6 +372,37 @@ class AiWorkspaceMutationTest {
     }
 
     @Test
+    fun `state lifecycle approval preserves template order and resource behavior across restart`() {
+        val registry = SmeditToolRegistry(EmptyWorkspace())
+        val state = AiWorkspaceState(
+            credentialStore = AiCredentialStore(temporary) { null },
+            conversationStore = AiConversationStore(temporary),
+            providerList = emptyList(),
+            toolRegistry = registry,
+            mutationController = FakeMutationController(),
+        )
+        state.executeToolCall(
+            registry,
+            AiToolCall("state-lifecycle-call", "add_room_state", buildJsonObject {}, "{}"),
+        )
+
+        val restored = AiWorkspaceState(
+            credentialStore = AiCredentialStore(temporary) { null },
+            conversationStore = AiConversationStore(temporary),
+            providerList = emptyList(),
+            toolRegistry = registry,
+            mutationController = FakeMutationController(),
+        )
+        val graph = (restored.conversationItems.first() as AiMutationPlanMessage).plan.stateGraph
+
+        assertEquals("add", graph?.operation)
+        assertEquals("state-1", graph?.templateStateId)
+        assertEquals("state-new-1", graph?.stateId)
+        assertEquals(listOf("state-1", "state-new-1", "state-2"), graph?.afterOrder)
+        assertTrue(graph?.resourceBehavior.orEmpty().single().contains("copy-on-write"))
+    }
+
+    @Test
     fun `enemy approval details survive restart`() {
         val registry = SmeditToolRegistry(EmptyWorkspace())
         val state = AiWorkspaceState(
@@ -1039,6 +1070,22 @@ class AiWorkspaceMutationTest {
                                 projectRoomStateCondition(ProjectRoomStateConditionKind.CURRENT_MISSILES_AT_LEAST, 25),
                             ),
                         ),
+                    ),
+                )
+                "add_room_state" -> base.copy(
+                    title = "Add state to Landing Site",
+                    kind = SmeditMutationPlanKind.STATE_GRAPH,
+                    stateGraph = SmeditRoomStateGraphMutationPlan(
+                        operation = "add",
+                        roomId = "0x91F8",
+                        roomName = "Landing Site",
+                        stateId = "state-new-1",
+                        templateStateId = "state-1",
+                        sourceManaged = false,
+                        beforeOrder = listOf("state-1", "state-2"),
+                        afterOrder = listOf("state-1", "state-new-1", "state-2"),
+                        afterCondition = projectRoomStateCondition(ProjectRoomStateConditionKind.EVENT_SET, 7),
+                        resourceBehavior = listOf("Template resources retain copy-on-write sharing."),
                     ),
                 )
                 else -> base

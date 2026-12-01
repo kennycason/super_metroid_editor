@@ -17,7 +17,10 @@ import com.supermetroid.editor.rom.SourceSaveResource
 import com.supermetroid.editor.rom.words
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.put
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
@@ -831,6 +834,70 @@ class AsmPlmSourceBridgeTest {
         assertEquals(before, bridge.sourceText())
         controller.redo()
         assertEquals(after, bridge.sourceText())
+    }
+
+    @Test fun `AI state lifecycle plans compound source and supports guarded undo redo`() = runBlocking {
+        val (workspace, bridge, project) = fixture(withLevelData = true)
+        bridge.migrateRoom(0x91F8, "Landing Site")
+        val editor = scopeEditor(bridge, project)
+        val access = DesktopSmeditWorkspaceAccess(
+            editorState = editor,
+            asmWorkspaceState = workspace,
+            parser = { bridge.catalog.parser },
+            roomInfos = { listOf(RoomInfo("0x91F8", "landing-site", "Landing Site")) },
+            selectedRoom = { null },
+        )
+        val controller = DesktopSmeditMutationController(editor, access) { bridge.catalog.parser }
+        val beforeSource = bridge.sourceText()
+        val beforeGraph = access.roomStateGraph(0x91F8)!!
+        val template = beforeGraph.states.first { !it.defaultState }
+        val conditionJson = Json { encodeDefaults = false }
+            .encodeToJsonElement(com.supermetroid.editor.api.SmeditRoomStateCondition.serializer(), template.condition!!)
+
+        val addition = controller.plan("add_room_state", buildJsonObject {
+            put("room_id", "0x91F8")
+            put("template_state_id", template.id)
+            put("expected_state_ids", JsonArray(beforeGraph.states.map { JsonPrimitive(it.id) }))
+            put("expected_template_condition", conditionJson)
+            put("condition", buildJsonObject {
+                put("kind", "EVENT_SET")
+                put("argument", 7)
+            })
+        })
+
+        assertFalse(addition.result.isError, addition.result.output.toString())
+        assertEquals(beforeSource, bridge.sourceText(), "Planning must not publish compound source")
+        assertEquals(2, project.rooms.getValue("91F8").states.size)
+        val newId = addition.plan!!.stateGraph!!.stateId!!
+        controller.approve(addition.plan!!.id)
+        val afterSource = bridge.sourceText()
+        assertNotEquals(beforeSource, afterSource)
+        assertEquals(listOf(template.id, newId, beforeGraph.states.last().id), project.rooms.getValue("91F8").states.map { it.id })
+        assertEquals(
+            bridge.managedView(0x91F8, template.id).document?.entries,
+            bridge.managedView(0x91F8, newId).document?.entries,
+        )
+        controller.undo()
+        assertEquals(beforeSource, bridge.sourceText())
+        assertEquals(beforeGraph.states.map { it.id }, project.rooms.getValue("91F8").states.map { it.id })
+        controller.redo()
+        assertEquals(afterSource, bridge.sourceText())
+
+        val addedGraph = access.roomStateGraph(0x91F8)!!
+        val added = addedGraph.states.single { it.id == newId }
+        val addedCondition = Json { encodeDefaults = false }
+            .encodeToJsonElement(com.supermetroid.editor.api.SmeditRoomStateCondition.serializer(), added.condition!!)
+        val deletion = controller.plan("delete_room_state", buildJsonObject {
+            put("room_id", "0x91F8")
+            put("state_id", newId)
+            put("expected_state_ids", JsonArray(addedGraph.states.map { JsonPrimitive(it.id) }))
+            put("expected_condition", addedCondition)
+        })
+        assertFalse(deletion.result.isError, deletion.result.output.toString())
+        controller.approve(deletion.plan!!.id)
+        assertEquals(beforeGraph.states.map { it.id }, project.rooms.getValue("91F8").states.map { it.id })
+        controller.undo()
+        assertEquals(addedGraph.states.map { it.id }, project.rooms.getValue("91F8").states.map { it.id })
     }
 
     @Test fun `cached projections stay live in both directions and unrelated source edits reuse the room model`() = runBlocking {

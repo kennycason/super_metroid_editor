@@ -52,8 +52,10 @@ import com.supermetroid.editor.rom.SourceRoomDoor
 import com.supermetroid.editor.rom.validateScrollCommands
 import com.supermetroid.editor.rom.SourceRoomSelectors
 import com.supermetroid.editor.rom.encodedSizeBytes
+import com.supermetroid.editor.rom.flattened
 import com.supermetroid.editor.rom.projectRoomStateCondition
 import com.supermetroid.editor.asm.snapshotRoomForResize
+import com.supermetroid.editor.asm.AsmRoomStatePlan
 import com.supermetroid.editor.ui.EditorState
 import com.supermetroid.editor.ui.AiPaletteMutation
 import com.supermetroid.editor.ui.MusicAiSupport
@@ -103,11 +105,13 @@ data class SmeditRoomStateGraphMutationPlan(
     val roomId: String,
     val roomName: String,
     val stateId: String? = null,
+    val templateStateId: String? = null,
     val sourceManaged: Boolean,
     val beforeOrder: List<String> = emptyList(),
     val afterOrder: List<String> = emptyList(),
     val beforeCondition: ProjectRoomStateCondition? = null,
     val afterCondition: ProjectRoomStateCondition? = null,
+    val resourceBehavior: List<String> = emptyList(),
 )
 
 data class SmeditPatchValueChange(
@@ -397,6 +401,22 @@ internal class DesktopSmeditMutationController(
         override val projectId: String get() = plan.projectId
     }
 
+    private data class StateLifecyclePlan(
+        override val presentation: SmeditMutationPlan,
+        override val projectId: String,
+        val roomId: Int,
+        val before: RoomModelSnapshot?,
+        val after: RoomModelSnapshot?,
+        val sourcePlan: AsmRoomStatePlan?,
+    ) : PendingPlan
+
+    private data class AppliedStateLifecycleAction(
+        val plan: StateLifecyclePlan,
+    ) : AppliedAction {
+        override val presentation: SmeditMutationPlan get() = plan.presentation
+        override val projectId: String get() = plan.projectId
+    }
+
     private data class PatchFields(
         val enabled: Boolean,
         val configValue: Int?,
@@ -566,6 +586,9 @@ internal class DesktopSmeditMutationController(
             SET_ROOM_MUSIC -> planRoomMusic(arguments)
             SET_ROOM_STATE_FIELDS -> planRoomStateFields(arguments)
             SET_ROOM_STATE_CONDITION -> planRoomStateCondition(arguments)
+            ADD_ROOM_STATE -> planAddRoomState("add", arguments)
+            DUPLICATE_ROOM_STATE -> planAddRoomState("duplicate", arguments)
+            DELETE_ROOM_STATE -> planDeleteRoomState(arguments)
             REORDER_ROOM_STATES -> planRoomStateOrder(arguments)
             CONFIGURE_PATCH -> planPatch(arguments)
             SET_ROOM_FX -> planRoomFx(arguments)
@@ -1054,6 +1077,276 @@ internal class DesktopSmeditMutationController(
         )
     }
 
+    private fun planAddRoomState(operation: String, arguments: JsonObject): SmeditMutationPlanningResult {
+        require(operation == "add" || operation == "duplicate")
+        val summary = workspace.workspaceSummary()
+        if (!summary.projectLoaded) return failure("workspace_unavailable", "Open a project or editable ROM before adding a room state.")
+        if (summary.readOnly) return failure("workspace_read_only", "The current workspace is read-only.")
+        val rawRoomId = arguments.string("room_id")
+            ?: return failure("invalid_arguments", "room_id is required.")
+        val roomId = parseRoomId(rawRoomId)
+            ?: return failure("invalid_room_id", "'$rawRoomId' is not a 16-bit hexadecimal room id.")
+        val graph = workspace.roomStateGraph(roomId)
+            ?: return failure("room_state_graph_unavailable", "The state graph for ${formatRoomId(roomId)} is not safely readable.")
+        if (graph.states.any { it.condition == null }) {
+            return failure("asm_predicate_immutable", "This graph contains executable ASM predicates. Keep its state membership ASM-authored.")
+        }
+        if (graph.states.size >= 64) {
+            return failure("state_limit_reached", "${graph.roomName} already has the supported maximum of 64 states.")
+        }
+        val templateField = if (operation == "duplicate") "source_state_id" else "template_state_id"
+        val expectedField = if (operation == "duplicate") "expected_source_condition" else "expected_template_condition"
+        val templateId = arguments.string(templateField)?.trim()?.takeIf(String::isNotEmpty)
+            ?: return failure("invalid_arguments", "$templateField is required.")
+        val template = graph.states.singleOrNull { it.id == templateId }
+            ?: return failure("state_not_found", "No template state '$templateId' exists in ${graph.roomName}.")
+        val expectedOrder = arguments.stringList("expected_state_ids")
+            ?: return failure("invalid_arguments", "expected_state_ids must be a complete array of state ids.")
+        val currentOrder = graph.states.map { it.id }
+        if (expectedOrder != currentOrder) {
+            return failure("stale_state_order", "The state order changed after inspection. Re-run get_room_state_graph and copy the complete ordered id list.")
+        }
+        val currentTemplateCondition = template.condition?.let {
+            runCatching { it.toProjectRoomStateCondition() }.getOrElse {
+                return failure("room_state_graph_unavailable", "State '$templateId' has an invalid typed condition projection.")
+            }
+        } ?: return failure("asm_predicate_immutable", "State '$templateId' uses an executable ASM predicate.")
+        val expectedTemplateCondition = parseStateCondition(arguments[expectedField])
+            .getOrElse { return failure("invalid_arguments", "$expectedField: ${it.message}") }
+        if (expectedTemplateCondition != currentTemplateCondition) {
+            return failure("stale_state_condition", "Template state '$templateId' changed after inspection. Re-run get_room_state_graph and copy its complete condition tree.")
+        }
+        val condition = parseStateCondition(arguments["condition"])
+            .getOrElse { return failure("invalid_arguments", "condition: ${it.message}") }
+        if (condition.kind == ProjectRoomStateConditionKind.DEFAULT) {
+            return failure("invalid_state_condition", "A new state must be conditional; the room already has its mandatory default fallthrough.")
+        }
+        try {
+            validateStandaloneStateCondition(condition)
+        } catch (problem: IllegalArgumentException) {
+            return failure("invalid_state_condition", problem.message ?: "The new condition is invalid.")
+        }
+        val existingConditions = graph.states.mapNotNull { state ->
+            state.condition?.let { runCatching { it.toProjectRoomStateCondition() }.getOrNull() }
+        }.filter { it.kind != ProjectRoomStateConditionKind.DEFAULT && it.kind != ProjectRoomStateConditionKind.NEVER }
+        if (condition.kind != ProjectRoomStateConditionKind.NEVER && condition in existingConditions) {
+            return failure("duplicate_state_condition", "That condition already exists in the room; a later duplicate branch could never be selected.")
+        }
+
+        val currentParser = parser()
+            ?: return failure("workspace_unavailable", "The room source ROM is unavailable.")
+        val project = editorState.project
+        val key = project.roomKey(roomId)
+        val live = project.rooms[key]
+        val sourceManaged = graph.structuralSourceManaged
+        val before: RoomModelSnapshot?
+        val after: RoomModelSnapshot?
+        val sourcePlan: AsmRoomStatePlan?
+        val newStateId: String
+        val afterOrder: List<String>
+        if (sourceManaged) {
+            val room = live?.takeIf { it.states.isNotEmpty() }
+                ?: return failure("source_unavailable", "Load ${graph.roomName}'s source-owned state manifest before adding a state.")
+            val bridge = editorState.asmPlmSourceBridge
+                ?: return failure("source_unavailable", "Wait for the project ASM room workspace, then try again.")
+            newStateId = bridge.stateLifecycle.nextId(room)
+            sourcePlan = try {
+                bridge.stateLifecycle.plan(roomId, graph.roomName, templateId to newStateId, condition) { staged ->
+                    val source = requireNotNull(staged.states.firstOrNull { it.id == templateId }) {
+                        "The template state is no longer available."
+                    }
+                    val clone = cloneRoomState(source, newStateId, condition)
+                    val index = staged.states.indexOf(source)
+                    staged.states.add(if (index == staged.states.lastIndex) index else index + 1, clone)
+                }
+            } catch (problem: Exception) {
+                return failure("state_lifecycle_plan_blocked", problem.message ?: "The source-owned state addition could not be planned.")
+            }
+            before = null
+            after = null
+            afterOrder = requireNotNull(sourcePlan).after.states.map { it.id }
+        } else {
+            if (project.asmWorkspace.enabled && project.asmWorkspace.buildMode == ProjectRomBuildMode.ASM_SOURCE ||
+                condition.flattened().any { it.sourceDoor != null }
+            ) {
+                return failure("source_adoption_required", "Adopt this room's state graph into project ASM before adding states in ASM source mode or using symbolic door conditions.")
+            }
+            val staged = snapshotRoomForResize(live ?: RoomEdits(roomId))
+            if (staged.states.isEmpty()) staged.ensureStateManifest(currentParser)
+            val source = staged.states.singleOrNull { it.id == templateId }
+                ?: return failure("state_not_found", "The template state changed while planning.")
+            newStateId = nextModelStateId(staged)
+            val clone = cloneRoomState(source, newStateId, condition)
+            val index = staged.states.indexOf(source)
+            staged.states.add(if (index == staged.states.lastIndex) index else index + 1, clone)
+            staged.stateGraphChanged = true
+            before = RoomModelSnapshot(roomId, live?.let(::snapshotRoomForResize))
+            after = RoomModelSnapshot(roomId, staged)
+            sourcePlan = null
+            afterOrder = staged.states.map { it.id }
+        }
+
+        val behavior = listOf(
+            "Clones the template's effective scalar fields and state-local edits/command streams.",
+            "Retains the template's layout, FX, enemy/GFX, scroll, PLM, background, and X-ray resource identities; later visual edits follow the existing copy-on-write rules.",
+        )
+        val presentation = stateGraphPresentation(
+            toolName = if (operation == "duplicate") DUPLICATE_ROOM_STATE else ADD_ROOM_STATE,
+            title = if (operation == "duplicate") "Duplicate state in ${graph.roomName}" else "Add state to ${graph.roomName}",
+            roomId = roomId,
+            roomName = graph.roomName,
+            sourceManaged = sourceManaged,
+            operation = operation,
+            stateId = newStateId,
+            templateStateId = templateId,
+            beforeOrder = currentOrder,
+            afterOrder = afterOrder,
+            afterCondition = condition,
+            resourceBehavior = behavior,
+        )
+        pending = StateLifecyclePlan(presentation, project.projectId, roomId, before, after, sourcePlan)
+        return SmeditMutationPlanningResult(
+            SmeditToolResult(buildJsonObject {
+                put("ok", true)
+                put("status", "approval_required")
+                put("plan_id", presentation.id)
+                put("tool", presentation.toolName)
+                put("room_id", formatRoomId(roomId))
+                put("template_state_id", templateId)
+                put("new_state_id", newStateId)
+                put("message", "The complete room-state clone is waiting for user approval. No project model or ASM source has changed.")
+            }, false),
+            presentation,
+        )
+    }
+
+    private fun planDeleteRoomState(arguments: JsonObject): SmeditMutationPlanningResult {
+        val summary = workspace.workspaceSummary()
+        if (!summary.projectLoaded) return failure("workspace_unavailable", "Open a project or editable ROM before deleting a room state.")
+        if (summary.readOnly) return failure("workspace_read_only", "The current workspace is read-only.")
+        val rawRoomId = arguments.string("room_id")
+            ?: return failure("invalid_arguments", "room_id is required.")
+        val roomId = parseRoomId(rawRoomId)
+            ?: return failure("invalid_room_id", "'$rawRoomId' is not a 16-bit hexadecimal room id.")
+        val graph = workspace.roomStateGraph(roomId)
+            ?: return failure("room_state_graph_unavailable", "The state graph for ${formatRoomId(roomId)} is not safely readable.")
+        if (graph.states.any { it.condition == null }) {
+            return failure("asm_predicate_immutable", "This graph contains executable ASM predicates. Keep its state membership ASM-authored.")
+        }
+        val stateId = arguments.string("state_id")?.trim()?.takeIf(String::isNotEmpty)
+            ?: return failure("invalid_arguments", "state_id is required.")
+        val target = graph.states.singleOrNull { it.id == stateId }
+            ?: return failure("state_not_found", "No state '$stateId' exists in ${graph.roomName}.")
+        if (target.defaultState) return failure("default_state_immutable", "The mandatory default state cannot be deleted.")
+        val expectedOrder = arguments.stringList("expected_state_ids")
+            ?: return failure("invalid_arguments", "expected_state_ids must be a complete array of state ids.")
+        val currentOrder = graph.states.map { it.id }
+        if (expectedOrder != currentOrder) {
+            return failure("stale_state_order", "The state order changed after inspection. Re-run get_room_state_graph and copy the complete ordered id list.")
+        }
+        val currentCondition = target.condition?.let {
+            runCatching { it.toProjectRoomStateCondition() }.getOrElse {
+                return failure("room_state_graph_unavailable", "State '$stateId' has an invalid typed condition projection.")
+            }
+        } ?: return failure("asm_predicate_immutable", "State '$stateId' uses an executable ASM predicate.")
+        val expectedCondition = parseStateCondition(arguments["expected_condition"])
+            .getOrElse { return failure("invalid_arguments", "expected_condition: ${it.message}") }
+        if (expectedCondition != currentCondition) {
+            return failure("stale_state_condition", "State '$stateId' changed after inspection. Re-run get_room_state_graph and copy its complete condition tree.")
+        }
+        val currentParser = parser()
+            ?: return failure("workspace_unavailable", "The room source ROM is unavailable.")
+        val roomDetails = workspace.room(roomId)
+            ?: return failure("room_not_found", "No readable room exists at ${formatRoomId(roomId)}.")
+        val project = editorState.project
+        val key = project.roomKey(roomId)
+        val live = project.rooms[key]
+        val sourceManaged = graph.structuralSourceManaged
+        val before: RoomModelSnapshot?
+        val after: RoomModelSnapshot?
+        val sourcePlan: AsmRoomStatePlan?
+        val afterOrder: List<String>
+        if (sourceManaged) {
+            if (live?.states.isNullOrEmpty()) {
+                return failure("source_unavailable", "Load ${graph.roomName}'s source-owned state manifest before deleting a state.")
+            }
+            val bridge = editorState.asmPlmSourceBridge
+                ?: return failure("source_unavailable", "Wait for the project ASM room workspace, then try again.")
+            sourcePlan = try {
+                bridge.stateLifecycle.plan(roomId, graph.roomName) { staged ->
+                    editorState.deleteRoomStateModelForAi(
+                        staged,
+                        stateId,
+                        currentParser,
+                        roomDetails.widthScreens * 16,
+                        roomDetails.heightScreens * 16,
+                    )
+                }
+            } catch (problem: Exception) {
+                return failure("state_lifecycle_plan_blocked", problem.message ?: "The source-owned state deletion could not be planned.")
+            }
+            before = null
+            after = null
+            afterOrder = requireNotNull(sourcePlan).after.states.map { it.id }
+        } else {
+            if (project.asmWorkspace.enabled && project.asmWorkspace.buildMode == ProjectRomBuildMode.ASM_SOURCE) {
+                return failure("source_adoption_required", "Adopt this room's state graph into project ASM before deleting states in ASM source mode.")
+            }
+            val staged = snapshotRoomForResize(live ?: RoomEdits(roomId))
+            if (staged.states.isEmpty()) staged.ensureStateManifest(currentParser)
+            editorState.deleteRoomStateModelForAi(
+                staged,
+                stateId,
+                currentParser,
+                roomDetails.widthScreens * 16,
+                roomDetails.heightScreens * 16,
+            )
+            before = RoomModelSnapshot(roomId, live?.let(::snapshotRoomForResize))
+            after = RoomModelSnapshot(roomId, staged)
+            sourcePlan = null
+            afterOrder = staged.states.map { it.id }
+        }
+
+        val resourceConsumers = graph.states.flatMap { state -> state.resources.entries().map { it.first to (it.second to state.id) } }
+            .groupBy({ it.first to it.second.first }, { it.second.second })
+        val shared = target.resources.entries().mapNotNull { (kind, id) ->
+            resourceConsumers[kind to id].orEmpty().filter { it != stateId }.takeIf { it.isNotEmpty() }?.let { kind to it }
+        }
+        val sharedKinds = shared.map { it.first }.toSet()
+        val uniqueKinds = target.resources.entries().map { it.first }.filter { it !in sharedKinds }
+        val behavior = buildList {
+            if (shared.isNotEmpty()) add("Preserves shared ${shared.joinToString { (kind, consumers) -> "$kind (${consumers.joinToString()})" }} resources for surviving states.")
+            if (uniqueKinds.isNotEmpty()) add("The deleted state's unique ${uniqueKinds.joinToString()} resources become unreferenced and are cleaned by the lifecycle transaction.")
+            add("Removes only state '$stateId'; the mandatory default state remains last.")
+        }
+        val presentation = stateGraphPresentation(
+            toolName = DELETE_ROOM_STATE,
+            title = "Delete state from ${graph.roomName}",
+            roomId = roomId,
+            roomName = graph.roomName,
+            sourceManaged = sourceManaged,
+            operation = "delete",
+            stateId = stateId,
+            beforeOrder = currentOrder,
+            afterOrder = afterOrder,
+            beforeCondition = currentCondition,
+            resourceBehavior = behavior,
+        )
+        pending = StateLifecyclePlan(presentation, project.projectId, roomId, before, after, sourcePlan)
+        return SmeditMutationPlanningResult(
+            SmeditToolResult(buildJsonObject {
+                put("ok", true)
+                put("status", "approval_required")
+                put("plan_id", presentation.id)
+                put("tool", DELETE_ROOM_STATE)
+                put("room_id", formatRoomId(roomId))
+                put("state_id", stateId)
+                put("message", "The complete room-state deletion is waiting for user approval. No project model or ASM source has changed.")
+            }, false),
+            presentation,
+        )
+    }
+
     private fun planRoomStateOrder(arguments: JsonObject): SmeditMutationPlanningResult {
         val summary = workspace.workspaceSummary()
         if (!summary.projectLoaded) return failure("workspace_unavailable", "Open a project or editable ROM before reordering room states.")
@@ -1160,10 +1453,12 @@ internal class DesktopSmeditMutationController(
         sourceManaged: Boolean,
         operation: String,
         stateId: String? = null,
+        templateStateId: String? = null,
         beforeOrder: List<String>,
         afterOrder: List<String>,
         beforeCondition: ProjectRoomStateCondition? = null,
         afterCondition: ProjectRoomStateCondition? = null,
+        resourceBehavior: List<String> = emptyList(),
     ) = SmeditMutationPlan(
         id = UUID.randomUUID().toString(),
         toolName = toolName,
@@ -1171,23 +1466,64 @@ internal class DesktopSmeditMutationController(
         musicData = 0,
         musicTrack = 0,
         affectedRoomCount = 1,
-        affectedStateCount = if (operation == "condition") 1 else afterOrder.size,
+        affectedStateCount = if (operation == "reorder") afterOrder.size else 1,
         affectedRoomPreview = listOf("$roomName (${formatRoomId(roomId)})"),
         excludedRoomIds = emptyList(),
         excludedAreas = emptyList(),
-        warnings = if (operation == "reorder") listOf("Room-state selectors are priority ordered: the first true condition wins and the default remains last.") else emptyList(),
+        warnings = if (operation in setOf("reorder", "add", "duplicate")) listOf("Room-state selectors are priority ordered: the first true condition wins and the default remains last.") else emptyList(),
         kind = SmeditMutationPlanKind.STATE_GRAPH,
         stateGraph = SmeditRoomStateGraphMutationPlan(
             operation = operation,
             roomId = formatRoomId(roomId),
             roomName = roomName,
             stateId = stateId,
+            templateStateId = templateStateId,
             sourceManaged = sourceManaged,
             beforeOrder = beforeOrder,
             afterOrder = afterOrder,
             beforeCondition = beforeCondition,
             afterCondition = afterCondition,
+            resourceBehavior = resourceBehavior,
         ),
+    )
+
+    private fun nextModelStateId(room: RoomEdits): String {
+        var ordinal = 1
+        while (room.states.any { it.id == "state-new-$ordinal" }) ordinal++
+        return "state-new-$ordinal"
+    }
+
+    private fun cloneRoomState(
+        template: RoomStateEdits,
+        id: String,
+        condition: ProjectRoomStateCondition,
+    ) = RoomStateEdits(
+        id = id,
+        templateSourceStateIndex = requireNotNull(template.baseSourceStateIndex()) {
+            "Template state '${template.id}' has no ROM source/template state."
+        },
+        condition = condition,
+        resources = template.resources.copy(),
+        conditionChanged = true,
+        operations = template.operations.toMutableList(),
+        plmChanges = template.plmChanges.toMutableList(),
+        enemyChanges = template.enemyChanges.toMutableList(),
+        scrollChanges = template.scrollChanges.toMutableList(),
+        fxChange = template.fxChange?.copy(),
+        doorFxChanges = template.doorFxChanges.mapValuesTo(linkedMapOf()) { it.value.copy() },
+        stateDataChange = template.stateDataChange?.copy(),
+        customScrollCommands = template.customScrollCommands.mapValuesTo(linkedMapOf()) { it.value.toMutableList() },
+    )
+
+    private fun SmeditRoomStateResourceLinks.entries() = listOf(
+        "layout" to level,
+        "FX" to effects,
+        "enemy population" to enemies,
+        "enemy GFX" to enemyGraphics,
+        "initial scroll" to scrolling,
+        "PLM/object" to placedObjects,
+        "background" to background,
+        "special X-ray" to specialXray,
     )
 
     private fun parseStateCondition(element: kotlinx.serialization.json.JsonElement?): Result<ProjectRoomStateCondition> = runCatching {
@@ -4538,6 +4874,25 @@ internal class DesktopSmeditMutationController(
                 editorState.recordExternalRoomMutation(listOf(plan.roomId))
                 transition(plan.presentation, "Applied")
             }
+            is StateLifecyclePlan -> {
+                requireProject(plan.projectId)
+                if (plan.sourcePlan != null) {
+                    val lifecycle = requireNotNull(editorState.asmPlmSourceBridge) {
+                        "The ASM room workspace is unavailable."
+                    }.stateLifecycle
+                    lifecycle.applyAi(plan.sourcePlan, forward = true, requirePlannedRevision = true)
+                } else {
+                    val before = requireNotNull(plan.before)
+                    val after = requireNotNull(plan.after)
+                    requireRoomModels(listOf(before), "approval")
+                    restoreRoomModels(listOf(after))
+                }
+                undoStack += AppliedStateLifecycleAction(plan)
+                redoStack.clear()
+                pending = null
+                editorState.recordExternalRoomMutation(listOf(plan.roomId))
+                transition(plan.presentation, "Applied")
+            }
             is PatchPlan -> {
                 requireProject(plan.projectId)
                 requirePatchSnapshot(plan.before, "approval")
@@ -4742,6 +5097,22 @@ internal class DesktopSmeditMutationController(
                 }
                 editorState.recordExternalRoomMutation(listOf(plan.roomId))
             }
+            is AppliedStateLifecycleAction -> {
+                requireProject(action.projectId)
+                val plan = action.plan
+                if (plan.sourcePlan != null) {
+                    val lifecycle = requireNotNull(editorState.asmPlmSourceBridge) {
+                        "The ASM room workspace is unavailable."
+                    }.stateLifecycle
+                    lifecycle.applyAi(plan.sourcePlan, forward = false)
+                } else {
+                    val before = requireNotNull(plan.before)
+                    val after = requireNotNull(plan.after)
+                    requireRoomModels(listOf(after), "undo")
+                    restoreRoomModels(listOf(before))
+                }
+                editorState.recordExternalRoomMutation(listOf(plan.roomId))
+            }
             is AppliedPatchAction -> {
                 requireProject(action.projectId)
                 requirePatchSnapshot(action.plan.after, "undo")
@@ -4897,6 +5268,22 @@ internal class DesktopSmeditMutationController(
                         "The ASM room-selector workspace is unavailable."
                     }
                     selectors.replaceSource(plan.sourceBefore, requireNotNull(plan.sourceAfter))
+                } else {
+                    val before = requireNotNull(plan.before)
+                    val after = requireNotNull(plan.after)
+                    requireRoomModels(listOf(before), "redo")
+                    restoreRoomModels(listOf(after))
+                }
+                editorState.recordExternalRoomMutation(listOf(plan.roomId))
+            }
+            is AppliedStateLifecycleAction -> {
+                requireProject(action.projectId)
+                val plan = action.plan
+                if (plan.sourcePlan != null) {
+                    val lifecycle = requireNotNull(editorState.asmPlmSourceBridge) {
+                        "The ASM room workspace is unavailable."
+                    }.stateLifecycle
+                    lifecycle.applyAi(plan.sourcePlan, forward = true)
                 } else {
                     val before = requireNotNull(plan.before)
                     val after = requireNotNull(plan.after)
@@ -5354,6 +5741,9 @@ internal class DesktopSmeditMutationController(
         const val SET_ROOM_MUSIC = "set_room_music"
         const val SET_ROOM_STATE_FIELDS = "set_room_state_fields"
         const val SET_ROOM_STATE_CONDITION = "set_room_state_condition"
+        const val ADD_ROOM_STATE = "add_room_state"
+        const val DUPLICATE_ROOM_STATE = "duplicate_room_state"
+        const val DELETE_ROOM_STATE = "delete_room_state"
         const val REORDER_ROOM_STATES = "reorder_room_states"
         const val CONFIGURE_PATCH = "configure_patch"
         const val SET_ROOM_FX = "set_room_fx"

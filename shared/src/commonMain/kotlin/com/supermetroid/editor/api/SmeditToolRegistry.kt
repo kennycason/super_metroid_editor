@@ -1557,6 +1557,50 @@ class SmeditToolRegistry(private val access: SmeditWorkspaceAccess) {
             effect = SmeditToolEffect.MUTATION,
         ),
         SmeditToolDefinition(
+            name = "add_room_state",
+            description = "Stage creation of one conditional room state for approval by cloning an exact template state's effective scalar fields, FX, layout, PLMs, enemies/GFX, initial scrolls, background, X-ray, and state-local command streams. First call get_room_state_graph and copy its complete ordered state ids plus the template's complete current typed condition. The new state retains the template's resource-sharing topology and normal copy-on-write behavior.",
+            inputSchema = objectSchema(
+                properties = mapOf(
+                    "room_id" to stringSchema("Target room id in hexadecimal."),
+                    "template_state_id" to stringSchema("Exact template state id from get_room_state_graph."),
+                    "expected_state_ids" to stringArraySchema("Complete current ordered state-id list from get_room_state_graph."),
+                    "expected_template_condition" to stateConditionSchema("Complete current typed condition of the template state."),
+                    "condition" to stateConditionSchema("Complete non-default typed condition for the new state."),
+                ),
+                required = listOf("room_id", "template_state_id", "expected_state_ids", "expected_template_condition", "condition"),
+            ),
+            effect = SmeditToolEffect.MUTATION,
+        ),
+        SmeditToolDefinition(
+            name = "duplicate_room_state",
+            description = "Stage duplication of one exact room state for approval. This is an explicit clone operation: all effective state content is copied, shared resource identities stay linked to the source state, and the duplicate receives the supplied non-default condition. First call get_room_state_graph and copy the complete current order and source condition.",
+            inputSchema = objectSchema(
+                properties = mapOf(
+                    "room_id" to stringSchema("Target room id in hexadecimal."),
+                    "source_state_id" to stringSchema("Exact state id to duplicate from get_room_state_graph."),
+                    "expected_state_ids" to stringArraySchema("Complete current ordered state-id list from get_room_state_graph."),
+                    "expected_source_condition" to stateConditionSchema("Complete current typed condition of the source state."),
+                    "condition" to stateConditionSchema("Complete non-default typed condition for the duplicate."),
+                ),
+                required = listOf("room_id", "source_state_id", "expected_state_ids", "expected_source_condition", "condition"),
+            ),
+            effect = SmeditToolEffect.MUTATION,
+        ),
+        SmeditToolDefinition(
+            name = "delete_room_state",
+            description = "Stage deletion of one exact non-default room state for approval. First call get_room_state_graph and copy the complete current order and target condition. Shared resources used by surviving states are preserved; resources unique to the deleted state become unreferenced and are cleaned by the normal room-state lifecycle. The mandatory default state cannot be deleted.",
+            inputSchema = objectSchema(
+                properties = mapOf(
+                    "room_id" to stringSchema("Target room id in hexadecimal."),
+                    "state_id" to stringSchema("Exact non-default state id from get_room_state_graph."),
+                    "expected_state_ids" to stringArraySchema("Complete current ordered state-id list from get_room_state_graph."),
+                    "expected_condition" to stateConditionSchema("Complete current typed condition of the state being deleted."),
+                ),
+                required = listOf("room_id", "state_id", "expected_state_ids", "expected_condition"),
+            ),
+            effect = SmeditToolEffect.MUTATION,
+        ),
+        SmeditToolDefinition(
             name = "reorder_room_states",
             description = "Stage replacement of one room's complete selector order for approval. Copy expected_state_ids from get_room_state_graph. The same identities must appear exactly once and the mandatory default state must remain last; order changes priority because the first true condition wins.",
             inputSchema = objectSchema(

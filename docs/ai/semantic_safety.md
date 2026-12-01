@@ -70,6 +70,30 @@ call the dedicated latest inspection tool such as `list_room_objects`,
 `list_room_enemies`, or `list_room_doors` and copy its complete compare-and-set
 handle.
 
+## Room-state lifecycle
+
+`add_room_state` and `duplicate_room_state` clone one exact template state's
+effective content under a new non-default typed condition. The clone includes
+state scalar fields, layout, FX, PLMs, enemies and GFX, initial scrolls,
+background/X-ray links, local deltas, and typed scroll-trigger streams. Its
+resource identities initially retain the template's sharing topology; later
+visual edits use the editor's normal state-local copy-on-write behavior.
+
+`delete_room_state` removes one exact conditional state. Resources still used
+by surviving states remain live, while declarations unique to the removed state
+are cleaned by the same lifecycle transaction as the visual editor. ASM-owned
+save-station declarations are released only when the deleted state held their
+final reference. The mandatory default state is never deletable.
+
+All three tools require the complete ordered state-id list and the relevant
+complete typed condition copied from `get_room_state_graph`. A changed order or
+condition rejects the request before staging. Executable ASM predicates keep
+their membership ASM-authored. Project-model changes freeze complete before and
+after room snapshots; source-owned changes validate and atomically replace all
+participating bank `$8F`, `$83`, `$A1`, and `$B4` declarations. Approval,
+rejection, AI undo/redo, and ordinary ASM history remain guarded against newer
+room, source, macro, or external-reference changes.
+
 ## Room-state FX
 
 FX is state-scoped and one FX table can contain ordered incoming-door variants

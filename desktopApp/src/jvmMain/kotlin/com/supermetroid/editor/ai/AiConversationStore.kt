@@ -61,11 +61,13 @@ data class StoredAiRoomStateGraphMutationPlan(
     val roomId: String,
     val roomName: String,
     val stateId: String? = null,
+    val templateStateId: String? = null,
     val sourceManaged: Boolean,
     val beforeOrder: List<String> = emptyList(),
     val afterOrder: List<String> = emptyList(),
     val beforeCondition: ProjectRoomStateCondition? = null,
     val afterCondition: ProjectRoomStateCondition? = null,
+    val resourceBehavior: List<String> = emptyList(),
 )
 
 @Serializable

@@ -11604,7 +11604,18 @@ class EditorState(
     }
 
     /** Private staging helper: no GUI history, selection or live project mutation. */
-    private fun deleteRoomStateModel(roomEdits: RoomEdits, stateId: String, romParser: RomParser): String {
+    private fun deleteRoomStateModel(roomEdits: RoomEdits, stateId: String, romParser: RomParser): String =
+        deleteRoomStateModelForAi(roomEdits, stateId, romParser, workingBlocksWide, workingBlocksTall)
+
+    /** Stages the canonical state deletion against a detached room snapshot for the AI approval boundary. */
+    internal fun deleteRoomStateModelForAi(
+        roomEdits: RoomEdits,
+        stateId: String,
+        romParser: RomParser,
+        blocksWide: Int,
+        blocksTall: Int,
+    ): String {
+        require(blocksWide > 0 && blocksTall > 0) { "Room dimensions are unavailable." }
         val index = roomEdits.states.indexOfFirst { it.id == stateId }
         require(index >= 0) { "Room state '$stateId' is not available" }
         require(roomEdits.states[index].condition.kind !=
@@ -11640,8 +11651,8 @@ class EditorState(
             val edits = buildLevelDataDiff(
                 oldData = promotedBaseline,
                 newData = sharedLayout,
-                blocksWide = workingBlocksWide,
-                blocksTall = workingBlocksTall,
+                blocksWide = blocksWide,
+                blocksTall = blocksTall,
             )
             if (edits.isEmpty()) {
                 roomEdits.levelResourceOperations.remove(deleting.resources.level)
