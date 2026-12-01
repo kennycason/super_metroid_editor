@@ -4,6 +4,7 @@ import com.supermetroid.editor.asm.AsmRomPreview
 import com.supermetroid.editor.data.PlmChange
 import com.supermetroid.editor.rom.ProjectRoomExporter
 import com.supermetroid.editor.rom.RomParser
+import com.supermetroid.editor.rom.SaveLoadHeatProtectionPatch
 import com.supermetroid.editor.rom.TestRomHelper
 import java.io.File
 import java.nio.file.Files
@@ -15,6 +16,47 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 class RomWritePlanIntegrationTest {
+    @Test
+    fun `super norfair exports with save-load heat protection`() {
+        val projectFile = findWorkspaceFile(
+            "projects/Super Norfair/Super Norfair.smedit"
+        ) ?: return
+        val baseRom = File(projectFile.parentFile, "Super Metroid (JU) [!].smc")
+        if (!baseRom.isFile) return
+
+        val project = ProjectFileService.loadProject(projectFile).copy(
+            romPath = baseRom.absolutePath,
+        )
+        val patch = assertNotNull(project.patches.singleOrNull {
+            it.id == SaveLoadHeatProtectionPatch.PATCH_ID
+        })
+        assertTrue(patch.enabled)
+
+        val logs = mutableListOf<String>()
+        val preview = RomExporter(
+            project = ProjectFileService.snapshotProject(project),
+            romParser = RomParser(baseRom.readBytes()),
+            onLog = logs::add,
+            onStatus = logs::add,
+        ).build()
+
+        assertNotNull(preview, logs.joinToString("\n"))
+        SaveLoadHeatProtectionPatch.HEAT_PREINSTRUCTION_POINTER_PCS.forEach { pc ->
+            assertEquals(
+                listOf(0xF1, 0xFF),
+                preview.resultRom.copyOfRange(pc, pc + 2).map { it.toInt() and 0xFF },
+            )
+        }
+        assertContentEquals(
+            SaveLoadHeatProtectionPatch.WRAPPER_BYTES.map { it.toByte() }.toByteArray(),
+            preview.resultRom.copyOfRange(
+                SaveLoadHeatProtectionPatch.WRAPPER_PC,
+                SaveLoadHeatProtectionPatch.WRAPPER_PC + SaveLoadHeatProtectionPatch.WRAPPER_BYTES.size,
+            ),
+        )
+        assertTrue(logs.none { it.contains("failed safely", ignoreCase = true) })
+    }
+
     @Test
     fun `legacy added Varia save station is reconstructed when moved to Crateria`() {
         val parser = TestRomHelper.loadRomParser() ?: return

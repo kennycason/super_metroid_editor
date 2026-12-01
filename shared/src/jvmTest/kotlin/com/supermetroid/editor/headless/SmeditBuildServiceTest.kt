@@ -17,6 +17,7 @@ import com.supermetroid.editor.rom.PaletteEffects
 import com.supermetroid.editor.rom.RomConstants
 import com.supermetroid.editor.rom.RomParser
 import com.supermetroid.editor.rom.RoomNamePauseMapPatch
+import com.supermetroid.editor.rom.SaveLoadHeatProtectionPatch
 import com.supermetroid.editor.rom.SpritePalettes
 import com.supermetroid.editor.rom.SuitPatches
 import com.supermetroid.editor.rom.TestRomHelper
@@ -191,6 +192,115 @@ class SmeditBuildServiceTest {
         assertEquals(expectedChangedOffsets, changedOffsets)
         assertEquals(0x01, result.romBytes[0x06E37D].toInt() and 0xFF)
         assertEquals(listOf(0x22, 0x80, 0xFD, 0xDF, 0x60), result.romBytes.copyOfRange(0x06E3AB, 0x06E3B0).map { it.toInt() and 0xFF })
+    }
+
+    @Test
+    fun `save-load heat protection uses checked preinstruction pointers and verified bank 8D free space`() {
+        val patch = SmeditPatchCatalog.defaultPatches().single {
+            it.id == SaveLoadHeatProtectionPatch.PATCH_ID
+        }
+        val writes = patch.writes.associateBy { it.offset.toInt() }
+
+        assertEquals(
+            SaveLoadHeatProtectionPatch.HEAT_PREINSTRUCTION_POINTER_PCS.toSet() +
+                SaveLoadHeatProtectionPatch.WRAPPER_PC,
+            writes.keys,
+        )
+        SaveLoadHeatProtectionPatch.HEAT_PREINSTRUCTION_POINTER_PCS.forEach { pc ->
+            assertEquals(listOf(0xF1, 0xFF), writes.getValue(pc).bytes)
+            assertEquals(listOf(0x79, 0xE3), writes.getValue(pc).expectedBytes)
+        }
+        assertEquals(
+            SaveLoadHeatProtectionPatch.WRAPPER_BYTES,
+            writes.getValue(SaveLoadHeatProtectionPatch.WRAPPER_PC).bytes,
+        )
+        assertTrue(
+            writes.getValue(SaveLoadHeatProtectionPatch.WRAPPER_PC)
+                .expectedBytes.orEmpty().all { it == 0xFF },
+        )
+        assertEquals(
+            "no_heat_damage_during_save_load_intro",
+            SmeditPatchCatalog.publicPatchId(patch),
+        )
+
+        val original = TestRomHelper.loadRomBytes() ?: return
+        patch.writes.forEach { write ->
+            assertEquals(
+                write.expectedBytes,
+                original.copyOfRange(
+                    write.offset.toInt(),
+                    write.offset.toInt() + write.bytes.size,
+                ).map { it.toInt() and 0xFF },
+            )
+        }
+
+        val conflicting = original.copyOf().also {
+            it[SaveLoadHeatProtectionPatch.HEAT_PREINSTRUCTION_POINTER_PCS.first()] = 0x00
+        }
+        val before = conflicting.copyOf()
+        assertFailsWith<IllegalArgumentException> {
+            SmeditBuildService().build(
+                conflicting,
+                SmeditBuildRequest(
+                    patches = mapOf(
+                        "no_heat_damage_during_save_load_intro" to SmeditPatchRequest(),
+                    ),
+                ),
+            )
+        }
+        assertContentEquals(before, conflicting)
+    }
+
+    @Test
+    fun `save-load heat protection is limited to Samus appearance and composes with environmental and suit patches`() {
+        assertTrue(
+            SaveLoadHeatProtectionPatch.suppressesHeatDamage(
+                SaveLoadHeatProtectionPatch.SAMUS_APPEARANCE_HANDLER,
+            )
+        )
+        assertTrue(!SaveLoadHeatProtectionPatch.suppressesHeatDamage(0xE695))
+        assertTrue(!SaveLoadHeatProtectionPatch.suppressesHeatDamage(0x0000))
+
+        val original = TestRomHelper.loadRomBytes() ?: return
+        val config = mapOf(
+            EnvironmentalDamagePatch.PER_AREA_RATES_KEY to 1,
+            EnvironmentalDamagePatch.areaRateKey(
+                "lower_norfair",
+                EnvironmentalDamagePatch.HEAT_KEY,
+            ) to 60,
+        )
+        val result = SmeditBuildService().build(
+            original,
+            SmeditBuildRequest(
+                patches = mapOf(
+                    "no_heat_damage_during_save_load_intro" to SmeditPatchRequest(),
+                    "gravity_no_heat_protect" to SmeditPatchRequest(),
+                    EnvironmentalDamagePatch.CONFIG_TYPE to SmeditPatchRequest(config = config),
+                ),
+            ),
+        )
+
+        assertEquals(0x01, result.romBytes[0x06E37D].toInt() and 0xFF)
+        SaveLoadHeatProtectionPatch.HEAT_PREINSTRUCTION_POINTER_PCS.forEach { pc ->
+            assertEquals(
+                listOf(0xF1, 0xFF),
+                result.romBytes.copyOfRange(pc, pc + 2).map { it.toInt() and 0xFF },
+            )
+        }
+        assertEquals(
+            SaveLoadHeatProtectionPatch.WRAPPER_BYTES,
+            result.romBytes.copyOfRange(
+                SaveLoadHeatProtectionPatch.WRAPPER_PC,
+                SaveLoadHeatProtectionPatch.WRAPPER_PC + SaveLoadHeatProtectionPatch.WRAPPER_BYTES.size,
+            ).map { it.toInt() and 0xFF },
+        )
+        EnvironmentalDamagePatch.perAreaCheckedWrites(config).forEach { write ->
+            assertEquals(
+                write.bytes,
+                result.romBytes.copyOfRange(write.pcOffset, write.pcOffset + write.bytes.size)
+                    .map { it.toInt() and 0xFF },
+            )
+        }
     }
 
     @Test

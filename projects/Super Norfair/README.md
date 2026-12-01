@@ -216,6 +216,8 @@ heat protection, lava immunity, or environmental damage reduction.
 - Shinesparks do not consume energy.
 - Moonwalk is available.
 - Reloading after death is faster.
+- Loading a save in a heated room does not drain energy during Samus's
+  appearance sequence; normal heat damage resumes when gameplay begins.
 - The late-game Baby Metroid encounter is intentionally different. Go in curious.
 
 Custom credits are included after completing the game.

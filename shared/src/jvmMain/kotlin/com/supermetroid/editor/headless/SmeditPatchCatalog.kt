@@ -7,6 +7,7 @@ import com.supermetroid.editor.data.withVanillaHexPatchPreconditions
 import com.supermetroid.editor.rom.EnvironmentalDamagePatch
 import com.supermetroid.editor.rom.BabyMetroidPatch
 import com.supermetroid.editor.rom.RoomNamePauseMapPatch
+import com.supermetroid.editor.rom.SaveLoadHeatProtectionPatch
 import com.supermetroid.editor.rom.SuitPatches
 
 const val CERES_ESCAPE_CONFIG_TYPE = "ceres_escape_seconds"
@@ -439,7 +440,7 @@ object SmeditPatchCatalog {
             enabled = false,
             writes = mutableListOf(PatchWrite(0x23D58, listOf(0xEA, 0xEA, 0xEA, 0xEA, 0xEA))),
         ),
-    ) + SuitPatches.definitions()
+    ) + SuitPatches.definitions() + SaveLoadHeatProtectionPatch.definitions()
 
     private fun configPatches(): List<SmPatch> = listOf(
         SmPatch(
