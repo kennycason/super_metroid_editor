@@ -374,7 +374,7 @@ class AsmPlmSourceBridgeTest {
         bridge.migrateRoom(0x91F8, "Landing Site")
         val editor = scopeEditor(bridge, project)
         assertEquals(com.supermetroid.editor.data.ItemStateScope.ALL_STATES, editor.itemEditScope)
-        listOf(0xEEDF, 0xB6DF, 0xB6EB, 0xB6D3, 0xC836, 0xC8A2, 0xB647).forEachIndexed { index, id ->
+        listOf(0xEEDF, 0xB6DF, 0xB6EB, 0xB6D3, 0xC836, 0xC8A2, 0xDB44).forEachIndexed { index, id ->
             editor.addPlm(id, 5 + index, 8, if (id == 0xC836) 8 else 0)
         }
         val additions = editor.workingPlms.filter { it.x in 5..11 }

@@ -436,7 +436,7 @@ private fun GeneralSettingsTab(
     )
     SettingsCheckboxRow(
         label = "Show meta names",
-        description = "Draw station, door, scroll trigger, and metadata object name badges.",
+        description = "Draw station, door, scroll trigger, and metadata object name badges. Scroll markers remain visible.",
         checked = showRoomMetaNames,
         onCheckedChange = onShowRoomMetaNamesChange,
         fontSize = currentFontSize,

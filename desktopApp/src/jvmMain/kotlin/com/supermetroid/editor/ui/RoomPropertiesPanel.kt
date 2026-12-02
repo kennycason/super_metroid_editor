@@ -1169,7 +1169,13 @@ internal fun RoomPropertiesPanel(
                 scrollH,
                 arrivalPreview,
             ) {
-                buildScrollRuntimeDiagnostics(visiblePlms, scrollW, scrollH, arrivalPreview.analyses) { trigger ->
+                buildScrollRuntimeDiagnostics(
+                    plms = visiblePlms,
+                    roomWidth = scrollW,
+                    roomHeight = scrollH,
+                    doorAnalyses = arrivalPreview.analyses,
+                    initialScrolls = scrollData.toList(),
+                ) { trigger ->
                     if (editorState.hasManagedPlms()) {
                         editorState.scrollCommandsFor(trigger, selectedStateId)
                     } else
@@ -1675,11 +1681,17 @@ private fun EditableScrollGrid(
         }
         if (runtimeDiagnostics.issueCount > 0) {
             val issueParts = buildList {
-                if (runtimeDiagnostics.invalidTargetCount > 0) add("${runtimeDiagnostics.invalidTargetCount} outside-room target")
+                if (runtimeDiagnostics.invalidTargetCount > 0) add("${runtimeDiagnostics.invalidTargetCount} invalid command target")
                 if (runtimeDiagnostics.invalidValueCount > 0) add("${runtimeDiagnostics.invalidValueCount} invalid value")
                 if (runtimeDiagnostics.emptyCommandCount > 0) add("${runtimeDiagnostics.emptyCommandCount} empty scroll behavior")
                 if (runtimeDiagnostics.unreadableCommandCount > 0) add("${runtimeDiagnostics.unreadableCommandCount} unreadable scroll behavior")
                 if (runtimeDiagnostics.orphanExtensionCount > 0) add("${runtimeDiagnostics.orphanExtensionCount} detached extension")
+                if (runtimeDiagnostics.duplicateCommandTargetCount > 0) add(
+                    "${runtimeDiagnostics.duplicateCommandTargetCount} duplicate command target${if (runtimeDiagnostics.duplicateCommandTargetCount == 1) "" else "s"}",
+                )
+                if (runtimeDiagnostics.overlappingScrollPlmTileCount > 0) add(
+                    "${runtimeDiagnostics.overlappingScrollPlmTileCount} overlapping scroll-object tile${if (runtimeDiagnostics.overlappingScrollPlmTileCount == 1) "" else "s"}",
+                )
                 if (runtimeDiagnostics.invalidDoorTargetCount > 0) add("${runtimeDiagnostics.invalidDoorTargetCount} outside-room door target")
             }
             Text(
@@ -1687,6 +1699,14 @@ private fun EditableScrollGrid(
                 modifier = Modifier.padding(top = 2.dp),
                 fontSize = ROOM_INFO_CAPTION_FONT_SIZE,
                 color = MaterialTheme.colorScheme.error,
+            )
+        }
+        if (runtimeDiagnostics.initialNoOpTriggerCount > 0) {
+            Text(
+                "ⓘ ${runtimeDiagnostics.initialNoOpTriggerCount} trigger${if (runtimeDiagnostics.initialNoOpTriggerCount == 1) " currently matches" else "s currently match"} the initial grid · it may still matter after another runtime writer",
+                modifier = Modifier.padding(top = 2.dp),
+                fontSize = ROOM_INFO_CAPTION_FONT_SIZE,
+                color = Color(0xFFFFA040),
             )
         }
     }

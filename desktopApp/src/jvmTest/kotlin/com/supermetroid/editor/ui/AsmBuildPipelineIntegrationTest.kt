@@ -3215,7 +3215,7 @@ class AsmBuildPipelineIntegrationTest {
         editor.loadRoom(0xACB3, parser, parser.readRoomHeader(0xACB3)!!)
         editor.setCurrentLayoutEditScope(LayoutEditScope.ALL_SHARING_STATES)
         editor.addScrollTriggerWithCommands(8, 8, listOf(com.supermetroid.editor.data.ScrollCommand(0, 0)))
-        editor.addPlm(0xB647, 8, 9, 0x8000)
+        editor.addPlm(0xB643, 8, 9, 0x8000)
         assertTrue(editor.workingPlms.any { it.id == 0xB703 }, editor.statusMessage)
         val beforePixels = editor.workingLevelData!!.copyOf()
         val beforeObjects = editor.workingPlms.toList()

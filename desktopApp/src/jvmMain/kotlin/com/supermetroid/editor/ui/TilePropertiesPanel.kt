@@ -1516,6 +1516,17 @@ internal fun TilePropertiesPanel(
             Spacer(modifier = Modifier.height(4.dp))
             var addScrollExpanded by remember { mutableStateOf(false) }
             var showScrollEditor by remember { mutableStateOf(false) }
+            val scrollPlacementAssessment = remember(blockX, blockY, editorState.editVersion) {
+                assessScrollPlmPlacement(
+                    plmId = 0xB703,
+                    x = blockX,
+                    y = blockY,
+                    roomBlocksWide = editorState.workingBlocksWide,
+                    roomBlocksTall = editorState.workingBlocksTall,
+                    plms = editorState.workingPlms,
+                )
+            }
+            val canCreateScrollBehavior = scrollPlacementAssessment.error == null
             Box {
                 Surface(
                     modifier = Modifier.fillMaxWidth().height(28.dp)
@@ -1581,6 +1592,7 @@ internal fun TilePropertiesPanel(
                                     addScrollExpanded = false
                                     editorState.addPlm(0xB703, blockX, blockY, trigger.param)
                                 },
+                                enabled = canCreateScrollBehavior,
                                 modifier = Modifier.heightIn(min = itemHeight.dp)
                             )
                         }
@@ -1617,6 +1629,7 @@ internal fun TilePropertiesPanel(
                                     addScrollExpanded = false
                                     editorState.addPlm(0xB703, blockX, blockY, cmdPtr)
                                 },
+                                enabled = canCreateScrollBehavior,
                                 modifier = Modifier.heightIn(min = itemHeight.dp)
                             )
                         }
@@ -1631,11 +1644,19 @@ internal fun TilePropertiesPanel(
                                     addScrollExpanded = false
                                     editorState.addScrollTriggerWithCommands(blockX, blockY, commands)
                                 },
+                                enabled = canCreateScrollBehavior,
                             )
                         }
                     }
                     DropdownMenuItem(
-                        text = { Text("+ Create Scroll Behavior...", fontSize = LocalEditorTheme.current.fontSize.value.body, color = Color.White) },
+                        text = {
+                            Text(
+                                "+ Create Scroll Behavior...",
+                                fontSize = LocalEditorTheme.current.fontSize.value.body,
+                                color = if (canCreateScrollBehavior) Color.White else Color(0xFF778899),
+                            )
+                        },
+                        enabled = canCreateScrollBehavior,
                         onClick = {
                             addScrollExpanded = false
                             showScrollEditor = true
@@ -1647,7 +1668,7 @@ internal fun TilePropertiesPanel(
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                         color = Color(0xFFFF8040),
                         fontWeight = FontWeight.Bold)
-                    Text("Place next to a trigger or matching extension",
+                    Text("Continue outward from a trigger or extension",
                         fontSize = LocalEditorTheme.current.fontSize.value.statusBar,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 0.dp),
                         color = Color(0xFF99AABB))
@@ -1681,22 +1702,38 @@ internal fun TilePropertiesPanel(
                     }
                 }
             }
+            scrollPlacementAssessment.error?.let { problem ->
+                Text(
+                    problem,
+                    fontSize = LocalEditorTheme.current.fontSize.value.statusBar,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                )
+            }
+            for (warning in scrollPlacementAssessment.warnings) {
+                Text(
+                    warning,
+                    fontSize = LocalEditorTheme.current.fontSize.value.statusBar,
+                    color = Color(0xFFFFA040),
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                )
+            }
 
             // ─── New Custom Scroll Trigger (visual editor) ───
             if (!showScrollEditor) {
                 Spacer(modifier = Modifier.height(2.dp))
                 Surface(
                     modifier = Modifier.fillMaxWidth().height(28.dp)
-                        .clickable { showScrollEditor = true },
+                        .clickable(enabled = canCreateScrollBehavior) { showScrollEditor = true },
                     shape = MaterialTheme.shapes.small,
-                    color = Color(0xFFFF8040).copy(alpha = 0.1f)
+                    color = Color(0xFFFF8040).copy(alpha = if (canCreateScrollBehavior) 0.1f else 0.04f)
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 8.dp).fillMaxHeight(),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text("+ Create Scroll Behavior...", fontSize = LocalEditorTheme.current.fontSize.value.body,
-                            color = Color(0xFFFF8040).copy(alpha = 0.7f))
+                            color = Color(0xFFFF8040).copy(alpha = if (canCreateScrollBehavior) 0.7f else 0.3f))
                     }
                 }
             } else {

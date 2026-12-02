@@ -123,6 +123,8 @@ import com.supermetroid.editor.rom.NspcSequence
 import com.supermetroid.editor.rom.RomConstants
 import com.supermetroid.editor.rom.RomFreeSpaceAllocator
 import com.supermetroid.editor.rom.RomParser
+import com.supermetroid.editor.rom.SCROLL_EXTENSION_DIRECTIONS
+import com.supermetroid.editor.rom.scrollExtensionConnectsToTrigger
 import com.supermetroid.editor.rom.flattened
 import com.supermetroid.editor.rom.RomRoomCatalog
 import com.supermetroid.editor.rom.RomValidator
@@ -8302,8 +8304,32 @@ class EditorState(
         }) { "Scroll commands must target existing room screens and valid colors." }
         if (isEditorItemPlm(plmId) && !validateItemPlacement(plmId, x, y, scope)) return false
         validatePlmSharedGeometry(plmId, x, y, scope == ItemStateScope.ALL_STATES, geometryReference)
+        val lists = if (scope == ItemStateScope.ALL_STATES) {
+            effectiveAuthoredStatePlms()
+        } else {
+            listOf("This state" to _workingPlms.toList())
+        }
+        if (plmId in SCROLL_RUNTIME_PLM_IDS) {
+            val warnings = linkedSetOf<String>()
+            for ((stateName, statePlms) in lists) {
+                val assessment = assessScrollPlmPlacement(
+                    plmId = plmId,
+                    x = x,
+                    y = y,
+                    roomBlocksWide = workingBlocksWide,
+                    roomBlocksTall = workingBlocksTall,
+                    plms = statePlms,
+                    commands = commands,
+                    initialScrolls = if (scope == ItemStateScope.THIS_STATE) _workingScrolls.toList() else emptyList(),
+                )
+                assessment.error?.let { problem ->
+                    error(if (scope == ItemStateScope.ALL_STATES) "$stateName: $problem" else problem)
+                }
+                warnings += assessment.warnings
+            }
+            if (warnings.isNotEmpty()) postStatus(warnings.joinToString(" "))
+        }
         if (scope == ItemStateScope.THIS_STATE) return true
-        val lists = effectiveAuthoredStatePlms()
         val room = project.rooms[project.roomKey(currentRoomId)]
         val selected = _workingPlms.filter { it.x == x && it.y == y && samePlmFamily(it.id, plmId) }
         for ((index, state) in lists.withIndex()) {
@@ -8318,7 +8344,8 @@ class EditorState(
                 // or drawing tiles ($84:DB1E..DB48). It is a verified script-only PLM.
                 // Keep unknown helpers conservative; a name alone does not prove no footprint.
                 val scriptOnly = old.id == 0xDB44 || plmId == 0xDB44
-                val unrelated = !samePlmFamily(old.id, plmId) && !gatePair && !scriptOnly &&
+                val unrelated = plmId !in SCROLL_RUNTIME_PLM_IDS &&
+                    !samePlmFamily(old.id, plmId) && !gatePair && !scriptOnly &&
                     (isEditorItemPlm(old.id) || RomParser.isStationPlm(old.id) || RomParser.isDoorCapPlm(old.id) ||
                         isEditorItemPlm(plmId) || RomParser.isStationPlm(plmId) || RomParser.isDoorCapPlm(plmId))
                 require(!unrelated) { "${RomParser.plmDisplayName(old.id, old.param)} occupies this position in ${state.first}. Use This state or resolve the conflict first." }
@@ -8341,6 +8368,29 @@ class EditorState(
         }
         true
     }.getOrElse { postStatus(it.message ?: "PLM scope needs review"); false }
+
+    /** Allow cleanup of existing bad data, but never disconnect a currently valid extension. */
+    private fun validateScrollPlmRemoval(plmId: Int, x: Int, y: Int, scope: ItemStateScope): Boolean = runCatching {
+        if (plmId !in SCROLL_RUNTIME_PLM_IDS) return true
+        val lists = if (scope == ItemStateScope.ALL_STATES) {
+            effectiveAuthoredStatePlms()
+        } else {
+            listOf("This state" to _workingPlms.toList())
+        }
+        for ((stateName, statePlms) in lists) {
+            val after = statePlms.filterNot { it.id == plmId && it.x == x && it.y == y }
+            val newlyDetached = after.filter { candidate ->
+                candidate.id in SCROLL_EXTENSION_DIRECTIONS &&
+                    scrollExtensionConnectsToTrigger(candidate, statePlms) &&
+                    !scrollExtensionConnectsToTrigger(candidate, after)
+            }
+            require(newlyDetached.isEmpty()) {
+                val count = newlyDetached.size
+                "Removing this scroll object would detach $count extension${if (count == 1) "" else "s"} in $stateName. Remove the outer extensions first."
+            }
+        }
+        true
+    }.getOrElse { postStatus(it.message ?: "Scroll topology needs review"); false }
 
     /** The same coordinates must not silently target a different doorway/obstruction in another state. */
     private fun validatePlmSharedGeometry(plmId: Int, x: Int, y: Int, allStates: Boolean, geometryReference: ByteArray?) {
@@ -10124,8 +10174,9 @@ class EditorState(
         val bodyIds = gatePartnerIds(plmId)
         val removed = _workingPlms.filter { it.x == x && it.y == y && (it.id == plmId || it.id in bodyIds) }
         if (removed.isEmpty()) return
-        if (!ensureProjectObjectEdit()) return
         val scope = itemScopeOverride ?: plmEditScope(removed.first { it.id == plmId })
+        if (!validateScrollPlmRemoval(plmId, x, y, scope)) return
+        if (!ensureProjectObjectEdit()) return
         if (!hasManagedPlms() && blockLinkedPlmMutation(scope == ItemStateScope.ALL_STATES)) return
         if (hasManagedPlms()) {
             val family = itemFamilyName(plmId)

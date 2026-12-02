@@ -6,6 +6,8 @@ import com.supermetroid.editor.rom.DoorScrollWrite
 import com.supermetroid.editor.rom.RomParser
 import com.supermetroid.editor.rom.TestRomHelper
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
 
 class ScrollRuntimeDiagnosticsTest {
@@ -107,6 +109,112 @@ class ScrollRuntimeDiagnosticsTest {
         ) { listOf(ScrollCommand(0, 1)) }
 
         assertEquals(0, diagnostics.orphanExtensionCount)
+    }
+
+    @Test
+    fun `placement permits interior triggers and turning extension chains`() {
+        val interior = assessScrollPlmPlacement(
+            plmId = 0xB703,
+            x = 5,
+            y = 7,
+            roomBlocksWide = 32,
+            roomBlocksTall = 32,
+            plms = emptyList(),
+            commands = listOf(ScrollCommand(0, 1)),
+        )
+        assertNull(interior.error)
+
+        val sharedTile = assessScrollPlmPlacement(
+            plmId = 0xB703,
+            x = 5,
+            y = 7,
+            roomBlocksWide = 32,
+            roomBlocksTall = 32,
+            plms = listOf(RomParser.PlmEntry(0xEEDB, 5, 7, 0x60)),
+            commands = listOf(ScrollCommand(0, 1)),
+        )
+        assertNull(sharedTile.error)
+        assertEquals(1, sharedTile.warnings.size)
+
+        val trigger = RomParser.PlmEntry(0xB703, 10, 8, 0x9000)
+        val right = RomParser.PlmEntry(0xB63B, 11, 8, 0x8000)
+        val turn = assessScrollPlmPlacement(
+            plmId = 0xB643,
+            x = 11,
+            y = 9,
+            roomBlocksWide = 32,
+            roomBlocksTall = 32,
+            plms = listOf(trigger, right),
+        )
+        assertNull(turn.error)
+    }
+
+    @Test
+    fun `placement rejects command terminators duplicate writes and topology overlap`() {
+        val terminator = assessScrollPlmPlacement(
+            plmId = 0xB703,
+            x = 4,
+            y = 4,
+            roomBlocksWide = 16 * 129,
+            roomBlocksTall = 16,
+            plms = emptyList(),
+            commands = listOf(ScrollCommand(0x80, 1)),
+        )
+        assertNotNull(terminator.error)
+
+        val duplicate = assessScrollPlmPlacement(
+            plmId = 0xB703,
+            x = 4,
+            y = 4,
+            roomBlocksWide = 32,
+            roomBlocksTall = 32,
+            plms = emptyList(),
+            commands = listOf(ScrollCommand(1, 0), ScrollCommand(1, 2)),
+        )
+        assertNotNull(duplicate.error)
+
+        val extension = RomParser.PlmEntry(0xB63B, 4, 4, 0x8000)
+        val overlap = assessScrollPlmPlacement(
+            plmId = 0xB703,
+            x = 4,
+            y = 4,
+            roomBlocksWide = 32,
+            roomBlocksTall = 32,
+            plms = listOf(extension),
+            commands = listOf(ScrollCommand(0, 1)),
+        )
+        assertNotNull(overlap.error)
+    }
+
+    @Test
+    fun `diagnostics distinguish hard conflicts from initial grid advisory`() {
+        val trigger = RomParser.PlmEntry(0xB703, 4, 4, 0x9000)
+        val overlap = RomParser.PlmEntry(0xB63B, 4, 4, 0x8000)
+        val diagnostics = buildScrollRuntimeDiagnostics(
+            plms = listOf(trigger, overlap),
+            roomWidth = 2,
+            roomHeight = 2,
+            initialScrolls = listOf(1, 0, 1, 1),
+        ) {
+            listOf(ScrollCommand(1, 0), ScrollCommand(1, 0))
+        }
+
+        assertEquals(1, diagnostics.duplicateCommandTargetCount)
+        assertEquals(1, diagnostics.overlappingScrollPlmTileCount)
+        assertEquals(1, diagnostics.initialNoOpTriggerCount)
+    }
+
+    @Test
+    fun `screen 128 is diagnosed as a command terminator even in a large room`() {
+        val trigger = RomParser.PlmEntry(0xB703, 4, 4, 0x9000)
+        val diagnostics = buildScrollRuntimeDiagnostics(
+            plms = listOf(trigger),
+            roomWidth = 129,
+            roomHeight = 1,
+        ) { listOf(ScrollCommand(0x80, 1)) }
+
+        assertEquals(1, diagnostics.invalidTargetCount)
+        assertEquals(emptyMap<Int, Set<Int>>(), diagnostics.valuesByScreen)
     }
 
     @Test

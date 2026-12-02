@@ -114,6 +114,38 @@ class RoomCompositeRendererTest {
     }
 
     @Test
+    fun `scroll trigger markers remain visible when meta names are hidden`() {
+        val data = roomRenderData(
+            plmEntries = listOf(RomParser.PlmEntry(0xB703, 8, 3, 0)),
+        )
+        fun render(active: Boolean, names: Boolean) = buildCompositeImage(
+            data = data,
+            activeOverlays = if (active) setOf(TileOverlay.SCROLL_PLMS) else emptySet(),
+            showGrid = false,
+            showMetaNames = names,
+        ).pixels()
+
+        assertFalse(
+            render(active = false, names = false).contentEquals(render(active = true, names = false)),
+            "The scroll overlay must retain a compact marker without its metadata name",
+        )
+        assertFalse(
+            render(active = true, names = false).contentEquals(render(active = true, names = true)),
+            "Show meta names should control only the longer scroll label",
+        )
+    }
+
+    @Test
+    fun `scroll trigger and extension markers use distinct symbols`() {
+        assertEquals("S", scrollPlmMarkerLabel(0xB703))
+        assertEquals("→", scrollPlmMarkerLabel(0xB63B))
+        assertEquals("↑", scrollPlmMarkerLabel(0xB647))
+        assertEquals("←", scrollPlmMarkerLabel(0xB63F))
+        assertEquals("↓", scrollPlmMarkerLabel(0xB643))
+        assertNull(scrollPlmMarkerLabel(0xB6DF))
+    }
+
+    @Test
     fun `meta names do not hide regular item or enemy names`() {
         val data = roomRenderData(
             itemBlocks = setOf(2 * 16 + 2),

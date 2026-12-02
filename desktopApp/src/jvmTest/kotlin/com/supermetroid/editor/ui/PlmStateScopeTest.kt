@@ -73,7 +73,7 @@ class PlmStateScopeTest {
     @Test fun `all ordinary additions are room wide and survive reopen future conditions and export`() {
         val (editor, parser) = fixture()
         assertEquals(ItemStateScope.ALL_STATES, editor.itemEditScope)
-        listOf(0xEEDF, 0xB6DF, 0xB6EB, 0xB6D3, 0xC836, 0xC8A2, 0xB647).forEachIndexed { index, id ->
+        listOf(0xEEDF, 0xB6DF, 0xB6EB, 0xB6D3, 0xC836, 0xC8A2, 0xDB44).forEachIndexed { index, id ->
             editor.addPlm(id, 5 + index, 8, if (id == 0xC836) 8 else 0)
         }
         val additions = editor.workingPlms.filter { it.x in 5..11 }
@@ -157,6 +157,45 @@ class PlmStateScopeTest {
             editor.switchRoomState(state.id, parser)
             assertEquals(edited, editor.scrollCommandsFor(editor.workingPlms.single { it.id == trigger.id }))
         }
+    }
+
+    @Test fun `scroll placement rejects detached extensions and duplicate screen writes before mutation`() {
+        val (editor, _) = fixture()
+        val before = editor.workingPlms.toList()
+        editor.addPlm(0xB63B, 9, 8, 0x8000)
+        assertEquals(before, editor.workingPlms)
+        assertContains(editor.statusMessage, "does not continue")
+
+        editor.addScrollTriggerWithCommands(8, 8, listOf(ScrollCommand(0, 0), ScrollCommand(0, 2)))
+        assertEquals(before, editor.workingPlms)
+        assertContains(editor.statusMessage, "more than once")
+        assertTrue(editor.project.rooms.getValue("91F8").customScrollCommands.isEmpty())
+    }
+
+    @Test fun `scroll removal preserves connected chains while allowing cleanup from the outside inward`() {
+        val (editor, _) = fixture()
+        editor.addScrollTriggerWithCommands(8, 8, listOf(ScrollCommand(0, 1)))
+        editor.addPlm(0xB63B, 9, 8, 0x8000)
+        val trigger = editor.workingPlms.single { it.id == 0xB703 && it.x == 8 && it.y == 8 }
+        val extension = editor.workingPlms.single { it.id == 0xB63B && it.x == 9 && it.y == 8 }
+
+        editor.removePlm(trigger.x, trigger.y, trigger.id)
+        assertContains(editor.workingPlms, trigger)
+        assertContains(editor.statusMessage, "would detach")
+
+        editor.removePlm(extension.x, extension.y, extension.id)
+        assertFalse(extension in editor.workingPlms)
+        editor.removePlm(trigger.x, trigger.y, trigger.id)
+        assertFalse(trigger in editor.workingPlms)
+    }
+
+    @Test fun `scroll trigger may share an item tile as an explicit advisory case`() {
+        val (editor, _) = fixture()
+        editor.addPlm(0xEEDB, 8, 8, 0x60)
+        editor.addScrollTriggerWithCommands(8, 8, listOf(ScrollCommand(0, 1)))
+
+        assertTrue(editor.workingPlms.any { it.id == 0xEEDB && it.x == 8 && it.y == 8 })
+        assertTrue(editor.workingPlms.any { it.id == 0xB703 && it.x == 8 && it.y == 8 }, editor.statusMessage)
     }
 
     @Test fun `conflicts and different collision geometry fail before any object or metadata mutation`() {

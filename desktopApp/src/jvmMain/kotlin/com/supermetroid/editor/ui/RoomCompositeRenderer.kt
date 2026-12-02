@@ -167,6 +167,15 @@ internal object ItemSpriteSheetCache {
 
 internal data class RoomItemSpriteCoord(val x: Int, val y: Int)
 
+internal fun scrollPlmMarkerLabel(plmId: Int): String? = when (plmId) {
+    0xB703 -> "S"
+    0xB63B -> "→"
+    0xB647 -> "↑"
+    0xB63F -> "←"
+    0xB643 -> "↓"
+    else -> null
+}
+
 internal data class ItemOverlayDef(
     val name: String,
     val shortLabel: String,
@@ -828,19 +837,63 @@ internal fun buildCompositeImage(
         g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_OFF)
     }
 
-    // Draw scroll PLM badges (positioned at PLM block coordinates)
-    if (showMetaNames && activeOverlays.contains(TileOverlay.SCROLL_PLMS) && data.plmEntries.isNotEmpty()) {
+    // Scroll topology must remain visible when optional metadata names are hidden.
+    // The compact marker identifies the activation tile; the longer badge is only a label.
+    if (activeOverlays.contains(TileOverlay.SCROLL_PLMS) && data.plmEntries.isNotEmpty()) {
         val g2 = g as java.awt.Graphics2D
         g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON)
         val labelFont = java.awt.Font("SansSerif", java.awt.Font.BOLD, 9)
-        g.font = labelFont
-        val fm = g.fontMetrics
         val scrollBadgeColor = java.awt.Color(0xFF, 0x80, 0x40)
         for (plm in data.plmEntries) {
             if (!RomParser.isScrollPlm(plm.id)) continue
             val name = RomParser.scrollPlmName(plm.id) ?: continue
             val cx = plm.x * 16 + 8
             val cy = plm.y * 16 + 8
+            val marker = scrollPlmMarkerLabel(plm.id) ?: continue
+            val markerSize = 10
+            val markerX = cx - markerSize / 2
+            val markerY = cy - markerSize / 2
+            g2.color = java.awt.Color(0, 0, 0, 210)
+            g2.fillRoundRect(markerX, markerY, markerSize, markerSize, 3, 3)
+            g2.color = scrollBadgeColor
+            g2.stroke = java.awt.BasicStroke(1.5f)
+            g2.drawRoundRect(markerX, markerY, markerSize - 1, markerSize - 1, 3, 3)
+            g2.stroke = java.awt.BasicStroke(1f)
+            g2.font = java.awt.Font("SansSerif", java.awt.Font.BOLD, 8)
+            val markerFm = g2.fontMetrics
+            val markerWidth = markerFm.stringWidth(marker)
+            g2.color = java.awt.Color.WHITE
+            if (plm.id == 0xB647 || plm.id == 0xB643) {
+                // The SansSerif vertical-arrow glyph loses its arrowhead at this tiny size.
+                // Draw a wider filled head so up/down remain distinct at normal map zoom.
+                g2.stroke = java.awt.BasicStroke(1.5f)
+                if (plm.id == 0xB647) {
+                    g2.drawLine(cx, cy + 3, cx, cy - 1)
+                    g2.fillPolygon(
+                        intArrayOf(cx, cx - 3, cx + 3),
+                        intArrayOf(cy - 4, cy, cy),
+                        3,
+                    )
+                } else {
+                    g2.drawLine(cx, cy - 3, cx, cy + 1)
+                    g2.fillPolygon(
+                        intArrayOf(cx, cx - 3, cx + 3),
+                        intArrayOf(cy + 4, cy, cy),
+                        3,
+                    )
+                }
+                g2.stroke = java.awt.BasicStroke(1f)
+            } else {
+                g2.drawString(
+                    marker,
+                    cx - markerWidth / 2,
+                    cy + (markerFm.ascent - markerFm.descent) / 2,
+                )
+            }
+
+            if (!showMetaNames) continue
+            g2.font = labelFont
+            val fm = g2.fontMetrics
             val textWidth = fm.stringWidth(name)
             val badgeW = textWidth + 6
             val badgeH = fm.height + 2
