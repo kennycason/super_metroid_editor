@@ -102,6 +102,32 @@ class NativeSpcEmulatorTest {
     }
 
     @Test
+    fun `native voice mask silences unselected SPC voices`() {
+        Assumptions.assumeTrue(NativeSpcEmulator.isAvailable(), "libspc not available")
+        val parser = loadTestRom()
+        Assumptions.assumeTrue(parser != null, "Test ROM not found")
+        parser!!
+
+        val baseRam = SpcData.buildInitialSpcRam(parser)
+        val blocks = SpcData.findSongSetTransferData(parser, 0x18)
+        fun render(mask: Int) = NativeSpcEmulator().use { emu ->
+            emu.loadFromRam(baseRam, blocks, playIndex = 5, mutedVoicesMask = mask)
+            emu.renderMono(3)
+        }
+
+        val full = render(0)
+        val focused = render(0xFA) // Keep voices 1 and 3 (zero-based voices 0 and 2).
+        val muted = render(0xFF)
+        val fullPeak = full.maxOf { abs(it.toInt()) }
+        val focusedPeak = focused.maxOf { abs(it.toInt()) }
+        val mutedPeak = muted.maxOf { abs(it.toInt()) }
+        assertTrue(fullPeak > 200, "Lower Norfair should produce audible native output")
+        assertTrue(focusedPeak > 200, "The selected Lower Norfair voices should remain audible")
+        assertTrue(!focused.contentEquals(full), "A focused voice render must differ from the full mix")
+        assertTrue(mutedPeak < 4, "Muting all eight DSP voices should silence playback; peak=$mutedPeak")
+    }
+
+    @Test
     fun `save SPC snapshot returns importable SPC data when native state save symbols are unavailable`() {
         Assumptions.assumeTrue(NativeSpcEmulator.isAvailable(), "libspc not available")
         val parser = loadTestRom()

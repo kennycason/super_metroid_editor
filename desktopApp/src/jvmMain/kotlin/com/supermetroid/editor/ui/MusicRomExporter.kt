@@ -287,11 +287,18 @@ internal class MusicRomExporter(private val project: SmEditProject, private val 
         else MusicTransferLoader.samplePrefix(entries, pointer)
 
     private fun musicTransferBanks(parser: RomParser, rom: ByteArray): List<Int> {
-        val preferred = listOf(0xB8, 0xCE, 0x85, 0x83, 0x89)
-        return (preferred + (0x80..0xFF).filterNot { it in preferred }).filter {
+        return musicTransferBankPriority().filter {
             val start = parser.snesToPc((it shl 16) or 0x8000)
             val end = parser.snesToPc((it shl 16) or 0xFFFF) + 1
             start >= 0 && end <= rom.size && start < end
         }
     }
+}
+
+/** Flexible SPC uploads must leave native level-data relocation banks until last. */
+internal fun musicTransferBankPriority(): List<Int> {
+    val preferred = listOf(0xB8, 0x85, 0x83, 0x89)
+    val levelDataFallback = (0xC0..0xCE) + (0xE0..0xFF)
+    val general = (0x80..0xFF).filterNot { it in preferred || it in levelDataFallback }
+    return preferred + general + levelDataFallback
 }

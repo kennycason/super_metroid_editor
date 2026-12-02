@@ -74,12 +74,16 @@ import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.TextStyle
@@ -282,8 +286,9 @@ fun PianoRollEditor(
     onRedo: () -> Boolean = { false },
     onInstrumentChanged: (NspcRenderer.InstrumentEntry) -> Unit = {},
     onActiveChannelChanged: (Int) -> Unit,
-    onSongChanged: (Song) -> Unit,
-    onPlay: () -> Unit,
+    onSongChanged: (Song, Set<Int>) -> Unit,
+    onPlay: (Set<Int>) -> Unit,
+    onAuditionChannelsChanged: (Set<Int>) -> Unit = {},
     onStop: () -> Unit,
     onImportMidi: () -> Unit = {},
     onImportImpulseTracker: () -> Unit = {},
@@ -325,7 +330,7 @@ fun PianoRollEditor(
     var selectedNote by remember { mutableStateOf<Note?>(null) }
     var selectedNotes by remember { mutableStateOf<List<PianoRollEditLogic.NoteRef>>(emptyList()) }
     var selectedChannel by remember { mutableStateOf(activeChannel) }
-    var showAllChannels by remember { mutableStateOf(true) }
+    var selectedChannels by remember { mutableStateOf(PianoRollChannelSelection.all) }
     var showNoteProperties by remember { mutableStateOf(false) }
     var showExpression by remember { mutableStateOf(false) }
     var dragState by remember { mutableStateOf<PianoRollDragState?>(null) }
@@ -346,7 +351,7 @@ fun PianoRollEditor(
             song.isModified = true
         }
         editVersion++
-        onSongChanged(song)
+        onSongChanged(song, selectedChannels)
     }
 
     fun selectedRefs(): List<PianoRollEditLogic.NoteRef> =
@@ -430,6 +435,7 @@ fun PianoRollEditor(
         if (restored) {
             clearSelection()
             editVersion++
+            onAuditionChannelsChanged(selectedChannels)
         }
         return restored
     }
@@ -439,8 +445,18 @@ fun PianoRollEditor(
         if (restored) {
             clearSelection()
             editVersion++
+            onAuditionChannelsChanged(selectedChannels)
         }
         return restored
+    }
+
+    fun adjustActiveVoiceVolume(delta: Int) {
+        val channel = song.channels[activeChannel]
+        val adjusted = PianoRollVoiceVolume.offset(channel.commands, delta) ?: return
+        mutateSong(historyLabel = if (delta < 0) "Lower voice volume" else "Raise voice volume") {
+            channel.commands.clear()
+            channel.commands.addAll(adjusted)
+        }
     }
 
     fun maxStartTickForDuration(duration: Int): Int =
@@ -502,7 +518,16 @@ fun PianoRollEditor(
         if (selectedNote == null) selectedChannel = activeChannel
     }
 
-    Column(modifier = modifier) {
+    Column(modifier = modifier.onPreviewKeyEvent { event ->
+        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+        val shortcut = event.isCtrlPressed || event.isMetaPressed
+        if (!shortcut) return@onPreviewKeyEvent false
+        when (event.key) {
+            Key.Z -> if (event.isShiftPressed) redoMusicEdit() else undoMusicEdit()
+            Key.Y -> redoMusicEdit()
+            else -> false
+        }
+    }) {
         // Toolbar
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -514,10 +539,10 @@ fun PianoRollEditor(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Button(shape = SoundControlShape,
-                    onClick = onPlay,
+                    onClick = { onPlay(selectedChannels) },
                     contentPadding = PaddingValues(horizontal = 10.dp),
                     modifier = Modifier.height(28.dp).testTag("piano-roll-play"),
-                    enabled = !isPlaying && encoding.canEncode
+                    enabled = !isPlaying && selectedChannels.isNotEmpty() && encoding.canEncode
                 ) {
                     Icon(Icons.Default.PlayArrow, null, Modifier.size(14.dp))
                     Spacer(Modifier.width(2.dp))
@@ -527,7 +552,8 @@ fun PianoRollEditor(
                 OutlinedButton(shape = SoundControlShape,
                     onClick = onStop,
                     contentPadding = PaddingValues(horizontal = 10.dp),
-                    modifier = Modifier.height(28.dp)
+                    modifier = Modifier.height(28.dp),
+                    enabled = activeChannel in selectedChannels,
                 ) {
                     Icon(Icons.Default.Stop, null, Modifier.size(14.dp))
                     Spacer(Modifier.width(2.dp))
@@ -594,19 +620,23 @@ fun PianoRollEditor(
             ) {
                 OutlinedButton(shape = SoundControlShape,
                     onClick = { undoMusicEdit() },
-                    contentPadding = PaddingValues(0.dp),
-                    modifier = Modifier.size(28.dp).testTag("piano-roll-undo"),
+                    contentPadding = PaddingValues(horizontal = 8.dp),
+                    modifier = Modifier.height(28.dp).testTag("piano-roll-undo"),
                     enabled = canUndo
                 ) {
                     Icon(Icons.Default.Undo, "Undo music edit", Modifier.size(15.dp))
+                    Spacer(Modifier.width(3.dp))
+                    Text("Undo", fontSize = 10.sp)
                 }
                 OutlinedButton(shape = SoundControlShape,
                     onClick = { redoMusicEdit() },
-                    contentPadding = PaddingValues(0.dp),
-                    modifier = Modifier.size(28.dp).testTag("piano-roll-redo"),
+                    contentPadding = PaddingValues(horizontal = 8.dp),
+                    modifier = Modifier.height(28.dp).testTag("piano-roll-redo"),
                     enabled = canRedo
                 ) {
                     Icon(Icons.Default.Redo, "Redo music edit", Modifier.size(15.dp))
+                    Spacer(Modifier.width(3.dp))
+                    Text("Redo", fontSize = 10.sp)
                 }
             }
 
@@ -650,38 +680,108 @@ fun PianoRollEditor(
                 for (ch in 0 until 8) {
                     val hasNotes = song.channels[ch].notes.isNotEmpty()
                     val isActive = ch == activeChannel
+                    val isSelected = ch in selectedChannels
                     Surface(
-                        modifier = Modifier.height(24.dp).clickable {
-                            selectedChannel = ch
-                            onActiveChannelChanged(ch)
-                        },
-                        color = if (isActive) CHANNEL_COLORS[ch].copy(alpha = 0.8f)
-                        else if (hasNotes) CHANNEL_COLORS[ch].copy(alpha = 0.2f)
+                        modifier = Modifier
+                            .height(24.dp)
+                            .testTag("piano-roll-channel-${ch + 1}")
+                            .semantics {
+                                selected = isSelected
+                                contentDescription = "Voice ${ch + 1}${if (hasNotes) "" else ", empty"}"
+                            }
+                            .clickable {
+                                val next = PianoRollChannelSelection.toggle(selectedChannels, ch)
+                                selectedChannels = next
+                                clearSelection()
+                                val nextActive = when {
+                                    ch in next -> ch
+                                    activeChannel in next -> activeChannel
+                                    else -> next.firstOrNull() ?: activeChannel
+                                }
+                                selectedChannel = nextActive
+                                onActiveChannelChanged(nextActive)
+                                onAuditionChannelsChanged(next)
+                            },
+                        // Fill means audible/visible. The brighter border alone means the
+                        // active editing voice, so moving edit focus cannot look like a toggle.
+                        color = if (isSelected) CHANNEL_COLORS[ch].copy(alpha = 0.58f)
+                        else if (hasNotes) CHANNEL_COLORS[ch].copy(alpha = 0.12f)
                         else Color.Transparent,
                         shape = RoundedCornerShape(4.dp),
-                        border = BorderStroke(1.dp,
-                            if (isActive) CHANNEL_COLORS[ch]
-                            else if (hasNotes) CHANNEL_COLORS[ch].copy(alpha = 0.4f)
+                        border = BorderStroke(if (isActive && isSelected) 2.dp else 1.dp,
+                            if (isActive && isSelected) Color.White.copy(alpha = 0.9f)
+                            else if (isSelected) CHANNEL_COLORS[ch].copy(alpha = 0.7f)
+                            else if (hasNotes) CHANNEL_COLORS[ch].copy(alpha = 0.3f)
                             else MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
                     ) {
                         Text(
                             "${ch + 1}",
                             fontSize = 9.sp,
-                            color = if (isActive) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                         )
                     }
                 }
 
                 Surface(
-                    modifier = Modifier.height(24.dp).clickable { showAllChannels = !showAllChannels },
-                    color = if (showAllChannels) Color(0xFF3A3A5A) else Color.Transparent,
+                    modifier = Modifier
+                        .height(24.dp)
+                        .testTag("piano-roll-channel-all")
+                        .semantics {
+                            selected = selectedChannels.size == 8
+                            contentDescription = "All voices"
+                        }
+                        .clickable {
+                            val next = PianoRollChannelSelection.toggleAll(selectedChannels)
+                            selectedChannels = next
+                            clearSelection()
+                            onAuditionChannelsChanged(next)
+                        },
+                    color = if (selectedChannels.size == 8) Color(0xFF3A3A5A) else Color.Transparent,
                     shape = RoundedCornerShape(4.dp),
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
                 ) {
                     Text("All", fontSize = 9.sp,
-                        color = if (showAllChannels) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (selectedChannels.size == 8) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+                }
+            }
+
+            val voiceVolume = PianoRollVoiceVolume.state(song.channels[activeChannel])
+            val voiceVolumeEnabled = song.channels[activeChannel].notes.isNotEmpty()
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    "Voice ${activeChannel + 1} volume",
+                    fontSize = 9.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedButton(
+                    onClick = { adjustActiveVoiceVolume(-PianoRollVoiceVolume.STEP) },
+                    shape = SoundControlShape,
+                    contentPadding = PaddingValues(0.dp),
+                    modifier = Modifier.size(24.dp).testTag("piano-roll-volume-down"),
+                    enabled = voiceVolumeEnabled && voiceVolume.canLower,
+                ) {
+                    Icon(Icons.Default.Remove, "Lower voice ${activeChannel + 1} volume", Modifier.size(14.dp))
+                }
+                Text(
+                    voiceVolume.readout,
+                    fontSize = 9.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    modifier = Modifier.width(58.dp).testTag("piano-roll-volume-level"),
+                )
+                OutlinedButton(
+                    onClick = { adjustActiveVoiceVolume(PianoRollVoiceVolume.STEP) },
+                    shape = SoundControlShape,
+                    contentPadding = PaddingValues(0.dp),
+                    modifier = Modifier.size(24.dp).testTag("piano-roll-volume-up"),
+                    enabled = voiceVolumeEnabled && voiceVolume.canRaise,
+                ) {
+                    Icon(Icons.Default.Add, "Raise voice ${activeChannel + 1} volume", Modifier.size(14.dp))
                 }
             }
 
@@ -774,13 +874,13 @@ fun PianoRollEditor(
             }
         }
 
-        if (showExpression) MusicExpressionPanel(song, activeChannel) { updated, label ->
+        if (showExpression && activeChannel in selectedChannels) MusicExpressionPanel(song, activeChannel) { updated, label ->
             onRecordUndo(label)
             for (channel in 0 until 8) {
                 song.channels[channel].commands.clear()
                 song.channels[channel].commands.addAll(updated.channels[channel].commands)
             }
-            song.isModified = true; editVersion++; onSongChanged(song)
+            song.isModified = true; editVersion++; onSongChanged(song, selectedChannels)
         }
 
         Box(modifier = Modifier.fillMaxSize()) {
@@ -892,7 +992,7 @@ fun PianoRollEditor(
                         }
                     }
 
-                    val visibleChannels = if (showAllChannels) (0 until 8).toList() else listOf(activeChannel)
+                    val visibleChannels = PianoRollChannelSelection.visible(selectedChannels)
                     val redrawVersion = editVersion
 
                     fun noteAt(position: Offset): Pair<Int, Note>? {
@@ -996,7 +1096,7 @@ fun PianoRollEditor(
                                         false
                                     }
                                     Key.V -> if (ctrl) {
-                                        pasteClipboardAtVisibleCursor()
+                                        visibleChannels.isNotEmpty() && pasteClipboardAtVisibleCursor()
                                     } else {
                                         false
                                     }
@@ -1074,6 +1174,7 @@ fun PianoRollEditor(
                                 .height(gridHeight.dp)
                                 .onPointerEvent(PointerEventType.Press) { event ->
                                     focusRequester.requestFocus()
+                                    if (visibleChannels.isEmpty()) return@onPointerEvent
                                     val ne = event.nativeEvent as? MouseEvent
                                     val offset = event.changes.firstOrNull()?.position ?: return@onPointerEvent
                                     val hit = noteAt(offset)

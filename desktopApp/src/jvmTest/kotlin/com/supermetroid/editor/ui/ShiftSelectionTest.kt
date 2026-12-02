@@ -109,6 +109,9 @@ class ShiftSelectionTest {
         assertFalse(state.undoStack.isNotEmpty(), "Transforms should not create undo entries before placement")
         assertEquals(2, state.brush!!.rows)
         assertEquals(2, state.brush!!.cols)
-        assertTrue(state.brush!!.hFlip)
+        assertFalse(state.brush!!.hFlip, "Rotation should normalize lazy brush-level flips")
+        assertFalse(state.brush!!.vFlip)
+        assertTrue(state.brush!!.tileHFlip(0, 0))
+        assertTrue(state.brush!!.tileVFlip(0, 0))
     }
 }

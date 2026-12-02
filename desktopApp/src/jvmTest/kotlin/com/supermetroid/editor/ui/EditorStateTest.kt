@@ -16,6 +16,7 @@ import com.supermetroid.editor.rom.EnemySpriteGraphics
 import com.supermetroid.editor.rom.ProjectRoomExporter
 import com.supermetroid.editor.rom.RomParser
 import com.supermetroid.editor.rom.TestRomHelper
+import com.supermetroid.editor.rom.TileGraphics
 import com.supermetroid.editor.rom.ensureStateManifest
 import com.supermetroid.editor.rom.projectRoomStateCondition
 import com.supermetroid.editor.data.ProjectRoomStateConditionKind
@@ -873,16 +874,20 @@ class EditorStateTest {
 
         @Test
         fun `rotate updates hFlip and vFlip correctly`() {
-            // Rule: newH = !oldV, newV = oldH
+            // Rule: effective newH = !oldV, effective newV = oldH.
+            // Rotation normalizes these into per-cell flags so it cannot also
+            // mirror the rotated grid a second time.
             state.setBrushForTest(TileBrush(listOf(listOf(0)), hFlip = false, vFlip = false))
             state.rotateClockwise()
-            assertTrue(state.brush!!.hFlip)    // !false
-            assertFalse(state.brush!!.vFlip)   // false
+            assertFalse(state.brush!!.hFlip)
+            assertFalse(state.brush!!.vFlip)
+            assertTrue(state.brush!!.tileHFlip(0, 0))
+            assertFalse(state.brush!!.tileVFlip(0, 0))
 
-            // Rotate again: h=true, v=false → newH=!false=true, newV=true
+            // Rotate again: effective H -> H+V.
             state.rotateClockwise()
-            assertTrue(state.brush!!.hFlip)
-            assertTrue(state.brush!!.vFlip)
+            assertTrue(state.brush!!.tileHFlip(0, 0))
+            assertTrue(state.brush!!.tileVFlip(0, 0))
         }
 
         @Test
@@ -914,8 +919,62 @@ class EditorStateTest {
             val r = state.brush!!
             val expectedKey = (1L shl 32) or 1L
             assertTrue(r.flipOverrides.containsKey(expectedKey))
-            // h=1,v=0 → rotated: newVal = v | (h<<1) = 0 | (1<<1) = 2
-            assertEquals(2, r.flipOverrides[expectedKey])
+            // Effective h=1,v=0 rotates to h=1,v=1.
+            assertEquals(3, r.flipOverrides[expectedKey])
+        }
+
+        @Test
+        fun `rotate moves every cell property once without mirroring the rotated grid again`() {
+            fun key(r: Int, c: Int) = (r.toLong() shl 32) or c.toLong()
+            val b = TileBrush(
+                tiles = listOf(listOf(1, 2, 3), listOf(4, 5, 6)),
+                blockType = 8,
+                blockTypeOverrides = mapOf(key(1, 2) to 0xA),
+                btsOverrides = mapOf(key(0, 1) to 0x34),
+                flipOverrides = mapOf(key(0, 1) to 1),
+                plmOverrides = mapOf(key(1, 0) to (0xBEEF to 0x1234)),
+                skipCells = setOf(key(0, 2)),
+            )
+            state.setBrushForTest(b)
+
+            state.rotateClockwise()
+
+            val r = state.brush!!
+            assertEquals(listOf(listOf(4, 1), listOf(5, 2), listOf(6, 3)), r.tiles)
+            assertFalse(r.hFlip)
+            assertFalse(r.vFlip)
+            assertEquals(0xA, r.blockTypeAt(2, 0))
+            assertEquals(0x34, r.btsAt(1, 1))
+            assertEquals(0xBEEF to 0x1234, r.plmAt(0, 0))
+            assertTrue(key(2, 1) in r.skipCells)
+            assertTrue(r.tileHFlip(0, 1), "Unflipped cells quarter-turn to H")
+            assertTrue(r.tileHFlip(1, 1), "An H-flipped source remains H after the turn")
+            assertTrue(r.tileVFlip(1, 1), "An H-flipped source gains V after the turn")
+        }
+
+        @Test
+        fun `room rotation persists a true generated quarter turn when no native metatile exists`() {
+            val parser = TestRomHelper.loadRomParser() ?: return
+            val graphics = TileGraphics(parser)
+            assertTrue(graphics.loadTileset(6))
+            val sourceMetatile = 352
+            val sourcePixels = graphics.renderMetatile(sourceMetatile)!!
+            state.setRoomTileGraphicsForTest(graphics, tilesetId = 6)
+            state.setBrushForTest(TileBrush.single(sourceMetatile))
+
+            state.rotateClockwise()
+
+            val rotated = state.brush!!
+            val actual = graphics.renderMetatile(rotated.primaryIndex)!!
+            val expected = IntArray(16 * 16) { index ->
+                val x = index % 16
+                val y = index / 16
+                sourcePixels[(15 - x) * 16 + y]
+            }
+            assertArrayEquals(expected, actual)
+            assertFalse(rotated.tileHFlip(0, 0), "Generated rotation should not masquerade as H-flip")
+            assertFalse(rotated.tileVFlip(0, 0))
+            assertTrue(state.project.customGfx.tileTables.containsKey("6"))
         }
     }
 

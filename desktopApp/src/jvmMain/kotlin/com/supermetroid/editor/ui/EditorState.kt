@@ -1079,6 +1079,7 @@ class EditorState(
         statusMessage.startsWith("Text edit blocked", ignoreCase = true) ||
         statusMessage.startsWith("Text restore blocked", ignoreCase = true) ||
         statusMessage.startsWith("Palette edit blocked", ignoreCase = true) ||
+        statusMessage.startsWith("Rotation blocked", ignoreCase = true) ||
         statusMessage.startsWith("Object edit blocked", ignoreCase = true)
 
     /** Long-running ROM build state stays visible instead of expiring like a transient status. */
@@ -6280,45 +6281,121 @@ class EditorState(
     fun rotateClockwise() {
         if (activePattern?.noFlip == true) return
         val b = brush ?: return
-        val oldTiles = b.tiles
-        val oldRowCount = oldTiles.size
-        if (oldRowCount == 0) return
-        val newTiles = oldTiles[0].indices.map { c ->
-            oldTiles.indices.reversed().map { r -> oldTiles[r][c] }
+        val graphics = tileGraphics ?: run {
+            if (testMode) {
+                brush = b.rotatedClockwise()
+                clampFloatingSelectionToRoom()
+            } else {
+                postStatus("Rotation blocked: load a room tileset before rotating tiles.")
+            }
+            return
         }
-
-        fun remapKeys(old: Map<Long, Int>): Map<Long, Int> = buildMap {
-            for ((key, value) in old) {
-                val oldR = (key shr 32).toInt()
-                val oldC = (key and 0xFFFFFFFFL).toInt()
-                val newR = oldC
-                val newC = oldRowCount - 1 - oldR
-                put((newR.toLong() shl 32) or (newC.toLong() and 0xFFFFFFFFL), value)
+        val protectedMetatiles = buildSet {
+            b.tiles.forEach(::addAll)
+            project.patterns.asSequence()
+                .filter { it.tilesetId == null || it.tilesetId == currentTilesetId }
+                .flatMap { it.cells.asSequence() }
+                .filterNotNull()
+                .forEach { add(it.metatile and 0x03FF) }
+            project.tileDefaults.keys.forEach { key ->
+                val separator = key.indexOf(':')
+                if (separator > 0 && key.substring(0, separator).toIntOrNull() == currentTilesetId) {
+                    key.substring(separator + 1).toIntOrNull()?.let { add(it and 0x03FF) }
+                }
+            }
+            val level = workingLevelData
+            if (level != null && level.size >= 2) {
+                val layer1Bytes = (level[0].toInt() and 0xFF) or
+                    ((level[1].toInt() and 0xFF) shl 8)
+                val blockCount = layer1Bytes / 2
+                for (index in 0 until blockCount) {
+                    val offset = 2 + index * 2
+                    if (offset + 1 >= level.size) break
+                    val word = (level[offset].toInt() and 0xFF) or
+                        ((level[offset + 1].toInt() and 0xFF) shl 8)
+                    add(word and 0x03FF)
+                }
+                val layer2Start = 2 + layer1Bytes + blockCount
+                for (index in 0 until blockCount) {
+                    val offset = layer2Start + index * 2
+                    if (offset + 1 >= level.size) break
+                    val word = (level[offset].toInt() and 0xFF) or
+                        ((level[offset + 1].toInt() and 0xFF) shl 8)
+                    add(word and 0x03FF)
+                }
             }
         }
-
-        val newFlipOverrides = buildMap {
-            for ((key, value) in b.flipOverrides) {
-                val oldR = (key shr 32).toInt()
-                val oldC = (key and 0xFFFFFFFFL).toInt()
-                val newR = oldC
-                val newC = oldRowCount - 1 - oldR
-                val newKey = (newR.toLong() shl 32) or (newC.toLong() and 0xFFFFFFFFL)
-                val h = value and 1
-                val v = (value shr 1) and 1
-                put(newKey, v or (h shl 1))
-            }
+        val allocator = RoomTileRotationAllocator(graphics, protectedMetatiles)
+        val rotated = allocator.rotateBrush(b)
+        if (rotated == null) {
+            allocator.restoreOriginals()
+            postStatus("Rotation blocked: ${allocator.failureReason ?: "the tileset cannot represent this quarter-turn"}.")
+            return
         }
-
-        brush = b.copy(
-            tiles = newTiles,
-            hFlip = !b.vFlip,
-            vFlip = b.hFlip,
-            blockTypeOverrides = remapKeys(b.blockTypeOverrides),
-            btsOverrides = remapKeys(b.btsOverrides),
-            flipOverrides = newFlipOverrides
-        )
+        if (!persistRoomTileRotationResources(allocator)) return
+        brush = rotated
         clampFloatingSelectionToRoom()
+    }
+
+    private fun persistRoomTileRotationResources(allocator: RoomTileRotationAllocator): Boolean {
+        if (!allocator.changedAreaGraphics && !allocator.changedAreaMetatiles) return true
+
+        val requiredKinds = buildList {
+            if (allocator.changedAreaGraphics) add(AsmTilesetGraphicsKind.AREA_TILES)
+            if (allocator.changedAreaMetatiles) add(AsmTilesetGraphicsKind.AREA_METATILES)
+        }
+        val blocked = requiredKinds.firstOrNull { !tilesetGraphicsEditingStatus(it, currentTilesetId).editable }
+        if (blocked != null) {
+            val detail = tilesetGraphicsEditingStatus(blocked, currentTilesetId).message
+            allocator.restoreOriginals()
+            postStatus("Rotation blocked: ${detail ?: "this tileset resource is read-only"}.")
+            return false
+        }
+
+        val newGraphics = allocator.currentAreaGraphics()
+        val newMetatiles = allocator.currentAreaMetatiles()
+        var graphicsSaved = false
+        if (allocator.changedAreaGraphics) {
+            if (newGraphics == null || !saveTilesetGraphicsOverride(
+                    AsmTilesetGraphicsKind.AREA_TILES,
+                    newGraphics,
+                    currentTilesetId,
+                )
+            ) {
+                pendingTilesetAssetRelocation = null
+                allocator.restoreOriginals()
+                postStatus("Rotation blocked: the generated 8x8 tile graphics could not be saved.")
+                return false
+            }
+            graphicsSaved = true
+        }
+        if (allocator.changedAreaMetatiles) {
+            if (newMetatiles == null || !saveTilesetGraphicsOverride(
+                    AsmTilesetGraphicsKind.AREA_METATILES,
+                    newMetatiles,
+                    currentTilesetId,
+                )
+            ) {
+                pendingTilesetAssetRelocation = null
+                allocator.restoreOriginals()
+                if (graphicsSaved) {
+                    allocator.originalAreaGraphics?.let {
+                        saveTilesetGraphicsOverride(AsmTilesetGraphicsKind.AREA_TILES, it, currentTilesetId)
+                    }
+                }
+                currentRomParser?.let(::reloadCurrentRoomTileGraphics)
+                postStatus("Rotation blocked: the generated metatile definitions could not be saved.")
+                return false
+            }
+        }
+
+        if (editorTilesetId == currentTilesetId) {
+            editorTileGraphics?.let { editorGraphics ->
+                if (allocator.changedAreaGraphics) newGraphics?.let(editorGraphics::applyCustomVarGfx)
+                if (allocator.changedAreaMetatiles) newMetatiles?.let(editorGraphics::applyCustomVarTileTable)
+            }
+        }
+        return true
     }
 
     fun setBlockType(type: Int) { brush = brush?.copy(blockType = type) }
@@ -7280,6 +7357,10 @@ class EditorState(
     }
 
     internal fun setBrushForTest(b: TileBrush?) { brush = b }
+    internal fun setRoomTileGraphicsForTest(graphics: TileGraphics?, tilesetId: Int = currentTilesetId) {
+        tileGraphics = graphics
+        currentTilesetId = tilesetId
+    }
     internal fun setRoomIdForTest(id: Int) { currentRoomId = id }
 
     // ─── Working level data ─────────────────────────────────────

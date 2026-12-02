@@ -56,7 +56,8 @@ internal object PianoRollPlaybackTiming {
 }
 
 class SoundEditorState(private val instrumentPlayer: SoundPlayer = SoundPlayer(),
-    private val heldInstrumentPlayer: HeldSoundPlayer = HeldSoundPlayer()) {
+    private val heldInstrumentPlayer: HeldSoundPlayer = HeldSoundPlayer(),
+    private val player: SoundPlayer = SoundPlayer()) {
     internal val effects = SoundEffectEditorState()
     var soundSection by mutableStateOf(0)
         private set
@@ -65,7 +66,6 @@ class SoundEditorState(private val instrumentPlayer: SoundPlayer = SoundPlayer()
         require(section in 0..2)
         stopPlayback(); sampleWorkbench.stop(); effects.stop(); soundSection = section
     }
-    private val player = SoundPlayer()
     private var instrumentPreviewVersion = 0
     private data class InstrumentPreviewRequest(val parser: RomParser, val index: Int, val note: NspcSequence.Note,
         val sampleSource: Int?, val trackId: Int, val original: Boolean, val held: Boolean = false)
@@ -1002,6 +1002,46 @@ class SoundEditorState(private val instrumentPlayer: SoundPlayer = SoundPlayer()
         statusMessage = if (approximate) "Approximate preview · native playback unavailable" else "Playing edit preview..."
     }
 
+    internal fun pianoRollPlaybackPositionMillis(): Long = player.positionMillis()
+
+    /** Replace a live piano-roll render without moving its musical playhead back to zero. */
+    fun replacePianoRollPlayback(
+        wav: ShortArray,
+        resumePositionMillis: Long,
+        approximate: Boolean = false,
+    ): Boolean {
+        val song = editingSong ?: return false
+        if (!isPlaying || wav.isEmpty()) return false
+        val preview = normalizePreviewPcm(wav, extraGain = EDIT_TRACK_PREVIEW_GAIN)
+        if (preview.isEmpty()) return false
+        val startFrame = (resumePositionMillis.coerceAtLeast(0) * NativeSpcEmulator.SAMPLE_RATE / 1000L)
+            .coerceAtMost(preview.lastIndex.toLong())
+        val actualMillis = startFrame * 1000L / NativeSpcEmulator.SAMPLE_RATE
+        pianoRollTickMs = PianoRollPlaybackTiming.tickMillis(song.tempo)
+        pianoRollPlayStartMs = System.currentTimeMillis() - actualMillis
+        pianoRollPlaybackTick = tempoTiming(song).tick(actualMillis)
+        player.onComplete = {
+            isPlaying = false
+            playbackPosition = 0f
+            pianoRollPlaybackTick = -1
+        }
+        val started = player.play(
+            preview,
+            NativeSpcEmulator.SAMPLE_RATE,
+            startFrame = startFrame,
+        ) == SoundPlayer.PlaybackStart.STARTED
+        isPlaying = started
+        playbackPosition = player.positionFraction()
+        if (started) {
+            statusMessage = if (approximate) {
+                "Live approximate preview updated"
+            } else {
+                "Live edit preview updated"
+            }
+        }
+        return started
+    }
+
     private var tempoTimingKey = emptyList<Int>()
     private var tempoTiming: MusicExpression.Timing? = null
     private fun tempoTiming(song: NspcSequence.Song): MusicExpression.Timing {
@@ -1087,7 +1127,6 @@ class SoundEditorState(private val instrumentPlayer: SoundPlayer = SoundPlayer()
     }
 
     private fun restorePianoRollSnapshot(snapshot: PianoRollEditLogic.EditSnapshot) {
-        stopTrackPlayback()
         if (!liveInstrumentPreview) stopInstrumentPreview()
         val restored = PianoRollPreviewLogic.deepCopySong(snapshot.song)
         editingSong = restored
@@ -1406,15 +1445,22 @@ class SoundEditorState(private val instrumentPlayer: SoundPlayer = SoundPlayer()
 
     suspend fun renderPianoRollFallbackPreview(
         romParser: RomParser,
-        song: NspcSequence.Song
+        song: NspcSequence.Song,
+        audibleChannels: Set<Int> = PianoRollChannelSelection.all,
     ): ShortArray {
+        val audible = PianoRollChannelSelection.visible(audibleChannels).toSet()
+        if (audible.isEmpty()) {
+            return ShortArray(PianoRollPlaybackTiming.previewSeconds(song) * NativeSpcEmulator.SAMPLE_RATE)
+        }
         val track = selectedTrack
         val bankProject = projectForBank(song)
         if (bankProject != null && track != null) {
             if (instrumentBankProblem != null) return ShortArray(0)
             return withContext(Dispatchers.Default) {
                 val ram = MusicBankResolver.sourceRam(romParser, bankProject, track.songSet)
-                val events = song.channels.flatMapIndexed { ch, channel -> channel.notes.map { PianoRollPreviewLogic.noteEvent(ch, it) } }
+                val events = song.channels.flatMapIndexed { ch, channel ->
+                    if (ch in audible) channel.notes.map { PianoRollPreviewLogic.noteEvent(ch, it) } else emptyList()
+                }
                 NspcRenderer.renderToWav(events, ram, tempo = song.tempo)
             }
         }
@@ -1423,14 +1469,16 @@ class SoundEditorState(private val instrumentPlayer: SoundPlayer = SoundPlayer()
             if (importedEdit != null && track != null) {
                 val ram = ImportedMusicResolver.sourceRam(romParser, track.songSet, track.playIndex,
                     requireNotNull(importedEdit.nativePayload))
-                val events = song.channels.flatMapIndexed { ch, channel -> channel.notes.map { PianoRollPreviewLogic.noteEvent(ch, it) } }
+                val events = song.channels.flatMapIndexed { ch, channel ->
+                    if (ch in audible) channel.notes.map { PianoRollPreviewLogic.noteEvent(ch, it) } else emptyList()
+                }
                 return@withContext NspcRenderer.renderToWav(events, ram, tempo = song.tempo)
             }
             val ram = buildSpcRamForTrack(romParser, currentSongSet.coerceAtLeast(0))
             applyPianoRollInstrumentEdits(ram)
 
             val deltaPlan = PianoRollPreviewLogic.deltaOverlayPlan(song, originalPianoRollSong)
-            if (deltaPlan != null && deltaPlan.hasDelta && track != null && NativeSpcEmulator.isAvailable()) {
+            if (audible.size == 8 && deltaPlan != null && deltaPlan.hasDelta && track != null && NativeSpcEmulator.isAvailable()) {
                 val nativeBase = renderOriginalNativeForHybrid(romParser, track, seconds = 120)
                 if (nativeBase != null && nativeBase.isNotEmpty()) {
                     val maxSeconds = nativeBase.size / 32000.0
@@ -1479,7 +1527,7 @@ class SoundEditorState(private val instrumentPlayer: SoundPlayer = SoundPlayer()
             }
 
             val events = song.channels.flatMapIndexed { ch, channel ->
-                channel.notes.map { note -> PianoRollPreviewLogic.noteEvent(ch, note) }
+                if (ch in audible) channel.notes.map { note -> PianoRollPreviewLogic.noteEvent(ch, note) } else emptyList()
             }
             NspcRenderer.renderToWav(events, ram, tempo = song.tempo)
         }
@@ -1490,7 +1538,11 @@ class SoundEditorState(private val instrumentPlayer: SoundPlayer = SoundPlayer()
      * - If unmodified: renders the original track directly (perfect sound)
      * - If modified: encodes edited notes to N-SPC binary, patches into SPC RAM, then renders
      */
-    suspend fun renderEditedSong(romParser: RomParser, song: NspcSequence.Song): ShortArray? {
+    suspend fun renderEditedSong(
+        romParser: RomParser,
+        song: NspcSequence.Song,
+        audibleChannels: Set<Int> = PianoRollChannelSelection.all,
+    ): ShortArray? {
         val track = selectedTrack ?: run {
             soundEditorLog.warn { "[SPC-PIANO] renderEditedSong: no track selected" }
             return null
@@ -1499,6 +1551,8 @@ class SoundEditorState(private val instrumentPlayer: SoundPlayer = SoundPlayer()
             soundEditorLog.warn { "[SPC-PIANO] Native emulator not available, will fall back to software renderer" }
             return null
         }
+        val audible = PianoRollChannelSelection.visible(audibleChannels).toSet()
+        val mutedVoicesMask = PianoRollChannelSelection.mutedVoicesMask(audible)
 
         val bankProject = projectForBank(song)
         if (bankProject != null) {
@@ -1507,7 +1561,13 @@ class SoundEditorState(private val instrumentPlayer: SoundPlayer = SoundPlayer()
                 try {
                     val bank = MusicBankResolver.resolve(romParser, bankProject, track.songSet)
                     NativeSpcEmulator().use { emulator ->
-                        emulator.loadFromRam(bank.ram, emptyList(), track.playIndex, playbackWarmupSeconds = 0)
+                        emulator.loadFromRam(
+                            bank.ram,
+                            emptyList(),
+                            track.playIndex,
+                            playbackWarmupSeconds = 0,
+                            mutedVoicesMask = mutedVoicesMask,
+                        )
                         emulator.renderMono(PianoRollPlaybackTiming.previewSeconds(song))
                     }
                 } catch (error: Exception) {
@@ -1527,7 +1587,7 @@ class SoundEditorState(private val instrumentPlayer: SoundPlayer = SoundPlayer()
             "[SPC-PIANO] renderEditedSong: track='${track.name}', songSet=0x${track.songSet.toString(16)}, " +
                 "playIndex=${track.playIndex}, modified=${song.isModified}, noteDelta=$hasNoteDelta, " +
                 "instrumentEdits=${instrumentWrites.size}, notes=${song.channels.sumOf { it.notes.size }}, " +
-                "ticks=${song.totalTicks}, previewSeconds=$previewSeconds"
+                "ticks=${song.totalTicks}, previewSeconds=$previewSeconds, voices=${audible.map { it + 1 }}"
         }
 
         return withContext(Dispatchers.Default) {
@@ -1539,7 +1599,13 @@ class SoundEditorState(private val instrumentPlayer: SoundPlayer = SoundPlayer()
                     soundEditorLog.info { "[SPC-PIANO] Rendering native payload import via SPC emulator" }
                     val resolved = ImportedMusicResolver.resolve(romParser, importedEdit)
                     NativeSpcEmulator().use { emu ->
-                        emu.loadFromRam(resolved.ram, emptyList(), track.playIndex, playbackWarmupSeconds = 0)
+                        emu.loadFromRam(
+                            resolved.ram,
+                            emptyList(),
+                            track.playIndex,
+                            playbackWarmupSeconds = 0,
+                            mutedVoicesMask = mutedVoicesMask,
+                        )
                         val mono = emu.renderMono(previewSeconds)
                         val peak = if (mono.isNotEmpty()) mono.maxOf { kotlin.math.abs(it.toInt()) } else 0
                         soundEditorLog.info {
@@ -1550,7 +1616,7 @@ class SoundEditorState(private val instrumentPlayer: SoundPlayer = SoundPlayer()
                 } else if (!hasRenderableEdits) {
                     soundEditorLog.info { "[SPC-PIANO] Rendering ORIGINAL track (unmodified) via native SPC emulator" }
                     NativeSpcEmulator().use { emu ->
-                        emu.loadFromRam(baseRam, songBlocks, track.playIndex)
+                        emu.loadFromRam(baseRam, songBlocks, track.playIndex, mutedVoicesMask = mutedVoicesMask)
                         val mono = emu.renderMono(previewSeconds)
                         val peak = if (mono.isNotEmpty()) mono.maxOf { kotlin.math.abs(it.toInt()) } else 0
                         soundEditorLog.info { "[SPC-PIANO] Native render OK: ${mono.size} samples (${mono.size / 32000}s), peak=$peak" }
@@ -1605,7 +1671,12 @@ class SoundEditorState(private val instrumentPlayer: SoundPlayer = SoundPlayer()
 
                     soundEditorLog.info { "[SPC-PIANO] Loading native SPC: ${songBlocks.size} song blocks + ${patchBlocks.size} patch blocks" }
                     NativeSpcEmulator().use { emu ->
-                        emu.loadFromRam(baseRam, songBlocks + patchBlocks, track.playIndex)
+                        emu.loadFromRam(
+                            baseRam,
+                            songBlocks + patchBlocks,
+                            track.playIndex,
+                            mutedVoicesMask = mutedVoicesMask,
+                        )
                         val mono = emu.renderMono(previewSeconds)
                         val peak = if (mono.isNotEmpty()) mono.maxOf { kotlin.math.abs(it.toInt()) } else 0
                         soundEditorLog.info { "[SPC-PIANO] Native render OK: ${mono.size} samples (${mono.size / 32000}s), peak=$peak" }

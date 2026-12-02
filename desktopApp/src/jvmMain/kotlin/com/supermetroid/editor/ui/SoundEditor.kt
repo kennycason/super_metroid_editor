@@ -460,6 +460,38 @@ fun SoundEditorCanvas(
     val asmLink = editorState.projectAsmNavigation(onNavigateToAsm)
     val state = soundEditorState
     val scope = rememberCoroutineScope()
+    var pianoRollPlaybackJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    var pianoRollPlaybackGeneration by remember { mutableStateOf(0) }
+
+    fun queuePianoRollRender(selectedChannels: Set<Int>, preservePlayhead: Boolean) {
+        val request = ++pianoRollPlaybackGeneration
+        pianoRollPlaybackJob?.cancel()
+        pianoRollPlaybackJob = null
+        val parser = romParser ?: return
+        val song = state.editingSong?.let(PianoRollPreviewLogic::deepCopySong) ?: return
+        if (preservePlayhead && !state.isPlaying) return
+        pianoRollPlaybackJob = scope.launch {
+            var approximate = false
+            var wav = state.renderEditedSong(parser, song, selectedChannels)
+            if (wav == null || wav.isEmpty()) {
+                approximate = true
+                soundEditorUiLog.info { "[SPC-PIANO] Native modified preview unavailable; using fallback preview" }
+                wav = state.renderPianoRollFallbackPreview(parser, song, selectedChannels)
+                val peak = if (wav.isNotEmpty()) wav.maxOf { kotlin.math.abs(it.toInt()) } else 0
+                soundEditorUiLog.info { "[SPC-PIANO] Fallback preview render: ${wav.size} samples, peak=$peak" }
+            }
+            if (request != pianoRollPlaybackGeneration || wav.isEmpty()) return@launch
+            if (preservePlayhead) {
+                if (!state.isPlaying) return@launch
+                // Read the old clip only after rendering so normal progress and any user seek
+                // that occurred while the replacement was prepared are both preserved.
+                state.replacePianoRollPlayback(wav, state.pianoRollPlaybackPositionMillis(), approximate)
+            } else {
+                state.startPianoRollPlayback(wav, approximate)
+            }
+        }
+    }
+
     val musicEditVersion = editorState.musicEditVersion
     LaunchedEffect(editorState.project.projectId, musicEditVersion) {
         if (state.selectedTrack != null) {
@@ -480,7 +512,11 @@ fun SoundEditorCanvas(
     var sampleTryout by remember(state.selectedTrackId) { mutableStateOf<SampleBankPreview.Target?>(null) }
     var presetTarget by remember(state.selectedTrackId, state.isPianoRollOpen) { mutableStateOf<SampleBankPreview.Target?>(null) }
     var bankTarget by remember(state.selectedTrackId, state.isPianoRollOpen) { mutableStateOf<SampleBankPreview.Target?>(null) }
-    DisposableEffect(state) { onDispose { state.stopInstrumentPreview(); state.sampleWorkbench.stop() } }
+    DisposableEffect(state) { onDispose {
+        pianoRollPlaybackJob?.cancel()
+        state.stopInstrumentPreview()
+        state.sampleWorkbench.stop()
+    } }
     LaunchedEffect(state.instrumentPreviewRefreshVersion) {
         kotlinx.coroutines.delay(90)
         state.refreshInstrumentPreview()
@@ -689,27 +725,16 @@ fun SoundEditorCanvas(
                     if (track != null) state.commitPianoRollInstrument(track.id, it, romParser, editorState)
                 },
                 onActiveChannelChanged = { state.pianoRollChannel = it },
-                onSongChanged = { state.notifySongChanged(it, editorState) },
-                onPlay = {
-                    scope.launch {
-                        state.editingSong?.let { song ->
-                            if (romParser != null) {
-                                // Use native SPC emulator (cycle-accurate hardware emulation)
-                                val wav = state.renderEditedSong(romParser, song)
-                                if (wav != null && wav.isNotEmpty()) {
-                                    state.startPianoRollPlayback(wav)
-                                } else {
-                                    soundEditorUiLog.info { "[SPC-PIANO] Native modified preview unavailable; using fallback preview" }
-                                    val fallbackWav = state.renderPianoRollFallbackPreview(romParser, song)
-                                    val peak = if (fallbackWav.isNotEmpty()) fallbackWav.maxOf { kotlin.math.abs(it.toInt()) } else 0
-                                    soundEditorUiLog.info { "[SPC-PIANO] Fallback preview render: ${fallbackWav.size} samples, peak=$peak" }
-                                    state.startPianoRollPlayback(fallbackWav, approximate = true)
-                                }
-                            }
-                        }
-                    }
+                onSongChanged = { song, selectedChannels ->
+                    state.notifySongChanged(song, editorState)
+                    queuePianoRollRender(selectedChannels, preservePlayhead = true)
                 },
+                onPlay = { queuePianoRollRender(it, preservePlayhead = false) },
+                onAuditionChannelsChanged = { queuePianoRollRender(it, preservePlayhead = true) },
                 onStop = {
+                    pianoRollPlaybackGeneration++
+                    pianoRollPlaybackJob?.cancel()
+                    pianoRollPlaybackJob = null
                     state.stopPlayback()
                     state.pianoRollPlaybackTick = 0
                 },
@@ -728,7 +753,11 @@ fun SoundEditorCanvas(
                 onExportNative = {
                     if (romParser != null) state.exportPianoRollNative(romParser)
                 },
-                onDone = { state.closePianoRoll() },
+                onDone = {
+                    pianoRollPlaybackGeneration++
+                    pianoRollPlaybackJob?.cancel()
+                    state.closePianoRoll()
+                },
                 onReset = { if (romParser != null) state.resetPianoRoll(romParser, editorState) },
                 onSeek = { tick -> state.seekPianoRollToTick(tick) },
                 isPlaying = state.isPlaying,

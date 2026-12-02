@@ -62,6 +62,87 @@ data class TileBrush(
     }
 }
 
+/**
+ * Materialize the brush's visible state, then rotate it once clockwise.
+ *
+ * Brush-level flips are lazy: painting uses them both to mirror cell positions
+ * and to XOR each cell's flip bits. Keeping those lazy flags after physically
+ * rotating [tiles] applies part of the transform twice. A rotated brush is
+ * therefore normalized back to per-cell metadata with no brush-level flips.
+ */
+internal fun TileBrush.rotatedClockwise(): TileBrush {
+    return rotatedClockwise { index, hFlip, vFlip ->
+        RotatedRoomTile(index, hFlip = !vFlip, vFlip = hFlip)
+    } ?: this
+}
+
+internal data class RotatedRoomTile(
+    val metatile: Int,
+    val hFlip: Boolean,
+    val vFlip: Boolean,
+)
+
+/** Rotate with a caller-supplied exact representation for each visible tile. */
+internal fun TileBrush.rotatedClockwise(
+    rotateTile: (metatile: Int, hFlip: Boolean, vFlip: Boolean) -> RotatedRoomTile?,
+): TileBrush? {
+    if (rows == 0 || cols == 0) return this
+
+    fun key(r: Int, c: Int): Long =
+        (r.toLong() shl 32) or (c.toLong() and 0xFFFFFFFFL)
+
+    val rotatedTiles = MutableList(cols) { MutableList(rows) { 0 } }
+    val blockTypes = mutableMapOf<Long, Int>()
+    val rotatedBts = mutableMapOf<Long, Int>()
+    val rotatedFlips = mutableMapOf<Long, Int>()
+    val rotatedPlms = mutableMapOf<Long, Pair<Int, Int>>()
+    val rotatedSkips = mutableSetOf<Long>()
+
+    for (sourceRow in 0 until rows) {
+        for (sourceCol in 0 until cols) {
+            val visibleRow = if (vFlip) rows - 1 - sourceRow else sourceRow
+            val visibleCol = if (hFlip) cols - 1 - sourceCol else sourceCol
+            val targetRow = visibleCol
+            val targetCol = rows - 1 - visibleRow
+            val sourceKey = key(sourceRow, sourceCol)
+            val targetKey = key(targetRow, targetCol)
+
+            val skipped = sourceKey in skipCells
+            val rotatedTile = if (skipped) {
+                RotatedRoomTile(tiles[sourceRow][sourceCol], hFlip = false, vFlip = false)
+            } else {
+                rotateTile(
+                    tiles[sourceRow][sourceCol],
+                    tileHFlip(sourceRow, sourceCol),
+                    tileVFlip(sourceRow, sourceCol),
+                ) ?: return null
+            }
+            rotatedTiles[targetRow][targetCol] = rotatedTile.metatile
+            blockTypes[targetKey] = blockTypeAt(sourceRow, sourceCol)
+            btsAt(sourceRow, sourceCol).takeIf { it != 0 }?.let { rotatedBts[targetKey] = it }
+            plmAt(sourceRow, sourceCol)?.let { rotatedPlms[targetKey] = it }
+            if (skipped) rotatedSkips += targetKey
+
+            val flipBits = (if (rotatedTile.hFlip) 1 else 0) or
+                (if (rotatedTile.vFlip) 2 else 0)
+            if (flipBits != 0) rotatedFlips[targetKey] = flipBits
+        }
+    }
+
+    val rotatedBlockType = blockTypes[0L] ?: blockType
+    return copy(
+        tiles = rotatedTiles.map { it.toList() },
+        blockType = rotatedBlockType,
+        hFlip = false,
+        vFlip = false,
+        blockTypeOverrides = blockTypes.filterValues { it != rotatedBlockType },
+        btsOverrides = rotatedBts,
+        flipOverrides = rotatedFlips,
+        plmOverrides = rotatedPlms,
+        skipCells = rotatedSkips,
+    )
+}
+
 enum class EditorTool { PAINT, FILL, SAMPLE, SELECT, ERASE }
 
 enum class RoomEditLayer {

@@ -25,6 +25,16 @@ class SoundAuditionComparisonTest {
         it.index >= 24 && it.nativePitch > 0 && InstrumentDescriptions.playable(it)
     }
 
+    @Test fun `piano roll channel focus auditions only the selected native voices`() = runBlocking {
+        val f = fixture()
+        val song = assertNotNull(f.sound.editingSong)
+        val full = assertNotNull(f.sound.renderEditedSong(f.parser, song, PianoRollChannelSelection.all))
+        val focused = assertNotNull(f.sound.renderEditedSong(f.parser, song, setOf(0, 2)))
+        assertEquals(full.size, focused.size)
+        assertTrue(focused.any { it != 0.toShort() })
+        assertFalse(full.contentEquals(focused), "Voices 1 and 3 must not reproduce the full eight-voice mix")
+    }
+
     @Test fun `Original and Edited compare native audio at the same pitch velocity and duration without changing the project`() = runBlocking {
         val f = fixture()
         val source = originalEntry(f)

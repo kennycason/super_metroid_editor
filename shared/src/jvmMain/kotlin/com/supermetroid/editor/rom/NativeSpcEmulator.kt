@@ -175,9 +175,12 @@ class NativeSpcEmulator : AutoCloseable {
         songBlocks: List<SpcData.TransferBlock>,
         playIndex: Int,
         /** Whole-song previews historically skip one second; isolated notes must retain their attack. */
-        playbackWarmupSeconds: Int = 1
+        playbackWarmupSeconds: Int = 1,
+        /** Bit N mutes DSP voice N, matching snes_spc's native voice mask. */
+        mutedVoicesMask: Int = 0,
     ) {
         require(playbackWarmupSeconds in 0..1)
+        require(mutedVoicesMask in 0..0xFF)
         val library = lib ?: throw IllegalStateException("libspc not available")
         close()
 
@@ -206,6 +209,7 @@ class NativeSpcEmulator : AutoCloseable {
 
         // Send play command: track ID to port 0
         library.spc_write_port(spcPtr, 0, 0, playIndex)
+        library.spc_mute_voices(spcPtr, mutedVoicesMask)
 
         if (playbackWarmupSeconds > 0) {
             library.spc_skip(spcPtr, SAMPLE_RATE * 2 * playbackWarmupSeconds)

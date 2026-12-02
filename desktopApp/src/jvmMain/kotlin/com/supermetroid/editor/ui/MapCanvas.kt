@@ -123,6 +123,25 @@ private const val ROOM_MAX_ZOOM = 4f
 private const val ROOM_ZOOM_EPSILON = 0.0005f
 private val inMemoryRoomZooms = mutableStateMapOf<Int, Float>()
 
+internal enum class RoomTileTransformShortcut {
+    FLIP_HORIZONTAL,
+    FLIP_VERTICAL,
+    ROTATE_CLOCKWISE,
+}
+
+internal fun roomTileTransformShortcut(
+    key: Key,
+    commandDown: Boolean,
+): RoomTileTransformShortcut? {
+    if (commandDown) return null
+    return when (key) {
+        Key.X, Key.H -> RoomTileTransformShortcut.FLIP_HORIZONTAL
+        Key.Y, Key.V -> RoomTileTransformShortcut.FLIP_VERTICAL
+        Key.R -> RoomTileTransformShortcut.ROTATE_CLOCKWISE
+        else -> null
+    }
+}
+
 private fun mapCanvasLogLine(message: Any? = "") {
     val text = message?.toString() ?: ""
     when {
@@ -326,23 +345,30 @@ fun MapCanvas(
                     }
                     else -> {
                         val es = editorState ?: return@onPreviewKeyEvent false
-                        when (keyEvent.key) {
-                            Key.H -> { es.flipOrCaptureH(); true }
+                        val commandDown = keyEvent.isCtrlPressed || keyEvent.isMetaPressed
+                        when (roomTileTransformShortcut(keyEvent.key, commandDown)) {
+                            RoomTileTransformShortcut.FLIP_HORIZONTAL -> {
+                                es.flipOrCaptureH(); true
+                            }
+                            RoomTileTransformShortcut.FLIP_VERTICAL -> {
+                                es.flipOrCaptureV(); true
+                            }
+                            RoomTileTransformShortcut.ROTATE_CLOCKWISE -> {
+                                es.rotateOrCapture(); true
+                            }
+                            null -> when (keyEvent.key) {
                             Key.C -> {
-                                if (keyEvent.isCtrlPressed || keyEvent.isMetaPressed) {
+                                if (commandDown) {
                                     es.copyMapSelectionToBrush(); true
                                 } else false
                             }
                             Key.V -> {
-                                if (keyEvent.isCtrlPressed || keyEvent.isMetaPressed) {
+                                if (commandDown) {
                                     val bx = es.hoverBlockX.takeIf { it >= 0 } ?: es.floatingSelection?.x ?: 0
                                     val by = es.hoverBlockY.takeIf { it >= 0 } ?: es.floatingSelection?.y ?: 0
                                     es.beginFloatingSelectionFromBrushAt(bx, by); true
-                                } else {
-                                    es.flipOrCaptureV(); true
-                                }
+                                } else false
                             }
-                            Key.R -> { es.rotateOrCapture(); true }
                             Key.DirectionUp -> {
                                 if (es.floatingSelection != null || (es.mapSelStart != null && es.mapSelEnd != null)) {
                                     val step = if (keyEvent.isCtrlPressed || keyEvent.isMetaPressed) 16 else 1
@@ -384,7 +410,7 @@ fun MapCanvas(
                                 } else false
                             }
                             Key.Y -> {
-                                if (keyEvent.isCtrlPressed || keyEvent.isMetaPressed) {
+                                if (commandDown) {
                                     es.redo(); true
                                 } else false
                             }
@@ -437,6 +463,7 @@ fun MapCanvas(
                                 } else false
                             }
                             else -> false
+                            }
                         }
                     }
                 }
@@ -836,7 +863,7 @@ fun MapCanvas(
                             enabled = canTransformBrushOrSelection,
                             modifier = Modifier.size(28.dp)
                         ) {
-                            Icon(Icons.Default.Flip, contentDescription = "H-Flip (H)",
+                            Icon(Icons.Default.Flip, contentDescription = "Horizontal flip (X)",
                                 modifier = Modifier.size(16.dp),
                                 tint = if (editorState.brush?.hFlip == true) MaterialTheme.colorScheme.primary
                                        else if (canTransformBrushOrSelection) MaterialTheme.colorScheme.onSurface
@@ -847,7 +874,7 @@ fun MapCanvas(
                             enabled = canTransformBrushOrSelection,
                             modifier = Modifier.size(28.dp)
                         ) {
-                            Icon(Icons.Default.Flip, contentDescription = "V-Flip (V)",
+                            Icon(Icons.Default.Flip, contentDescription = "Vertical flip (Y)",
                                 modifier = Modifier.size(16.dp).graphicsLayer(rotationZ = 90f),
                                 tint = if (editorState.brush?.vFlip == true) MaterialTheme.colorScheme.primary
                                        else if (canTransformBrushOrSelection) MaterialTheme.colorScheme.onSurface
@@ -858,7 +885,7 @@ fun MapCanvas(
                             enabled = canTransformBrushOrSelection,
                             modifier = Modifier.size(28.dp)
                         ) {
-                            Icon(Icons.Default.RotateRight, contentDescription = "Rotate (R)",
+                            Icon(Icons.Default.RotateRight, contentDescription = "Rotate clockwise (R)",
                                 modifier = Modifier.size(16.dp),
                                 tint = if (canTransformBrushOrSelection) MaterialTheme.colorScheme.onSurface
                                        else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f))

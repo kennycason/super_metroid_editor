@@ -7,6 +7,7 @@ import androidx.compose.ui.ComposeScene
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.semantics.*
@@ -15,7 +16,10 @@ import com.supermetroid.editor.rom.NspcSequence
 import kotlinx.coroutines.*
 import org.jetbrains.skia.Surface
 import org.junit.jupiter.api.Test
+import java.awt.Canvas
 import java.io.File
+import java.awt.event.InputEvent
+import java.awt.event.KeyEvent as AwtKeyEvent
 import kotlin.coroutines.coroutineContext
 import kotlin.test.*
 
@@ -26,6 +30,10 @@ class PianoRollEditorTest {
         val errors = mutableListOf<Throwable>()
         val history = PianoRollEditLogic.EditHistory()
         var changes = 0
+        var playedChannels: Set<Int>? = null
+        var stops = 0
+        val auditionChanges = mutableListOf<Set<Int>>()
+        var songChangedChannels: Set<Int>? = null
     }
     private fun song(length: Int = 30) = NspcSequence.Song(tempo = 36).also {
         it.channels[0].notes += NspcSequence.Note(0, length, NspcSequence.nameToNote("C3"), instrument = 24)
@@ -38,6 +46,16 @@ class PianoRollEditorTest {
     private fun tag(scene: ComposeScene, key: String) = nodes(scene).single { it.config.getOrNull(SemanticsProperties.TestTag) == key }
     private fun hasTag(scene: ComposeScene, key: String) = nodes(scene).any { it.config.getOrNull(SemanticsProperties.TestTag) == key }
     private fun click(scene: ComposeScene, key: String) { assertTrue(tag(scene, key).config[SemanticsActions.OnClick].action!!.invoke()) }
+    private fun text(scene: ComposeScene, key: String) =
+        tag(scene, key).config[SemanticsProperties.Text].joinToString("") { it.text }
+    private fun historyKey(code: Int, shift: Boolean = false) = KeyEvent(AwtKeyEvent(
+        Canvas(),
+        AwtKeyEvent.KEY_PRESSED,
+        0L,
+        InputEvent.META_DOWN_MASK or if (shift) InputEvent.SHIFT_DOWN_MASK else 0,
+        code,
+        AwtKeyEvent.CHAR_UNDEFINED,
+    ))
     private fun assertConflict(scene: ComposeScene, conflict: Boolean) {
         assertEquals(conflict, hasTag(scene, "piano-roll-encoding-problem"))
         assertEquals(conflict, tag(scene, "piano-roll-play").config.contains(SemanticsProperties.Disabled))
@@ -64,8 +82,14 @@ class PianoRollEditorTest {
                             onRedo = {
                                 fixture.history.redo(fixture.song.value, emptyList())?.let { fixture.song.value = it.song; true } ?: false
                             },
-                            onActiveChannelChanged = {}, onSongChanged = { fixture.changes++; fixture.song.value = PianoRollPreviewLogic.deepCopySong(it) },
-                            onPlay = {}, onStop = {}, onDone = {}, onReset = {}, isPlaying = false)
+                            onActiveChannelChanged = {}, onSongChanged = { changed, channels ->
+                                fixture.changes++
+                                fixture.songChangedChannels = channels
+                                fixture.song.value = PianoRollPreviewLogic.deepCopySong(changed)
+                            },
+                            onPlay = { fixture.playedChannels = it },
+                            onAuditionChannelsChanged = { fixture.auditionChanges += it },
+                            onStop = { fixture.stops++ }, onDone = {}, onReset = {}, isPlaying = false)
                     }
                 }
             }
@@ -102,6 +126,124 @@ class PianoRollEditorTest {
             assertEquals(0, fixture.changes)
             assertEquals(0, fixture.history.undoDepth)
             assertConflict(scene, false)
+            assertTrue(fixture.errors.isEmpty(), fixture.errors.joinToString { it.message.orEmpty() })
+        }
+    }
+
+    @Test fun `voice chips focus the visible and auditioned channel set`() = runBlocking {
+        editor { scene, fixture, render ->
+            fun isSelected(key: String) = tag(scene, key).config[SemanticsProperties.Selected]
+
+            assertTrue(isSelected("piano-roll-channel-all"))
+            assertTrue((1..8).all { isSelected("piano-roll-channel-$it") })
+
+            click(scene, "piano-roll-channel-1"); render()
+            assertFalse(isSelected("piano-roll-channel-all"))
+            assertFalse(isSelected("piano-roll-channel-1"))
+            assertTrue((2..8).all { isSelected("piano-roll-channel-$it") })
+
+            click(scene, "piano-roll-channel-3"); render()
+            assertFalse(isSelected("piano-roll-channel-1"))
+            assertFalse(isSelected("piano-roll-channel-3"))
+            assertTrue(listOf(2, 4, 5, 6, 7, 8).all { isSelected("piano-roll-channel-$it") })
+
+            click(scene, "piano-roll-channel-all"); render()
+            assertTrue(isSelected("piano-roll-channel-all"), "All enables every voice when any are off")
+            click(scene, "piano-roll-channel-all"); render()
+            assertFalse(isSelected("piano-roll-channel-all"))
+            assertTrue((1..8).none { isSelected("piano-roll-channel-$it") })
+            assertTrue(tag(scene, "piano-roll-play").config.contains(SemanticsProperties.Disabled))
+
+            click(scene, "piano-roll-channel-1"); render()
+            click(scene, "piano-roll-channel-3"); render()
+            click(scene, "piano-roll-play"); render()
+            assertEquals(setOf(0, 2), fixture.playedChannels)
+            click(scene, "piano-roll-channel-all"); render()
+            assertTrue(isSelected("piano-roll-channel-all"))
+            click(scene, "piano-roll-channel-all"); render()
+            assertTrue((1..8).none { isSelected("piano-roll-channel-$it") })
+            click(scene, "piano-roll-channel-all"); render()
+            click(scene, "piano-roll-play"); render()
+            assertEquals(PianoRollChannelSelection.all, fixture.playedChannels)
+            assertEquals(0, fixture.stops, "Voice changes must not stop the live preview")
+            assertEquals(9, fixture.auditionChanges.size)
+            assertTrue(fixture.errors.isEmpty(), fixture.errors.joinToString { it.message.orEmpty() })
+        }
+    }
+
+    @Test fun `selected voices map to the native SPC mute mask`() {
+        assertEquals(0, PianoRollChannelSelection.mutedVoicesMask(PianoRollChannelSelection.all))
+        assertEquals(0xFF, PianoRollChannelSelection.mutedVoicesMask(emptySet()))
+        assertEquals(0xFA, PianoRollChannelSelection.mutedVoicesMask(setOf(0, 2)))
+        assertEquals(listOf(0, 2), PianoRollChannelSelection.visible(setOf(2, 0)))
+        assertEquals(emptyList(), PianoRollChannelSelection.visible(emptySet()))
+        assertEquals(PianoRollChannelSelection.all - 0, PianoRollChannelSelection.toggle(PianoRollChannelSelection.all, 0))
+        assertEquals(setOf(0), PianoRollChannelSelection.toggle(emptySet(), 0))
+        assertEquals(emptySet(), PianoRollChannelSelection.toggleAll(PianoRollChannelSelection.all))
+        assertEquals(PianoRollChannelSelection.all, PianoRollChannelSelection.toggleAll(emptySet()))
+    }
+
+    @Test fun `every voice chip including empty voice eight changes only its own state`() = runBlocking {
+        editor { scene, fixture, render ->
+            fun isSelected(voice: Int) =
+                tag(scene, "piano-roll-channel-$voice").config[SemanticsProperties.Selected]
+
+            for (voice in 1..8) {
+                assertTrue((1..8).all(::isSelected))
+                click(scene, "piano-roll-channel-$voice"); render()
+                assertFalse(isSelected(voice))
+                assertTrue((1..8).filter { it != voice }.all(::isSelected))
+                click(scene, "piano-roll-channel-$voice"); render()
+                assertTrue((1..8).all(::isSelected))
+            }
+
+            click(scene, "piano-roll-channel-all"); render()
+            assertTrue((1..8).none(::isSelected))
+            for (voice in 1..8) {
+                click(scene, "piano-roll-channel-$voice"); render()
+                assertTrue(isSelected(voice))
+                assertTrue((1..8).filter { it != voice }.none(::isSelected))
+                click(scene, "piano-roll-channel-$voice"); render()
+                assertTrue((1..8).none(::isSelected))
+            }
+            assertEquals(0, fixture.stops)
+            assertEquals(33, fixture.auditionChanges.size)
+            assertEquals(0, fixture.changes)
+            assertTrue(fixture.errors.isEmpty(), fixture.errors.joinToString { it.message.orEmpty() })
+        }
+    }
+
+    @Test fun `all 256 voice selection states have exact toggle and mute transitions`() {
+        for (bits in 0..0xFF) {
+            val selected = (0 until 8).filterTo(linkedSetOf()) { bits and (1 shl it) != 0 }
+            assertEquals(selected.toList(), PianoRollChannelSelection.visible(selected))
+            assertEquals(bits xor 0xFF, PianoRollChannelSelection.mutedVoicesMask(selected))
+            assertEquals(
+                if (bits == 0xFF) emptySet() else PianoRollChannelSelection.all,
+                PianoRollChannelSelection.toggleAll(selected),
+            )
+            for (voice in 0 until 8) {
+                val expectedBits = bits xor (1 shl voice)
+                val expected = (0 until 8).filterTo(linkedSetOf()) { expectedBits and (1 shl it) != 0 }
+                assertEquals(expected, PianoRollChannelSelection.toggle(selected, voice), "state=$bits voice=${voice + 1}")
+            }
+        }
+    }
+
+    @Test fun `note edits carry the current live voice mix without stopping playback`() = runBlocking {
+        editor { scene, fixture, render ->
+            click(scene, "piano-roll-channel-all"); render()
+            click(scene, "piano-roll-channel-1"); render()
+            click(scene, "piano-roll-channel-3"); render()
+
+            val emptyPitch = point(scene, 84f, "E3")
+            scene.sendPointerEvent(PointerEventType.Press, emptyPitch, button = PointerButton.Primary)
+            scene.sendPointerEvent(PointerEventType.Release, emptyPitch, button = PointerButton.Primary)
+            render()
+
+            assertEquals(setOf(0, 2), fixture.songChangedChannels)
+            assertEquals(0, fixture.stops)
+            assertEquals(1, fixture.changes)
             assertTrue(fixture.errors.isEmpty(), fixture.errors.joinToString { it.message.orEmpty() })
         }
     }
@@ -212,6 +354,49 @@ class PianoRollEditorTest {
             assertEquals(10, fixture.song.value.channels[0].commands.single().params[0])
             click(scene, "expression-event-0"); render()
             assertEquals(10f, tag(scene, "expression-value-0").config[SemanticsProperties.ProgressBarRangeInfo].current)
+            assertTrue(fixture.errors.isEmpty(), fixture.errors.joinToString { it.message.orEmpty() })
+        }
+    }
+
+    @Test fun `direct voice volume is visible native undoable and live`() = runBlocking {
+        editor { scene, fixture, render ->
+            assertEquals("100%", text(scene, "piano-roll-volume-level"))
+            assertTrue(tag(scene, "piano-roll-volume-up").config.contains(SemanticsProperties.Disabled))
+
+            click(scene, "piano-roll-volume-down"); render()
+            assertEquals("94%", text(scene, "piano-roll-volume-level"))
+            assertEquals(
+                NspcSequence.ControlCommand(0, 0xED, intArrayOf(239)),
+                fixture.song.value.channels[0].commands.single(),
+            )
+            assertEquals(1, fixture.history.undoDepth)
+            assertEquals(1, fixture.changes)
+            assertEquals(PianoRollChannelSelection.all, fixture.songChangedChannels)
+            assertEquals(0, fixture.stops)
+
+            click(scene, "piano-roll-undo"); render()
+            assertEquals("100%", text(scene, "piano-roll-volume-level"))
+            assertTrue(fixture.song.value.channels[0].commands.isEmpty())
+            click(scene, "piano-roll-redo"); render()
+            assertEquals("94%", text(scene, "piano-roll-volume-level"))
+            assertEquals(239, fixture.song.value.channels[0].commands.single().params[0])
+            assertTrue(fixture.errors.isEmpty(), fixture.errors.joinToString { it.message.orEmpty() })
+        }
+    }
+
+    @Test fun `undo and redo shortcuts work while an expression field owns focus`() = runBlocking {
+        editor { scene, fixture, render ->
+            click(scene, "piano-roll-volume-down"); render()
+            click(scene, "expression-toggle"); render()
+            assertTrue(tag(scene, "expression-tick").config[SemanticsActions.RequestFocus].action!!.invoke())
+
+            assertTrue(scene.sendKeyEvent(historyKey(AwtKeyEvent.VK_Z))); render()
+            assertTrue(fixture.song.value.channels[0].commands.isEmpty())
+            assertEquals("0", tag(scene, "expression-tick").config[SemanticsProperties.EditableText].text)
+
+            assertTrue(scene.sendKeyEvent(historyKey(AwtKeyEvent.VK_Z, shift = true))); render()
+            assertEquals(239, fixture.song.value.channels[0].commands.single().params[0])
+            assertEquals("0", tag(scene, "expression-tick").config[SemanticsProperties.EditableText].text)
             assertTrue(fixture.errors.isEmpty(), fixture.errors.joinToString { it.message.orEmpty() })
         }
     }
