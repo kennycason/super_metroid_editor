@@ -100,4 +100,26 @@ class SoundPlayerTest {
         assertEquals(1, completed)
         player.stop()
     }
+
+    @Test fun `looped playback position wraps to the left on every pass`() {
+        val device = DeferredSoundClip()
+        val player = SoundPlayer { device.clip }
+        player.play(shortArrayOf(1, 2, 3), loop = true)
+
+        device.position = 31_999
+        assertTrue(player.positionFraction() > 0.99f)
+        device.position = 32_000
+        assertEquals(0f, player.positionFraction())
+        device.position = 40_000
+        assertEquals(0.25f, player.positionFraction(), 0.0001f)
+    }
+
+    @Test fun `one shot playback position remains at the right after completion`() {
+        val device = DeferredSoundClip()
+        val player = SoundPlayer { device.clip }
+        player.play(shortArrayOf(1, 2, 3), loop = false)
+
+        device.position = 40_000
+        assertEquals(1f, player.positionFraction())
+    }
 }

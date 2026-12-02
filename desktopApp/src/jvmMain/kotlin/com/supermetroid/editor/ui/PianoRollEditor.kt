@@ -78,6 +78,8 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.isCtrlPressed as isPointerCtrlPressed
+import androidx.compose.ui.input.pointer.isMetaPressed as isPointerMetaPressed
 import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
@@ -100,6 +102,7 @@ import kotlinx.coroutines.launch
 import java.awt.event.InputEvent
 import java.awt.event.MouseEvent
 import kotlin.math.abs
+import kotlin.math.ln
 import kotlin.math.roundToInt
 
 private val pianoRollLog = KotlinLogging.logger {}
@@ -137,6 +140,12 @@ private val PLAYBACK_CURSOR = Color(0xFFFFFFFF)
 // Zoom levels: index 0 = most zoomed out, higher = more zoomed in
 private val ZOOM_LEVELS = floatArrayOf(2.0f, 1.0f, 0.5f, 0.25f)
 private val ZOOM_LABELS = arrayOf("1x", "2x", "4x", "8x")
+private val ZOOM_SCALES = floatArrayOf(1f, 2f, 4f, 8f)
+
+internal fun pianoRollZoomIndexForScale(scale: Float): Int {
+    val safeScale = if (scale.isFinite() && scale > 0f) scale else ZOOM_SCALES.first()
+    return (ln(safeScale.toDouble()) / ln(2.0)).roundToInt().coerceIn(ZOOM_SCALES.indices)
+}
 
 private data class ToolbarMenuAction(
     val label: String,
@@ -311,14 +320,24 @@ fun PianoRollEditor(
     var lastPanY by remember { mutableStateOf(0f) }
 
     // View state
-    var zoomIndex by remember { mutableStateOf(2) } // start at 4x
+    val zoomScaleState = remember { mutableStateOf(ZOOM_SCALES[2]) } // start at 4x
+    AttachMacPinchZoom(
+        awtWindow = LocalSwingWindow.current,
+        zoomState = zoomScaleState,
+        minZoom = ZOOM_SCALES.first(),
+        maxZoom = ZOOM_SCALES.last(),
+    )
     val pianoKeyWidth = 44f
     val totalPitches = 72  // C1-B6
     val totalTicks = (song.totalTicks + 200).coerceAtLeast(960)
-    val effectiveZoomIndex = zoomIndex.coerceIn(0, ZOOM_LEVELS.lastIndex)
+    val effectiveZoomIndex = pianoRollZoomIndexForScale(zoomScaleState.value)
     val ticksPerPixel = ZOOM_LEVELS[effectiveZoomIndex]
     val noteHeight = BASE_NOTE_HEIGHT + effectiveZoomIndex * 4f  // taller at higher zoom
     val worldWidth = (totalTicks / ticksPerPixel).toInt()
+
+    fun setZoomIndex(index: Int) {
+        zoomScaleState.value = ZOOM_SCALES[index.coerceIn(ZOOM_SCALES.indices)]
+    }
 
     var viewportWidth by remember { mutableStateOf(0) }
     var hScrollPx by remember(song) { mutableStateOf(0f) }
@@ -790,7 +809,7 @@ fun PianoRollEditor(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 OutlinedButton(shape = SoundControlShape,
-                    onClick = { zoomIndex = (effectiveZoomIndex - 1).coerceAtLeast(0) },
+                    onClick = { setZoomIndex(effectiveZoomIndex - 1) },
                     contentPadding = PaddingValues(0.dp),
                     modifier = Modifier.size(24.dp),
                     enabled = effectiveZoomIndex > 0
@@ -799,10 +818,10 @@ fun PianoRollEditor(
                 }
                 Text(ZOOM_LABELS[effectiveZoomIndex], fontSize = 9.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.width(24.dp),
+                    modifier = Modifier.width(24.dp).testTag("piano-roll-zoom-level"),
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                 OutlinedButton(shape = SoundControlShape,
-                    onClick = { zoomIndex = (effectiveZoomIndex + 1).coerceAtMost(ZOOM_LEVELS.lastIndex) },
+                    onClick = { setZoomIndex(effectiveZoomIndex + 1) },
                     contentPadding = PaddingValues(0.dp),
                     modifier = Modifier.size(24.dp),
                     enabled = effectiveZoomIndex < ZOOM_LEVELS.lastIndex
@@ -894,12 +913,16 @@ fun PianoRollEditor(
                             .onPointerEvent(PointerEventType.Scroll) { event ->
                                 val ne = event.nativeEvent as? MouseEvent
                                 val sd = event.changes.firstOrNull()?.scrollDelta ?: return@onPointerEvent
-                                if (isZoomModifierPressed(ne)) {
+                                val isZoomGesture = isZoomModifierPressed(ne) ||
+                                    event.keyboardModifiers.isPointerCtrlPressed ||
+                                    event.keyboardModifiers.isPointerMetaPressed
+                                if (isZoomGesture) {
                                     if (sd.y < 0f) {
-                                        zoomIndex = (effectiveZoomIndex + 1).coerceAtMost(ZOOM_LEVELS.lastIndex)
+                                        setZoomIndex(effectiveZoomIndex + 1)
                                     } else if (sd.y > 0f) {
-                                        zoomIndex = (effectiveZoomIndex - 1).coerceAtLeast(0)
+                                        setZoomIndex(effectiveZoomIndex - 1)
                                     }
+                                    event.changes.forEach { it.consume() }
                                 } else {
                                     val pan = resolvePanScrollDelta(sd.x, sd.y, ne?.isShiftDown == true)
                                     if (pan.x != 0f) scrollTo(hScrollPx + PianoRollEditLogic.scrollPixels(pan.x))
@@ -1003,9 +1026,19 @@ fun PianoRollEditor(
                             val note = song.channels[ch].notes.asReversed().firstOrNull {
                                 val startX = it.tick / ticksPerPixel - hScrollPx
                                 val endX = it.endTick / ticksPerPixel - hScrollPx
+                                val endHitX = if (activeTool == PianoRollTool.Select) {
+                                    endX + NOTE_RESIZE_HANDLE_PX
+                                } else {
+                                    endX
+                                }
+                                val isWithinEnd = if (activeTool == PianoRollTool.Select) {
+                                    position.x <= endHitX
+                                } else {
+                                    position.x < endHitX
+                                }
                                 it.noteValue == noteValue &&
                                     position.x >= startX &&
-                                    position.x <= endX + NOTE_RESIZE_HANDLE_PX
+                                    isWithinEnd
                             }
                             if (note != null) return ch to note
                         }
@@ -1121,12 +1154,16 @@ fun PianoRollEditor(
                             .onPointerEvent(PointerEventType.Scroll, pass = PointerEventPass.Initial) { event ->
                                 val ne = event.nativeEvent as? MouseEvent
                                 val sd = event.changes.firstOrNull()?.scrollDelta ?: return@onPointerEvent
-                                if (isZoomModifierPressed(ne)) {
+                                val isZoomGesture = isZoomModifierPressed(ne) ||
+                                    event.keyboardModifiers.isPointerCtrlPressed ||
+                                    event.keyboardModifiers.isPointerMetaPressed
+                                if (isZoomGesture) {
                                     if (sd.y < 0f) {
-                                        zoomIndex = (effectiveZoomIndex + 1).coerceAtMost(ZOOM_LEVELS.lastIndex)
+                                        setZoomIndex(effectiveZoomIndex + 1)
                                     } else if (sd.y > 0f) {
-                                        zoomIndex = (effectiveZoomIndex - 1).coerceAtLeast(0)
+                                        setZoomIndex(effectiveZoomIndex - 1)
                                     }
+                                    event.changes.forEach { it.consume() }
                                 } else {
                                     val pan = resolvePanScrollDelta(sd.x, sd.y, ne?.isShiftDown == true)
                                     if (pan.x != 0f) scrollTo(hScrollPx + PianoRollEditLogic.scrollPixels(pan.x))
@@ -1233,7 +1270,11 @@ fun PianoRollEditor(
                                             val noteValue = NspcSequence.NOTE_MIN + reversedPitch.coerceIn(0, 71)
 
                                             val channel = song.channels[activeChannel]
-                                            val quantizedTick = quantizeTick(tick).coerceIn(0, (totalTicks - 24).coerceAtLeast(0))
+                                            val quantizedTick = PianoRollEditLogic.snapPlacementTick(
+                                                rawTick = tick,
+                                                notes = channel.notes,
+                                                gridTicks = NOTE_TICK_STEP,
+                                            ).coerceIn(0, (totalTicks - 24).coerceAtLeast(0))
                                             val template = noteTemplateFor(activeChannel, quantizedTick)
                                             val newNote = Note(
                                                 tick = quantizedTick,
@@ -1453,35 +1494,40 @@ private fun PianoRollExportBudgetMeter(
     isModified: Boolean, problem: String? = null, modifier: Modifier = Modifier,
 ) {
     val fs = LocalEditorTheme.current.fontSize.value
-    if (problem != null || encodedBytes == null) {
-        Surface(modifier, color = MaterialTheme.colorScheme.errorContainer, shape = SoundControlShape) {
-            Text("Track playback/export blocked · ${problem ?: "Cannot measure this arrangement"}",
-                fontSize = fs.detail, color = MaterialTheme.colorScheme.onErrorContainer,
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp).testTag("piano-roll-encoding-problem"))
+    Box(modifier.height(48.dp).testTag("piano-roll-budget-slot")) {
+        if (problem != null || encodedBytes == null) {
+            Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.errorContainer, shape = SoundControlShape) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterStart) {
+                    Text("Track playback/export blocked · ${problem ?: "Cannot measure this arrangement"}",
+                        fontSize = fs.detail, color = MaterialTheme.colorScheme.onErrorContainer,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp).testTag("piano-roll-encoding-problem"))
+                }
+            }
+        } else {
+            val available = relocationBudgetBytes.takeIf { it > 0 }
+            val fits = available != null && encodedBytes <= available
+            val color = if (available != null && !fits && isModified) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+            val message = buildString {
+                append("Packed edit $encodedBytes B")
+                if (savedBytes > 0) append(" · saves $savedBytes B")
+                if (available != null) {
+                    append(" · estimated space $available B")
+                    if (!fits && isModified) append(" · complete track exceeds space by ${encodedBytes - available} B")
+                }
+                if (!isModified && originalSequenceBytes > 0) append(" · ROM footprint $originalSequenceBytes B")
+            }
+            SynthModule(Modifier.fillMaxSize().testTag("piano-roll-sequence-budget")) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Sequence memory", fontSize = fs.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(message, fontSize = fs.detail, color = color)
+                }
+                if (available != null) LinearProgressIndicator(
+                    progress = (encodedBytes.toFloat() / available).coerceIn(0f, 1f),
+                    modifier = Modifier.fillMaxWidth().height(4.dp), color = color,
+                    trackColor = MaterialTheme.colorScheme.outlineVariant)
+            }
         }
-        return
-    }
-    val available = relocationBudgetBytes.takeIf { it > 0 }
-    val fits = available != null && encodedBytes <= available
-    val color = if (available != null && !fits && isModified) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
-    val message = buildString {
-        append("Packed edit $encodedBytes B")
-        if (savedBytes > 0) append(" · saves $savedBytes B")
-        if (available != null) {
-            append(" · estimated space $available B")
-            if (!fits && isModified) append(" · complete track exceeds space by ${encodedBytes - available} B")
-        }
-        if (!isModified && originalSequenceBytes > 0) append(" · ROM footprint $originalSequenceBytes B")
-    }
-    SynthModule(modifier.testTag("piano-roll-sequence-budget")) {
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("Sequence memory", fontSize = fs.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(message, fontSize = fs.detail, color = color)
-        }
-        if (available != null) LinearProgressIndicator(
-            progress = (encodedBytes.toFloat() / available).coerceIn(0f, 1f),
-            modifier = Modifier.fillMaxWidth().height(4.dp), color = color,
-            trackColor = MaterialTheme.colorScheme.outlineVariant)
     }
 }
 

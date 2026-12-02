@@ -184,6 +184,17 @@ class PianoRollEditLogicTest {
     }
 
     @Test
+    fun `placement snaps to a nearby native note end before using the edit grid`() {
+        val native = note(tick = 0, duration = 30, noteValue = 0x94)
+
+        assertEquals(30, PianoRollEditLogic.snapPlacementTick(29, listOf(native), gridTicks = 12))
+        assertEquals(30, PianoRollEditLogic.snapPlacementTick(30, listOf(native), gridTicks = 12))
+        assertEquals(30, PianoRollEditLogic.snapPlacementTick(32, listOf(native), gridTicks = 12))
+        assertEquals(36, PianoRollEditLogic.snapPlacementTick(33, listOf(native), gridTicks = 12))
+        assertEquals(24, PianoRollEditLogic.snapPlacementTick(25, emptyList(), gridTicks = 12))
+    }
+
+    @Test
     fun `edit history undo redo snapshots song and instruments independently`() {
         val history = PianoRollEditLogic.EditHistory(maxDepth = 10)
         val song = songOf(0 to listOf(note(tick = 0, duration = 24, noteValue = 0x94, instrument = 1)))

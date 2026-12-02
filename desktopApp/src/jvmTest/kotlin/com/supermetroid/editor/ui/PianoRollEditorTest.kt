@@ -10,6 +10,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerKeyboardModifiers
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.Constraints
 import com.supermetroid.editor.rom.NspcSequence
@@ -126,6 +127,48 @@ class PianoRollEditorTest {
             assertEquals(0, fixture.changes)
             assertEquals(0, fixture.history.undoDepth)
             assertConflict(scene, false)
+            assertTrue(fixture.errors.isEmpty(), fixture.errors.joinToString { it.message.orEmpty() })
+        }
+    }
+
+    @Test fun `paint places a note exactly after a native off-grid note`() = runBlocking {
+        val initial = NspcSequence.Song(tempo = 36).also {
+            it.channels[0].notes += NspcSequence.Note(
+                tick = 0,
+                duration = 30,
+                noteValue = NspcSequence.nameToNote("C3"),
+                instrument = 24,
+            )
+        }
+        editor(initial) { scene, fixture, render ->
+            val boundary = point(scene, 30f, "C3")
+            scene.sendPointerEvent(PointerEventType.Press, boundary, button = PointerButton.Primary)
+            scene.sendPointerEvent(PointerEventType.Release, boundary, button = PointerButton.Primary)
+            render()
+
+            val notes = fixture.song.value.channels[0].notes.sortedBy { it.tick }
+            assertEquals(2, notes.size)
+            assertEquals(30, notes[1].tick)
+            assertEquals(1, fixture.changes)
+            assertEquals(1, fixture.history.undoDepth)
+            assertConflict(scene, false)
+            assertTrue(fixture.errors.isEmpty(), fixture.errors.joinToString { it.message.orEmpty() })
+        }
+    }
+
+    @Test fun `control marked trackpad scroll zooms the piano roll`() = runBlocking {
+        editor { scene, fixture, render ->
+            assertEquals("4x", text(scene, "piano-roll-zoom-level"))
+            val grid = tag(scene, "piano-roll-grid")
+            scene.sendPointerEvent(
+                PointerEventType.Scroll,
+                grid.boundsInRoot.center,
+                scrollDelta = Offset(0f, -1f),
+                keyboardModifiers = PointerKeyboardModifiers(isCtrlPressed = true),
+            )
+            render()
+
+            assertEquals("8x", text(scene, "piano-roll-zoom-level"))
             assertTrue(fixture.errors.isEmpty(), fixture.errors.joinToString { it.message.orEmpty() })
         }
     }
@@ -250,11 +293,15 @@ class PianoRollEditorTest {
 
     @Test fun `painting over an occupied voice stays editable with an explicit warning instead of crashing`() = runBlocking {
         editor { scene, fixture, render ->
+            val budgetHeight = tag(scene, "piano-roll-budget-slot").boundsInRoot.height
+            val gridTop = tag(scene, "piano-roll-grid").boundsInRoot.top
             val emptyPitch = point(scene, 12f, "E3")
             scene.sendPointerEvent(PointerEventType.Press, emptyPitch, button = PointerButton.Primary)
             scene.sendPointerEvent(PointerEventType.Release, emptyPitch, button = PointerButton.Primary); render()
             assertEquals(3, fixture.song.value.channels[0].notes.size)
             assertConflict(scene, true)
+            assertEquals(budgetHeight, tag(scene, "piano-roll-budget-slot").boundsInRoot.height)
+            assertEquals(gridTop, tag(scene, "piano-roll-grid").boundsInRoot.top)
             assertEquals(1, fixture.history.undoDepth)
             assertFailsWith<IllegalArgumentException> { NspcSequence.encode(fixture.song.value, 5) }
             click(scene, "piano-roll-undo"); render()

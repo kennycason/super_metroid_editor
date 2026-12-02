@@ -8,6 +8,7 @@ import com.supermetroid.editor.data.MusicNativePayloadEdit
 import com.supermetroid.editor.data.MusicInstrumentBankEdit
 import java.util.Collections
 import java.util.IdentityHashMap
+import kotlin.math.abs
 
 internal object PianoRollEditLogic {
     const val HORIZONTAL_SCROLL_MULTIPLIER = 24f
@@ -96,6 +97,26 @@ internal object PianoRollEditLogic {
 
     fun scrollPixels(rawHorizontalDelta: Float): Float =
         rawHorizontalDelta * HORIZONTAL_SCROLL_MULTIPLIER
+
+    /**
+     * Keeps ordinary painting on the editor grid, but lets a new note begin at
+     * the exact end of a nearby native note whose timing is not grid-aligned.
+     */
+    fun snapPlacementTick(
+        rawTick: Int,
+        notes: List<Note>,
+        gridTicks: Int,
+        boundaryToleranceTicks: Int = 2,
+    ): Int {
+        require(gridTicks > 0) { "Grid size must be positive" }
+        require(boundaryToleranceTicks >= 0) { "Boundary tolerance must not be negative" }
+
+        val nearbyEnd = notes.asSequence()
+            .map { it.endTick }
+            .filter { abs(it - rawTick) <= boundaryToleranceTicks }
+            .minWithOrNull(compareBy<Int> { abs(it - rawTick) }.thenBy { it })
+        return nearbyEnd ?: ((rawTick + gridTicks / 2) / gridTicks) * gridTicks
+    }
 
     fun sanitizeSelection(song: Song, selection: List<NoteRef>): List<NoteRef> {
         val seen = Collections.newSetFromMap(IdentityHashMap<Note, Boolean>())

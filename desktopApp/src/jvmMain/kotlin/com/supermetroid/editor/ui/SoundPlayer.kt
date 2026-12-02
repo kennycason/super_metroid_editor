@@ -17,6 +17,7 @@ class SoundPlayer(private val createClip: () -> Clip = { AudioSystem.getClip() }
     private var clip: Clip? = null
     private var totalFrames: Long = 0
     private var currentSampleRate: Int = 32000
+    private var looping: Boolean = false
     var onComplete: (() -> Unit)? = null
 
     fun play(pcmSamples: ShortArray, sampleRate: Int = 32000, loop: Boolean = false, startFrame: Long = 0): PlaybackStart {
@@ -32,6 +33,7 @@ class SoundPlayer(private val createClip: () -> Clip = { AudioSystem.getClip() }
             val newClip = createClip().also { openedClip = it }
             newClip.open(format, byteData, 0, byteData.size)
             totalFrames = newClip.frameLength.toLong()
+            looping = loop
             if (startFrame > 0) {
                 newClip.framePosition = startFrame.toInt().coerceIn(0, newClip.frameLength - 1)
             }
@@ -53,6 +55,7 @@ class SoundPlayer(private val createClip: () -> Clip = { AudioSystem.getClip() }
         } catch (e: Exception) {
             clip = null
             totalFrames = 0
+            looping = false
             runCatching { openedClip?.close() }
             soundPlayerLog.error(e) { "Audio playback error: ${e.message}" }
             PlaybackStart.OUTPUT_UNAVAILABLE
@@ -63,6 +66,7 @@ class SoundPlayer(private val createClip: () -> Clip = { AudioSystem.getClip() }
         val current = clip
         clip = null
         totalFrames = 0
+        looping = false
         current?.let {
             try { if (it.isRunning) it.stop(); it.close() } catch (_: Exception) {}
         }
@@ -73,7 +77,16 @@ class SoundPlayer(private val createClip: () -> Clip = { AudioSystem.getClip() }
     fun positionFraction(): Float {
         val c = clip ?: return 0f
         if (totalFrames <= 0) return 0f
-        return (c.framePosition.toFloat() / totalFrames).coerceIn(0f, 1f)
+        // DataLine positions count every rendered frame and therefore continue
+        // past the media length during Clip.LOOP_CONTINUOUSLY. Convert that
+        // monotonic counter back to the current pass through the waveform.
+        val renderedFrames = c.longFramePosition
+        val mediaFrame = if (looping) {
+            Math.floorMod(renderedFrames, totalFrames)
+        } else {
+            renderedFrames.coerceIn(0L, totalFrames)
+        }
+        return mediaFrame.toFloat() / totalFrames
     }
 
     fun seekFraction(fraction: Float) {

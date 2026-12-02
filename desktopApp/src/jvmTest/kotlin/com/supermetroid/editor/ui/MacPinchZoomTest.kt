@@ -45,4 +45,21 @@ class MacPinchZoomTest {
             0.0001f
         )
     }
+
+    @Test
+    fun `piano roll maps continuous native pinch scale onto its discrete zoom levels`() {
+        assertEquals(2, pianoRollZoomIndexForScale(4f))
+        assertEquals(
+            3,
+            pianoRollZoomIndexForScale(
+                zoomAfterMagnification(currentZoom = 4f, magnification = 0.5, minZoom = 1f, maxZoom = 8f)
+            )
+        )
+        assertEquals(
+            1,
+            pianoRollZoomIndexForScale(
+                zoomAfterMagnification(currentZoom = 4f, magnification = -0.5, minZoom = 1f, maxZoom = 8f)
+            )
+        )
+    }
 }
