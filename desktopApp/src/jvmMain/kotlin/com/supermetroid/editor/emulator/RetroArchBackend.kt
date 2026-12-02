@@ -188,6 +188,11 @@ class RetroArchBackend : EmulatorBackend {
             val maxHealthBytes = client.readMemory(MAX_HEALTH, 2)
             val samusXBytes = client.readMemory(SAMUS_X, 2)
             val samusYBytes = client.readMemory(SAMUS_Y, 2)
+            val samusPoseBytes = client.readMemory(SAMUS_POSE, 2)
+            val samusAnimationFrameBytes = client.readMemory(SAMUS_ANIMATION_FRAME, 2)
+            val samusSpritePositionBytes = client.readMemory(SAMUS_SPRITEMAP_POSITION, 4)
+            val layer1PositionBytes = client.readMemory(LAYER1_POSITION, 6)
+            val equippedItemsBytes = client.readMemory(EQUIPPED_ITEMS, 2)
             val itemsBytes = client.readMemory(COLLECTED_ITEMS, 2)
             val beamsBytes = client.readMemory(COLLECTED_BEAMS, 2)
             val missilesBytes = client.readMemory(MISSILES, 2)
@@ -225,6 +230,11 @@ class RetroArchBackend : EmulatorBackend {
                 maxHealth = readWord(maxHealthBytes),
                 samusX = sx,
                 samusY = sy,
+                samusPose = readWord(samusPoseBytes),
+                samusAnimationFrame = readWord(samusAnimationFrameBytes),
+                samusSpriteX = readSignedWord(samusSpritePositionBytes) + readWord(layer1PositionBytes),
+                samusSpriteY = readSignedWord(samusSpritePositionBytes, 2) + readWord(layer1PositionBytes, 4),
+                equippedItems = readWord(equippedItemsBytes),
                 collectedItems = readWord(itemsBytes),
                 collectedBeams = readWord(beamsBytes),
                 missiles = readWord(missilesBytes),
@@ -326,14 +336,23 @@ class RetroArchBackend : EmulatorBackend {
         private const val MAX_POWER_BOMBS = 0x7E09D0
         private const val RESERVE_ENERGY = 0x7E09D6
         private const val MAX_RESERVE_ENERGY = 0x7E09D4
+        private const val EQUIPPED_ITEMS = 0x7E09A2
         private const val COLLECTED_ITEMS = 0x7E09A4
         private const val COLLECTED_BEAMS = 0x7E09A8
+        private const val LAYER1_POSITION = 0x7E0911
+        private const val SAMUS_POSE = 0x7E0A1C
+        private const val SAMUS_ANIMATION_FRAME = 0x7E0A96
+        private const val SAMUS_SPRITEMAP_POSITION = 0x7E0B04
         private const val SAMUS_X = 0x7E0AF6
         private const val SAMUS_Y = 0x7E0AFA
 
-        private fun readWord(bytes: ByteArray): Int {
-            if (bytes.size < 2) return 0
-            return (bytes[0].toInt() and 0xFF) or ((bytes[1].toInt() and 0xFF) shl 8)
+        private fun readWord(bytes: ByteArray, offset: Int = 0): Int {
+            if (offset < 0 || offset + 1 >= bytes.size) return 0
+            return (bytes[offset].toInt() and 0xFF) or ((bytes[offset + 1].toInt() and 0xFF) shl 8)
+        }
+
+        private fun readSignedWord(bytes: ByteArray, offset: Int = 0): Int = readWord(bytes, offset).let { value ->
+            if (value >= 0x8000) value - 0x10000 else value
         }
 
         fun defaultRetroArchPath(): String? {

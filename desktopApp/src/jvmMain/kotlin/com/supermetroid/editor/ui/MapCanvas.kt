@@ -77,6 +77,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -103,6 +105,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -112,16 +116,69 @@ import com.supermetroid.editor.rom.MapRenderer
 import com.supermetroid.editor.rom.RomConstants
 import com.supermetroid.editor.rom.RomParser
 import com.supermetroid.editor.rom.RoomRenderData
+import com.supermetroid.editor.rom.SamusSpriteDecoder
 import io.github.oshai.kotlinlogging.KotlinLogging
 import java.awt.image.BufferedImage
 import java.awt.RenderingHints
 import javax.imageio.ImageIO
+import kotlin.math.roundToInt
 
 private val mapCanvasLog = KotlinLogging.logger {}
 private const val ROOM_MIN_ZOOM = 0.25f
 private const val ROOM_MAX_ZOOM = 4f
 private const val ROOM_ZOOM_EPSILON = 0.0005f
 private val inMemoryRoomZooms = mutableStateMapOf<Int, Float>()
+
+data class SamusTrackerState(
+    val x: Float,
+    val y: Float,
+    val poseId: Int?,
+    val animationFrame: Int?,
+    val equippedItems: Int,
+    val spriteX: Float? = null,
+    val spriteY: Float? = null,
+)
+
+internal fun samusSuitForEquippedItems(equippedItems: Int): SamusSpriteDecoder.SuitType = when {
+    equippedItems and 0x0020 != 0 -> SamusSpriteDecoder.SuitType.GRAVITY
+    equippedItems and 0x0001 != 0 -> SamusSpriteDecoder.SuitType.VARIA
+    else -> SamusSpriteDecoder.SuitType.POWER
+}
+
+internal data class RenderedSamusTrackerFrame(
+    val bitmap: ImageBitmap,
+    val originX: Int,
+    val originY: Int,
+)
+
+internal fun renderSamusTrackerFrame(
+    decoder: SamusSpriteDecoder,
+    state: SamusTrackerState,
+): RenderedSamusTrackerFrame? = runCatching {
+    val poseId = state.poseId ?: return@runCatching null
+    val frameIndex = state.animationFrame ?: return@runCatching null
+    if (poseId !in 0 until decoder.animationCount) return@runCatching null
+    if (frameIndex !in 0 until decoder.getFrameCount(poseId)) return@runCatching null
+    val pose = decoder.getPose(poseId, frameIndex) ?: return@runCatching null
+    // Keep the same 96px canvas used by the Samus workspace so extended aiming,
+    // grapple, and shinespark poses are not clipped in the room overlay.
+    val width = 96
+    val height = 96
+    val originX = width / 2
+    val originY = height / 2 + 8
+    val pixels = decoder.renderPose(
+        pose = pose,
+        palette = decoder.readPalette(samusSuitForEquippedItems(state.equippedItems)),
+        width = width,
+        height = height,
+        centerX = originX,
+        centerY = originY,
+    )
+    if (pixels.none { it ushr 24 != 0 }) return@runCatching null
+    val image = BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB)
+    image.setRGB(0, 0, width, height, pixels, 0, width)
+    RenderedSamusTrackerFrame(image.toComposeImageBitmap(), originX, originY)
+}.getOrNull()
 
 internal enum class RoomTileTransformShortcut {
     FLIP_HORIZONTAL,
@@ -277,7 +334,7 @@ fun MapCanvas(
     romParser: RomParser?,
     editorState: EditorState? = null,
     rooms: List<RoomInfo> = emptyList(),
-    samusPosition: Pair<Float, Float>? = null,
+    samusTracker: SamusTrackerState? = null,
     emulatorConnected: Boolean = false,
     onMoveSamusHere: ((x: Int, y: Int) -> Unit)? = null,
     onRoomSelected: ((RoomInfo) -> Unit)? = null,
@@ -1007,6 +1064,15 @@ fun MapCanvas(
                         renderData != null -> {
                             val data = renderData!!
                             val currentRoomId = room.getRoomIdAsInt()
+                            val samusSpriteDecoder = remember(romParser) { SamusSpriteDecoder(romParser) }
+                            val samusTrackerFrame = remember(
+                                samusSpriteDecoder,
+                                samusTracker?.poseId,
+                                samusTracker?.animationFrame,
+                                samusTracker?.equippedItems,
+                            ) {
+                                samusTracker?.let { renderSamusTrackerFrame(samusSpriteDecoder, it) }
+                            }
                             // Use effective dimensions from EditorState (updates immediately on resize)
                             val effectiveBlocksWide = editorState?.workingBlocksWide ?: data.blocksWide
                             val effectiveBlocksTall = editorState?.workingBlocksTall ?: data.blocksTall
@@ -1900,8 +1966,8 @@ fun MapCanvas(
                                             )
                                         }
                                     }
-                                    // Samus position marker (emulator overlay)
-                                    if (samusPosition != null) {
+                                    // Live Samus tracker (emulator overlay)
+                                    if (samusTracker != null) {
                                         Canvas(
                                             modifier = Modifier
                                                 .requiredWidth((data.width * zoomLevel).dp)
@@ -1909,25 +1975,41 @@ fun MapCanvas(
                                         ) {
                                             val scaleX = size.width / data.width
                                             val scaleY = size.height / data.height
-                                            val cx = samusPosition.first * scaleX
-                                            val cy = samusPosition.second * scaleY
-                                            val markerSize = 12f
-                                            // Filled rectangle
-                                            drawRect(
-                                                color = Color.Green.copy(alpha = 0.35f),
-                                                topLeft = androidx.compose.ui.geometry.Offset(cx - markerSize, cy - markerSize),
-                                                size = androidx.compose.ui.geometry.Size(markerSize * 2, markerSize * 2),
-                                            )
-                                            // Border
-                                            drawRect(
-                                                color = Color.Green.copy(alpha = 0.9f),
-                                                topLeft = androidx.compose.ui.geometry.Offset(cx - markerSize, cy - markerSize),
-                                                size = androidx.compose.ui.geometry.Size(markerSize * 2, markerSize * 2),
-                                                style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2f),
-                                            )
-                                            // Crosshair lines
-                                            drawLine(Color.Green.copy(alpha = 0.7f), androidx.compose.ui.geometry.Offset(cx - markerSize * 1.5f, cy), androidx.compose.ui.geometry.Offset(cx + markerSize * 1.5f, cy), strokeWidth = 1.5f)
-                                            drawLine(Color.Green.copy(alpha = 0.7f), androidx.compose.ui.geometry.Offset(cx, cy - markerSize * 1.5f), androidx.compose.ui.geometry.Offset(cx, cy + markerSize * 1.5f), strokeWidth = 1.5f)
+                                            val cx = samusTracker.x * scaleX
+                                            val cy = samusTracker.y * scaleY
+                                            val sprite = samusTrackerFrame
+                                            if (sprite != null) {
+                                                val spriteOriginX = (samusTracker.spriteX ?: samusTracker.x) * scaleX
+                                                val spriteOriginY = (samusTracker.spriteY ?: samusTracker.y) * scaleY
+                                                drawImage(
+                                                    image = sprite.bitmap,
+                                                    srcOffset = IntOffset.Zero,
+                                                    srcSize = IntSize(sprite.bitmap.width, sprite.bitmap.height),
+                                                    dstOffset = IntOffset(
+                                                        (spriteOriginX - sprite.originX * scaleX).roundToInt(),
+                                                        (spriteOriginY - sprite.originY * scaleY).roundToInt(),
+                                                    ),
+                                                    dstSize = IntSize(
+                                                        (sprite.bitmap.width * scaleX).roundToInt().coerceAtLeast(1),
+                                                        (sprite.bitmap.height * scaleY).roundToInt().coerceAtLeast(1),
+                                                    ),
+                                                    filterQuality = FilterQuality.None,
+                                                )
+                                            } else {
+                                                // Keep position tracking available for transient or unsupported poses.
+                                                val markerSize = 12f
+                                                drawRect(
+                                                    color = Color.Green.copy(alpha = 0.35f),
+                                                    topLeft = androidx.compose.ui.geometry.Offset(cx - markerSize, cy - markerSize),
+                                                    size = androidx.compose.ui.geometry.Size(markerSize * 2, markerSize * 2),
+                                                )
+                                                drawRect(
+                                                    color = Color.Green.copy(alpha = 0.9f),
+                                                    topLeft = androidx.compose.ui.geometry.Offset(cx - markerSize, cy - markerSize),
+                                                    size = androidx.compose.ui.geometry.Size(markerSize * 2, markerSize * 2),
+                                                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2f),
+                                                )
+                                            }
                                         }
                                     }
                                 }

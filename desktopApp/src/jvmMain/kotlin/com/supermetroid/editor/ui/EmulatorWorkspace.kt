@@ -225,11 +225,19 @@ fun EmulatorWorkspace(
                     val snap = workspaceState.snapshot
                     val sx = snap?.samusX
                     val sy = snap?.samusY
-                    val samusPos = if (sx != null && sy != null
+                    val samusTracker = if (sx != null && sy != null
                         && snap.roomId != null && room != null && snap.roomId == room.getRoomIdAsInt()
                         && !snap.doorTransition
                     ) {
-                        Pair(sx.toFloat(), sy.toFloat())
+                        SamusTrackerState(
+                            x = sx.toFloat(),
+                            y = sy.toFloat(),
+                            poseId = snap.samusPose,
+                            animationFrame = snap.samusAnimationFrame,
+                            equippedItems = snap.equippedItems,
+                            spriteX = snap.samusSpriteX?.toFloat(),
+                            spriteY = snap.samusSpriteY?.toFloat(),
+                        )
                     } else null
 
                     MapCanvas(
@@ -237,7 +245,7 @@ fun EmulatorWorkspace(
                         romParser = romParser,
                         editorState = editorState,
                         rooms = rooms,
-                        samusPosition = samusPos,
+                        samusTracker = samusTracker,
                         emulatorConnected = workspaceState.isRunning,
                         onMoveSamusHere = if (workspaceState.isRunning) { x, y ->
                             scope.launch { workspaceState.moveSamusTo(x, y) }

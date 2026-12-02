@@ -129,6 +129,7 @@ import com.supermetroid.editor.ui.ItemLocationPanel
 import com.supermetroid.editor.ui.LocalEditorTheme
 import com.supermetroid.editor.ui.LocalSwingWindow
 import com.supermetroid.editor.ui.MapCanvas
+import com.supermetroid.editor.ui.SamusTrackerState
 import com.supermetroid.editor.ui.MinimapCanvas
 import com.supermetroid.editor.ui.MinimapEditorState
 import com.supermetroid.editor.ui.MinimapSidebar
@@ -1728,7 +1729,7 @@ fun main() = application {
                                 when (leftTab) {
                                     TAB_ROOMS, TAB_ITEMS -> {
                                         val snap = emulatorWorkspaceState.snapshot
-                                        val samusPos = if (
+                                        val samusTracker = if (
                                             emulatorEnabled
                                             && emulatorWorkspaceState.followLiveRoom
                                             && snap != null
@@ -1739,7 +1740,15 @@ fun main() = application {
                                             && snap.roomId == selectedRoom!!.getRoomIdAsInt()
                                             && !snap.doorTransition
                                         ) {
-                                            Pair(snap.samusX!!.toFloat(), snap.samusY!!.toFloat())
+                                            SamusTrackerState(
+                                                x = snap.samusX!!.toFloat(),
+                                                y = snap.samusY!!.toFloat(),
+                                                poseId = snap.samusPose,
+                                                animationFrame = snap.samusAnimationFrame,
+                                                equippedItems = snap.equippedItems,
+                                                spriteX = snap.samusSpriteX?.toFloat(),
+                                                spriteY = snap.samusSpriteY?.toFloat(),
+                                            )
                                         } else null
 
                                         val emuRunning = emulatorEnabled && emulatorWorkspaceState.isRunning
@@ -1748,7 +1757,7 @@ fun main() = application {
                                             romParser = romParser,
                                             editorState = editorState.takeIf { romEditable },
                                             rooms = rooms,
-                                            samusPosition = samusPos,
+                                            samusTracker = samusTracker,
                                             emulatorConnected = emuRunning,
                                             onMoveSamusHere = if (emuRunning) { x, y ->
                                                 scope.launch { emulatorWorkspaceState.moveSamusTo(x, y) }

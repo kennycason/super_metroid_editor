@@ -150,6 +150,11 @@ data class GameSnapshot(
     val health: Int? = null,
     val samusX: Int? = null,
     val samusY: Int? = null,
+    val samusPose: Int? = null,          // 0x7E0A1C pose / animation ID
+    val samusAnimationFrame: Int? = null, // 0x7E0A96 graphics frame within the pose
+    val samusSpriteX: Int? = null,       // Pose-adjusted spritemap origin in room coordinates
+    val samusSpriteY: Int? = null,
+    val equippedItems: Int = 0,          // 0x7E09A2 bit flags, including the active suit
     val collectedItems: Int = 0,       // 0x7E09A4 bit flags
     val collectedBeams: Int = 0,       // 0x7E09A8 bit flags
     val maxHealth: Int? = null,

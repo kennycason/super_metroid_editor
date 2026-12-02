@@ -429,6 +429,11 @@ class LibretroBackend(
             collectedBeams = wram?.readWord(0x09A8) ?: 0,
             samusX = wram?.readWord(0x0AF6),
             samusY = wram?.readWord(0x0AFA),
+            samusPose = wram?.readWord(0x0A1C),
+            samusAnimationFrame = wram?.readWord(0x0A96),
+            samusSpriteX = wram?.let { it.readSignedWord(0x0B04) + it.readWord(0x0911) },
+            samusSpriteY = wram?.let { it.readSignedWord(0x0B06) + it.readWord(0x0915) },
+            equippedItems = wram?.readWord(0x09A2) ?: 0,
             doorTransition = wram?.readWord(0x0998)?.let { it in 0x09..0x0B } ?: false,
             frameWidth = snapshot.frameWidth,
             frameHeight = snapshot.frameHeight,
@@ -563,6 +568,10 @@ class LibretroBackend(
         private fun ByteArray.readWord(offset: Int): Int {
             if (offset + 1 >= size) return 0
             return (this[offset].toInt() and 0xFF) or ((this[offset + 1].toInt() and 0xFF) shl 8)
+        }
+
+        private fun ByteArray.readSignedWord(offset: Int): Int = readWord(offset).let { value ->
+            if (value >= 0x8000) value - 0x10000 else value
         }
     }
 }
