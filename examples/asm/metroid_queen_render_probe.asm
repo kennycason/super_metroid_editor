@@ -19,7 +19,7 @@
 ;;; corrections, and can be shot down by Samus. Contact/shot/power-bomb
 ;;; behavior is native. The moving mouth now accepts missiles during a lunge,
 ;;; freezes the articulated neck for a generous eight-second stun, and captures
-;;; only Morph/Spring Ball Samus. The Queen pulls the ball into her jaw,
+;;; only Morph/Spring Ball Samus. The Queen latches the ball in her jaw,
 ;;; retracts with Samus pinned to the moving mouth, applies stomach acid, and
 ;;; accepts either a 200-damage mouth bomb or the authentic 600-damage stomach
 ;;; bomb. Stomach hits use M2's steep vomiting neck, eject/unlock Samus, and
@@ -1062,7 +1062,8 @@ MetroidQueen_CheckOpenMouthMissile:
 ; original $60 frames are expanded to eight seconds for Super Metroid's larger
 ; rooms and more momentum-heavy Morph Ball approach.
 ; Morph/Spring Ball contact with the stunned mouth begins capture; otherwise the
-; interrupted lunge resumes when the window expires.
+; interrupted lunge resumes when the window expires. Hold Select during the
+; stun to display the mouth actor centre and the ball-centre catch boundary.
 MetroidQueen_StunnedAI:
     JSR.W MetroidQueen_CheckMorphAtStunnedMouth
     BCS .return
@@ -1084,43 +1085,80 @@ MetroidQueen_StunnedAI:
     RTL
 
 MetroidQueen_CheckMorphAtStunnedMouth:
+    ; Super Metroid's morph-transition poses ($37/$38) are already physically
+    ; ball-sized, but report movement type $0F until the animation completes.
+    ; Explicitly accept those poses and the standard Morph/Spring movement
+    ; types. The radius fallback keeps custom ball poses compatible.
     LDA.W MovementType
     AND.W #$00FF
     CMP.W #$0004
-    BEQ .morph
+    BEQ .testOverlap
     CMP.W #$0008
-    BEQ .morph
+    BEQ .testOverlap
     CMP.W #$0011
-    BCC .noCapture
-    CMP.W #$0014
+    BEQ .testOverlap
+    CMP.W #$0012
+    BEQ .testOverlap
+    CMP.W #$0013
+    BEQ .testOverlap
+    LDA.W Pose
+    CMP.W #$0037
+    BEQ .testOverlap
+    CMP.W #$0038
+    BEQ .testOverlap
+.checkRadius:
+    LDA.W SamusYRadius
+    CMP.W #$0008
     BCS .noCapture
-.morph:
-    JSR.W MetroidQueen_CalculateCapturedMouthPosition
+.testOverlap:
+    ; M2's $15,$12 mouth coordinate is the top-left origin of an asymmetric
+    ; actor, not its centre. Its native hitbox extends X 0..18 and Y 0..33,
+    ; placing the catch area forward and below the head where the open jaw is.
+    ; Expand those edges by Samus's physical ball radii for rectangle overlap.
+    JSR.W MetroidQueen_CalculateStunnedMouthActorOrigin
+    JSL.L MetroidQueen_MouthPositionProbe
     LDA.B DP_Temp14
     SEC
-    SBC.W #$0030
+    SBC.W SamusXRadius
     STA.B DP_Temp24
     LDA.W SamusXPosition
-    SEC
-    SBC.B DP_Temp24
-    CMP.W #$0060
-    BCS .noCapture
+    CMP.B DP_Temp24
+    BCC .noCapture
+    LDA.B DP_Temp14
+    CLC
+    ADC.W #$0012
+    ADC.W SamusXRadius
+    STA.B DP_Temp24
+    CMP.W SamusXPosition
+    BCC .noCapture
+.xOverlap:
     LDA.B DP_Temp12
     SEC
-    SBC.W #$0020
+    SBC.W SamusYRadius
     STA.B DP_Temp24
     LDA.W SamusYPosition
-    SEC
-    SBC.B DP_Temp24
-    CMP.W #$0040
-    BCS .noCapture
+    CMP.B DP_Temp24
+    BCC .noCapture
+    LDA.B DP_Temp12
+    CLC
+    ADC.W #$0021
+    ADC.W SamusYRadius
+    STA.B DP_Temp24
+    CMP.W SamusYPosition
+    BCC .noCapture
+.capture:
     LDA.W #$0000
     JSL.L Run_Samus_Command
     LDX.W EnemyIndex
-    LDA.W #!MetroidQueen_State_CapturePull
+    ; Contact means ownership immediately: centre the ball in the mouth, close
+    ; the jaw, and retract with Samus attached instead of using a proximity pull.
+    LDA.W #!MetroidQueen_State_CaptureRetract
     STA.W Enemy.var0,X
     STZ.W Enemy.var1,X
-    JSR.W MetroidQueen_ZeroSamusMotion
+    LDY.W #MetroidQueen_HeadFrameA_Uploads
+    JSL.L MetroidQueen_QueueHeadFrame_Long
+    LDX.W EnemyIndex
+    JSR.W MetroidQueen_PinSamusToMouth
     SEC
     RTS
 .noCapture:
@@ -1147,6 +1185,8 @@ MetroidQueen_CaptureRetractAI:
     LDA.W #!MetroidQueen_State_MouthHeld
     STA.W Enemy.var0,X
     STZ.W Enemy.var1,X
+    JSR.W MetroidQueen_PrepareCapturedMorphForBombs
+    JSR.W MetroidQueen_EnableCapturedBombInput
 .return:
     RTL
 
@@ -1159,6 +1199,7 @@ MetroidQueen_MouthHeldAI:
     LDA.W #!MetroidQueen_MouthBombDamage
     JSR.W MetroidQueen_HurtByAmount
     BCS .killed
+    JSR.W MetroidQueen_LockSamus
     LDA.W #!MetroidQueen_State_MouthEject
     STA.W Enemy.var0,X
     LDA.W #$0018
@@ -1168,9 +1209,12 @@ MetroidQueen_MouthHeldAI:
     JSR.W MetroidQueen_PlayHealthCry
     RTL
 .checkLeft:
-    LDA.B DP_Controller1New
+    ; Held input is intentional. A player already holding left during the bite
+    ; should continue into the stomach as soon as jaw retraction completes.
+    LDA.B DP_Controller1Input
     BIT.W #$0200
     BEQ .return
+    JSR.W MetroidQueen_LockSamus
     LDA.W #!MetroidQueen_State_Swallow
     STA.W Enemy.var0,X
     STZ.W Enemy.var1,X
@@ -1187,6 +1231,7 @@ MetroidQueen_SwallowAI:
     BCC .return
     LDA.W #!MetroidQueen_State_StomachHeld
     STA.W Enemy.var0,X
+    JSR.W MetroidQueen_HideSamusAndEnableBombInput
 .return:
     RTL
 
@@ -1230,6 +1275,8 @@ MetroidQueen_MouthEjectAI:
     RTL
 
 MetroidQueen_BeginVomit:
+    JSR.W MetroidQueen_RestoreAndLockSamus
+    LDX.W EnemyIndex
     LDA.W #!MetroidQueen_VomitPattern
     STA.W Enemy.init0,X
     LDA.W #!MetroidQueen_State_VomitExtend
@@ -1334,7 +1381,10 @@ MetroidQueen_CalculateOpenMouthPosition:
     STA.B DP_Temp12
     RTS
 
-MetroidQueen_CalculateCapturedMouthPosition:
+; M2 positions the invisible stunned-mouth actor by its top-left hitbox origin.
+; Keep that authentic anchor separate from the point where captured Samus is
+; held, which sits nine pixels forward and eight pixels down inside the jaw.
+MetroidQueen_CalculateStunnedMouthActorOrigin:
     JSR.W MetroidQueen_CalculateHeadWorldOrigin
     LDA.B DP_Temp14
     CLC
@@ -1346,17 +1396,32 @@ MetroidQueen_CalculateCapturedMouthPosition:
     STA.B DP_Temp12
     RTS
 
+MetroidQueen_CalculateCapturedMouthPosition:
+    JSR.W MetroidQueen_CalculateStunnedMouthActorOrigin
+    LDA.B DP_Temp14
+    CLC
+    ADC.W #$0009
+    STA.B DP_Temp14
+    LDA.B DP_Temp12
+    CLC
+    ADC.W #$0008
+    STA.B DP_Temp12
+    RTS
+
 MetroidQueen_CalculateStomachPosition:
     LDA.W Enemy.XPosition,X
     SEC
     SBC.W #$0018
     STA.B DP_Temp14
     LDA.W Enemy.YPosition,X
+    CLC
+    ADC.W #$0008
     STA.B DP_Temp12
     RTS
 
-; Move Samus toward DP $14/$12 without overshooting. Carry reports alignment
-; on both axes, allowing capture to remain smooth regardless of approach angle.
+; Move Samus toward DP $14/$12 without overshooting. Swallowing and vomiting
+; traverse a large body-to-mouth distance, so move four horizontal and two
+; vertical pixels per frame. Carry reports alignment on both axes.
 MetroidQueen_MoveSamusTowardTarget:
     STZ.B DP_Temp24
     LDA.W SamusXPosition
@@ -1365,8 +1430,10 @@ MetroidQueen_MoveSamusTowardTarget:
     BCC .xBelow
     SEC
     SBC.B DP_Temp14
-    CMP.W #$0003
+    CMP.W #$0005
     BCC .setX
+    DEC.W SamusXPosition
+    DEC.W SamusXPosition
     DEC.W SamusXPosition
     DEC.W SamusXPosition
     BRA .moveY
@@ -1374,8 +1441,10 @@ MetroidQueen_MoveSamusTowardTarget:
     LDA.B DP_Temp14
     SEC
     SBC.W SamusXPosition
-    CMP.W #$0003
+    CMP.W #$0005
     BCC .setX
+    INC.W SamusXPosition
+    INC.W SamusXPosition
     INC.W SamusXPosition
     INC.W SamusXPosition
     BRA .moveY
@@ -1389,11 +1458,25 @@ MetroidQueen_MoveSamusTowardTarget:
     CMP.B DP_Temp12
     BEQ .yDone
     BCC .yBelow
+    SEC
+    SBC.B DP_Temp12
+    CMP.W #$0003
+    BCC .setY
+    DEC.W SamusYPosition
     DEC.W SamusYPosition
     BRA .sync
 .yBelow:
+    LDA.B DP_Temp12
+    SEC
+    SBC.W SamusYPosition
+    CMP.W #$0003
+    BCC .setY
+    INC.W SamusYPosition
     INC.W SamusYPosition
     BRA .sync
+.setY:
+    LDA.B DP_Temp12
+    STA.W SamusYPosition
 .yDone:
     INC.B DP_Temp24
 .sync:
@@ -1429,9 +1512,51 @@ MetroidQueen_ZeroSamusMotion:
     STZ.W SamusYSpeed
     RTS
 
+; Captured transition poses are physically Morph Ball but suppress weapon input.
+; Normalize to a stable facing Morph pose before enabling native bomb handling.
+MetroidQueen_PrepareCapturedMorphForBombs:
+    LDA.W PoseXDirection
+    AND.W #$00FF
+    CMP.W #$0004
+    BEQ .facingLeft
+    LDA.W #$001D
+    BRA .setPose
+.facingLeft:
+    LDA.W #$0041
+.setPose:
+    STA.W Pose
+    JSL.L InitializeSamusPose_1
+    JSL.L Set_Samus_AnimationFrame_if_PoseChanged
+    RTS
+
+MetroidQueen_EnableCapturedBombInput:
+    LDA.W #$0001
+    JSL.L Run_Samus_Command
+    RTS
+
+MetroidQueen_LockSamus:
+    LDA.W #$0000
+    JSL.L Run_Samus_Command
+    RTS
+
+; M2 keeps weapon handling active in its dedicated stomach pose. Super Metroid
+; has no equivalent, so hide the pinned ball and temporarily use normal input;
+; enemy AI restores the exact target position after native bomb processing.
+MetroidQueen_HideSamusAndEnableBombInput:
+    LDA.W #$000A
+    JSL.L Run_Samus_Command
+    JMP.W MetroidQueen_EnableCapturedBombInput
+
+MetroidQueen_RestoreAndLockSamus:
+    LDA.W #$000B
+    JSL.L Run_Samus_Command
+    JMP.W MetroidQueen_LockSamus
+
 MetroidQueen_UnlockSamus:
     JSR.W MetroidQueen_ZeroSamusMotion
-    LDA.W #$0001
+    ; Command B restores ordinary drawing if Samus was hidden in the stomach,
+    ; then performs the same normal-state unlock as command 1.
+    LDA.W #$000B
     JSL.L Run_Samus_Command
     RTS
 
@@ -1719,14 +1844,47 @@ MetroidQueen_DrawHead:
     JSL.L AddSpritemapToOAM_WithBaseTileNumber_NoOffScreen
 .drawNeck:
     JSR.W MetroidQueen_DrawNeck
+    JSR.W MetroidQueen_DrawMouthCatchDebug
     PLY
     PLX
     PLB
     RTL
 
+; While the stunned jaw is waiting, Select reveals the dedicated mouth actor.
+; The markers show its forward/downward M2 bounds expanded by a normal 7px
+; Morph Ball, with the middle marker distinguishing the jaw's interior.
+MetroidQueen_DrawMouthCatchDebug:
+    LDX.W EnemyIndex
+    LDA.W Enemy.var0,X
+    CMP.W #!MetroidQueen_State_Stunned
+    BNE .return
+    LDA.B DP_Controller1Input
+    BIT.W #$2000
+    BEQ .return
+    JSR.W MetroidQueen_CalculateStunnedMouthActorOrigin
+    LDA.B DP_Temp14
+    SEC
+    SBC.W Layer1XPosition
+    STA.B DP_Temp14
+    LDA.B DP_Temp12
+    SEC
+    SBC.W Layer1YPosition
+    STA.B DP_Temp12
+    LDY.W #MetroidQueen_MouthCatchDebugSpritemap
+    JSL.L AddSpritemapToOAM_WithBaseTileNumber_NoOffScreen
+.return:
+    RTS
+
 ; Decode the traversed prefix of the selected M2 nybble-pair string. DP $20
 ; receives X and DP $22 receives signed Y, both relative to the shoulder.
 MetroidQueen_CalculateHeadOffset:
+    ; Rendering already selects bank $B8, but AI collision reaches this helper
+    ; through an enemy callback whose data bank is different. Select the pattern
+    ; bank locally so the invisible mouth always follows the rendered head.
+    PHB
+    PEA.W MetroidQueen_NeckPattern_Forward>>8&$FF00
+    PLB
+    PLB
     STZ.B DP_Temp20
     STZ.B DP_Temp22
     LDA.W Enemy.init0,X
@@ -1739,6 +1897,7 @@ MetroidQueen_CalculateHeadOffset:
     DEC.B DP_Temp24
     BNE .loop
 .return:
+    PLB
     RTS
 
 MetroidQueen_LoadNeckPattern:
@@ -1975,6 +2134,21 @@ MetroidQueen_NeckSpritemap:
     %spritemapEntry(0, $000, $00, 0, 0, 2, 0, $15E)
     %spritemapEntry(0, $000, $08, 0, 0, 2, 0, $15F)
 
+; Reuse the bright neck tile for a temporary 3x3 diagnostic outline. After
+; expanding M2's X 0..18 / Y 0..33 actor by a 7px ball, eligible ball centres
+; span X -7..25 and Y -7..40 relative to the actor origin.
+MetroidQueen_MouthCatchDebugSpritemap:
+    dw $0009
+    %spritemapEntry(0, $1F9, $F9, 0, 0, 2, 0, $15E)
+    %spritemapEntry(0, $005, $F9, 0, 0, 2, 0, $15E)
+    %spritemapEntry(0, $012, $F9, 0, 0, 2, 0, $15E)
+    %spritemapEntry(0, $1F9, $0D, 0, 0, 2, 0, $15E)
+    %spritemapEntry(0, $005, $0D, 0, 0, 2, 0, $15F)
+    %spritemapEntry(0, $012, $0D, 0, 0, 2, 0, $15E)
+    %spritemapEntry(0, $1F9, $21, 0, 0, 2, 0, $15E)
+    %spritemapEntry(0, $005, $21, 0, 0, 2, 0, $15E)
+    %spritemapEntry(0, $012, $21, 0, 0, 2, 0, $15E)
+
 MetroidQueen_NeckPatternPointers:
     dw MetroidQueen_NeckPattern_Forward
     dw MetroidQueen_NeckPattern_Up
@@ -1998,7 +2172,12 @@ MetroidQueen_NeckPattern_Down:
 MetroidQueen_NeckPattern_Vomit:
     db $93,$93,$93,$D3,$00,$00,$00
 
-warnpc $B8FFE8
+warnpc $B8FFD8
+
+; Stable runtime-test seam after calculating the live articulated mouth actor.
+org $B8FFD8
+MetroidQueen_MouthPositionProbe:
+    RTL
 
 ; Stable runtime-test seam after every complete head-tile upload. Keeping the
 ; probe out of the evolving AI body avoids brittle source-address assertions.

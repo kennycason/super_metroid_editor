@@ -171,6 +171,7 @@ fun FloatingEmulatorWindow(
     workspaceState: EmulatorWorkspaceState,
     editorState: EditorState,
     romParser: RomParser?,
+    buildRom: suspend (RomParser, (String) -> Unit) -> String?,
     debugBuildIdentity: suspend () -> String? = { null },
     containerSizePx: IntSize,
     density: Float,
@@ -236,7 +237,7 @@ fun FloatingEmulatorWindow(
         workspaceState.updateRomPath(editorState.project.romPath.takeIf { it.isNotBlank() })
         val rp = romParser
         if (forceBuild && rp != null) {
-            val patchedPath = editorState.exportToRomAsync(rp, workspaceState::setStatus)
+            val patchedPath = buildRom(rp, workspaceState::setStatus)
             if (patchedPath == null) {
                 workspaceState.setStatus("Export failed; emulator was not started.")
                 return
@@ -249,7 +250,7 @@ fun FloatingEmulatorWindow(
         workspaceState.propagateAudioState()
         if (workspaceState.isConnected && !workspaceState.session.active) {
             if (!forceBuild && rp != null) {
-                val patchedPath = editorState.exportToRomAsync(rp, workspaceState::setStatus)
+                val patchedPath = buildRom(rp, workspaceState::setStatus)
                 if (patchedPath != null) {
                     workspaceState.updateRomPath(patchedPath)
                     workspaceState.attachDebugBuildIdentity(debugBuildIdentity())
@@ -282,7 +283,7 @@ fun FloatingEmulatorWindow(
             if (workspaceState.isConnected) {
                 val rp = romParser
                 if (rp != null) {
-                    val patchedPath = editorState.exportToRomAsync(rp, workspaceState::setStatus)
+                    val patchedPath = buildRom(rp, workspaceState::setStatus)
                     if (patchedPath != null) {
                         workspaceState.updateRomPath(patchedPath)
                         workspaceState.attachDebugBuildIdentity(debugBuildIdentity())
@@ -669,7 +670,7 @@ fun FloatingEmulatorWindow(
                                 if (workspaceState.isConnected && !workspaceState.session.active) {
                                     val rp = romParser
                                     if (rp != null) {
-                                        val patchedPath = editorState.exportToRomAsync(rp, workspaceState::setStatus)
+                                        val patchedPath = buildRom(rp, workspaceState::setStatus)
                                         if (patchedPath != null) {
                                             workspaceState.updateRomPath(patchedPath)
                                         } else {
@@ -731,7 +732,7 @@ fun FloatingEmulatorWindow(
                                 if (workspaceState.isConnected) {
                                     val rp = romParser
                                     if (rp != null) {
-                                        val patchedPath = editorState.exportToRomAsync(rp, workspaceState::setStatus)
+                                        val patchedPath = buildRom(rp, workspaceState::setStatus)
                                         if (patchedPath != null) {
                                             workspaceState.updateRomPath(patchedPath)
                                         } else {

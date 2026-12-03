@@ -298,4 +298,21 @@ class AsmRomPreviewTest {
         assertTrue(state.projectBuildOutput.any { it.contains("Compiler output retained") })
         assertEquals("Build succeeded.", state.projectBuildOutput.last())
     }
+
+    @Test
+    fun `emulator run build uses the shared build output lifecycle`() = runBlocking {
+        val state = AsmWorkspaceState()
+
+        assertTrue(state.captureEmulatorProjectBuild { output ->
+            output("Preparing ROM build…")
+            output("[ASM] Asar completed successfully")
+            true
+        })
+
+        assertEquals(AsmProjectBuildStatus.SUCCEEDED, state.projectBuildStatus)
+        assertEquals("Run build started…", state.projectBuildOutput.first())
+        assertTrue(state.projectBuildOutput.any { it.contains("Asar completed successfully") })
+        assertEquals("Build succeeded.", state.projectBuildOutput.last())
+        assertEquals(1L, state.buildOutputRequestSerial)
+    }
 }

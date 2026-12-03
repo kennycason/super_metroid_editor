@@ -1311,6 +1311,39 @@ internal class AsmWorkspaceState(
         }
     }
 
+    /** Captures the real ROM export performed by Run in the same Build Output
+     * lifecycle as the explicit non-writing Build command. The caller still
+     * owns the resulting ROM path and emulator startup; this state only records
+     * ordered progress, compiler diagnostics, and success/failure. */
+    suspend fun captureEmulatorProjectBuild(
+        builder: suspend ((String) -> Unit) -> Boolean,
+    ): Boolean {
+        projectBuildStatus = AsmProjectBuildStatus.BUILDING
+        projectBuildOutput = listOf("Run build started…")
+        buildOutputRequestSerial++
+        error = null
+        return try {
+            val succeeded = builder(::appendProjectBuildOutput)
+            refreshBuildReport()
+            mergeProjectBuildOutput(buildReport?.output.orEmpty())
+            if (!succeeded) {
+                val message = "Emulator ROM build did not complete."
+                retainOrCreateBuildFailure(message)
+                finishProjectBuild(false, message)
+            } else {
+                finishProjectBuild(true)
+            }
+            succeeded
+        } catch (problem: Exception) {
+            refreshBuildReport()
+            val message = problem.message ?: "Emulator ROM build did not complete"
+            retainOrCreateBuildFailure(message)
+            mergeProjectBuildOutput(buildReport?.output.orEmpty())
+            finishProjectBuild(false, message)
+            false
+        }
+    }
+
     private suspend fun runProjectBuildWithOutput(
         builder: ((String) -> Unit) -> AsmRomPreviewBuild,
     ): AsmRomPreviewBuild = coroutineScope {

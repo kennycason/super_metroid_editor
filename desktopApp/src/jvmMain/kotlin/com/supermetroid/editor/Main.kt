@@ -2057,6 +2057,24 @@ fun main() = application {
                             workspaceState = emulatorWorkspaceState,
                             editorState = editorState,
                             romParser = romParser,
+                            buildRom = { parser, onProgress ->
+                                if (
+                                    editorState.project.asmWorkspace.enabled &&
+                                    editorState.project.asmWorkspace.buildMode == ProjectRomBuildMode.ASM_SOURCE
+                                ) {
+                                    var outputPath: String? = null
+                                    val succeeded = asmWorkspaceState.captureEmulatorProjectBuild { onBuildOutput ->
+                                        outputPath = editorState.exportToRomAsync(parser) { message ->
+                                            onProgress(message)
+                                            onBuildOutput(message)
+                                        }
+                                        outputPath != null
+                                    }
+                                    outputPath.takeIf { succeeded }
+                                } else {
+                                    editorState.exportToRomAsync(parser, onProgress)
+                                }
+                            },
                             debugBuildIdentity = asmWorkspaceState::refreshSuccessfulBuildIdentity,
                             containerSizePx = emulatorContainerSize,
                             density = windowDensity.density,
