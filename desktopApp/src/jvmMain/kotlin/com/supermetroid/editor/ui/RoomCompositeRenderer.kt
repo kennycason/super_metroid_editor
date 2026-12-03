@@ -520,6 +520,7 @@ internal fun buildCompositeImage(
     layer3Height: Int = 264,
     layer2Pixels: IntArray? = null,
     customItems: List<CustomItemDef> = emptyList(),
+    customEnemyNames: Map<Int, String> = emptyMap(),
     showItemNames: Boolean = true,
     showMetaNames: Boolean = true,
     highlightItems: Boolean = true,
@@ -953,7 +954,7 @@ internal fun buildCompositeImage(
             // The top, bottom and entrance pad are one ship, so only its top entry owns a label.
             if (showEnemyNames && enemy.id != ShipSpritemap.BOTTOM_SPECIES &&
                 (showMetaNames || !RomParser.isMapMetaEnemy(enemy.id))) {
-                val name = RomParser.enemyName(enemy.id)
+                val name = customEnemyNames[enemy.id] ?: RomParser.enemyName(enemy.id)
                 val textWidth = fm.stringWidth(name)
                 val badgeW = textWidth + 6
                 val badgeH = fm.height + 2

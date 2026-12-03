@@ -171,7 +171,8 @@ internal class AsmRoomStateLifecycle(
                 val fields = context.parser.readStateData(native)
                 val population = readSourceEnemyPopulation(context.parser, fields.getValue("enemySetPtr"), "Original population")
                 val graphics = readSourceEnemyGraphics(context.parser, fields.getValue("enemyGfxPtr"), "Original GFX")
-                require(completeEnemyGraphics(context.parser, input.population.entries, population.entries, input.graphics, graphics) == input.graphics) {
+                require(completeEnemyGraphics(context.parser, input.population.entries, population.entries, input.graphics, graphics,
+                    workspace.enabledCustomEnemyGfxSizeWords()) == input.graphics) {
                     "State $id has actors without their required graphics transfers; repair the paired source before changing states."
                 }
             }

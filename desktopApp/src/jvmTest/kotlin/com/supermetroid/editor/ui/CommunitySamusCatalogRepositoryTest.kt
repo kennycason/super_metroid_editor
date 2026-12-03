@@ -1,6 +1,7 @@
 package com.supermetroid.editor.ui
 
 import com.supermetroid.editor.rom.SamusCommunityLayout
+import com.supermetroid.editor.rom.CommunitySamusSourceCodec
 import com.supermetroid.editor.rom.SamusCommunitySheetDecoder
 import org.junit.jupiter.api.io.TempDir
 import java.awt.image.BufferedImage
@@ -11,6 +12,7 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -19,8 +21,9 @@ class CommunitySamusCatalogRepositoryTest {
     lateinit var temporaryDirectory: File
 
     @Test
-    fun `catalog pins downloads to revision and falls back to cache`() {
-        val revision = CommunitySamusCatalogRepository.INJECTABLE_CATALOG_REVISION
+    fun `newer catalog reuses injector only when its individual sheet matches provider`() {
+        val revision = "84".repeat(20)
+        val providerRevision = CommunitySamusCatalogRepository.INJECTABLE_CATALOG_REVISION
         val manifest =
             """
             [
@@ -50,6 +53,7 @@ class CommunitySamusCatalogRepositoryTest {
             output.toByteArray()
         }
         val requests = mutableListOf<String>()
+        val sourceHash = CommunitySamusSourceCodec.sha256(png)
         val ips = "PATCH".toByteArray() + byteArrayOf(
             0, 0, 1,
             0, 1,
@@ -61,6 +65,7 @@ class CommunitySamusCatalogRepositoryTest {
                 CommunitySamusCatalogRepository.REVISION_URL -> "{\"sha\":\"$revision\"}".toByteArray()
                 CommunitySamusCatalogRepository.manifestUrl(revision) -> manifest
                 CommunitySamusCatalogRepository.spriteUrl(revision, "samus_test") -> png
+                CommunitySamusCatalogRepository.spriteUrl(providerRevision, "samus_test") -> png
                 CommunitySamusCatalogRepository.patchUrl("samus_test") -> ips
                 else -> error("Unexpected URL $url")
             }
@@ -83,26 +88,36 @@ class CommunitySamusCatalogRepositoryTest {
         )
         assertFalse(showcase.hasVisiblePixels)
 
+        val mismatch = assertFailsWith<IllegalArgumentException> {
+            repository.downloadInjectionArtifact(
+                snapshot,
+                sprite,
+                sourceSheetSha256 = "cd".repeat(32),
+            )
+        }
+        assertTrue(mismatch.message.orEmpty().contains("changed after the verified injector"))
+        assertEquals(4, requests.size)
+
         val artifact = repository.downloadInjectionArtifact(
             snapshot,
             sprite,
-            sourceSheetSha256 = "ab".repeat(32),
+            sourceSheetSha256 = sourceHash,
         )
         assertEquals(CommunitySamusCatalogRepository.MAP_RANDOMIZER_REVISION, artifact.artifact.providerRevision)
-        assertEquals("ab".repeat(32), artifact.artifact.sourceSheetSha256)
-        assertEquals(4, requests.size)
+        assertEquals(sourceHash, artifact.artifact.sourceSheetSha256)
+        assertEquals(5, requests.size)
 
         val cachedArtifact = repository.downloadInjectionArtifact(
             snapshot,
             sprite,
-            sourceSheetSha256 = "ab".repeat(32),
+            sourceSheetSha256 = sourceHash,
         )
         assertTrue(cachedArtifact.usedCachedFile)
-        assertEquals(4, requests.size)
+        assertEquals(5, requests.size)
 
         val cachedDownload = repository.download(snapshot, sprite)
         assertTrue(cachedDownload.usedCachedFile)
-        assertEquals(4, requests.size)
+        assertEquals(5, requests.size)
 
         val offlineRepository = CommunitySamusCatalogRepository(temporaryDirectory, fetchBytes = { error("offline") })
         val offline = offlineRepository.refresh()
@@ -113,7 +128,7 @@ class CommunitySamusCatalogRepositoryTest {
             offlineRepository.downloadInjectionArtifact(
                 offline,
                 offline.sprites.single(),
-                sourceSheetSha256 = "ab".repeat(32),
+                sourceSheetSha256 = sourceHash,
             ).usedCachedFile,
         )
     }

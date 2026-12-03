@@ -59,6 +59,7 @@ import java.awt.image.BufferedImage
 internal fun CommunitySamusCatalogBrowser(
     snapshot: CommunitySamusCatalogSnapshot,
     activeCatalogName: String?,
+    activeRomReady: Boolean,
     downloadingName: String?,
     isDownloaded: (MapRandoSamusSprite) -> Boolean,
     loadShowcase: (MapRandoSamusSprite) -> CommunitySamusCatalogShowcase?,
@@ -92,10 +93,6 @@ internal fun CommunitySamusCatalogBrowser(
     val selected = snapshot.sprites.firstOrNull { it.name == selectedName }
         ?: filtered.firstOrNull()
         ?: snapshot.sprites.first()
-    val romReadyCatalog = snapshot.revision.equals(
-        CommunitySamusCatalogRepository.INJECTABLE_CATALOG_REVISION,
-        ignoreCase = true,
-    )
     val selectedDownloaded = isDownloaded(selected)
     var showcase by remember(snapshot.revision, selected.name) {
         mutableStateOf<CommunitySamusCatalogShowcase?>(null)
@@ -124,7 +121,7 @@ internal fun CommunitySamusCatalogBrowser(
                     Text(
                         "${snapshot.sprites.size} sprites · upstream ${snapshot.revision.take(8)}" +
                             (if (snapshot.usedCachedCatalog) " · saved catalog" else "") +
-                            (if (romReadyCatalog) " · ROM-ready" else " · preview-only revision"),
+                            " · ROM compatibility verified per sprite",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontSize = fs.detail,
                     )
@@ -247,8 +244,8 @@ internal fun CommunitySamusCatalogBrowser(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                                 CatalogBadge(
-                                    if (romReadyCatalog) "ROM-READY" else "PREVIEW",
-                                    if (romReadyCatalog) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSecondaryContainer,
+                                    "VERIFY ON USE",
+                                    MaterialTheme.colorScheme.tertiary,
                                 )
                             }
                             Spacer(Modifier.height(4.dp))
@@ -267,14 +264,15 @@ internal fun CommunitySamusCatalogBrowser(
                                     CatalogAction(
                                         when {
                                             downloadingName == selected.name -> "Preparing Project…"
-                                            selected.name == activeCatalogName -> "Using in Project"
+                                            selected.name == activeCatalogName && activeRomReady -> "Using in Project"
+                                            selected.name == activeCatalogName -> "Make ROM Ready"
                                             showcaseLoading -> "Building Preview…"
                                             showcase == null -> "Preview unavailable"
                                             else -> "Use in Project"
                                         },
                                         onClick = { onUseInProject(selected) },
                                         enabled = downloadingName == null &&
-                                            selected.name != activeCatalogName &&
+                                            (selected.name != activeCatalogName || !activeRomReady) &&
                                             !showcaseLoading &&
                                             showcase != null,
                                         emphasized = true,

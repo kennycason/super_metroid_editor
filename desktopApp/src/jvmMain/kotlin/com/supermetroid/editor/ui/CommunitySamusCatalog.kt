@@ -148,19 +148,26 @@ internal class CommunitySamusCatalogRepository(
 
     /**
      * Fetch the exact Map Randomizer IPS generated for this catalog revision.
-     * The provider repository pins MapRandoSprites as a submodule, so a later
-     * catalog commit is intentionally source-only until SMEDIT verifies a new
-     * matching provider revision.
+     *
+     * The provider repository pins MapRandoSprites as a submodule. A later
+     * catalog revision may still use the exact same sheet, so verify that
+     * individual PNG against the provider-pinned copy instead of rejecting the
+     * entire newer catalog. This keeps unchanged sprites ROM-ready without ever
+     * pairing a changed sheet with an older injector.
      */
     fun downloadInjectionArtifact(
         snapshot: CommunitySamusCatalogSnapshot,
         sprite: MapRandoSamusSprite,
         sourceSheetSha256: String,
     ): CommunitySamusInjectionDownload {
-        require(snapshot.revision.equals(INJECTABLE_CATALOG_REVISION, ignoreCase = true)) {
-            "Catalog revision ${snapshot.revision.take(12)} does not have a verified Map Randomizer injector yet"
-        }
         requireSpriteName(sprite.name)
+        require(SHA256_REGEX.matches(sourceSheetSha256)) { "Invalid community Samus sheet SHA-256" }
+        val providerSheet = providerPinnedSheet(snapshot, sprite)
+        val providerSheetSha256 = CommunitySamusSourceCodec.sha256(providerSheet)
+        require(providerSheetSha256.equals(sourceSheetSha256, ignoreCase = true)) {
+            "${sprite.displayName} changed after the verified injector was built; " +
+                "its current sheet cannot safely use the older ROM payload"
+        }
         val output = cachedPatchFile(sprite.name)
         val url = patchUrl(sprite.name)
         var usedCachedFile = false
@@ -187,8 +194,35 @@ internal class CommunitySamusCatalogRepository(
         return CommunitySamusInjectionDownload(artifact, usedCachedFile)
     }
 
-    fun hasVerifiedInjector(snapshot: CommunitySamusCatalogSnapshot): Boolean =
-        snapshot.revision.equals(INJECTABLE_CATALOG_REVISION, ignoreCase = true)
+    private fun providerPinnedSheet(
+        snapshot: CommunitySamusCatalogSnapshot,
+        sprite: MapRandoSamusSprite,
+    ): ByteArray {
+        val output = File(
+            File(cacheDirectory, "sheets/$INJECTABLE_CATALOG_REVISION"),
+            "${sprite.name}.png",
+        )
+        if (output.isFile) {
+            val cachedBytes = runCatching {
+                output.readBytes().limited(MAX_SHEET_BYTES, "${sprite.displayName} provider sheet")
+            }.getOrNull()
+            if (cachedBytes != null && decoder.decode(cachedBytes, output.name).isValid) return cachedBytes
+        }
+
+        val url = spriteUrl(INJECTABLE_CATALOG_REVISION, sprite.name)
+        val bytes = if (snapshot.revision.equals(INJECTABLE_CATALOG_REVISION, ignoreCase = true)) {
+            cachedFile(snapshot, sprite).takeIf(File::isFile)?.readBytes()
+                ?.limited(MAX_SHEET_BYTES, "${sprite.displayName} provider sheet")
+                ?: fetchBytes(url).limited(MAX_SHEET_BYTES, "${sprite.displayName} provider sheet")
+        } else {
+            fetchBytes(url).limited(MAX_SHEET_BYTES, "${sprite.displayName} provider sheet")
+        }
+        require(decoder.decode(bytes, "${sprite.name}.png").isValid) {
+            "The provider-pinned ${sprite.displayName} sheet is invalid"
+        }
+        writeCacheAtomically(output, bytes)
+        return bytes
+    }
 
     private fun cachedPatchFile(spriteName: String): File =
         File(File(cacheDirectory, "patches/$MAP_RANDOMIZER_REVISION"), "$spriteName.ips")
@@ -262,6 +296,7 @@ internal class CommunitySamusCatalogRepository(
         const val EXPANDED_ROM_SIZE = 0x400000
         private const val MAP_RANDOMIZER_RAW_ROOT = "https://raw.githubusercontent.com/blkerby/MapRandomizer"
         private val REVISION_REGEX = Regex("[0-9a-fA-F]{40}")
+        private val SHA256_REGEX = Regex("[0-9a-fA-F]{64}")
         private val SPRITE_NAME_REGEX = Regex("[a-zA-Z0-9_-]+")
 
         fun manifestUrl(revision: String): String =

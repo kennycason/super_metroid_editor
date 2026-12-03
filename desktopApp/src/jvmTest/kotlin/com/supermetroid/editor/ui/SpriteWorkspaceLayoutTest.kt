@@ -175,6 +175,7 @@ class SpriteWorkspaceLayoutTest {
                 CommunitySamusCatalogBrowser(
                     snapshot = snapshot,
                     activeCatalogName = null,
+                    activeRomReady = false,
                     downloadingName = null,
                     isDownloaded = { false },
                     loadShowcase = { null },

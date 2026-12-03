@@ -12,6 +12,7 @@ internal class AsmEnemyBridge(private val catalog: AsmPlmSourceCatalog, private 
     private var revision: Pair<String, AsmEnemySource>? = null
     private val lastGood = mutableMapOf<Pair<String, String>, SourceEnemyResources>()
     private var identityRevision = emptyMap<Int, String>()
+    private fun customGfxSizeWords() = workspace.enabledCustomEnemyGfxSizeWords()
     fun sourceText() = workspace.projectSourceText(ENEMY_SOURCE_FILE)
     private fun source(): AsmEnemySource {
         val identities = context.identities()
@@ -29,7 +30,8 @@ internal class AsmEnemyBridge(private val catalog: AsmPlmSourceCatalog, private 
     }
     private fun validate(room: RoomEdits, stateId: String, input: SourceEnemyResources) {
         val baseline = original(room.roomId, room.states.single { it.id == stateId })
-        require(completeEnemyGraphics(context.parser, input.population.entries, baseline.population.entries, input.graphics, baseline.graphics) == input.graphics) {
+        require(completeEnemyGraphics(context.parser, input.population.entries, baseline.population.entries, input.graphics, baseline.graphics,
+            customGfxSizeWords()) == input.graphics) {
             "${input.population.identity}: a new actor needs a GFX entry. Add its transfer to the paired Graphics macro; no data was replaced."
         }
     }
@@ -110,7 +112,8 @@ internal class AsmEnemyBridge(private val catalog: AsmPlmSourceCatalog, private 
                 val population = populations.getOrPut(pointers["enemySetPtr"].toString() to baseline.population.copy(entries = entries)) {
                     baseline.population.copy(identity = prefix + "Population_${populations.size + 1}", entries = entries).also { appendLine(AsmEnemySource.renderPopulation(it)) }
                 }
-                val completed = completeEnemyGraphics(context.parser, entries, baseline.population.entries, baseline.graphics, baseline.graphics)
+                val completed = completeEnemyGraphics(context.parser, entries, baseline.population.entries, baseline.graphics, baseline.graphics,
+                    customGfxSizeWords())
                 val gfx = graphics.getOrPut(pointers["enemyGfxPtr"].toString() to completed) {
                     completed.copy(identity = prefix + "Graphics_${graphics.size + 1}").also { appendLine(AsmEnemySource.renderGraphics(it)) }
                 }
@@ -136,7 +139,8 @@ internal class AsmEnemyBridge(private val catalog: AsmPlmSourceCatalog, private 
         val entries = transform(input.population.entries)
         SourceEnemyPopulation(input.population.identity, entries, input.population.killCount)
         val baseline = original(roomId, room.states.single { it.id == stateId })
-        val completed = completeEnemyGraphics(context.parser, entries, baseline.population.entries, input.graphics, baseline.graphics)
+        val completed = completeEnemyGraphics(context.parser, entries, baseline.population.entries, input.graphics, baseline.graphics,
+            customGfxSizeWords())
         val source = source()
         val changed = source.replace(room, stateId, entries, completed.entries)
         val outside = workspace.projectSourceTextsExcept(ENEMY_SOURCE_FILE).flatMap { AsmEnemySource.references(it) }.toSet()

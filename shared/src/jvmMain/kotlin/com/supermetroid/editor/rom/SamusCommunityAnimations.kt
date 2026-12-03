@@ -111,6 +111,10 @@ class SamusCommunityAnimationCatalog private constructor(
                 height = height,
                 durationTicks = frame.durationTicks.coerceAtLeast(1),
                 label = "${group.name} · ${humanize(variant.name)} · Frame ${frameIndex + 1}",
+                // SpriteSomething positions every tile relative to Samus's physics
+                // coordinate. Preserve that authored zero point for room overlays.
+                originX = -bounds.left + CANVAS_PADDING,
+                originY = -bounds.top + CANVAS_PADDING,
             )
         }
         return SpriteAnimation(

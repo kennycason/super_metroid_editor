@@ -110,12 +110,19 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import com.supermetroid.editor.data.CommunitySamusSpriteSource
 import com.supermetroid.editor.data.RoomInfo
+import com.supermetroid.editor.rom.CommunitySamusSourceCodec
 import com.supermetroid.editor.rom.MapRenderer
 import com.supermetroid.editor.rom.RomConstants
 import com.supermetroid.editor.rom.RomParser
 import com.supermetroid.editor.rom.RoomRenderData
+import com.supermetroid.editor.rom.SamusCommunityAnimationCatalog
+import com.supermetroid.editor.rom.SamusCommunityLivePoseMapper
+import com.supermetroid.editor.rom.SamusCommunitySheetDecoder
 import com.supermetroid.editor.rom.SamusSpriteDecoder
 import io.github.oshai.kotlinlogging.KotlinLogging
 import java.awt.image.BufferedImage
@@ -149,7 +156,71 @@ internal data class RenderedSamusTrackerFrame(
     val bitmap: ImageBitmap,
     val originX: Int,
     val originY: Int,
+    val usesSpriteOrigin: Boolean = true,
+    val anchorOffsetY: Int = 0,
 )
+
+internal class CommunitySamusTrackerRenderer(
+    private val sheet: SamusCommunitySheetDecoder.DecodedSheet,
+    private val catalog: SamusCommunityAnimationCatalog,
+) {
+    private data class AnimationKey(
+        val groupName: String,
+        val variantName: String,
+        val suit: SamusSpriteDecoder.SuitType,
+    )
+
+    private data class FrameKey(
+        val animation: AnimationKey,
+        val frameIndex: Int,
+        val anchorOffsetY: Int,
+    )
+
+    private val groups = catalog.groups.associateBy { it.name }
+    private val animations = mutableMapOf<AnimationKey, com.supermetroid.editor.rom.SpriteAnimation>()
+    private val renderedFrames = mutableMapOf<FrameKey, RenderedSamusTrackerFrame>()
+
+    fun render(state: SamusTrackerState): RenderedSamusTrackerFrame? = runCatching {
+        val poseId = state.poseId ?: return@runCatching null
+        val animationFrame = state.animationFrame ?: return@runCatching null
+        val livePose = SamusCommunityLivePoseMapper.map(poseId, animationFrame)
+            ?: return@runCatching null
+        val group = groups[livePose.groupName] ?: return@runCatching null
+        val variant = group.variants.firstOrNull { it.name == livePose.variantName }
+            ?: return@runCatching null
+        val animationKey = AnimationKey(
+            groupName = livePose.groupName,
+            variantName = livePose.variantName,
+            suit = samusSuitForEquippedItems(state.equippedItems),
+        )
+        val animation = animations.getOrPut(animationKey) {
+            catalog.buildAnimation(sheet, group, variant, animationKey.suit)
+        }
+        if (animation.frames.isEmpty()) return@runCatching null
+        val frameIndex = livePose.frameIndex % animation.frames.size
+        val frameKey = FrameKey(animationKey, frameIndex, livePose.physicsAnchorOffsetY)
+        renderedFrames.getOrPut(frameKey) {
+            val frame = animation.frames[frameIndex]
+            require(frame.pixels.any { it ushr 24 != 0 })
+            val image = BufferedImage(frame.width, frame.height, BufferedImage.TYPE_INT_ARGB)
+            image.setRGB(0, 0, frame.width, frame.height, frame.pixels, 0, frame.width)
+            RenderedSamusTrackerFrame(
+                bitmap = image.toComposeImageBitmap(),
+                originX = frame.originX,
+                originY = frame.originY,
+                usesSpriteOrigin = false,
+                anchorOffsetY = livePose.physicsAnchorOffsetY,
+            )
+        }
+    }.getOrNull()
+}
+
+internal fun loadCommunitySamusTrackerRenderer(
+    source: CommunitySamusSpriteSource,
+): CommunitySamusTrackerRenderer? = runCatching {
+    val sheet = CommunitySamusSourceCodec.load(source).result.sheet ?: return@runCatching null
+    CommunitySamusTrackerRenderer(sheet, SamusCommunityAnimationCatalog.loadBundled())
+}.getOrNull()
 
 internal fun renderSamusTrackerFrame(
     decoder: SamusSpriteDecoder,
@@ -375,6 +446,10 @@ fun MapCanvas(
     val overlayCount = overlayToggles.values.count { it }
     val customItems = remember(editorState?.patchVersion, editorState?.project?.patches) {
         editorState?.enabledCustomItems().orEmpty()
+    }
+    val customEnemyRevision = editorState?.asmVisualSourceRevision
+    val customEnemyNames = remember(editorState, customEnemyRevision) {
+        editorState?.customEnemyCatalog().orEmpty().toMap()
     }
     @Suppress("UNUSED_VARIABLE") val layoutContextVersion = editorState?.editVersion
     val layoutContext = editorState?.currentLayoutEditingContext()
@@ -994,14 +1069,14 @@ fun MapCanvas(
                                                     val img = if (es != null && es.workingLevelData != null && rh != null) {
                                                         val edited = MapRenderer(romParser, es.tileGraphics).renderRoomFromLevelData(rh, es.workingLevelData!!, es.workingPlms, es.workingEnemies)
                                                         if (edited != null) buildCompositeImage(edited, activeOvs, showGrid, scrollDataForSave, rWidthScreens, rHeightScreens,
-                                                            customItems = customItems, showItemNames = showItemNames, showMetaNames = showMetaNames,
+                                                            customItems = customItems, customEnemyNames = customEnemyNames, showItemNames = showItemNames, showMetaNames = showMetaNames,
                                                             highlightItems = highlightItems, showEnemyNames = showEnemyNames, showFlatSlopeSurfaces = showFlatSlopeSurfaces, roomId = room?.getRoomIdAsInt())
                                                         else buildCompositeImage(rd, activeOvs, showGrid, scrollDataForSave, rWidthScreens, rHeightScreens,
-                                                            customItems = customItems, showItemNames = showItemNames, showMetaNames = showMetaNames,
+                                                            customItems = customItems, customEnemyNames = customEnemyNames, showItemNames = showItemNames, showMetaNames = showMetaNames,
                                                             highlightItems = highlightItems, showEnemyNames = showEnemyNames, showFlatSlopeSurfaces = showFlatSlopeSurfaces, roomId = room?.getRoomIdAsInt())
                                                     } else {
                                                         buildCompositeImage(rd, activeOvs, showGrid, scrollDataForSave, rWidthScreens, rHeightScreens,
-                                                            customItems = customItems, showItemNames = showItemNames, showMetaNames = showMetaNames,
+                                                            customItems = customItems, customEnemyNames = customEnemyNames, showItemNames = showItemNames, showMetaNames = showMetaNames,
                                                             highlightItems = highlightItems, showEnemyNames = showEnemyNames, showFlatSlopeSurfaces = showFlatSlopeSurfaces, roomId = room?.getRoomIdAsInt())
                                                     }
                                                     ImageIO.write(img, "PNG", file)
@@ -1064,14 +1139,56 @@ fun MapCanvas(
                         renderData != null -> {
                             val data = renderData!!
                             val currentRoomId = room.getRoomIdAsInt()
-                            val samusSpriteDecoder = remember(romParser) { SamusSpriteDecoder(romParser) }
+                            val samusSourceVersion = editorState?.samusSourceVersion ?: 0
+                            val activeCommunitySource = remember(editorState, samusSourceVersion) {
+                                editorState?.project?.customGfx?.samusCommunitySource
+                            }
+                            var communitySamusRenderer by remember(
+                                activeCommunitySource?.sha256,
+                                samusSourceVersion,
+                            ) {
+                                mutableStateOf<CommunitySamusTrackerRenderer?>(null)
+                            }
+                            val samusTrackerActive = samusTracker != null
+                            LaunchedEffect(
+                                activeCommunitySource?.sha256,
+                                samusSourceVersion,
+                                samusTrackerActive,
+                            ) {
+                                communitySamusRenderer = activeCommunitySource?.takeIf { samusTrackerActive }?.let { source ->
+                                    withContext(Dispatchers.IO) {
+                                        loadCommunitySamusTrackerRenderer(source)
+                                    }
+                                }
+                            }
+                            // Native pixel/palette edits are also project-owned Samus art. Keep
+                            // them as the normal renderer and as fallback for unmapped poses.
+                            val samusPreviewParser = remember(
+                                romParser,
+                                editorState,
+                                editorState?.spriteVersion,
+                                editorState?.paletteVersion,
+                                editorState?.asmVisualSourceRevision,
+                                samusTrackerActive,
+                            ) {
+                                editorState?.takeIf { samusTrackerActive }?.let {
+                                    runCatching { it.nativeSprites.previewParser(romParser) }.getOrDefault(romParser)
+                                } ?: romParser
+                            }
+                            val samusSpriteDecoder = remember(samusPreviewParser) {
+                                SamusSpriteDecoder(samusPreviewParser)
+                            }
                             val samusTrackerFrame = remember(
+                                communitySamusRenderer,
                                 samusSpriteDecoder,
                                 samusTracker?.poseId,
                                 samusTracker?.animationFrame,
                                 samusTracker?.equippedItems,
                             ) {
-                                samusTracker?.let { renderSamusTrackerFrame(samusSpriteDecoder, it) }
+                                samusTracker?.let { tracker ->
+                                    communitySamusRenderer?.render(tracker)
+                                        ?: renderSamusTrackerFrame(samusSpriteDecoder, tracker)
+                                }
                             }
                             // Use effective dimensions from EditorState (updates immediately on resize)
                             val effectiveBlocksWide = editorState?.workingBlocksWide ?: data.blocksWide
@@ -1334,7 +1451,7 @@ fun MapCanvas(
                                 return true
                             }
 
-                            val compositeForEdit = remember(effectiveRenderData, activeOverlays.toSet(), showGrid, scrollDataForOverlay?.contentHashCode(), scrollVer, displayedLayer2Data, liquidBg2ShimmerPhase, customItems, showItemNames, showMetaNames, highlightItems, showEnemyNames, showFlatSlopeSurfaces) {
+                            val compositeForEdit = remember(effectiveRenderData, activeOverlays.toSet(), showGrid, scrollDataForOverlay?.contentHashCode(), scrollVer, displayedLayer2Data, liquidBg2ShimmerPhase, customItems, customEnemyNames, showItemNames, showMetaNames, highlightItems, showEnemyNames, showFlatSlopeSurfaces) {
                                 buildCompositeImage(
                                     effectiveRenderData,
                                     activeOverlays,
@@ -1344,6 +1461,7 @@ fun MapCanvas(
                                     rHeightScreens,
                                     layer2Pixels = displayedLayer2Data,
                                     customItems = customItems,
+                                    customEnemyNames = customEnemyNames,
                                     showItemNames = showItemNames,
                                     showMetaNames = showMetaNames,
                                     highlightItems = highlightItems,
@@ -1979,8 +2097,16 @@ fun MapCanvas(
                                             val cy = samusTracker.y * scaleY
                                             val sprite = samusTrackerFrame
                                             if (sprite != null) {
-                                                val spriteOriginX = (samusTracker.spriteX ?: samusTracker.x) * scaleX
-                                                val spriteOriginY = (samusTracker.spriteY ?: samusTracker.y) * scaleY
+                                                val spriteOriginX = if (sprite.usesSpriteOrigin) {
+                                                    (samusTracker.spriteX ?: samusTracker.x) * scaleX
+                                                } else {
+                                                    samusTracker.x * scaleX
+                                                }
+                                                val spriteOriginY = if (sprite.usesSpriteOrigin) {
+                                                    (samusTracker.spriteY ?: samusTracker.y) * scaleY
+                                                } else {
+                                                    (samusTracker.y + sprite.anchorOffsetY) * scaleY
+                                                }
                                                 drawImage(
                                                     image = sprite.bitmap,
                                                     srcOffset = IntOffset.Zero,

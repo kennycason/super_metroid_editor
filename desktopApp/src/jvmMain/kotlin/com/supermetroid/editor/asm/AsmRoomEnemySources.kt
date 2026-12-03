@@ -64,7 +64,8 @@ internal fun discoverAsmEnemyTables(project: SmEditProject, report: RomWritePlan
 
 /** Prevent original tables/loader edits from being silently overwritten by authored replacements. */
 internal fun protectEnemyBaseline(project: SmEditProject, baseline: RomParser, compiled: RomParser,
-                                  inputs: Map<Int, Map<String, SourceEnemyResources>> = emptyMap()) {
+                                  inputs: Map<Int, Map<String, SourceEnemyResources>> = emptyMap(),
+                                  customGfxSizeWords: Map<Int, Int> = emptyMap()) {
     val rooms = project.rooms.values.filter { it.asmEnemySourceVersion != 0 }
     if (rooms.isEmpty()) return
     // Native loader, graphics transfer and 4-slot processing. Different layouts need a different codec.
@@ -95,10 +96,19 @@ internal fun protectEnemyBaseline(project: SmEditProject, baseline: RomParser, c
     for (species in inputs.values.flatMap { it.values }.flatMap { it.graphics.entries }.map { it.speciesId }.distinct()) {
         val original = baseline.snesToPc(0xA00000 or species)
         val built = compiled.snesToPc(0xA00000 or species)
-        for (offset in listOf(0, 1, 12, 54, 55, 56)) {
-            require(baseline.readByteAt(original + offset) == compiled.readByteAt(built + offset)) {
-                "Species ${species.toString(16).uppercase()} changed its GFX size/bank/address in original ASM. Resolve the transfer codec before building authored enemy GFX."
+        val declaredWord = customGfxSizeWords[species]
+        if (declaredWord == null) {
+            for (offset in listOf(0, 1, 12, 54, 55, 56)) {
+                require(baseline.readByteAt(original + offset) == compiled.readByteAt(built + offset)) {
+                    "Species ${species.toString(16).uppercase()} changed its GFX size/bank/address in original ASM. Resolve the transfer codec before building authored enemy GFX."
+                }
             }
+        } else {
+            require(built >= 0 && built + 64 <= compiled.getRomData().size && compiled.readUInt16At(built) == declaredWord) {
+                "Custom species ${species.toString(16).uppercase()} compiled with a GFX size that differs from its SMEDIT declaration."
+            }
+            validateEnemyGfxSource(compiled, "Custom species ${species.toString(16).uppercase()}", built,
+                declaredWord and 0x7FFF, maxSourceBank = 0xFF)
         }
     }
 }

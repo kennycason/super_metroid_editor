@@ -931,7 +931,8 @@ object RomValidator {
                 null,
                 "Project",
                 "${samusSource.displayName} is saved as a source-only community sheet and has no verified ROM injector. " +
-                    "Choose it from the compatible catalog to attach its ROM-ready payload, or restore base-ROM Samus before exporting.",
+                    "Open Samus Sprites > Community Catalog and choose Make ROM Ready to verify and attach its payload, " +
+                    "or restore base-ROM Samus before exporting.",
             ))
         }
         validateCompressedPayload(

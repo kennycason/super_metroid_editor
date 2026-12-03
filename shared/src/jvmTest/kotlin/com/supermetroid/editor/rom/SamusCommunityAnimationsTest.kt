@@ -8,6 +8,22 @@ import kotlin.test.assertTrue
 
 class SamusCommunityAnimationsTest {
     @Test
+    fun everyMappedLivePoseResolvesInTheBundledCommunityCatalog() {
+        val catalog = SamusCommunityAnimationCatalog.loadBundled()
+        for (poseId in 0..0xFC) for (frameIndex in 0..7) {
+            val livePose = SamusCommunityLivePoseMapper.map(poseId, frameIndex) ?: continue
+            val group = assertNotNull(
+                catalog.groups.firstOrNull { it.name == livePose.groupName },
+                "Missing group for pose 0x${poseId.toString(16)} frame $frameIndex: $livePose",
+            )
+            assertNotNull(
+                group.variants.firstOrNull { it.name == livePose.variantName },
+                "Missing variant for pose 0x${poseId.toString(16)} frame $frameIndex: $livePose",
+            )
+        }
+    }
+
+    @Test
     fun bundledManifestMatchesPinnedSpriteSomethingVocabulary() {
         val catalog = SamusCommunityAnimationCatalog.loadBundled()
 
@@ -75,6 +91,8 @@ class SamusCommunityAnimationsTest {
         assertEquals(3, frame.durationTicks)
         assertEquals(red, frame.pixels[2 * frame.width + 2])
         assertTrue(frame.width >= 5 && frame.height >= 5)
+        assertEquals(2, frame.originX)
+        assertEquals(2, frame.originY)
     }
 
     @Test

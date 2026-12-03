@@ -350,6 +350,7 @@ fun SamusSpriteViewer(
             CommunitySamusCatalogBrowser(
                 snapshot = snapshot,
                 activeCatalogName = activeCommunitySource?.catalogName,
+                activeRomReady = activeCommunitySource?.injectionArtifact != null,
                 downloadingName = downloadingCatalogName,
                 isDownloaded = { sprite -> communityCatalog.isDownloaded(snapshot, sprite) },
                 loadShowcase = { sprite -> communityCatalog.loadShowcase(snapshot, sprite) },
@@ -797,8 +798,7 @@ private fun createCommunitySamusProjectSource(
     val matchingSprite = matchingSnapshot?.sprites?.firstOrNull { it.name == metadata?.name }
     val injectionArtifact = if (
         matchingSnapshot != null &&
-        matchingSprite != null &&
-        communityCatalog.hasVerifiedInjector(matchingSnapshot)
+        matchingSprite != null
     ) {
         communityCatalog.downloadInjectionArtifact(
             snapshot = matchingSnapshot,

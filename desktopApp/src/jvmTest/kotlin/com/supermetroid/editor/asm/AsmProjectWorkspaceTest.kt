@@ -27,6 +27,28 @@ class AsmProjectWorkspaceTest {
     @TempDir
     lateinit var tempDirectory: File
 
+    @Test
+    fun `project module custom enemy declarations are strict and ordered as authored`() {
+        assertEquals(
+            listOf(
+                AsmCustomEnemyDeclaration(0xF7D3, "Metroid Queen", 0x1000),
+                AsmCustomEnemyDeclaration(0xF813, "Queen spit"),
+            ),
+            projectModuleCustomEnemies(
+                """
+                ; SMEDIT enemy: ${'$'}F7D3 | Metroid Queen | gfx=${'$'}1000
+                ; ordinary comment
+                ; smedit ENEMY: f813 | Queen spit
+                ; SMEDIT enemy: nope | ignored
+                ; SMEDIT enemy: ${'$'}F853 | Bad metadata | tiles=${'$'}0200
+                """.trimIndent(),
+            ),
+        )
+        assertEquals(mapOf(0xF7D3 to 0x1000), customEnemyGfxSizeWords(projectModuleCustomEnemies(
+            "; SMEDIT enemy: ${'$'}F7D3 | Metroid Queen | gfx=${'$'}1000",
+        )))
+    }
+
     private fun roomReference(): AsmReferenceWorkspace = fakeReference(emptyList()).also { reference ->
         File(reference.root, "src/bank_8F.asm").writeText("org ${'$'}8F8000\nTestObjects:\n    dw ${'$'}0000\n")
         File(reference.root, "src/bank_83.asm").writeText("org ${'$'}838000\nTestFx:\n    dw ${'$'}FFFF\n")
@@ -307,6 +329,37 @@ class AsmProjectWorkspaceTest {
         assertEquals(null, state.sourceIndexFailure)
         assertEquals(null, state.error)
         assertTrue(state.unsavedSourceFileIds.isEmpty())
+    }
+
+    @Test fun `custom enemy catalog waits for project modules during progressive startup`() = runBlocking {
+        val repository = AsmProjectWorkspaceRepository(emptyList(), starterModules = emptyList())
+        val file = File(tempDirectory, "ProgressiveEnemy.smedit").apply { writeText("{}") }
+        repository.initialize(file.path, roomReference())
+        val authoring = AsmWorkspaceState(projectRepository = repository)
+        authoring.bindProject(file.path, true)
+        assertTrue(authoring.createProjectModule("queen", "Custom enemy fixture."))
+        val fileId = "project/queen.asm"
+        authoring.updateSourceEditText(
+            fileId,
+            authoring.sourceEditText(fileId) + "\n; SMEDIT enemy: ${'$'}F7D3 | Metroid Queen\n",
+        )
+        assertTrue(authoring.saveSource(fileId))
+
+        val release = CompletableDeferred<Unit>()
+        val progressive = AsmWorkspaceState(projectRepository = repository, sourceIndexLoader = { path ->
+            release.await(); repository.load(path)
+        })
+        try {
+            progressive.bindProject(file.path, true, progressive = true)
+            assertEquals(false, progressive.projectWorkspace?.indexComplete)
+            assertEquals(emptyList<AsmCustomEnemyDeclaration>(), progressive.enabledCustomEnemies())
+            release.complete(Unit)
+            progressive.awaitSourceIndexing()
+            assertEquals(
+                listOf(AsmCustomEnemyDeclaration(0xF7D3, "Metroid Queen")),
+                progressive.enabledCustomEnemies(),
+            )
+        } finally { release.complete(Unit); progressive.awaitSourceIndexing() }
     }
 
     @Test fun `optional navigation snapshots wait for all dependencies and preserve live unsaved source`() = runBlocking {
@@ -1176,9 +1229,18 @@ class AsmProjectWorkspaceTest {
             projectModuleDescription(state.sourceEditText(fileId)),
         )
 
+        val declared = state.sourceEditText(fileId) + "\n; SMEDIT enemy: ${'$'}F7D3 | Metroid Queen\n"
+        state.updateSourceEditText(fileId, declared)
+        assertEquals(
+            listOf(AsmCustomEnemyDeclaration(0xF7D3, "Metroid Queen")),
+            state.enabledCustomEnemies(),
+        )
+        assertTrue(state.saveSource(fileId))
+
         assertTrue(state.setProjectModuleEnabled(fileId, enabled = false))
         assertFalse(state.isProjectModuleEnabled(fileId))
         assertEquals(setOf(fileId), state.disabledProjectModuleFileIds)
+        assertEquals(emptyList<AsmCustomEnemyDeclaration>(), state.enabledCustomEnemies())
         assertFalse(state.hasProjectSourceChanges)
         assertTrue(state.setProjectModuleEnabled(fileId, enabled = true))
         assertTrue(state.isProjectModuleEnabled(fileId))

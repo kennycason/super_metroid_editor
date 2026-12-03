@@ -219,6 +219,27 @@ class AsmEnemySourceTest {
         assertFails { validateEnemyGraphicsTransfers(RomParser(rom), baseline) }
     }
 
+    @Test fun `declared custom GFX completes against an empty base ROM header`() = runBlocking {
+        val f = fixture()
+        val parser = f.bridge.catalog.parser
+        val customId = 0xF7D3
+        val custom = actor.copy(id = customId)
+        val baseline = SourceEnemyGraphics("gfx", listOf(RomParser.EnemyGfxEntry(actor.id, 1)))
+        assertFails {
+            completeEnemyGraphics(parser, listOf(actor, custom), listOf(actor), baseline, baseline)
+        }
+        val completed = completeEnemyGraphics(
+            parser,
+            listOf(actor, custom),
+            listOf(actor),
+            baseline,
+            baseline,
+            mapOf(customId to 0x1000),
+        )
+        assertEquals(listOf(actor.id, customId), completed.entries.map(RomParser.EnemyGfxEntry::speciesId))
+        validateEnemyGraphicsTransfers(parser, completed, mapOf(customId to 0x1000))
+    }
+
     @Test fun `new states inherit paired tables and source cleanup removes unreferenced wrappers`() = runBlocking {
         val f = fixture(); val editor = f.editor(); assertTrue(editor.ensureEnemySource("Test"))
         val room = f.project.rooms.getValue("91F8")

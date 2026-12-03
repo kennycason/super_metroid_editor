@@ -107,42 +107,74 @@ fun applyEnemyChanges(entries: List<RomParser.EnemyEntry>, changes: List<EnemyCh
 
 /** Preserve native transfer-only entries and intentional shared/no-GFX actors. Never prune by population membership. */
 fun completeEnemyGraphics(parser: RomParser, population: List<RomParser.EnemyEntry>, originalPopulation: List<RomParser.EnemyEntry>,
-                          graphics: SourceEnemyGraphics, originalGraphics: SourceEnemyGraphics): SourceEnemyGraphics {
+                          graphics: SourceEnemyGraphics, originalGraphics: SourceEnemyGraphics,
+                          customGfxSizeWords: Map<Int, Int> = emptyMap()): SourceEnemyGraphics {
     val entries = graphics.entries.toMutableList()
     val originalSpecies = originalPopulation.map { it.id }.toSet()
     for (species in population.map { it.id }.distinct()) {
         if (entries.any { it.speciesId == species }) continue
         if (species in originalSpecies && originalGraphics.entries.none { it.speciesId == species }) continue
-        val pc = parser.snesToPc(0xA00000 or species)
-        require(pc >= 0 && pc + 64 <= parser.getRomData().size && parser.readByteAt(pc + 12) in 0xA0..0xB3) { "Invalid enemy species header." }
-        if ((parser.readUInt16At(pc) and 0x7FFF) == 0) continue
+        val customSizeWord = customGfxSizeWords[species]
+        val sizeWord = if (customSizeWord != null) {
+            requireValidEnemyGfxSizeWord(customSizeWord, "Declared custom enemy ${species.toString(16).uppercase()}")
+            customSizeWord
+        } else {
+            val pc = parser.snesToPc(0xA00000 or species)
+            require(pc >= 0 && pc + 64 <= parser.getRomData().size && parser.readByteAt(pc + 12) in 0xA0..0xB3) { "Invalid enemy species header." }
+            parser.readUInt16At(pc)
+        }
+        if ((sizeWord and 0x7FFF) == 0) continue
         // The engine matches species IDs, not GRAPHADR aliases. Equal pixels alone cannot authorize sharing.
         require(entries.size < 4) { "Adding this actor requires a fifth GFX entry; the engine only supports four." }
         val destination = requireNotNull(selectEnemyGfxVramDestination(entries, emptyList())) { "No safe enemy palette slot." }
         require(entries.none { (it.paletteIndex and 255) == (destination and 255) }) { "No unused enemy palette slot." }
         entries += RomParser.EnemyGfxEntry(species, destination)
     }
-    return graphics.copy(entries = entries.toList()).also { validateEnemyGraphicsTransfers(parser, it) }
+    return graphics.copy(entries = entries.toList()).also { validateEnemyGraphicsTransfers(parser, it, customGfxSizeWords) }
 }
 
 /** $A0:8D64 stages raw transfers into the $7000..97FF buffer. Size bit 15 selects an explicit quadrant. */
-fun validateEnemyGraphicsTransfers(parser: RomParser, graphics: SourceEnemyGraphics) {
+fun validateEnemyGraphicsTransfers(parser: RomParser, graphics: SourceEnemyGraphics,
+                                   customGfxSizeWords: Map<Int, Int> = emptyMap()) {
     var cursor = 0x0800
     for (entry in graphics.entries) {
+        val declaredWord = customGfxSizeWords[entry.speciesId]
         val pc = parser.snesToPc(0xA00000 or entry.speciesId)
-        require(pc >= 0 && pc + 64 <= parser.getRomData().size) { "GFX species header is truncated." }
-        val word = parser.readUInt16At(pc)
+        val word = declaredWord ?: run {
+            require(pc >= 0 && pc + 64 <= parser.getRomData().size) { "GFX species header is truncated." }
+            parser.readUInt16At(pc)
+        }
+        if (declaredWord != null) requireValidEnemyGfxSizeWord(
+            declaredWord,
+            "Declared custom enemy ${entry.speciesId.toString(16).uppercase()}",
+        )
         val size = word and 0x7FFF
         val offset = if (word and 0x8000 != 0) (entry.paletteIndex and 0x3000) ushr 3 else cursor
         require(size > 0 && size % 8 == 0 && offset + size <= 0x2800) {
             "${graphics.identity}: GFX transfer size/offset is unsafe for the native staging buffer; zero-sized entries are not valid transfers."
         }
-        val pointer = parser.readUInt16At(pc + 54)
-        val bank = parser.readByteAt(pc + 56)
-        require(bank in 0x80..0xBF && pointer >= 0x8000 && pointer + size <= 0x10000 &&
-            parser.snesToPc((bank shl 16) or pointer) + size <= parser.getRomData().size) {
-            "${graphics.identity}: GFX source crosses its bank or cannot use the native LoROM tile loader."
+        if (declaredWord == null) {
+            validateEnemyGfxSource(parser, graphics.identity, pc, size)
         }
         cursor = (cursor + word) and 0xFFFF
+    }
+}
+
+private fun requireValidEnemyGfxSizeWord(word: Int, identity: String) {
+    val size = word and 0x7FFF
+    require(word in 0..0xFFFF && size > 0 && size % 8 == 0) {
+        "$identity has an invalid GFX size word."
+    }
+}
+
+/** Validate a compiled header. Expansion-bank tile sources are valid in a 4 MiB LoROM. */
+fun validateEnemyGfxSource(parser: RomParser, identity: String, headerPc: Int, size: Int,
+                           maxSourceBank: Int = 0xBF) {
+    require(headerPc >= 0 && headerPc + 57 <= parser.getRomData().size) { "$identity: GFX species header is truncated." }
+    val pointer = parser.readUInt16At(headerPc + 54)
+    val bank = parser.readByteAt(headerPc + 56)
+    require(bank in 0x80..maxSourceBank && pointer >= 0x8000 && pointer + size <= 0x10000 &&
+        parser.snesToPc((bank shl 16) or pointer) + size <= parser.getRomData().size) {
+        "$identity: GFX source crosses its bank or cannot use the native LoROM tile loader."
     }
 }

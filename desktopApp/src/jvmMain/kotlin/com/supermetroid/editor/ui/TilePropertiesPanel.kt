@@ -1773,7 +1773,7 @@ internal fun TilePropertiesPanel(
                 Text("None", fontSize = LocalEditorTheme.current.fontSize.value.detail, color = MaterialTheme.colorScheme.outline)
             }
             for (enemy in enemiesHere) {
-                val eName = RomParser.enemyName(enemy.id)
+                val eName = editorState.enemyDisplayName(enemy.id)
                 var editing by remember { mutableStateOf(false) }
                 if (!editing) {
                     Row(
@@ -2015,10 +2015,12 @@ internal fun TilePropertiesPanel(
                         fontSize = LocalEditorTheme.current.fontSize.value.body,
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)
                     )
-                    val filtered = remember(enemySearch) {
+                    val customEnemyRevision = editorState.asmVisualSourceRevision
+                    val filtered = remember(enemySearch, customEnemyRevision) {
                         val q = enemySearch.trim().lowercase()
-                        if (q.isEmpty()) RomParser.ENEMY_CATALOG
-                        else RomParser.ENEMY_CATALOG.filter { (id, name) ->
+                        val catalog = editorState.enemyPlacementCatalog()
+                        if (q.isEmpty()) catalog
+                        else catalog.filter { (id, name) ->
                             name.lowercase().contains(q) ||
                                 id.toString(16).contains(q, ignoreCase = true)
                         }

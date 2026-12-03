@@ -18,6 +18,10 @@ internal const val ASM_PROJECT_MODULE_ORDER_FILE = ".order"
 internal const val ASM_PROJECT_MODULE_DISABLED_FILE = ".disabled"
 private val ASM_PROJECT_MODULE_TITLE_REGEX = Regex("^;\\s*Project module:\\s*.*$", RegexOption.IGNORE_CASE)
 private val ASM_PROJECT_MODULE_DESCRIPTION_REGEX = Regex("^;\\s*SMEDIT description:\\s*(.*)$", RegexOption.IGNORE_CASE)
+private val ASM_PROJECT_MODULE_ENEMY_REGEX = Regex(
+    "^;\\s*SMEDIT enemy:\\s*\\$?([0-9A-Fa-f]{4})\\s*\\|\\s*([^|]+?)\\s*(?:\\|\\s*gfx=\\$?([0-9A-Fa-f]{1,4})\\s*)?$",
+    RegexOption.IGNORE_CASE,
+)
 
 internal fun projectModuleDescription(text: String): String? = text.lineSequence()
     .mapNotNull { ASM_PROJECT_MODULE_DESCRIPTION_REGEX.matchEntire(it.trimEnd()) }
@@ -25,6 +29,57 @@ internal fun projectModuleDescription(text: String): String? = text.lineSequence
     ?.groupValues
     ?.get(1)
     ?.trim()
+
+/** A placeable enemy header exported by an enabled project ASM module. */
+internal data class AsmCustomEnemyDeclaration(
+    val speciesId: Int,
+    val name: String,
+    val gfxSizeWord: Int? = null,
+)
+
+/**
+ * Project modules declare placeable enemy headers with:
+ * `; SMEDIT enemy: $F7D3 | Metroid Queen | gfx=$1000`
+ *
+ * The header address is the enemy ID stored by room population records; bank
+ * $A0 is implicit in Super Metroid's enemy engine. The optional GFX size word
+ * lets the editor safely plan a transfer before the module has been compiled
+ * into the base ROM. A declaration without it remains catalog-only. Multiple
+ * declarations let a module expose independently placeable helper actors.
+ */
+internal fun projectModuleCustomEnemies(text: String): List<AsmCustomEnemyDeclaration> =
+    text.lineSequence().mapNotNull { line ->
+        val match = ASM_PROJECT_MODULE_ENEMY_REGEX.matchEntire(line.trimEnd()) ?: return@mapNotNull null
+        val name = match.groupValues[2].trim()
+        name.takeIf(String::isNotEmpty)?.let {
+            AsmCustomEnemyDeclaration(
+                speciesId = match.groupValues[1].toInt(16),
+                name = it,
+                gfxSizeWord = match.groupValues[3].takeIf(String::isNotEmpty)?.toInt(16),
+            )
+        }
+    }.toList()
+
+internal fun customEnemyGfxSizeWords(declarations: Iterable<AsmCustomEnemyDeclaration>): Map<Int, Int> =
+    declarations.filter { it.gfxSizeWord != null }.groupBy(AsmCustomEnemyDeclaration::speciesId).mapValues { (species, entries) ->
+        val words = entries.mapNotNull(AsmCustomEnemyDeclaration::gfxSizeWord).distinct()
+        require(words.size == 1) { "Custom enemy ${species.toString(16).uppercase()} declares conflicting GFX sizes." }
+        words.single().also { word ->
+            require(word in 1..0xFFFF && (word and 0x7FFF) > 0 && (word and 0x7FFF) % 8 == 0) {
+                "Custom enemy ${species.toString(16).uppercase()} declares an invalid GFX size word."
+            }
+        }
+    }
+
+internal fun enabledProjectModuleCustomEnemies(workspace: AsmProjectBuildWorkspace): List<AsmCustomEnemyDeclaration> {
+    val directory = File(workspace.workingDirectory, "src/project")
+    val order = File(directory, ASM_PROJECT_MODULE_ORDER_FILE).takeIf(File::isFile)?.readLines()
+        ?.map(String::trim)?.filter(String::isNotEmpty).orEmpty()
+    return order.asSequence()
+        .filterNot { ASM_PROJECT_MODULE_PREFIX + it in workspace.disabledProjectModuleFileIds }
+        .flatMap { projectModuleCustomEnemies(File(directory, it).readText()).asSequence() }
+        .toList()
+}
 
 internal data class AsmStarterModule(
     val fileName: String,

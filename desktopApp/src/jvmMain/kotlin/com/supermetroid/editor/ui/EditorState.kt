@@ -5282,6 +5282,21 @@ class EditorState(
             .map { it.copy() }
             .toList()
 
+    internal fun customEnemyCatalog(): List<Pair<Int, String>> =
+        asmSourceWorkspace?.takeIf(AsmWorkspaceState::hasProjectWorkspace)
+            ?.enabledCustomEnemies()
+            .orEmpty()
+            .map { it.speciesId to it.name }
+
+    fun enemyPlacementCatalog(): List<Pair<Int, String>> =
+        (RomParser.ENEMY_CATALOG + customEnemyCatalog())
+            .distinctBy { it.first }
+            .sortedBy { it.second }
+
+    fun enemyDisplayName(speciesId: Int): String =
+        customEnemyCatalog().firstOrNull { it.first == speciesId }?.second
+            ?: RomParser.enemyName(speciesId)
+
     data class CustomItemPlmDef(
         val item: CustomItemDef,
         val variant: String,
@@ -10245,12 +10260,12 @@ class EditorState(
 
     fun addEnemy(enemyId: Int, pixelX: Int, pixelY: Int, initParam: Int = 0, properties: Int = 0x2800) {
         val entry = RomParser.EnemyEntry(enemyId, pixelX, pixelY, initParam, properties)
-        if (usesRoomAsmAuthoring || hasManagedEnemies()) { editSourceEnemies("Add ${RomParser.enemyName(enemyId)}", { it + entry }); return }
+        if (usesRoomAsmAuthoring || hasManagedEnemies()) { editSourceEnemies("Add ${enemyDisplayName(enemyId)}", { it + entry }); return }
         _workingEnemies.add(entry)
         val ec = EnemyChange("add", enemyId, pixelX, pixelY, initParam, properties)
         currentEnemyChanges().add(ec)
 
-        val name = RomParser.enemyName(enemyId)
+        val name = enemyDisplayName(enemyId)
         val op = EditOperation("Add $name", enemyAdds = listOf(ec))
         undoStack.add(op)
         redoStack.clear()
@@ -10263,7 +10278,7 @@ class EditorState(
         if (usesRoomAsmAuthoring || hasManagedEnemies()) {
             val index = _workingEnemies.indexOfFirst { it === enemy }.takeIf { it >= 0 } ?: _workingEnemies.indexOf(enemy)
             if (index < 0) { postStatus("This actor changed; select its current placement again."); return }
-            editSourceEnemies("Remove ${RomParser.enemyName(enemy.id)}") { entries ->
+            editSourceEnemies("Remove ${enemyDisplayName(enemy.id)}") { entries ->
                 require(index >= 0 && entries.getOrNull(index) == enemy) { "This actor changed; select its current placement again." }
                 entries.toMutableList().also { it.removeAt(index) }
             }
@@ -10274,7 +10289,7 @@ class EditorState(
             enemy.extra1, enemy.extra2, enemy.extra3, origX = enemy.x, origY = enemy.y)
         currentEnemyChanges().add(ec)
 
-        val name = RomParser.enemyName(enemy.id)
+        val name = enemyDisplayName(enemy.id)
         val op = EditOperation("Remove $name", enemyRemoves = listOf(ec))
         undoStack.add(op)
         redoStack.clear()
@@ -10287,7 +10302,7 @@ class EditorState(
         if (usesRoomAsmAuthoring || hasManagedEnemies()) {
             val index = _workingEnemies.indexOfFirst { it === old }.takeIf { it >= 0 } ?: _workingEnemies.indexOf(old)
             if (index < 0) { postStatus("This actor changed; select its current placement again."); return }
-            editSourceEnemies("Update ${RomParser.enemyName(new.id)}") { entries ->
+            editSourceEnemies("Update ${enemyDisplayName(new.id)}") { entries ->
                 require(index >= 0 && entries.getOrNull(index) == old) { "This actor changed; select its current placement again." }
                 entries.toMutableList().also { it[index] = new }
             }
@@ -10302,7 +10317,7 @@ class EditorState(
 
         val oldEc = EnemyChange("update", old.id, old.x, old.y, old.initParam, old.properties,
             old.extra1, old.extra2, old.extra3, origX = old.x, origY = old.y)
-        val name = RomParser.enemyName(new.id)
+        val name = enemyDisplayName(new.id)
         val op = EditOperation("Update $name", enemyUpdates = listOf(EnemyUpdate(oldEc, newEc)))
         undoStack.add(op)
         redoStack.clear()

@@ -430,6 +430,16 @@ internal class AsmWorkspaceState(
         } else emptySet()
     val disabledProjectModuleFileIds: Set<String>
         get() = projectWorkspace?.disabledProjectModuleFileIds.orEmpty()
+    fun enabledCustomEnemies(): List<AsmCustomEnemyDeclaration> {
+        val enabledModules = projectModuleFileIds.filterNot(disabledProjectModuleFileIds::contains)
+        val texts = projectSourceTextsForNavigation(enabledModules) ?: return emptyList()
+        return enabledModules.asSequence()
+            .flatMap { projectModuleCustomEnemies(texts.getValue(it)).asSequence() }
+            .distinctBy(AsmCustomEnemyDeclaration::speciesId)
+            .sortedBy(AsmCustomEnemyDeclaration::name)
+            .toList()
+    }
+    fun enabledCustomEnemyGfxSizeWords(): Map<Int, Int> = customEnemyGfxSizeWords(enabledCustomEnemies())
     val unsavedSourceFileIds: Set<String>
         get() = dirtySourceFileIds.keys.toSet()
     private val activeUnsavedSourceFileIds: Set<String>

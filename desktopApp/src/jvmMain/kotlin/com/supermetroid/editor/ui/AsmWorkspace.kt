@@ -155,6 +155,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.window.Popup
@@ -3913,6 +3914,7 @@ private fun AsmBottomToolWindow(
 ) {
     val fs = LocalEditorTheme.current.fontSize.value
     val density = LocalDensity.current
+    val clipboard = LocalClipboardManager.current
     val orderedDiagnostics = remember(diagnostics) { AsmSourceLinter.orderDiagnostics(diagnostics) }
     val errors = orderedDiagnostics.count { it.severity == AsmDiagnosticSeverity.ERROR }
     val warnings = orderedDiagnostics.count { it.severity == AsmDiagnosticSeverity.WARNING }
@@ -4089,6 +4091,20 @@ private fun AsmBottomToolWindow(
                         },
                     )
                     Spacer(Modifier.weight(1f))
+                    val copyAllText = when (selectedTab) {
+                        AsmBottomToolTab.PROBLEMS -> asmProblemsClipboardText(
+                            state = state,
+                            report = report,
+                            diagnostics = orderedDiagnostics,
+                        )
+                        AsmBottomToolTab.BUILD_OUTPUT -> state.projectBuildOutput.joinToString("\n")
+                        else -> ""
+                    }
+                    if (copyAllText.isNotBlank()) {
+                        TextButton(onClick = { clipboard.setText(AnnotatedString(copyAllText)) }) {
+                            Text("Copy all", fontSize = fs.detail)
+                        }
+                    }
                     if (selectedTab == AsmBottomToolTab.PROBLEMS && firstError != null) {
                         TextButton(onClick = { state.openDiagnostic(firstError) }) {
                             Text("First error", fontSize = fs.detail, color = MaterialTheme.colorScheme.error)
@@ -4197,35 +4213,37 @@ private fun AsmBuildOutputContent(
     LaunchedEffect(output.size) {
         if (output.isNotEmpty()) listState.scrollToItem(output.lastIndex + 1)
     }
-    LazyColumn(modifier, state = listState) {
-        item {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                if (status == AsmProjectBuildStatus.BUILDING) {
-                    CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+    SelectionContainer(modifier) {
+        LazyColumn(Modifier.fillMaxSize(), state = listState) {
+            item {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (status == AsmProjectBuildStatus.BUILDING) {
+                        CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                    }
+                    Text(statusText, fontSize = fs.detail, fontWeight = FontWeight.SemiBold, color = statusColor)
                 }
-                Text(statusText, fontSize = fs.detail, fontWeight = FontWeight.SemiBold, color = statusColor)
             }
+            itemsIndexed(output) { _, line ->
+                Text(
+                    line,
+                    fontSize = fs.detail,
+                    fontFamily = FontFamily.Monospace,
+                    color = when {
+                        line.startsWith("ERROR", ignoreCase = true) || line.startsWith("Build failed") ->
+                            MaterialTheme.colorScheme.error
+                        line.startsWith("WARN", ignoreCase = true) -> Color(0xFFE0A12B)
+                        line == "Build succeeded." -> Color(0xFF24B39B)
+                        else -> MaterialTheme.colorScheme.onSurface
+                    },
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
+                )
+            }
+            item { Spacer(Modifier.height(6.dp)) }
         }
-        itemsIndexed(output) { _, line ->
-            Text(
-                line,
-                fontSize = fs.detail,
-                fontFamily = FontFamily.Monospace,
-                color = when {
-                    line.startsWith("ERROR", ignoreCase = true) || line.startsWith("Build failed") ->
-                        MaterialTheme.colorScheme.error
-                    line.startsWith("WARN", ignoreCase = true) -> Color(0xFFE0A12B)
-                    line == "Build succeeded." -> Color(0xFF24B39B)
-                    else -> MaterialTheme.colorScheme.onSurface
-                },
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
-            )
-        }
-        item { Spacer(Modifier.height(6.dp)) }
     }
 }
 
@@ -4237,74 +4255,97 @@ private fun AsmProblemsContent(
     modifier: Modifier = Modifier,
 ) {
     val fs = LocalEditorTheme.current.fontSize.value
-    Column(modifier.verticalScroll(rememberScrollState())) {
-        if (diagnostics.isEmpty()) {
-            val output = report?.output.orEmpty().takeLast(12)
-            if (output.isEmpty()) {
-                Text(
-                    "No build errors or warnings.",
-                    fontSize = fs.detail,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                )
-            } else output.forEach { line ->
-                Text(
-                    line,
-                    fontSize = fs.detail,
-                    fontFamily = FontFamily.Monospace,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
-                )
-            }
-        } else diagnostics.forEach { problem ->
-            val presentation = state.diagnosticPresentation(problem)
-            Row(
-                Modifier.fillMaxWidth()
-                    .then(
-                        if (presentation.navigable) {
-                            Modifier.pointerHoverIcon(PointerIcon.Hand).clickable { state.openDiagnostic(problem) }
-                        } else Modifier
-                    )
-                    .padding(horizontal = 16.dp, vertical = 5.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.Top,
-            ) {
-                Text(
-                    if (problem.severity == AsmDiagnosticSeverity.ERROR) "Error" else "Warning",
-                    fontSize = fs.detail,
-                    fontWeight = FontWeight.SemiBold,
-                    color = if (problem.severity == AsmDiagnosticSeverity.ERROR) {
-                        MaterialTheme.colorScheme.error
-                    } else Color(0xFFE0A12B),
-                )
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    SelectionContainer(modifier.verticalScroll(rememberScrollState())) {
+        Column(Modifier.fillMaxWidth()) {
+            if (diagnostics.isEmpty()) {
+                val output = report?.output.orEmpty().takeLast(12)
+                if (output.isEmpty()) {
                     Text(
-                        buildString {
-                            if (presentation.location != null) append(presentation.location).append(" · ")
-                            append(problem.message)
-                        },
+                        "No build errors or warnings.",
+                        fontSize = fs.detail,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                    )
+                } else output.forEach { line ->
+                    Text(
+                        line,
                         fontSize = fs.detail,
                         fontFamily = FontFamily.Monospace,
                         color = MaterialTheme.colorScheme.onSurface,
-                        textDecoration = if (presentation.navigable) TextDecoration.Underline else null,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
                     )
-                    presentation.sourceLine?.let { sourceLine ->
+                }
+            } else diagnostics.forEach { problem ->
+                val presentation = state.diagnosticPresentation(problem)
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 5.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    Text(
+                        if (problem.severity == AsmDiagnosticSeverity.ERROR) "Error" else "Warning",
+                        fontSize = fs.detail,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (problem.severity == AsmDiagnosticSeverity.ERROR) {
+                            MaterialTheme.colorScheme.error
+                        } else Color(0xFFE0A12B),
+                    )
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            sourceLine.trim(),
+                            buildString {
+                                if (presentation.location != null) append(presentation.location).append(" · ")
+                                append(problem.message)
+                            },
                             fontSize = fs.detail,
                             fontFamily = FontFamily.Monospace,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
+                            color = MaterialTheme.colorScheme.onSurface,
                         )
+                        presentation.sourceLine?.let { sourceLine ->
+                            Text(
+                                sourceLine.trim(),
+                                fontSize = fs.detail,
+                                fontFamily = FontFamily.Monospace,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        presentation.authority?.let { authority ->
+                            Text(authority, fontSize = fs.statusBar, color = Color(0xFFE0A12B))
+                        }
                     }
-                    presentation.authority?.let { authority ->
-                        Text(authority, fontSize = fs.statusBar, color = Color(0xFFE0A12B))
+                    if (presentation.navigable) {
+                        TextButton(onClick = { state.openDiagnostic(problem) }) {
+                            Text("Open", fontSize = fs.detail)
+                        }
                     }
                 }
             }
+            Spacer(Modifier.height(4.dp))
         }
-        Spacer(Modifier.height(4.dp))
+    }
+}
+
+private fun asmProblemsClipboardText(
+    state: AsmWorkspaceState,
+    report: AsmBuildReport?,
+    diagnostics: List<AsmBuildDiagnostic>,
+): String {
+    if (diagnostics.isEmpty()) return report?.output.orEmpty().takeLast(12).joinToString("\n")
+    return diagnostics.joinToString("\n") { problem ->
+        val presentation = state.diagnosticPresentation(problem)
+        buildString {
+            append(if (problem.severity == AsmDiagnosticSeverity.ERROR) "Error" else "Warning")
+            append(' ')
+            presentation.location?.let { append(it).append(" · ") }
+            append(problem.message)
+            presentation.sourceLine?.trim()?.takeIf(String::isNotEmpty)?.let {
+                append('\n').append("  ").append(it)
+            }
+            presentation.authority?.takeIf(String::isNotEmpty)?.let {
+                append('\n').append("  ").append(it)
+            }
+        }
     }
 }
 
@@ -4431,12 +4472,15 @@ private fun AsmCompiledOutputPanel(
                 }
             }
             if (expanded) {
-                Column(
+                SelectionContainer(
                     (if (embedded) Modifier.fillMaxSize() else Modifier.fillMaxWidth().heightIn(max = 340.dp))
                         .verticalScroll(rememberScrollState())
                         .padding(start = if (embedded) 16.dp else 28.dp, end = 10.dp, bottom = 9.dp),
-                    verticalArrangement = Arrangement.spacedBy(7.dp),
                 ) {
+                    Column(
+                        Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(7.dp),
+                    ) {
                     if (embedded) {
                         Row(
                             Modifier.fillMaxWidth().padding(top = 4.dp),
@@ -4524,6 +4568,7 @@ private fun AsmCompiledOutputPanel(
                                 Text("Visual Editor", fontSize = fs.detail)
                             }
                         }
+                    }
                     }
                 }
             }
@@ -5645,15 +5690,13 @@ private fun AsmCompiledBytesRow(label: String, bytes: List<Int>, emphasized: Boo
     val fs = LocalEditorTheme.current.fontSize.value
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
         Text(label, fontSize = fs.detail, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(82.dp))
-        SelectionContainer {
-            Text(
-                asmCompiledByteText(bytes),
-                fontSize = fs.detail,
-                fontFamily = FontFamily.Monospace,
-                fontWeight = if (emphasized) FontWeight.SemiBold else FontWeight.Normal,
-                color = if (emphasized) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-            )
-        }
+        Text(
+            asmCompiledByteText(bytes),
+            fontSize = fs.detail,
+            fontFamily = FontFamily.Monospace,
+            fontWeight = if (emphasized) FontWeight.SemiBold else FontWeight.Normal,
+            color = if (emphasized) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+        )
     }
 }
 

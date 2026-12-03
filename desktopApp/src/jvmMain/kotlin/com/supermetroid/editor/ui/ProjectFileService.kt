@@ -274,6 +274,9 @@ internal object ProjectFileService {
         }
         // Automatic ownership must work even when this room was never visited and no binding was saved.
         val linkedWorkspace = requireNotNull(AsmProjectWorkspaceRepository().loadForBuild(projectFilePath))
+        val customEnemyGfxSizeWords = com.supermetroid.editor.asm.customEnemyGfxSizeWords(
+            com.supermetroid.editor.asm.enabledProjectModuleCustomEnemies(linkedWorkspace),
+        )
         if (project.patches.any { it.id == com.supermetroid.editor.asm.AsmFastDoorsModule.PATCH_ID && it.enabled }) {
             com.supermetroid.editor.asm.AsmFastDoorsModule.validateNative(linkedWorkspace)
         }
@@ -392,7 +395,8 @@ internal object ProjectFileService {
                     val baselineGraphics = if (seed == null) readSourceEnemyGraphics(romParser, romParser.readStateData(pc).getValue("enemyGfxPtr"), "Original GFX")
                         else com.supermetroid.editor.rom.SourceEnemyGraphics("Creation seed", seed.enemyGfx.map { RomParser.EnemyGfxEntry(it.speciesId, it.paletteIndex) })
                     try {
-                        require(completeEnemyGraphics(romParser, input.population.entries, baseline.entries, input.graphics, baselineGraphics) == input.graphics) {
+                        require(completeEnemyGraphics(romParser, input.population.entries, baseline.entries, input.graphics, baselineGraphics,
+                            customEnemyGfxSizeWords) == input.graphics) {
                             "${input.population.identity}: this actor needs its paired GFX entry."
                         }
                     } catch (error: Exception) {
@@ -465,7 +469,7 @@ internal object ProjectFileService {
         val compiledSaveParser = RomParser(initial.romBytes)
         protectInitialScrollBaseline(project, romParser, compiledSaveParser)
         protectFxBaseline(project, romParser, compiledSaveParser)
-        protectEnemyBaseline(project, romParser, compiledSaveParser, sourceEnemies)
+        protectEnemyBaseline(project, romParser, compiledSaveParser, sourceEnemies, customEnemyGfxSizeWords)
         for (save in sourceSaves.values) {
             val baseline = requireNotNull(romParser.readSaveEntry(save.area, save.slot))
             val compiled = requireNotNull(compiledSaveParser.readSaveEntry(save.area, save.slot))
