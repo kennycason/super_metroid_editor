@@ -1,8 +1,8 @@
 ; Project module: Metroid Queen Render
-; SMEDIT description: Placeable Metroid Queen with authentic art, articulated neck lunges, homing spit, cries, and health-driven aggression.
+; SMEDIT description: Placeable Metroid Queen with authentic art, articulated attacks, mouth capture, stomach bombs, homing spit, cries, and aggression.
 ; SMEDIT enemy: $F7D3 | Metroid Queen | gfx=$0C40
 ;;;
-;;; Milestone 7 keeps the proven Super Metroid integration seam and advances
+;;; Milestone 8 keeps the proven Super Metroid integration seam and advances
 ;;; the M2 state cycle to wait -> advance -> open/close twice -> retreat ->
 ;;; three homing spit blobs. The independently rendered head now traverses the
 ;;; original M2 forward/up/down nybble-vector strings, leaves paired neck
@@ -17,8 +17,14 @@
 ;;; attack animation rate and selects the strained Metroid cry. Spit follows
 ;;; the original 16-frame initial bearing plus fourteen four-frame homing
 ;;; corrections, and can be shot down by Samus. Contact/shot/power-bomb
-;;; behavior is native; mouth capture, stomach bombs, death, and encounter
-;;; flags come later.
+;;; behavior is native. The moving mouth now accepts missiles during a lunge,
+;;; freezes the articulated neck for a room-scale three-second stun, and captures
+;;; only Morph/Spring Ball Samus. The Queen pulls the ball into her jaw,
+;;; retracts with Samus pinned to the moving mouth, applies stomach acid, and
+;;; accepts either a 200-damage mouth bomb or the authentic 600-damage stomach
+;;; bomb. Stomach hits use M2's steep vomiting neck, eject/unlock Samus, and
+;;; make five full-health cycles lethal. Encounter flags and a bespoke death
+;;; sequence remain later milestones.
 ;;; Regenerate the art from a legally acquired Metroid II ROM with
 ;;; scripts/compose_metroid_queen_graphics.py. The palette follows the EJRTQ
 ;;; v1.3 color design supplied by the user.
@@ -36,6 +42,16 @@
 !MetroidQueen_State_Retreat = $0004
 !MetroidQueen_State_SpitOpen = $0005
 !MetroidQueen_State_SpitWait = $0006
+!MetroidQueen_State_Stunned = $0007
+!MetroidQueen_State_CapturePull = $0008
+!MetroidQueen_State_CaptureRetract = $0009
+!MetroidQueen_State_MouthHeld = $000A
+!MetroidQueen_State_Swallow = $000B
+!MetroidQueen_State_StomachHeld = $000C
+!MetroidQueen_State_MouthEject = $000D
+!MetroidQueen_State_VomitExtend = $000E
+!MetroidQueen_State_VomitHold = $000F
+!MetroidQueen_State_VomitRetract = $0010
 !MetroidQueen_IdleFrames = $005A
 !MetroidQueen_AdvanceFrames = $0030
 !MetroidQueen_AttackOpenFrames = $0012
@@ -46,6 +62,12 @@
 !MetroidQueen_Aggression_Desperate = $0002
 !MetroidQueen_AggressiveHealth = $07D0
 !MetroidQueen_DesperateHealth = $03E8
+!MetroidQueen_StunFrames = $00B4
+!MetroidQueen_MissileDamage = $0014
+!MetroidQueen_MouthBombDamage = $00C8
+!MetroidQueen_StomachBombDamage = $0258
+!MetroidQueen_VomitHoldFrames = $0018
+!MetroidQueen_VomitPattern = $0300
 
 org Freespace_BankA0_F7D3
 EnemyHeaders_MetroidQueen:
@@ -166,6 +188,10 @@ MetroidQueen_MainAI:
     RTL
 
 .attackOpen:
+    JSL.L MetroidQueen_CheckOpenMouthMissile
+    BCC +
+    RTL
++
     JSL.L MetroidQueen_AdvanceNeck
     BCS +
     RTL
@@ -348,8 +374,8 @@ MetroidQueen_PowerBombAI:
     RTL
 
 MetroidQueen_TouchAI:
-    JSL.L Common_NormalEnemyTouchAI
-    RTL
+    JML.L MetroidQueen_TouchAIExtended
+    NOP
 
 MetroidQueen_ShotAI:
     JML.L MetroidQueen_ShotAIExtended
@@ -813,9 +839,53 @@ org Freespace_BankB8_8000
 MetroidQueen_HandleExtendedOrInvalidState:
     LDA.W Enemy.var0,X
     CMP.W #!MetroidQueen_State_SpitOpen
-    BEQ MetroidQueen_SpitOpenAI
+    BNE +
+    JMP.W MetroidQueen_SpitOpenAI
++
     CMP.W #!MetroidQueen_State_SpitWait
-    BEQ MetroidQueen_SpitWaitAI
+    BNE +
+    JMP.W MetroidQueen_SpitWaitAI
++
+    CMP.W #!MetroidQueen_State_Stunned
+    BNE +
+    JMP.W MetroidQueen_StunnedAI
++
+    CMP.W #!MetroidQueen_State_CapturePull
+    BNE +
+    JMP.W MetroidQueen_CapturePullAI
++
+    CMP.W #!MetroidQueen_State_CaptureRetract
+    BNE +
+    JMP.W MetroidQueen_CaptureRetractAI
++
+    CMP.W #!MetroidQueen_State_MouthHeld
+    BNE +
+    JMP.W MetroidQueen_MouthHeldAI
++
+    CMP.W #!MetroidQueen_State_Swallow
+    BNE +
+    JMP.W MetroidQueen_SwallowAI
++
+    CMP.W #!MetroidQueen_State_StomachHeld
+    BNE +
+    JMP.W MetroidQueen_StomachHeldAI
++
+    CMP.W #!MetroidQueen_State_MouthEject
+    BNE +
+    JMP.W MetroidQueen_MouthEjectAI
++
+    CMP.W #!MetroidQueen_State_VomitExtend
+    BNE +
+    JMP.W MetroidQueen_VomitExtendAI
++
+    CMP.W #!MetroidQueen_State_VomitHold
+    BNE +
+    JMP.W MetroidQueen_VomitHoldAI
++
+    CMP.W #!MetroidQueen_State_VomitRetract
+    BNE +
+    JMP.W MetroidQueen_VomitRetractAI
++
     STZ.W Enemy.var0,X
     STZ.W Enemy.var4,X
     JSR.W MetroidQueen_ResetIdleTimer
@@ -892,6 +962,22 @@ MetroidQueen_PlayHealthCry:
     JSL.L QueueSound_Lib2_Max6
     RTS
 
+; The Queen's native header necessarily owns a broad body rectangle. Once the
+; mouth is stunned, that rectangle must stop inflicting damage/knockback or it
+; can repel Morph Ball Samus before the moving-mouth test gets a fair frame.
+; Keep contact harmless through every locked capture and ejection state.
+MetroidQueen_TouchAIExtended:
+    LDX.W EnemyIndex
+    LDA.W Enemy.var0,X
+    CMP.W #!MetroidQueen_State_Stunned
+    BCC .normal
+    CMP.W #!MetroidQueen_State_VomitRetract+1
+    BCS .normal
+    RTL
+.normal:
+    JSL.L Common_NormalEnemyTouchAI
+    RTL
+
 MetroidQueen_ShotAIExtended:
     JSL.L Common_NormalEnemyShotAI
     LDX.W EnemyIndex
@@ -907,6 +993,543 @@ MetroidQueen_ShotAIExtended:
     JSL.L QueueSound_Lib2_Max6
 .return:
     RTL
+
+; Scan Samus's five ordinary projectile slots against the independently moving
+; mouth. Native enemy collision only knows the Queen's broad body rectangle,
+; so keeping this local to her AI is what makes the mechanic follow every neck
+; path without installing a global engine hook. Normal and super missiles are
+; accepted; beams and bombs are ignored here.
+MetroidQueen_CheckOpenMouthMissile:
+    LDX.W EnemyIndex
+    JSR.W MetroidQueen_CalculateOpenMouthPosition
+    LDY.W #$0008
+.loop:
+    LDA.W SamusProjectile_Types,Y
+    AND.W #$0F00
+    CMP.W #$0100
+    BEQ .testPosition
+    CMP.W #$0200
+    BNE .next
+.testPosition:
+    LDA.B DP_Temp14
+    SEC
+    SBC.W #$0018
+    STA.B DP_Temp24
+    LDA.W SamusProjectile_XPositions,Y
+    SEC
+    SBC.B DP_Temp24
+    CMP.W #$0030
+    BCS .next
+    LDA.B DP_Temp12
+    SEC
+    SBC.W #$0014
+    STA.B DP_Temp24
+    LDA.W SamusProjectile_YPositions,Y
+    SEC
+    SBC.B DP_Temp24
+    CMP.W #$0028
+    BCS .next
+
+    PHX
+    TYX
+    JSL.L Clear_Projectile
+    PLX
+    LDA.W #!MetroidQueen_State_Stunned
+    STA.W Enemy.var0,X
+    LDA.W #!MetroidQueen_StunFrames
+    STA.W Enemy.var1,X
+    LDA.W #$0008
+    STA.W Enemy.flashTimer,X
+    LDA.W #!MetroidQueen_MissileDamage
+    JSR.W MetroidQueen_HurtByAmount
+    BCS .killed
+    JSR.W MetroidQueen_PlayHealthCry
+    SEC
+    RTL
+.killed:
+    LDA.W #$0004
+    JSL.L EnemyDeath
+    SEC
+    RTL
+.next:
+    DEY
+    DEY
+    BPL .loop
+    CLC
+    RTL
+
+; The paralysis window freezes both the neck cursor and its hold timer. M2's
+; original $60 frames are expanded to three seconds for Super Metroid's larger
+; rooms and more momentum-heavy Morph Ball approach.
+; Morph/Spring Ball contact with the stunned mouth begins capture; otherwise the
+; interrupted lunge resumes when the window expires.
+MetroidQueen_StunnedAI:
+    JSR.W MetroidQueen_CheckMorphAtStunnedMouth
+    BCS .return
+    LDA.W Enemy.var1,X
+    BEQ .resume
+    DEC.W Enemy.var1,X
+    BNE .return
+.resume:
+    LDA.W #!MetroidQueen_State_AttackOpen
+    STA.W Enemy.var0,X
+    PHX
+    LDA.W Enemy.var5,X
+    ASL
+    TAX
+    LDA.L MetroidQueen_AttackOpenFramesByAggression,X
+    PLX
+    STA.W Enemy.var1,X
+.return:
+    RTL
+
+MetroidQueen_CheckMorphAtStunnedMouth:
+    LDA.W MovementType
+    AND.W #$00FF
+    CMP.W #$0004
+    BEQ .morph
+    CMP.W #$0008
+    BEQ .morph
+    CMP.W #$0011
+    BCC .noCapture
+    CMP.W #$0014
+    BCS .noCapture
+.morph:
+    JSR.W MetroidQueen_CalculateCapturedMouthPosition
+    LDA.B DP_Temp14
+    SEC
+    SBC.W #$001C
+    STA.B DP_Temp24
+    LDA.W SamusXPosition
+    SEC
+    SBC.B DP_Temp24
+    CMP.W #$0038
+    BCS .noCapture
+    LDA.B DP_Temp12
+    SEC
+    SBC.W #$0018
+    STA.B DP_Temp24
+    LDA.W SamusYPosition
+    SEC
+    SBC.B DP_Temp24
+    CMP.W #$0030
+    BCS .noCapture
+    LDA.W #$0000
+    JSL.L Run_Samus_Command
+    LDX.W EnemyIndex
+    LDA.W #!MetroidQueen_State_CapturePull
+    STA.W Enemy.var0,X
+    STZ.W Enemy.var1,X
+    JSR.W MetroidQueen_ZeroSamusMotion
+    SEC
+    RTS
+.noCapture:
+    CLC
+    RTS
+
+MetroidQueen_CapturePullAI:
+    JSR.W MetroidQueen_ApplyStomachAcid
+    JSR.W MetroidQueen_CalculateCapturedMouthPosition
+    JSR.W MetroidQueen_MoveSamusTowardTarget
+    BCC .return
+    LDA.W #!MetroidQueen_State_CaptureRetract
+    STA.W Enemy.var0,X
+    LDY.W #MetroidQueen_HeadFrameA_Uploads
+    JSL.L MetroidQueen_QueueHeadFrame_Long
+.return:
+    RTL
+
+MetroidQueen_CaptureRetractAI:
+    JSR.W MetroidQueen_PinSamusToMouth
+    JSL.L MetroidQueen_RetractNeck
+    BCC .return
+    LDX.W EnemyIndex
+    LDA.W #!MetroidQueen_State_MouthHeld
+    STA.W Enemy.var0,X
+    STZ.W Enemy.var1,X
+.return:
+    RTL
+
+MetroidQueen_MouthHeldAI:
+    JSR.W MetroidQueen_PinSamusToMouth
+    JSR.W MetroidQueen_ApplyStomachAcid
+    JSR.W MetroidQueen_CalculateCapturedMouthPosition
+    JSR.W MetroidQueen_CheckBombAtTarget
+    BCC .checkLeft
+    LDA.W #!MetroidQueen_MouthBombDamage
+    JSR.W MetroidQueen_HurtByAmount
+    BCS .killed
+    LDA.W #!MetroidQueen_State_MouthEject
+    STA.W Enemy.var0,X
+    LDA.W #$0018
+    STA.W Enemy.var1,X
+    LDY.W #MetroidQueen_HeadFrameB_Uploads
+    JSL.L MetroidQueen_QueueHeadFrame_Long
+    JSR.W MetroidQueen_PlayHealthCry
+    RTL
+.checkLeft:
+    LDA.B DP_Controller1New
+    BIT.W #$0200
+    BEQ .return
+    LDA.W #!MetroidQueen_State_Swallow
+    STA.W Enemy.var0,X
+    STZ.W Enemy.var1,X
+.return:
+    RTL
+.killed:
+    JSR.W MetroidQueen_KillWhileCaptured
+    RTL
+
+MetroidQueen_SwallowAI:
+    JSR.W MetroidQueen_ApplyStomachAcid
+    JSR.W MetroidQueen_CalculateStomachPosition
+    JSR.W MetroidQueen_MoveSamusTowardTarget
+    BCC .return
+    LDA.W #!MetroidQueen_State_StomachHeld
+    STA.W Enemy.var0,X
+.return:
+    RTL
+
+MetroidQueen_StomachHeldAI:
+    JSR.W MetroidQueen_CalculateStomachPosition
+    JSR.W MetroidQueen_SetSamusToTarget
+    JSR.W MetroidQueen_ApplyStomachAcid
+    JSR.W MetroidQueen_CalculateStomachPosition
+    JSR.W MetroidQueen_CheckBombAtTarget
+    BCC .return
+    LDA.W #!MetroidQueen_StomachBombDamage
+    JSR.W MetroidQueen_HurtByAmount
+    BCS .killed
+    JSR.W MetroidQueen_BeginVomit
+.return:
+    RTL
+.killed:
+    JSR.W MetroidQueen_KillWhileCaptured
+    RTL
+
+MetroidQueen_MouthEjectAI:
+    JSR.W MetroidQueen_ApplyStomachAcid
+    INC.W SamusXPosition
+    INC.W SamusXPosition
+    LDA.W Enemy.var1,X
+    BIT.W #$0001
+    BEQ +
+    DEC.W SamusYPosition
++
+    JSR.W MetroidQueen_ZeroSamusMotion
+    DEC.W Enemy.var1,X
+    BNE .return
+    LDY.W #MetroidQueen_HeadFrameA_Uploads
+    JSL.L MetroidQueen_QueueHeadFrame_Long
+    JSR.W MetroidQueen_UnlockSamus
+    LDX.W EnemyIndex
+    STZ.W Enemy.init0,X
+    LDA.W #!MetroidQueen_State_Retreat
+    STA.W Enemy.var0,X
+.return:
+    RTL
+
+MetroidQueen_BeginVomit:
+    LDA.W #!MetroidQueen_VomitPattern
+    STA.W Enemy.init0,X
+    LDA.W #!MetroidQueen_State_VomitExtend
+    STA.W Enemy.var0,X
+    STZ.W Enemy.var1,X
+    LDY.W #MetroidQueen_HeadFrameC_Uploads
+    JSL.L MetroidQueen_QueueHeadFrame_Long
+    JSR.W MetroidQueen_CalculateCapturedMouthPosition
+    JSR.W MetroidQueen_SetSamusToTarget
+    JSR.W MetroidQueen_PlayHealthCry
+    RTS
+
+MetroidQueen_VomitExtendAI:
+    JSR.W MetroidQueen_PinSamusToMouth
+    JSL.L MetroidQueen_AdvanceNeck
+    BCC .return
+    LDX.W EnemyIndex
+    LDA.W #!MetroidQueen_State_VomitHold
+    STA.W Enemy.var0,X
+    LDA.W #!MetroidQueen_VomitHoldFrames
+    STA.W Enemy.var1,X
+.return:
+    RTL
+
+MetroidQueen_VomitHoldAI:
+    INC.W SamusXPosition
+    INC.W SamusXPosition
+    DEC.W SamusYPosition
+    JSR.W MetroidQueen_ZeroSamusMotion
+    DEC.W Enemy.var1,X
+    BNE .return
+    JSR.W MetroidQueen_UnlockSamus
+    LDX.W EnemyIndex
+    LDA.W #!MetroidQueen_State_VomitRetract
+    STA.W Enemy.var0,X
+.return:
+    RTL
+
+MetroidQueen_VomitRetractAI:
+    JSL.L MetroidQueen_RetractNeck
+    BCC .return
+    LDX.W EnemyIndex
+    LDY.W #MetroidQueen_HeadFrameA_Uploads
+    JSL.L MetroidQueen_QueueHeadFrame_Long
+    STZ.W Enemy.init0,X
+    LDA.W #!MetroidQueen_State_Retreat
+    STA.W Enemy.var0,X
+.return:
+    RTL
+
+; Return the current head origin in world coordinates. The up-attack lift is
+; applied only while an open/up pose is actually being displayed; M2 lowers
+; that head by $10 again before retracting with Samus in the closed jaw.
+MetroidQueen_CalculateHeadWorldOrigin:
+    JSR.W MetroidQueen_CalculateHeadOffset
+    LDA.W Enemy.XPosition,X
+    CLC
+    ADC.W #$000C
+    ADC.B DP_Temp20
+    STA.B DP_Temp14
+    LDA.W Enemy.YPosition,X
+    SEC
+    SBC.W #$0018
+    CLC
+    ADC.B DP_Temp22
+    STA.B DP_Temp12
+    LDA.W Enemy.var0,X
+    CMP.W #!MetroidQueen_State_AttackOpen
+    BEQ .testUpPattern
+    CMP.W #!MetroidQueen_State_Stunned
+    BEQ .testUpPattern
+    CMP.W #!MetroidQueen_State_CapturePull
+    BEQ .testUpPattern
+    CMP.W #!MetroidQueen_State_VomitExtend
+    BEQ .testUpPattern
+    CMP.W #!MetroidQueen_State_VomitHold
+    BNE .return
+.testUpPattern:
+    LDA.W Enemy.init0,X
+    AND.W #$FF00
+    CMP.W #$0100
+    BEQ .lift
+    CMP.W #!MetroidQueen_VomitPattern
+    BNE .return
+.lift:
+    LDA.B DP_Temp12
+    SEC
+    SBC.W #$0010
+    STA.B DP_Temp12
+.return:
+    RTS
+
+MetroidQueen_CalculateOpenMouthPosition:
+    JSR.W MetroidQueen_CalculateHeadWorldOrigin
+    LDA.B DP_Temp14
+    CLC
+    ADC.W #$0012
+    STA.B DP_Temp14
+    LDA.B DP_Temp12
+    CLC
+    ADC.W #$000E
+    STA.B DP_Temp12
+    RTS
+
+MetroidQueen_CalculateCapturedMouthPosition:
+    JSR.W MetroidQueen_CalculateHeadWorldOrigin
+    LDA.B DP_Temp14
+    CLC
+    ADC.W #$0015
+    STA.B DP_Temp14
+    LDA.B DP_Temp12
+    CLC
+    ADC.W #$0012
+    STA.B DP_Temp12
+    RTS
+
+MetroidQueen_CalculateStomachPosition:
+    LDA.W Enemy.XPosition,X
+    SEC
+    SBC.W #$0018
+    STA.B DP_Temp14
+    LDA.W Enemy.YPosition,X
+    STA.B DP_Temp12
+    RTS
+
+; Move Samus toward DP $14/$12 without overshooting. Carry reports alignment
+; on both axes, allowing capture to remain smooth regardless of approach angle.
+MetroidQueen_MoveSamusTowardTarget:
+    STZ.B DP_Temp24
+    LDA.W SamusXPosition
+    CMP.B DP_Temp14
+    BEQ .xDone
+    BCC .xBelow
+    SEC
+    SBC.B DP_Temp14
+    CMP.W #$0003
+    BCC .setX
+    DEC.W SamusXPosition
+    DEC.W SamusXPosition
+    BRA .moveY
+.xBelow:
+    LDA.B DP_Temp14
+    SEC
+    SBC.W SamusXPosition
+    CMP.W #$0003
+    BCC .setX
+    INC.W SamusXPosition
+    INC.W SamusXPosition
+    BRA .moveY
+.setX:
+    LDA.B DP_Temp14
+    STA.W SamusXPosition
+.xDone:
+    INC.B DP_Temp24
+.moveY:
+    LDA.W SamusYPosition
+    CMP.B DP_Temp12
+    BEQ .yDone
+    BCC .yBelow
+    DEC.W SamusYPosition
+    BRA .sync
+.yBelow:
+    INC.W SamusYPosition
+    BRA .sync
+.yDone:
+    INC.B DP_Temp24
+.sync:
+    JSR.W MetroidQueen_ZeroSamusMotion
+    LDA.B DP_Temp24
+    CMP.W #$0002
+    BEQ .aligned
+    CLC
+    RTS
+.aligned:
+    SEC
+    RTS
+
+MetroidQueen_PinSamusToMouth:
+    JSR.W MetroidQueen_CalculateCapturedMouthPosition
+MetroidQueen_SetSamusToTarget:
+    LDA.B DP_Temp14
+    STA.W SamusXPosition
+    LDA.B DP_Temp12
+    STA.W SamusYPosition
+MetroidQueen_ZeroSamusMotion:
+    STZ.W SamusXSubPosition
+    STZ.W SamusYSubPosition
+    LDA.W SamusXPosition
+    STA.W SamusPreviousXPosition
+    LDA.W SamusYPosition
+    STA.W SamusPreviousYPosition
+    STZ.W SamusXBaseSpeed
+    STZ.W SamusXBaseSubSpeed
+    STZ.W SamusXExtraRunSpeed
+    STZ.W SamusXExtraRunSubSpeed
+    STZ.W SamusYSubSpeed
+    STZ.W SamusYSpeed
+    RTS
+
+MetroidQueen_UnlockSamus:
+    JSR.W MetroidQueen_ZeroSamusMotion
+    LDA.W #$0001
+    JSL.L Run_Samus_Command
+    RTS
+
+; M2 deals two energy every sixteen frames and plays its acid cue twice as
+; often. Feed Super Metroid's native periodic-damage accumulator so suits,
+; reserve tanks, and the normal death path continue to work correctly.
+MetroidQueen_ApplyStomachAcid:
+    LDA.W IGTFrames
+    BIT.W #$0007
+    BNE .damage
+    LDA.W #$002D
+    JSL.L QueueSound_Lib3_Max3
+.damage:
+    LDA.W IGTFrames
+    BIT.W #$000F
+    BNE .return
+    LDA.W PeriodicDamage
+    CLC
+    ADC.W #$0002
+    STA.W PeriodicDamage
+.return:
+    RTS
+
+; DP $14/$12 is the target centre. Only the five bomb slots are scanned, and
+; only on native explosion frame 8; consuming the bomb prevents duplicate hits.
+MetroidQueen_CheckBombAtTarget:
+    LDY.W #$000A
+.loop:
+    LDA.W SamusProjectile_Types,Y
+    AND.W #$FF00
+    CMP.W #$0500
+    BNE .next
+    LDA.W SamusProjectile_BombTimers-$A,Y
+    CMP.W #$0008
+    BNE .next
+    LDA.B DP_Temp14
+    SEC
+    SBC.W #$0020
+    STA.B DP_Temp24
+    LDA.W SamusProjectile_XPositions,Y
+    SEC
+    SBC.B DP_Temp24
+    CMP.W #$0040
+    BCS .next
+    LDA.B DP_Temp12
+    SEC
+    SBC.W #$0020
+    STA.B DP_Temp24
+    LDA.W SamusProjectile_YPositions,Y
+    SEC
+    SBC.B DP_Temp24
+    CMP.W #$0040
+    BCS .next
+    PHX
+    TYX
+    JSL.L Clear_Projectile
+    PLX
+    SEC
+    RTS
+.next:
+    INY
+    INY
+    CPY.W #$0014
+    BCC .loop
+    CLC
+    RTS
+
+; A is the scaled damage amount. Carry means the hit was lethal.
+MetroidQueen_HurtByAmount:
+    STA.B DP_Temp24
+    LDA.W Enemy.health,X
+    CMP.B DP_Temp24
+    BCC .lethal
+    SEC
+    SBC.B DP_Temp24
+    STA.W Enemy.health,X
+    BEQ .lethal
+    CLC
+    RTS
+.lethal:
+    STZ.W Enemy.health,X
+    SEC
+    RTS
+
+MetroidQueen_KillWhileCaptured:
+    LDA.W Enemy.XPosition,X
+    CLC
+    ADC.W #$0030
+    STA.W SamusXPosition
+    LDA.W Enemy.YPosition,X
+    SEC
+    SBC.W #$0020
+    STA.W SamusYPosition
+    JSR.W MetroidQueen_UnlockSamus
+    LDX.W EnemyIndex
+    LDA.W #$0004
+    JSL.L EnemyDeath
+    RTS
 
 ; Advance one original M2 neck vector per frame. The desperate tier performs
 ; the original second traversal step in the same frame. Carry means the head
@@ -998,11 +1621,23 @@ MetroidQueen_DrawHead:
     STA.B DP_Temp12
     LDA.W Enemy.var0,X
     CMP.W #!MetroidQueen_State_AttackOpen
+    BEQ .testUpLift
+    CMP.W #!MetroidQueen_State_Stunned
+    BEQ .testUpLift
+    CMP.W #!MetroidQueen_State_CapturePull
+    BEQ .testUpLift
+    CMP.W #!MetroidQueen_State_VomitExtend
+    BEQ .testUpLift
+    CMP.W #!MetroidQueen_State_VomitHold
     BNE +
+.testUpLift:
     LDA.W Enemy.init0,X
     AND.W #$FF00
     CMP.W #$0100
+    BEQ .applyUpLift
+    CMP.W #!MetroidQueen_VomitPattern
     BNE +
+.applyUpLift:
     LDA.B DP_Temp12
     SEC
     SBC.W #$0010
@@ -1039,15 +1674,27 @@ MetroidQueen_DrawHead:
     STA.B DP_Temp00
     LDA.W Enemy.var0,X
     CMP.W #!MetroidQueen_State_AttackOpen
-    BEQ .attack
+    BEQ .openNeckPose
+    CMP.W #!MetroidQueen_State_Stunned
+    BEQ .openNeckPose
+    CMP.W #!MetroidQueen_State_CapturePull
+    BEQ .openNeckPose
+    CMP.W #!MetroidQueen_State_VomitExtend
+    BEQ .openNeckPose
+    CMP.W #!MetroidQueen_State_VomitHold
+    BEQ .openNeckPose
+    CMP.W #!MetroidQueen_State_MouthEject
+    BEQ .frameB
     CMP.W #!MetroidQueen_State_SpitOpen
     BEQ .frameB
     LDY.W #MetroidQueen_HeadSpritemapA
     BRA .draw
-.attack:
+.openNeckPose:
     LDA.W Enemy.init0,X
     AND.W #$FF00
     CMP.W #$0100
+    BEQ .frameC
+    CMP.W #!MetroidQueen_VomitPattern
     BEQ .frameC
 .frameB:
     LDY.W #MetroidQueen_HeadSpritemapB
@@ -1141,6 +1788,18 @@ MetroidQueen_DrawNeck:
     CMP.W #!MetroidQueen_State_AttackOpen
     BEQ +
     CMP.W #!MetroidQueen_State_AttackClosed
+    BEQ +
+    CMP.W #!MetroidQueen_State_Stunned
+    BEQ +
+    CMP.W #!MetroidQueen_State_CapturePull
+    BEQ +
+    CMP.W #!MetroidQueen_State_CaptureRetract
+    BEQ +
+    CMP.W #!MetroidQueen_State_VomitExtend
+    BEQ +
+    CMP.W #!MetroidQueen_State_VomitHold
+    BEQ +
+    CMP.W #!MetroidQueen_State_VomitRetract
     BEQ +
     JMP.W .return
 +
@@ -1320,8 +1979,9 @@ MetroidQueen_NeckPatternPointers:
     dw MetroidQueen_NeckPattern_Forward
     dw MetroidQueen_NeckPattern_Up
     dw MetroidQueen_NeckPattern_Down
+    dw MetroidQueen_NeckPattern_Vomit
 MetroidQueen_NeckPatternLengths:
-    dw $0017,$0014,$0014
+    dw $0017,$0014,$0014,$0007
 
 ; Exact movement bytes from M2RoS bank $03: Y is a signed upper nybble and X
 ; is an unsigned lower nybble. The $81/$80 traversal sentinels are represented
@@ -1335,6 +1995,8 @@ MetroidQueen_NeckPattern_Up:
 MetroidQueen_NeckPattern_Down:
     db $33,$33,$32,$32,$32,$32,$33,$23,$23,$24,$23,$23
     db $23,$24,$13,$13,$13,$13,$13,$00
+MetroidQueen_NeckPattern_Vomit:
+    db $93,$93,$93,$D3,$00,$00,$00
 
 warnpc $B8FFE8
 

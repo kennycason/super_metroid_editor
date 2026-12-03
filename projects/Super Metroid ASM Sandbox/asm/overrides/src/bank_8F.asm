@@ -15657,16 +15657,12 @@ macro SmeditObjects_91F8_List_1()
     %PLMPopEntry($C848, $01, $26, $9002) ; PLM: Door Cap: Grey Right
     %PLMPopEntry($C842, $8E, $46, $9003) ; PLM: Door Cap: Grey Left
     %PLMPopEntry($C842, $8E, $16, $9004) ; PLM: Door Cap: Grey Left
-    %PLMPopEntry($EF0B, $38, $49, $0057) ; PLM: Gravity Suit (Visible)
     %PLMPopEntry($EEF7, $6D, $28, $0056) ; PLM: Speed Booster (Visible)
-    %PLMPopEntry($EF23, $52, $4A, $005C) ; PLM: Morph Ball (Visible)
     %PLMPopEntry($EEDB, $71, $10, $0051) ; PLM: Missile (Visible)
-    %PLMPopEntry($EEF3, $47, $37, $0058) ; PLM: Hi-Jump Boots (Visible)
-    %PLMPopEntry($EEEF, $31, $4C, $0055) ; PLM: Ice Beam (Visible)
-    %PLMPopEntry($EEFB, $33, $4B, $0059) ; PLM: Wave Beam (Visible)
-    %PLMPopEntry($EF13, $2E, $4C, $005E) ; PLM: Plasma Beam (Visible)
-    %PLMPopEntry($EEFF, $35, $4A, $005B) ; PLM: Spazer (Visible)
-    %PLMPopEntry($EEEB, $2C, $4C, $0053) ; PLM: Charge Beam (Visible)
+    %PLMPopEntry($EF23, $38, $49, $0057) ; PLM: Morph Ball (Visible)
+    %PLMPopEntry($EEE7, $3A, $49, $0053) ; PLM: Bomb (Visible)
+    %PLMPopEntry($EEDB, $3D, $4A, $0055) ; PLM: Missile (Visible)
+    %PLMPopEntry($EEDF, $3F, $4B, $0058) ; PLM: Super Missile (Visible)
     dw $0000
 endmacro
 
@@ -15682,16 +15678,12 @@ macro SmeditObjects_91F8_List_2()
     %PLMPopEntry($B647, $1E, $25, $8000) ; PLM: Scroll ext ↑
     %PLMPopEntry($C872, $8E, $46, $0000) ; PLM: Door Cap: Green Left
     %PLMPopEntry($C85A, $8E, $16, $0001) ; PLM: Door Cap: Yellow Left
-    %PLMPopEntry($EF0B, $38, $49, $0057) ; PLM: Gravity Suit (Visible)
     %PLMPopEntry($EEF7, $6D, $28, $0056) ; PLM: Speed Booster (Visible)
-    %PLMPopEntry($EF23, $52, $4A, $005C) ; PLM: Morph Ball (Visible)
     %PLMPopEntry($EEDB, $71, $10, $0051) ; PLM: Missile (Visible)
-    %PLMPopEntry($EEF3, $47, $37, $0058) ; PLM: Hi-Jump Boots (Visible)
-    %PLMPopEntry($EEEF, $31, $4C, $0055) ; PLM: Ice Beam (Visible)
-    %PLMPopEntry($EEFB, $33, $4B, $0059) ; PLM: Wave Beam (Visible)
-    %PLMPopEntry($EF13, $2E, $4C, $005E) ; PLM: Plasma Beam (Visible)
-    %PLMPopEntry($EEFF, $35, $4A, $005B) ; PLM: Spazer (Visible)
-    %PLMPopEntry($EEEB, $2C, $4C, $0053) ; PLM: Charge Beam (Visible)
+    %PLMPopEntry($EF23, $38, $49, $0057) ; PLM: Morph Ball (Visible)
+    %PLMPopEntry($EEE7, $3A, $49, $0053) ; PLM: Bomb (Visible)
+    %PLMPopEntry($EEDB, $3D, $4A, $0055) ; PLM: Missile (Visible)
+    %PLMPopEntry($EEDF, $3F, $4B, $0058) ; PLM: Super Missile (Visible)
     dw $0000
 endmacro
 
@@ -15706,16 +15698,12 @@ macro SmeditObjects_91F8_List_3()
     %PLMPopEntry($B647, $1E, $26, $8000) ; PLM: Scroll ext ↑
     %PLMPopEntry($B647, $1E, $25, $8000) ; PLM: Scroll ext ↑
     %PLMPopEntry($C872, $8E, $46, $0000) ; PLM: Door Cap: Green Left
-    %PLMPopEntry($EF0B, $38, $49, $0057) ; PLM: Gravity Suit (Visible)
-    %PLMPopEntry($EF23, $52, $4A, $005C) ; PLM: Morph Ball (Visible)
     %PLMPopEntry($C8A2, $8E, $17, $0000) ; PLM: Door Cap: Blue Left
     %PLMPopEntry($EEDB, $71, $10, $0051) ; PLM: Missile (Visible)
-    %PLMPopEntry($EEF3, $47, $37, $0058) ; PLM: Hi-Jump Boots (Visible)
-    %PLMPopEntry($EEEF, $31, $4C, $0055) ; PLM: Ice Beam (Visible)
-    %PLMPopEntry($EEFB, $33, $4B, $0059) ; PLM: Wave Beam (Visible)
-    %PLMPopEntry($EF13, $2E, $4C, $005E) ; PLM: Plasma Beam (Visible)
-    %PLMPopEntry($EEFF, $35, $4A, $005B) ; PLM: Spazer (Visible)
-    %PLMPopEntry($EEEB, $2C, $4C, $0053) ; PLM: Charge Beam (Visible)
+    %PLMPopEntry($EF23, $38, $49, $0057) ; PLM: Morph Ball (Visible)
+    %PLMPopEntry($EEE7, $3A, $49, $0053) ; PLM: Bomb (Visible)
+    %PLMPopEntry($EEDB, $3D, $4A, $0055) ; PLM: Missile (Visible)
+    %PLMPopEntry($EEDF, $3F, $4B, $0058) ; PLM: Super Missile (Visible)
     dw $0000
 endmacro
 
