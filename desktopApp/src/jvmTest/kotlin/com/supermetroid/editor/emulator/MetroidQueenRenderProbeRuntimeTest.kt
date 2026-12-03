@@ -359,7 +359,7 @@ class MetroidQueenRenderProbeRuntimeTest {
             // Milestone 8: a missile must collide with the articulated mouth,
             // not the Queen's broad native body rectangle. The hit is consumed,
             // deals M2's scaled 1/150 damage, and freezes the exact neck cursor
-            // for the room-scale three-second capture window.
+            // for the room-scale eight-second capture window.
             core.writeWram(SAMUS_PROJECTILE_TYPES, ByteArray(SAMUS_PROJECTILE_BYTES))
             writeWord(core, queen + 2, queenHomeX)
             writeWord(core, queen + 6, queenHomeY)
@@ -401,18 +401,18 @@ class MetroidQueenRenderProbeRuntimeTest {
             // edge-overlap position, capture advances through pull and jaw
             // retraction to the held-mouth state while Samus remains locked.
             writeByte(core, SAMUS_MOVEMENT_TYPE, MORPH_BALL_MOVEMENT_TYPE)
-            writeWord(core, SAMUS_X_POSITION, queenHomeX + QUEEN_STUNNED_MOUTH_X_OFFSET + 0x18)
-            writeWord(core, SAMUS_Y_POSITION, queenHomeY + QUEEN_STUNNED_MOUTH_Y_OFFSET + 0x10)
+            writeWord(core, SAMUS_X_POSITION, queenHomeX + QUEEN_STUNNED_MOUTH_X_OFFSET + 0x28)
+            writeWord(core, SAMUS_Y_POSITION, queenHomeY + QUEEN_STUNNED_MOUTH_Y_OFFSET + 0x18)
             core.run()
             assertEquals(QUEEN_PHASE_CAPTURE_PULL, word(core, queen + QUEEN_PHASE_OFFSET))
             assertEquals(SAMUS_LOCKED_HANDLER, word(core, SAMUS_CURRENT_STATE_HANDLER))
             var pullFrames = 0
-            while (word(core, queen + QUEEN_PHASE_OFFSET) != QUEEN_PHASE_CAPTURE_RETRACT && pullFrames < 32) {
+            while (word(core, queen + QUEEN_PHASE_OFFSET) != QUEEN_PHASE_CAPTURE_RETRACT && pullFrames < 48) {
                 core.run()
                 pullFrames++
             }
             assertEquals(QUEEN_PHASE_CAPTURE_RETRACT, word(core, queen + QUEEN_PHASE_OFFSET))
-            assertTrue(pullFrames in 1 until 32, "Samus was not pulled into the stunned mouth")
+            assertTrue(pullFrames in 1 until 48, "Samus was not pulled into the stunned mouth")
             core.run()
             assertEquals(QUEEN_PHASE_MOUTH_HELD, word(core, queen + QUEEN_PHASE_OFFSET))
 
@@ -561,7 +561,7 @@ class MetroidQueenRenderProbeRuntimeTest {
         const val QUEEN_PHASE_UNKNOWN = 0xFFFF
         const val QUEEN_FULL_HEALTH = 3000
         const val QUEEN_ATTACK_OPEN_FRAMES = 0x12
-        const val QUEEN_STUN_FRAMES = 0xB4
+        const val QUEEN_STUN_FRAMES = 0x1E0
         const val QUEEN_MISSILE_DAMAGE = 20
         const val QUEEN_MOUTH_BOMB_DAMAGE = 200
         const val QUEEN_STOMACH_BOMB_DAMAGE = 600

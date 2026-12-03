@@ -1,4 +1,4 @@
-; Project module: Metroid Queen Render
+; Project module: Metroid Queen
 ; SMEDIT description: Placeable Metroid Queen with authentic art, articulated attacks, mouth capture, stomach bombs, homing spit, cries, and aggression.
 ; SMEDIT enemy: $F7D3 | Metroid Queen | gfx=$0C40
 ;;;
@@ -18,7 +18,7 @@
 ;;; the original 16-frame initial bearing plus fourteen four-frame homing
 ;;; corrections, and can be shot down by Samus. Contact/shot/power-bomb
 ;;; behavior is native. The moving mouth now accepts missiles during a lunge,
-;;; freezes the articulated neck for a room-scale three-second stun, and captures
+;;; freezes the articulated neck for a generous eight-second stun, and captures
 ;;; only Morph/Spring Ball Samus. The Queen pulls the ball into her jaw,
 ;;; retracts with Samus pinned to the moving mouth, applies stomach acid, and
 ;;; accepts either a 200-damage mouth bomb or the authentic 600-damage stomach
@@ -62,7 +62,7 @@
 !MetroidQueen_Aggression_Desperate = $0002
 !MetroidQueen_AggressiveHealth = $07D0
 !MetroidQueen_DesperateHealth = $03E8
-!MetroidQueen_StunFrames = $00B4
+!MetroidQueen_StunFrames = $01E0
 !MetroidQueen_MissileDamage = $0014
 !MetroidQueen_MouthBombDamage = $00C8
 !MetroidQueen_StomachBombDamage = $0258
@@ -1013,12 +1013,12 @@ MetroidQueen_CheckOpenMouthMissile:
 .testPosition:
     LDA.B DP_Temp14
     SEC
-    SBC.W #$0018
+    SBC.W #$0020
     STA.B DP_Temp24
     LDA.W SamusProjectile_XPositions,Y
     SEC
     SBC.B DP_Temp24
-    CMP.W #$0030
+    CMP.W #$0040
     BCS .next
     LDA.B DP_Temp12
     SEC
@@ -1059,7 +1059,7 @@ MetroidQueen_CheckOpenMouthMissile:
     RTL
 
 ; The paralysis window freezes both the neck cursor and its hold timer. M2's
-; original $60 frames are expanded to three seconds for Super Metroid's larger
+; original $60 frames are expanded to eight seconds for Super Metroid's larger
 ; rooms and more momentum-heavy Morph Ball approach.
 ; Morph/Spring Ball contact with the stunned mouth begins capture; otherwise the
 ; interrupted lunge resumes when the window expires.
@@ -1098,21 +1098,21 @@ MetroidQueen_CheckMorphAtStunnedMouth:
     JSR.W MetroidQueen_CalculateCapturedMouthPosition
     LDA.B DP_Temp14
     SEC
-    SBC.W #$001C
+    SBC.W #$0030
     STA.B DP_Temp24
     LDA.W SamusXPosition
     SEC
     SBC.B DP_Temp24
-    CMP.W #$0038
+    CMP.W #$0060
     BCS .noCapture
     LDA.B DP_Temp12
     SEC
-    SBC.W #$0018
+    SBC.W #$0020
     STA.B DP_Temp24
     LDA.W SamusYPosition
     SEC
     SBC.B DP_Temp24
-    CMP.W #$0030
+    CMP.W #$0040
     BCS .noCapture
     LDA.W #$0000
     JSL.L Run_Samus_Command
