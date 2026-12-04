@@ -925,13 +925,14 @@ object RomValidator {
         val gfx = project.customGfx
         val samusSource = gfx.samusCommunitySource
         if (samusSource != null && samusSource.injectionArtifact == null) {
+            val sourceView = if (samusSource.catalogRevision != null) "Community Catalog" else "Preview Source"
             issues.add(Issue(
                 Severity.ERROR,
                 "Samus Export",
                 null,
                 "Project",
-                "${samusSource.displayName} is saved as a source-only community sheet and has no verified ROM injector. " +
-                    "Open Samus Sprites > Community Catalog and choose Make ROM Ready to verify and attach its payload, " +
+                "${samusSource.displayName} is saved for preview and needs a ROM payload. " +
+                    "Open Samus Sprites > $sourceView and choose Make ROM Ready to attach its payload, " +
                     "or restore base-ROM Samus before exporting.",
             ))
         }

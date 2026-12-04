@@ -222,6 +222,7 @@ internal fun CommunitySamusSheetPreview(
     session: CommunitySamusPreviewSession,
     onChooseAnother: () -> Unit,
     onUseInProject: (() -> Unit)? = null,
+    onMakeRomReady: (() -> Unit)? = null,
     onExportSource: (() -> Unit)? = null,
     onStatus: (String) -> Unit = {},
     isProjectSource: Boolean = false,
@@ -236,6 +237,7 @@ internal fun CommunitySamusSheetPreview(
         CommunitySheetHeader(
             session = session,
             onUseInProject = onUseInProject,
+            onMakeRomReady = onMakeRomReady,
             onExportSource = onExportSource,
             isProjectSource = isProjectSource,
             projectSource = projectSource,
@@ -263,6 +265,7 @@ internal fun CommunitySamusSheetPreview(
 private fun CommunitySheetHeader(
     session: CommunitySamusPreviewSession,
     onUseInProject: (() -> Unit)?,
+    onMakeRomReady: (() -> Unit)?,
     onExportSource: (() -> Unit)?,
     isProjectSource: Boolean,
     projectSource: CommunitySamusSpriteSource?,
@@ -270,11 +273,10 @@ private fun CommunitySheetHeader(
     onRestoreBase: (() -> Unit)?,
 ) {
     Surface(color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth()) {
-        Row(
-            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
+        FlowRow(
+            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Column(Modifier.width(COMMUNITY_HEADER_TEXT_WIDTH.dp)) {
                 FlowRow(
@@ -288,6 +290,7 @@ private fun CommunitySheetHeader(
                         fontSize = LocalEditorTheme.current.fontSize.value.heading,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                     CompactBadge(
                         if (isProjectSource) "PROJECT SOURCE" else "PREVIEW",
@@ -347,11 +350,20 @@ private fun CommunitySheetHeader(
                     }
                 }
             }
-            if (onExportSource != null && session.result.isValid) {
-                CompactAction("Export Source PNG…", onExportSource)
+            if (onMakeRomReady != null && session.result.isValid) {
+                CompactAction("Make ROM Ready…", onMakeRomReady)
             }
             if (onUseInProject != null && session.result.isValid && !isProjectSource) {
-                CompactAction(if (projectSource == null) "Use in Project" else "Replace Project Samus", onUseInProject)
+                val label = when {
+                    onMakeRomReady != null && projectSource != null -> "Replace with Preview Source"
+                    onMakeRomReady != null -> "Save as Preview Source"
+                    projectSource == null -> "Use in Project"
+                    else -> "Replace Project Samus"
+                }
+                CompactAction(label, onUseInProject)
+            }
+            if (onExportSource != null && session.result.isValid) {
+                CompactAction("Export Source PNG…", onExportSource)
             }
             if (isProjectSource && onRestoreBase != null) {
                 CompactAction("Restore Base ROM Samus", onRestoreBase)

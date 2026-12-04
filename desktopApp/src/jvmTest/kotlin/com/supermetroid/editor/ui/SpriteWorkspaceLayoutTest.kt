@@ -268,6 +268,24 @@ class SpriteWorkspaceLayoutTest {
             }
             assertEquals(1087 - COMMUNITY_ANIMATION_SIDEBAR_WIDTH - COMMUNITY_PANE_DIVIDER_WIDTH, animationDetails.size.width)
         }
+
+        withScene(480, FontSize.LARGER, content = {
+            CommunitySamusSheetPreview(
+                session = session,
+                onChooseAnother = {},
+                onUseInProject = {},
+                onMakeRomReady = {},
+                onExportSource = {},
+                projectSource = source,
+                onPreviewProjectSource = {},
+            )
+        }) { scene, _, _ ->
+            for (label in listOf("Make ROM Ready…", "Replace with Preview Source", "Export Source PNG…")) {
+                val action = nodes(scene).single { text(it) == label }
+                assertTrue(action.size.width > 0)
+                assertEquals(action.size.width.toFloat(), action.boundsInRoot.width, "$label is clipped")
+            }
+        }
     }
 
     @Test

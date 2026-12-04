@@ -576,7 +576,10 @@ object CommunitySamusSourceCodec {
         val artifact = requireNotNull(source.injectionArtifact) {
             "Community Samus source has no ROM injection artifact"
         }
-        require(artifact.formatId == CommunitySamusInjectionArtifact.MAP_RANDOMIZER_IPS_V1) {
+        require(
+            artifact.formatId == CommunitySamusInjectionArtifact.MAP_RANDOMIZER_IPS_V1 ||
+                artifact.formatId == CommunitySamusInjectionArtifact.SPRITESOMETHING_IPS_V1
+        ) {
             "Unsupported community Samus injection format '${artifact.formatId}'"
         }
         require(artifact.sourceSheetSha256.equals(source.sha256, ignoreCase = true)) {

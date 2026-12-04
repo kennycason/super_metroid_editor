@@ -710,7 +710,7 @@ fun Iterable<SmPatch>.enabledPatchIncompatibilities(): List<Pair<SmPatch, SmPatc
 data class CommunitySamusInjectionArtifact(
     /** Versioned injector output understood by the desktop ROM exporter. */
     val formatId: String,
-    /** Original IPS bytes from the pinned provider revision. */
+    /** IPS bytes downloaded from the provider or generated from the source PNG. */
     val ipsBase64: String,
     /** SHA-256 of the decoded IPS bytes. */
     val sha256: String,
@@ -719,7 +719,7 @@ data class CommunitySamusInjectionArtifact(
     val baseRomSize: Int,
     /** Required ROM body size before IPS records are applied. */
     val outputRomSize: Int,
-    /** Git commit that owns the generated IPS file. */
+    /** Git commit for the IPS provider or the injector used to generate it. */
     val providerRevision: String,
     /** Binds the injection payload to the PNG source saved beside it. */
     val sourceSheetSha256: String,
@@ -727,6 +727,7 @@ data class CommunitySamusInjectionArtifact(
 ) {
     companion object {
         const val MAP_RANDOMIZER_IPS_V1 = "map-randomizer-samus-ips-v1"
+        const val SPRITESOMETHING_IPS_V1 = "spritesomething-samus-ips-v1"
     }
 }
 
@@ -746,7 +747,7 @@ data class CommunitySamusSpriteSource(
     val catalogVersion: Int? = null,
     val catalogRevision: String? = null,
     val sourceUrl: String? = null,
-    /** Optional, portable ROM-ready build payload. Local PNG imports remain source-only. */
+    /** Optional, portable ROM-ready build payload. */
     val injectionArtifact: CommunitySamusInjectionArtifact? = null,
 )
 

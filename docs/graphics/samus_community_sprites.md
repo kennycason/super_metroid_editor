@@ -150,8 +150,9 @@ redistributing them.
 
 ### Stage B — native project source and round trip
 
-Stage B is complete. A validated local or catalog PNG can be promoted with **Use in
-Project**. The project embeds the original PNG bytes, SpriteSomething layout ID,
+Stage B is complete. A validated local PNG can be kept with **Save as Preview Source**,
+and a catalog PNG can be promoted with **Use in Project**. The project embeds the
+original PNG bytes, SpriteSomething layout ID,
 SHA-256, display name, authors, category, catalog name/version/revision, and upstream
 source URL. Logical images remain derived through the exact decoder rather than being
 duplicated as 637 separately serialized blobs. This keeps the project portable and
@@ -250,10 +251,24 @@ export SMEDIT_TEST_ROM='/path/to/clean/unheadered/Super Metroid.sfc'
 Vanilla, Invisible, Outline, and Zero Mission exports must byte-match independently
 applied pinned Map Randomizer patches and their hard-coded 4 MiB output hashes.
 
-Arbitrary local PNGs deliberately remain **SOURCE ONLY**. A native image-to-ROM writer
-is still needed before a local/private sheet (or future pixel editing) can become
-ROM-ready without a catalog-generated artifact. This distinction is visible in the UI
-and source-only projects fail export instead of silently keeping base-ROM Samus.
+### Private sheets in ROM exports
+
+In **Samus Sprites → Import Local PNG…**, choose a SpriteSomething / MapRando PNG and
+review its animations and palettes. Choose **Make ROM Ready… → Prepare and Use** to
+install the private sheet in the project. This also works from the preview of a local
+sheet already saved in an older project.
+
+Preparation requires a clean Super Metroid (JU) base ROM and a Python 3 executable
+with Tkinter, Pillow, NumPy, and PyYAML. You can enter a Python executable from a
+virtual environment in the dialog. Install the Python packages in that environment
+with `python3 -m pip install Pillow numpy PyYAML` and get Tkinter from the Python
+distribution. On first use, SMEDIT downloads and checksums the expanded SpriteSomething
+revision used by the Map Randomizer provider. The tool processes temporary copies of
+the PNG and ROM on the local machine. SMEDIT embeds the generated IPS and original PNG
+in the project, so subsequent desktop ROM builds work offline without Python.
+
+**Save as Preview Source** keeps the PNG for later use. The export validator asks you
+to prepare the saved source or restore base-ROM Samus before building.
 
 ## Compatibility decisions
 

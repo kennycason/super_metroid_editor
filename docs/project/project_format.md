@@ -15,12 +15,12 @@ name overrides, custom ASM, music edits, project UI settings, and ROM build-labe
 `customGfx.samusCommunitySource` is an optional project-owned SpriteSomething/MapRando
 Samus source. It embeds the original PNG with its layout ID, SHA-256, attribution, and
 catalog provenance so the project does not depend on a machine-local download cache.
-A compatible catalog selection also embeds a versioned injection artifact containing
-the pinned Map Randomizer IPS, both source and artifact hashes, provider revision,
-exact base-ROM identity, and 3 MiB → 4 MiB size contract. Local/private PNGs have no
-artifact and are explicitly source-only; ROM validation blocks those rather than
-silently omitting them. Removing `samusCommunitySource` is the complete "Restore Base
-ROM Samus" operation: export always rebuilds from the immutable ROM at `romPath`.
+A ROM-ready selection also embeds a versioned injection artifact containing either
+the pinned Map Randomizer IPS for a catalog sheet or an IPS generated locally by the
+pinned SpriteSomething injector. Both store the source and artifact hashes, provider
+revision, exact base-ROM identity, and 3 MiB → 4 MiB size contract. Preview-only sheets
+remain source-only until prepared for ROM export. Removing `samusCommunitySource`
+restores base-ROM Samus on the next build from the immutable ROM at `romPath`.
 
 `generalSettings` contains project-local editor preferences that should follow the project rather
 than the machine. Its `patchBrowser` section stores alphabetical sort direction and whether

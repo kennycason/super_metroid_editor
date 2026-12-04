@@ -21,6 +21,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -37,6 +38,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.supermetroid.editor.data.CommunitySamusInjectionArtifact
 import com.supermetroid.editor.data.CommunitySamusSpriteSource
 import com.supermetroid.editor.rom.CommunitySamusSourceCodec
 import com.supermetroid.editor.rom.GifEncoder
@@ -47,8 +49,10 @@ import com.supermetroid.editor.rom.SamusSpriteDecoder
 import com.supermetroid.editor.rom.SpriteAnimation
 import com.supermetroid.editor.rom.SpriteAnimationFrame
 import com.supermetroid.editor.rom.renderSpriteSheet
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import java.awt.image.BufferedImage
 import java.io.File
@@ -94,6 +98,12 @@ fun SamusSpriteViewer(
     var catalogError by remember { mutableStateOf<String?>(null) }
     var downloadingCatalogName by remember { mutableStateOf<String?>(null) }
     var confirmRestoreBase by remember { mutableStateOf(false) }
+    var prepareLocalSheet by remember(rp, System.identityHashCode(editorState.project)) {
+        mutableStateOf<CommunitySamusPreviewSession?>(null)
+    }
+    var pythonCommand by remember {
+        mutableStateOf(if (System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) "python" else "python3")
+    }
     val samusSourceVersion = editorState.samusSourceVersion
     val activeCommunitySource = remember(samusSourceVersion, editorState.project) {
         editorState.project.customGfx.samusCommunitySource
@@ -118,6 +128,7 @@ fun SamusSpriteViewer(
     }
 
     fun openCommunitySheet() {
+        if (communityLoading) return
         val file = chooseCommunitySamusPng() ?: return
         catalogVisible = false
         scope.launch {
@@ -283,13 +294,42 @@ fun SamusSpriteViewer(
                 exportStatus = if (source.injectionArtifact != null) {
                     "Project Samus: ${source.displayName} · ROM ready · save the project to keep it"
                 } else {
-                    "Project Samus source: ${source.displayName} · preview only until a compatible injector is available"
+                    "Project Samus source: ${source.displayName} · preview only · choose Make ROM Ready for export"
                 }
             } else {
                 val problem = created.exceptionOrNull()
                 exportStatus = "Could not use this sheet: ${problem?.message ?: problem?.let { it::class.simpleName } ?: "unknown error"}"
             }
             communityLoading = false
+        }
+    }
+
+    fun makeLocalSheetRomReady(session: CommunitySamusPreviewSession, python: String) {
+        val project = editorState.project
+        val originalSource = project.customGfx.samusCommunitySource
+        communityLoading = true
+        exportStatus = "Preparing ${session.sourceName} with SpriteSomething…"
+        scope.launch {
+            try {
+                val (source, preview) = runInterruptible(Dispatchers.IO) {
+                    val artifact = LocalSamusSheetInjector().prepare(session.pngBytes, rp.copyRomData(), python)
+                    val source = createCommunitySamusProjectSource(session, null, communityCatalog, artifact)
+                    source to communityLoader.load(source)
+                }
+                if (editorState.project !== project || project.customGfx.samusCommunitySource != originalSource) {
+                    exportStatus = "Project Samus changed while preparing the sheet. Try again from its preview."
+                    return@launch
+                }
+                editorState.setCommunitySamusSource(source)
+                communitySession = preview
+                exportStatus = "Project Samus: ${source.displayName} · ROM ready · save the project to keep it"
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (problem: Exception) {
+                exportStatus = "Could not prepare ${session.sourceName}: ${problem.message ?: problem::class.simpleName}"
+            } finally {
+                communityLoading = false
+            }
         }
     }
 
@@ -308,6 +348,19 @@ fun SamusSpriteViewer(
                 onFailure = { problem -> "Export failed: ${problem.message ?: problem::class.simpleName}" },
             )
         }
+    }
+
+    prepareLocalSheet?.let { session ->
+        LocalSamusRomReadyDialog(
+            fileName = session.sourceName,
+            python = pythonCommand,
+            onPythonChange = { pythonCommand = it },
+            onDismiss = { prepareLocalSheet = null },
+            onPrepare = {
+                prepareLocalSheet = null
+                makeLocalSheetRomReady(session, pythonCommand.trim())
+            },
+        )
     }
 
     if (confirmRestoreBase) {
@@ -455,7 +508,7 @@ fun SamusSpriteViewer(
 
                 if (communitySession != null) {
                     Surface(
-                        modifier = Modifier.clickable {
+                        modifier = Modifier.clickable(enabled = !communityLoading) {
                             communitySession = null
                             comparingRom = true
                             exportStatus = ""
@@ -566,16 +619,20 @@ fun SamusSpriteViewer(
 
         val activeCommunitySession = communitySession
         if (activeCommunitySession != null) {
+            val canPrepareLocalSheet = !communityLoading && activeCommunitySession.result.isValid &&
+                activeCommunitySession.catalogRevision == null &&
+                (!displayedProjectSource || activeCommunitySource?.injectionArtifact == null)
             CommunitySamusSheetPreview(
                 session = activeCommunitySession,
                 onChooseAnother = ::openCommunitySheet,
-                onUseInProject = if (activeCommunitySession.result.isValid && !displayedProjectSource) ::useSessionInProject else null,
+                onUseInProject = if (!communityLoading && activeCommunitySession.result.isValid && !displayedProjectSource) ::useSessionInProject else null,
+                onMakeRomReady = if (canPrepareLocalSheet) ({ prepareLocalSheet = activeCommunitySession }) else null,
                 onExportSource = ::exportCommunitySource,
                 onStatus = { exportStatus = it },
                 isProjectSource = displayedProjectSource,
                 projectSource = activeCommunitySource,
-                onPreviewProjectSource = if (!displayedProjectSource && activeCommunitySource != null) ::previewProjectSource else null,
-                onRestoreBase = if (displayedProjectSource) {
+                onPreviewProjectSource = if (!communityLoading && !displayedProjectSource && activeCommunitySource != null) ::previewProjectSource else null,
+                onRestoreBase = if (!communityLoading && displayedProjectSource) {
                     { confirmRestoreBase = true }
                 } else {
                     null
@@ -783,12 +840,57 @@ fun SamusSpriteViewer(
     }
 }
 
+@Composable
+private fun LocalSamusRomReadyDialog(
+    fileName: String,
+    python: String,
+    onPythonChange: (String) -> Unit,
+    onDismiss: () -> Unit,
+    onPrepare: () -> Unit,
+) {
+    val fontSize = LocalEditorTheme.current.fontSize.value
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Make Samus ROM Ready", fontSize = fontSize.heading) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "Prepare $fileName and set it as the project’s Samus for ROM export.",
+                    fontSize = fontSize.body,
+                )
+                Text(
+                    "SMEDIT downloads the pinned SpriteSomething tool on first use. " +
+                        "It processes the sheet and a clean Super Metroid (JU) base ROM locally.",
+                    fontSize = fontSize.body,
+                )
+                OutlinedTextField(
+                    value = python,
+                    onValueChange = onPythonChange,
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Python 3 command or executable path", fontSize = fontSize.detail) },
+                    singleLine = true,
+                )
+                Text("Python needs Tkinter, Pillow, NumPy, and PyYAML.", fontSize = fontSize.detail)
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = python.isNotBlank(), onClick = onPrepare) {
+                Text("Prepare and Use", fontSize = fontSize.body)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel", fontSize = fontSize.body) }
+        },
+    )
+}
+
 // ─── Export helpers ──────────────────────────────────────────────────
 
 private fun createCommunitySamusProjectSource(
     session: CommunitySamusPreviewSession,
     catalogSnapshot: CommunitySamusCatalogSnapshot?,
     communityCatalog: CommunitySamusCatalogRepository,
+    localArtifact: CommunitySamusInjectionArtifact? = null,
 ): CommunitySamusSpriteSource {
     require(session.result.isValid) { "${session.sourceName} is not a valid community Samus sheet" }
     val metadata = session.metadata
@@ -796,7 +898,7 @@ private fun createCommunitySamusProjectSource(
         it.revision.equals(session.catalogRevision, ignoreCase = true)
     }
     val matchingSprite = matchingSnapshot?.sprites?.firstOrNull { it.name == metadata?.name }
-    val injectionArtifact = if (
+    val injectionArtifact = localArtifact ?: if (
         matchingSnapshot != null &&
         matchingSprite != null
     ) {

@@ -295,7 +295,7 @@ timing, palette state, hitboxes, and edit/export ownership.
 | S-05 | 435 extracted Samus tile assets | **Verified** | All 435 DMA entries and 435 named payloads form a byte-exact one-to-one ownership graph. |
 | S-06 | Power/Varia/Gravity palettes | **Partial** | The three normal suit rows are exact; heat, charge, speed, hurt, death, and other runtime programs remain. |
 | S-07 | All-pose render atlas | **Partial** | Tilemap and reconstructed-VRAM hashes cover all 1,982 frame occurrences; independently reviewed pixel goldens remain. |
-| S-08 | Samus edit/export | **Partial** | Project-owned source identity, hashing, exact PNG export, base restore, and guarded 3 MiB → 4 MiB catalog injection are verified. Native pixel editing / arbitrary local-sheet injection remain. |
+| S-08 | Samus edit/export | **Partial** | Project-owned sources round-trip losslessly. Guarded 3 MiB → 4 MiB export covers catalog sheets and private sheets prepared with the pinned SpriteSomething injector. |
 | S-09 | Community sheet import | **Verified catalog path** | The decoder matches all 637 named regions for four real sheets. The 126-entry catalog, exact-revision cache, attribution, portable source/artifact storage, and four byte-exact Map Randomizer ROM exports are pinned. Local sheets remain source-only. |
 
 ### Audio and remaining banks
