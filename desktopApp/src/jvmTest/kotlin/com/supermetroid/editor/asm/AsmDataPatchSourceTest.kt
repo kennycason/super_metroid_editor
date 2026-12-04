@@ -530,8 +530,15 @@ class AsmDataPatchSourceTest {
             assertEquals("bank_80.asm", f.workspace.selectedFileId)
             click("patch-header-toggle"); render(); click("patch-disable-cancel"); render(); assertTrue(timer.enabled)
             click("patch-header-toggle"); render(); click("patch-disable-confirm"); render(); assertFalse(timer.enabled)
+            renderUntil("Timer UI did not reflect the disabled vanilla value") {
+                tag("native-patch-seconds").config[SemanticsProperties.EditableText].text == "60"
+            }
             assertEquals("60", tag("native-patch-seconds").config[SemanticsProperties.EditableText].text)
-            click("patch-header-toggle"); render(); assertEquals("95", tag("native-patch-seconds").config[SemanticsProperties.EditableText].text)
+            click("patch-header-toggle")
+            renderUntil("Timer UI did not restore the authored value") {
+                tag("native-patch-seconds").config[SemanticsProperties.EditableText].text == "95"
+            }
+            assertEquals("95", tag("native-patch-seconds").config[SemanticsProperties.EditableText].text)
             val fanfare = f.patch(FANFARE_CONFIG_TYPE); f.editor.selectPatch(fanfare.id); render(); input(FANFARE_FRAMES_KEY, "120"); render()
             assertEquals(List(10) { 120 }, f.bridge.catalog.field(dataPatchKey(FANFARE_CONFIG_TYPE, FANFARE_FRAMES_KEY), f.bridge.texts()).values)
             val controller = f.patch(ControllerBindings.CONFIG_TYPE); f.editor.selectPatch(controller.id); render()

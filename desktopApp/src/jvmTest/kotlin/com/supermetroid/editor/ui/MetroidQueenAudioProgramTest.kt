@@ -3,6 +3,7 @@ package com.supermetroid.editor.ui
 import com.supermetroid.editor.rom.NativeSpcEmulator
 import com.supermetroid.editor.rom.RomParser
 import com.supermetroid.editor.rom.SpcData
+import com.supermetroid.editor.rom.TestRomHelper
 import java.io.File
 import kotlin.math.abs
 import kotlin.test.Test
@@ -20,7 +21,7 @@ class MetroidQueenAudioProgramTest {
         assumeTrue(root != null, "Repository root not found")
         val projectFile = File(root, "projects/Super Metroid ASM Sandbox/Super Metroid ASM Sandbox.smedit")
         val project = ProjectFileService.loadProject(projectFile)
-        val parser = RomParser(File(project.romPath).readBytes())
+        val parser = RomParser(TestRomHelper.requireRomBytes())
 
         val normal = assertNotNull(project.soundEffectPrograms["2:80"])
         val hurt = assertNotNull(project.soundEffectPrograms["3:30"])

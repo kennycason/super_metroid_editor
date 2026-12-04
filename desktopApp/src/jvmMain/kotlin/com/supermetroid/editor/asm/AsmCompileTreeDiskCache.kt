@@ -42,24 +42,26 @@ internal object AsmCompileTreeDiskCache {
         require(directory.isDirectory && !Files.isSymbolicLink(directory.toPath()))
         require(target.isFile && !Files.isSymbolicLink(target.toPath()))
         require(target.length() in 1..MAX_FILE_BYTES)
-        DataInputStream(GZIPInputStream(target.inputStream().buffered())).use { input ->
-            require(input.readInt() == MAGIC)
-            require(input.readInt() == VERSION)
-            require(input.readString() == key)
-            val rom = input.readByteArray(MAX_ROM_BYTES)
-            require(rom.size == expectedRomSize)
-            val symbols = input.readByteArray(MAX_SYMBOL_BYTES)
-            val lineCount = input.readInt()
-            require(lineCount in 0..MAX_OUTPUT_LINES)
-            var outputBytes = 0
-            val output = List(lineCount) {
-                input.readString().also { line ->
-                    outputBytes += line.toByteArray(Charsets.UTF_8).size
-                    require(outputBytes <= MAX_OUTPUT_BYTES)
+        target.inputStream().buffered().use { compressed ->
+            DataInputStream(GZIPInputStream(compressed)).use { input ->
+                require(input.readInt() == MAGIC)
+                require(input.readInt() == VERSION)
+                require(input.readString() == key)
+                val rom = input.readByteArray(MAX_ROM_BYTES)
+                require(rom.size == expectedRomSize)
+                val symbols = input.readByteArray(MAX_SYMBOL_BYTES)
+                val lineCount = input.readInt()
+                require(lineCount in 0..MAX_OUTPUT_LINES)
+                var outputBytes = 0
+                val output = List(lineCount) {
+                    input.readString().also { line ->
+                        outputBytes += line.toByteArray(Charsets.UTF_8).size
+                        require(outputBytes <= MAX_OUTPUT_BYTES)
+                    }
                 }
+                require(input.read() == -1)
+                AsmCompileTreeCacheEntry(rom, output, symbols)
             }
-            require(input.read() == -1)
-            AsmCompileTreeCacheEntry(rom, output, symbols)
         }.also { target.setLastModified(System.currentTimeMillis()) }
     }.getOrNull()
 

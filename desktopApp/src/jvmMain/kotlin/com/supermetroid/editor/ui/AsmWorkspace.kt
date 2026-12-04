@@ -3568,7 +3568,7 @@ private fun AsmSourceCanvas(
     }
     val bankBudget = state.sourceBankBudget(source.id, visualEditorLine)
     // Links can depend on other banks, including ones absent from the startup index.
-    val visualEditors = remember(source, editorLines, semanticIndex, visualEditorAddresses,
+    val visualEditors = remember(index, source, editorLines, semanticIndex, visualEditorAddresses,
         state.workspaceKind, state.sourceEditorLinks) {
         AsmVisualEditorResolver(source, editorLines, semanticIndex, visualEditorAddresses,
             if (state.workspaceKind == AsmWorkspaceKind.PROJECT) ({ line -> state.sourceEditorLinks?.invoke(source.id, line).orEmpty() }) else null)
