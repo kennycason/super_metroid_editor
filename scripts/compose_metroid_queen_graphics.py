@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import re
+from collections import deque
 from pathlib import Path
 
 
@@ -140,13 +141,18 @@ HEAD_TILE_PALETTES = (
     0xD, 0xD, 0x3, 0x3, 0x3, 0x7, 0x3, 0x3, 0x3, 0x3, 0x4, 0x4, 0x3, 0x3, 0x3, 0x0,
 )
 
-# Palettes used by the body provide exactly fifteen visible colors. Head tiles
-# that use another EJRTQ palette are mapped to their nearest entry here.
+# SNES OBJ palette entry zero is always transparent. The M2 Queen body was
+# background art, however, so its enclosed source-color-zero regions are real
+# black shading rather than holes. Reserve one visible entry for that black and
+# merge the almost-unused light red into its nearest remaining source color.
 GLOBAL_SOURCE_PALETTES = (0, 1, 3, 4, 5)
-GLOBAL_COLORS = (0x000000,) + tuple(
+OPAQUE_BLACK_INDEX = 1
+MERGED_SOURCE_COLOR = EJRTQ_PALETTES[0][1]
+GLOBAL_COLORS = (0x000000, 0x000000) + tuple(
     color
     for palette_id in GLOBAL_SOURCE_PALETTES
     for color in EJRTQ_PALETTES[palette_id][1:]
+    if color != MERGED_SOURCE_COLOR
 )
 
 
@@ -258,13 +264,43 @@ def rgb(color: int) -> tuple[int, int, int]:
 def source_color_index(palette_id: int, value: int) -> int:
     if value == 0:
         return 0
-    if palette_id in GLOBAL_SOURCE_PALETTES:
-        return 1 + GLOBAL_SOURCE_PALETTES.index(palette_id) * 3 + value - 1
     target = rgb(EJRTQ_PALETTES[palette_id][value])
     return min(
-        range(1, len(GLOBAL_COLORS)),
+        range(OPAQUE_BLACK_INDEX + 1, len(GLOBAL_COLORS)),
         key=lambda index: sum((a - b) ** 2 for a, b in zip(target, rgb(GLOBAL_COLORS[index]))),
     )
+
+
+def fill_enclosed_transparency(pixels: list[list[int]]) -> None:
+    """Turn enclosed body color zero into visible black, preserving its outline."""
+    height = len(pixels)
+    width = len(pixels[0])
+    exterior: set[tuple[int, int]] = set()
+    pending: deque[tuple[int, int]] = deque()
+
+    def add_if_transparent(x: int, y: int) -> None:
+        point = (x, y)
+        if pixels[y][x] == 0 and point not in exterior:
+            exterior.add(point)
+            pending.append(point)
+
+    for x in range(width):
+        add_if_transparent(x, 0)
+        add_if_transparent(x, height - 1)
+    for y in range(height):
+        add_if_transparent(0, y)
+        add_if_transparent(width - 1, y)
+
+    while pending:
+        x, y = pending.popleft()
+        for next_x, next_y in ((x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)):
+            if 0 <= next_x < width and 0 <= next_y < height:
+                add_if_transparent(next_x, next_y)
+
+    for y, row in enumerate(pixels):
+        for x, value in enumerate(row):
+            if value == 0 and (x, y) not in exterior:
+                row[x] = OPAQUE_BLACK_INDEX
 
 
 def parse_metatiles(path: Path) -> list[int]:
@@ -317,6 +353,7 @@ def render_body(
                             palette_id,
                             bg_tiles[tile_id][source_y][source_x],
                         )
+    fill_enclosed_transparency(body)
     return body
 
 
@@ -485,6 +522,7 @@ def self_test() -> None:
     assert encoded[:16] == source
     assert encoded[16:32] == bytes(16)
     assert len(GLOBAL_COLORS) == 16
+    assert GLOBAL_COLORS[OPAQUE_BLACK_INDEX] == 0x000000
     assert len(snes_palette_words()) == 16
     assert all(len(frame) == 36 for frame in HEAD_FRAMES.values())
     assert len(HEAD_TILE_SLOTS) == 24
@@ -498,6 +536,16 @@ def self_test() -> None:
     assert tile_patch(base, bytes(alternate), changed_runs) == (
         bytes([1]) * TILE_BYTES_SNES + bytes([2]) * TILE_BYTES_SNES
     )
+    enclosed = [
+        [0, 0, 0, 0, 0],
+        [0, 2, 2, 2, 0],
+        [0, 2, 0, 2, 0],
+        [0, 2, 2, 2, 0],
+        [0, 0, 0, 0, 0],
+    ]
+    fill_enclosed_transparency(enclosed)
+    assert enclosed[2][2] == OPAQUE_BLACK_INDEX
+    assert enclosed[0][0] == 0
 
 
 def main() -> None:

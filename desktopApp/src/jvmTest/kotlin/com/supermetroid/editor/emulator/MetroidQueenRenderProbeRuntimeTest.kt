@@ -2,8 +2,11 @@ package com.supermetroid.editor.emulator
 
 import com.supermetroid.editor.libretro.LibretroCore
 import com.supermetroid.editor.libretro.LibretroCoreDiscovery
+import com.supermetroid.editor.asm.AsmProjectWorkspaceRepository
 import com.supermetroid.editor.rom.RomParser
+import com.supermetroid.editor.rom.SpcData
 import com.supermetroid.editor.ui.ProjectFileService
+import com.supermetroid.editor.ui.SoundEffects
 import java.awt.image.BufferedImage
 import java.io.File
 import javax.imageio.ImageIO
@@ -27,11 +30,21 @@ class MetroidQueenRenderProbeRuntimeTest {
         assumeTrue(state.isFile, "ASM Sandbox slot 0 state not found")
         assumeTrue(corePath != null, "Snes9x libretro core not found")
 
+        // Source changes in the checked-in canonical module must be mirrored
+        // into the disposable build cache before invoking the build-only path.
+        assertNotNull(AsmProjectWorkspaceRepository().load(projectFile.absolutePath))
+
         // Always compile the checked-in ASM sources for this test. Loading the last
         // manually exported ROM made source edits appear to regress until someone
         // happened to press Export ROM in the editor.
         val logs = mutableListOf<String>()
         val projectModel = ProjectFileService.loadProject(projectFile)
+        val normalRoar = assertNotNull(projectModel.soundEffectPrograms["2:80"])
+        val hurtRoar = assertNotNull(projectModel.soundEffectPrograms["3:30"])
+        assertEquals(2, normalRoar.voices.size)
+        assertEquals(2, hurtRoar.voices.size)
+        assertTrue(normalRoar.voices.flatMap { it.steps }.any { it.opcode == 0xFC })
+        assertTrue(hurtRoar.voices.flatMap { it.steps }.any { it.opcode == 0xFC })
         val baseRom = File(projectModel.romPath)
         assumeTrue(baseRom.isFile, "ASM Sandbox base ROM not found")
         val build = assertNotNull(
@@ -44,6 +57,9 @@ class MetroidQueenRenderProbeRuntimeTest {
             ),
             logs.joinToString("\n"),
         )
+        val builtEffects = SoundEffects.catalog(SpcData.buildInitialSpcRam(RomParser(build.resultRom)), projectModel)
+        assertEquals("Metroid Queen roar", builtEffects.first { it.identity.key == "2:80" }.identity.name)
+        assertEquals("Metroid Queen hurt roar", builtEffects.first { it.identity.key == "3:30" }.identity.name)
         val rom = File.createTempFile("smedit-metroid-queen-", ".smc").apply {
             writeBytes(build.resultRom)
             deleteOnExit()
@@ -172,6 +188,11 @@ class MetroidQueenRenderProbeRuntimeTest {
             writeWord(core, LAYER1_Y_POSITION, savedCameraY)
             writeWord(core, IDEAL_LAYER1_X_POSITION, savedIdealCameraX)
             writeWord(core, IDEAL_LAYER1_Y_POSITION, savedIdealCameraY)
+            // Keep the first healthy cycle deterministic: M2's calm selector
+            // performs one height-selected strike and one neutral strike.
+            writeWord(core, SAMUS_X_POSITION, savedSamusX)
+            writeWord(core, SAMUS_Y_POSITION, queenHomeY)
+            writeWord(core, SAMUS_INVINCIBILITY_TIMER, 0xFFFF)
 
             // Milestone 4 reaches the first jaw strike through the real AI and
             // verifies the compact frame-B descriptors before NMI consumes them.
@@ -243,7 +264,7 @@ class MetroidQueenRenderProbeRuntimeTest {
             assertTrue(returnedHome, "Queen never returned to her home position")
             assertTrue(sawSpit, "Queen never entered her three-blob spit phase")
             assertEquals(QUEEN_FORWARD_NECK_LENGTH, maxNeckCursor[0])
-            assertEquals(QUEEN_UP_NECK_LENGTH, maxNeckCursor[1])
+            assertEquals(QUEEN_DOWN_NECK_LENGTH, maxNeckCursor[2])
             assertTrue(sawNeckRetraction, "Queen never retracted along an articulated neck path")
 
             // Force a clean retreat completion and inspect the native enemy-
@@ -253,6 +274,12 @@ class MetroidQueenRenderProbeRuntimeTest {
             core.writeWram(ENEMY_PROJECTILE_IDS, ByteArray(ENEMY_PROJECTILE_BYTES))
             writeWord(core, SAMUS_X_POSITION, queenHomeX + 0xA0)
             writeWord(core, SAMUS_Y_POSITION, queenHomeY)
+            val spitCameraX = (queenHomeX - 0x80).coerceAtLeast(0)
+            val spitCameraY = (queenHomeY - 0x60).coerceAtLeast(0)
+            writeWord(core, LAYER1_X_POSITION, spitCameraX)
+            writeWord(core, LAYER1_Y_POSITION, spitCameraY)
+            writeWord(core, IDEAL_LAYER1_X_POSITION, spitCameraX)
+            writeWord(core, IDEAL_LAYER1_Y_POSITION, spitCameraY)
             writeWord(core, queen + 2, queenHomeX)
             writeWord(core, queen + QUEEN_PHASE_OFFSET, QUEEN_PHASE_RETREAT)
             val firstSpitSpawn = core.runUntil(listOf(SPAWN_ENEMY_PROJECTILE), 10_000_000, 60)
@@ -260,6 +287,10 @@ class MetroidQueenRenderProbeRuntimeTest {
             val spitSound = core.runUntil(listOf(QUEUE_SOUND_LIB2_MAX6), 10_000_000, 60)
             assertEquals(DebugHaltReason.BREAKPOINT, spitSound.haltReason)
             assertEquals(QUEEN_SPIT_SOUND, spitSound.cpu.a and 0xFFFF)
+            assertEquals(DebugHaltReason.STEP, core.stepInstruction().haltReason)
+            val spitRoar = core.runUntil(listOf(QUEUE_SOUND_LIB2_MAX6), 10_000_000, 60)
+            assertEquals(DebugHaltReason.BREAKPOINT, spitRoar.haltReason)
+            assertEquals(QUEEN_NORMAL_ROAR, spitRoar.cpu.a and 0xFFFF)
             assertEquals(QUEEN_PHASE_SPIT_OPEN, word(core, queen + QUEEN_PHASE_OFFSET))
             assertEquals(QUEEN_SPIT_OPEN_FRAMES, word(core, queen + QUEEN_TIMER_OFFSET))
             val spitSlots = enemyProjectileIds(core).mapIndexedNotNull { index, id ->
@@ -285,6 +316,21 @@ class MetroidQueenRenderProbeRuntimeTest {
                 assertEquals(QUEEN_SPIT_HOMING_AFTER_FIRST_CORRECTION, word(core, ENEMY_PROJECTILE_TIMERS + offset))
                 assertEquals(QUEEN_SPIT_SPRITEMAP, word(core, ENEMY_PROJECTILE_SPRITEMAPS + offset))
             }
+
+            // Exhausting M2's homing corrections changes a blob to a straight
+            // coast; it remains alive until it crosses the viewport margin.
+            val coastingOffset = spitSlots.first() * 2
+            val projectileCameraX = word(core, LAYER1_X_POSITION)
+            val projectileCameraY = word(core, LAYER1_Y_POSITION)
+            writeWord(core, ENEMY_PROJECTILE_X + coastingOffset, projectileCameraX + 0x80)
+            writeWord(core, ENEMY_PROJECTILE_Y + coastingOffset, projectileCameraY + 0x60)
+            writeWord(core, ENEMY_PROJECTILE_TIMERS + coastingOffset, 0)
+            core.run()
+            assertEquals(QUEEN_SPIT_PROJECTILE_ID, word(core, ENEMY_PROJECTILE_IDS + coastingOffset))
+            assertEquals(0xFFFF, word(core, ENEMY_PROJECTILE_TIMERS + coastingOffset))
+            writeWord(core, ENEMY_PROJECTILE_X + coastingOffset, projectileCameraX + 0x130)
+            core.run()
+            assertEquals(0, word(core, ENEMY_PROJECTILE_IDS + coastingOffset))
 
             // Once all three shootable blobs are gone, the mouth closes and the
             // encounter returns to the health-scaled idle phase.
@@ -320,6 +366,61 @@ class MetroidQueenRenderProbeRuntimeTest {
                 assertEquals(expected.openFrames, word(core, queen + QUEEN_TIMER_OFFSET))
                 assertEquals(expected.neckSteps, word(core, queen + QUEEN_NECK_OFFSET) and 0xFF)
             }
+
+            // Walking Foley is deliberately sparse: three alternating thuds
+            // across the 48-pixel advance/retreat, with no queue call between
+            // gait boundaries. These are stock, bank-stable library-3 cues.
+            writeWord(core, queen + 2, queenHomeX)
+            writeWord(core, queen + QUEEN_PHASE_OFFSET, QUEEN_PHASE_ADVANCE)
+            writeWord(core, queen + QUEEN_TIMER_OFFSET, 0x30)
+            val hardStep = core.runUntil(listOf(QUEUE_SOUND_LIB3_MAX3), 10_000_000, 1)
+            assertEquals(DebugHaltReason.BREAKPOINT, hardStep.haltReason)
+            assertEquals(QUEEN_FOOTSTEP_HARD, hardStep.cpu.a and 0xFFFF)
+            core.run()
+            writeWord(core, queen + QUEEN_PHASE_OFFSET, QUEEN_PHASE_ADVANCE)
+            writeWord(core, queen + QUEEN_TIMER_OFFSET, 0x20)
+            val softStep = core.runUntil(listOf(QUEUE_SOUND_LIB3_MAX3), 10_000_000, 1)
+            assertEquals(DebugHaltReason.BREAKPOINT, softStep.haltReason)
+            assertEquals(QUEEN_FOOTSTEP_SOFT, softStep.cpu.a and 0xFFFF)
+            core.run()
+            writeWord(core, queen + QUEEN_PHASE_OFFSET, QUEEN_PHASE_ADVANCE)
+            writeWord(core, queen + QUEEN_TIMER_OFFSET, 0x1F)
+            val betweenSteps = core.runUntil(listOf(QUEUE_SOUND_LIB3_MAX3), 10_000_000, 1)
+            assertEquals(DebugHaltReason.FRAME_LIMIT, betweenSteps.haltReason)
+
+            // A live-health comparison chooses the sharper custom roar on the
+            // first frame below the desperate threshold, independent of the
+            // aggression cache and the currently loaded song.
+            core.writeWram(ENEMY_PROJECTILE_IDS, ByteArray(ENEMY_PROJECTILE_BYTES))
+            writeWord(core, queen + 2, queenHomeX)
+            writeWord(core, queen + QUEEN_HEALTH_OFFSET, QUEEN_DESPERATE_HEALTH - 1)
+            writeWord(core, queen + QUEEN_PHASE_OFFSET, QUEEN_PHASE_RETREAT)
+            val desperateRoar = core.runUntil(listOf(QUEUE_SOUND_LIB3_MAX3), 10_000_000, 2)
+            assertEquals(DebugHaltReason.BREAKPOINT, desperateRoar.haltReason)
+            assertEquals(QUEEN_HURT_ROAR, desperateRoar.cpu.a and 0xFFFF)
+            core.run()
+            core.writeWram(ENEMY_PROJECTILE_IDS, ByteArray(ENEMY_PROJECTILE_BYTES))
+
+            // The articulated head extends beyond the native body rectangle.
+            // Its own contact box must still hurt an upright Samus at the tip.
+            writeWord(core, queen + 2, queenHomeX)
+            writeWord(core, queen + 6, queenHomeY)
+            writeWord(core, queen + QUEEN_HEALTH_OFFSET, QUEEN_FULL_HEALTH)
+            writeWord(core, queen + QUEEN_PHASE_OFFSET, QUEEN_PHASE_ATTACK_OPEN)
+            writeWord(core, queen + QUEEN_TIMER_OFFSET, QUEEN_ATTACK_OPEN_FRAMES)
+            writeWord(core, queen + QUEEN_NECK_OFFSET, QUEEN_FORWARD_NECK_LENGTH)
+            writeByte(core, SAMUS_MOVEMENT_TYPE, 0)
+            writeWord(core, SAMUS_X_RADIUS, STANDING_SAMUS_X_RADIUS)
+            writeWord(core, SAMUS_Y_RADIUS, STANDING_SAMUS_Y_RADIUS)
+            writeWord(core, SAMUS_ENERGY, 99)
+            writeWord(core, SAMUS_INVINCIBILITY_TIMER, 0)
+            writeWord(core, SAMUS_KNOCKBACK_TIMER, 0)
+            writeWord(core, SAMUS_X_POSITION, queenHomeX + QUEEN_FORWARD_HEAD_CONTACT_X_OFFSET)
+            writeWord(core, SAMUS_Y_POSITION, queenHomeY + QUEEN_FORWARD_HEAD_CONTACT_Y_OFFSET)
+            core.run()
+            assertTrue(word(core, SAMUS_ENERGY) < 99, "Extended Queen head did not damage upright Samus")
+            assertTrue(word(core, SAMUS_INVINCIBILITY_TIMER) in 0x5F..0x60)
+            assertTrue(word(core, SAMUS_KNOCKBACK_TIMER) in 4..5)
 
             // Keep visual verification available without producing test artifacts by
             // default. This catches failures where the enemy exists and executes AI,
@@ -359,7 +460,7 @@ class MetroidQueenRenderProbeRuntimeTest {
             // Milestone 8: a missile must collide with the articulated mouth,
             // not the Queen's broad native body rectangle. The hit is consumed,
             // deals M2's scaled 1/150 damage, and freezes the exact neck cursor
-            // for the room-scale eight-second capture window.
+            // for M2's original $60-frame capture window.
             core.writeWram(SAMUS_PROJECTILE_TYPES, ByteArray(SAMUS_PROJECTILE_BYTES))
             writeWord(core, queen + 2, queenHomeX)
             writeWord(core, queen + 6, queenHomeY)
@@ -391,6 +492,18 @@ class MetroidQueenRenderProbeRuntimeTest {
             core.run()
             assertEquals(QUEEN_STUN_FRAMES - 1, word(core, queen + QUEEN_TIMER_OFFSET))
             assertEquals(0, word(core, queen + QUEEN_NECK_OFFSET) and 0xFF)
+
+            // A missed capture gets exactly the remaining 95 frames, then
+            // resumes the interrupted open-mouth lunge on the expiry frame.
+            val activeStun = core.serializeState()
+            writeWord(core, SAMUS_X_POSITION, queenHomeX + 0x180)
+            writeWord(core, SAMUS_Y_POSITION, queenHomeY + 0x80)
+            repeat(QUEEN_STUN_FRAMES - 2) { core.run() }
+            assertEquals(QUEEN_PHASE_STUNNED, word(core, queen + QUEEN_PHASE_OFFSET))
+            assertEquals(1, word(core, queen + QUEEN_TIMER_OFFSET))
+            core.run()
+            assertEquals(QUEEN_PHASE_ATTACK_OPEN, word(core, queen + QUEEN_PHASE_OFFSET))
+            core.unserializeState(activeStun)
 
             // The native Queen body rectangle overlaps the approach lane. Contact
             // during stun/capture must not damage or knock Samus away from the mouth.
@@ -443,15 +556,24 @@ class MetroidQueenRenderProbeRuntimeTest {
             core.run()
             assertEquals(QUEEN_PHASE_STUNNED, word(core, queen + QUEEN_PHASE_OFFSET))
             var approachFrames = 0
+            var heardBite = false
             while (word(core, queen + QUEEN_PHASE_OFFSET) == QUEEN_PHASE_STUNNED && approachFrames < 16) {
                 approachX -= QUEEN_MOUTH_APPROACH_STEP
                 writeWord(core, SAMUS_X_POSITION, approachX)
                 writeWord(core, SAMUS_Y_POSITION, extendedMouthActorY + QUEEN_MOUTH_APPROACH_Y_OFFSET)
-                core.run()
+                val bite = core.runUntil(listOf(QUEUE_SOUND_LIB2_MAX6), 10_000_000, 1)
+                if (bite.haltReason == DebugHaltReason.BREAKPOINT) {
+                    assertEquals(QUEEN_BITE_SOUND, bite.cpu.a and 0xFFFF)
+                    heardBite = true
+                    core.run()
+                } else {
+                    assertEquals(DebugHaltReason.FRAME_LIMIT, bite.haltReason)
+                }
                 approachFrames++
             }
             assertEquals(QUEEN_PHASE_CAPTURE_RETRACT, word(core, queen + QUEEN_PHASE_OFFSET))
             assertTrue(approachFrames in 1 until 16, "Morph Ball never overlapped the extended mouth actor")
+            assertTrue(heardBite, "Queen capture did not queue its one-shot bite Foley")
             assertTrue(
                 word(core, SAMUS_X_POSITION) in
                     (extendedMouthActorX - MORPH_BALL_X_RADIUS)..
@@ -497,11 +619,11 @@ class MetroidQueenRenderProbeRuntimeTest {
             assertEquals(SAMUS_NORMAL_HANDLER, word(core, SAMUS_CURRENT_STATE_HANDLER))
 
             // Exercise the alternate mouth-bomb escape through real controller
-            // input. Captured Samus must create a native bomb before its explosion
-            // is consumed exactly once by the Queen.
+            // input. Captured Samus must create a native bomb, wait for its real
+            // zero-timer explosion, and leave that explosion visible after the hit.
             writeWord(core, EQUIPPED_ITEMS, word(core, EQUIPPED_ITEMS) or BOMBS_EQUIPPED)
             writeWord(core, SHOT_BINDING, SNES_X_MASK)
-            fireBomb(core)
+            val mouthBombOffset = fireBomb(core)
             assertEquals(QUEEN_PHASE_MOUTH_HELD, word(core, queen + QUEEN_PHASE_OFFSET))
             var mouthFuseFrames = 0
             while (word(core, queen + QUEEN_PHASE_OFFSET) == QUEEN_PHASE_MOUTH_HELD && mouthFuseFrames < 120) {
@@ -515,7 +637,11 @@ class MetroidQueenRenderProbeRuntimeTest {
                 QUEEN_FULL_HEALTH - QUEEN_MISSILE_DAMAGE - QUEEN_MOUTH_BOMB_DAMAGE,
                 word(core, queen + QUEEN_HEALTH_OFFSET),
             )
-            assertEquals(0, word(core, SAMUS_PROJECTILE_TYPES + FIRST_BOMB_SLOT_OFFSET))
+            assertEquals(
+                SPENT_BOMB_TYPE,
+                word(core, SAMUS_PROJECTILE_TYPES + mouthBombOffset) and 0xFF00,
+            )
+            assertEquals(0, word(core, SAMUS_BOMB_TIMERS + mouthBombOffset - FIRST_BOMB_SLOT_OFFSET))
 
             // Start a clean swallowed cycle by holding left, including the case
             // where left was already down as the bite completed. The pull into
@@ -550,7 +676,7 @@ class MetroidQueenRenderProbeRuntimeTest {
             assertEquals(queenHomeY + QUEEN_STOMACH_Y_OFFSET, word(core, SAMUS_Y_POSITION))
             assertEquals(SAMUS_NORMAL_HANDLER, word(core, SAMUS_CURRENT_STATE_HANDLER))
             assertEquals(SAMUS_HIDDEN_DRAWING_HANDLER, word(core, SAMUS_DRAWING_HANDLER))
-            fireBomb(core)
+            val stomachBombOffset = fireBomb(core)
             assertEquals(QUEEN_PHASE_STOMACH_HELD, word(core, queen + QUEEN_PHASE_OFFSET))
             var stomachFuseFrames = 0
             while (word(core, queen + QUEEN_PHASE_OFFSET) == QUEEN_PHASE_STOMACH_HELD && stomachFuseFrames < 120) {
@@ -559,6 +685,11 @@ class MetroidQueenRenderProbeRuntimeTest {
             }
             assertEquals(QUEEN_PHASE_VOMIT_EXTEND, word(core, queen + QUEEN_PHASE_OFFSET))
             assertTrue(stomachFuseFrames in 1 until 120, "Native stomach bomb never reached the Queen")
+            assertEquals(
+                SPENT_BOMB_TYPE,
+                word(core, SAMUS_PROJECTILE_TYPES + stomachBombOffset) and 0xFF00,
+            )
+            assertEquals(0, word(core, SAMUS_BOMB_TIMERS + stomachBombOffset - FIRST_BOMB_SLOT_OFFSET))
             assertEquals(SAMUS_LOCKED_HANDLER, word(core, SAMUS_CURRENT_STATE_HANDLER))
             assertEquals(SAMUS_DEFAULT_DRAWING_HANDLER, word(core, SAMUS_DRAWING_HANDLER))
             assertEquals(QUEEN_FULL_HEALTH - QUEEN_STOMACH_BOMB_DAMAGE, word(core, queen + QUEEN_HEALTH_OFFSET))
@@ -571,24 +702,72 @@ class MetroidQueenRenderProbeRuntimeTest {
             }
             assertEquals(QUEEN_PHASE_VOMIT_HOLD, word(core, queen + QUEEN_PHASE_OFFSET))
             assertEquals(QUEEN_VOMIT_NECK_LENGTH, word(core, queen + QUEEN_NECK_OFFSET) and 0xFF)
+            assertEquals(QUEEN_VOMIT_HOLD_FRAMES, word(core, queen + QUEEN_TIMER_OFFSET))
+
+            // M2's $50 Queen delay is longer than this port's 24-frame release.
+            // The path ends 48 pixels right and only eight pixels above its
+            // origin; Samus is then released while the neck remains extended.
+            val beforeVomitEjection = core.serializeState()
+            val vomitStartX = word(core, SAMUS_X_POSITION)
+            val vomitStartY = word(core, SAMUS_Y_POSITION)
+            repeat(QUEEN_VOMIT_EJECT_FRAMES) { core.run() }
+            assertEquals(QUEEN_PHASE_VOMIT_HOLD, word(core, queen + QUEEN_PHASE_OFFSET))
+            assertEquals(
+                QUEEN_VOMIT_HOLD_FRAMES - QUEEN_VOMIT_EJECT_FRAMES,
+                word(core, queen + QUEEN_TIMER_OFFSET),
+            )
+            assertEquals(vomitStartX + QUEEN_VOMIT_EJECT_X_DISTANCE, word(core, SAMUS_X_POSITION))
+            assertEquals(vomitStartY + QUEEN_VOMIT_EJECT_Y_DISTANCE, word(core, SAMUS_Y_POSITION))
+            assertEquals(SAMUS_NORMAL_HANDLER, word(core, SAMUS_CURRENT_STATE_HANDLER))
+            assertEquals(SAMUS_DEFAULT_DRAWING_HANDLER, word(core, SAMUS_DRAWING_HANDLER))
+
+            // Continue beyond the release frame. The Queen must finish the
+            // remaining hold, retract the neck, and return to retreat without
+            // corrupting the long AI return address or relocking Samus.
+            var postReleaseFrames = 0
+            while (
+                word(core, queen + QUEEN_PHASE_OFFSET) != QUEEN_PHASE_RETREAT &&
+                postReleaseFrames < QUEEN_POST_RELEASE_FRAME_LIMIT
+            ) {
+                core.run()
+                postReleaseFrames++
+            }
+            assertEquals(QUEEN_PHASE_RETREAT, word(core, queen + QUEEN_PHASE_OFFSET))
+            assertTrue(postReleaseFrames in 1 until QUEEN_POST_RELEASE_FRAME_LIMIT)
+            assertEquals(SAMUS_NORMAL_HANDLER, word(core, SAMUS_CURRENT_STATE_HANDLER))
+            assertEquals(SAMUS_DEFAULT_DRAWING_HANDLER, word(core, SAMUS_DRAWING_HANDLER))
+            core.unserializeState(beforeVomitEjection)
 
             // Four more completed stomach hits prove the 600/3000 tuning: the
             // fifth total cycle kills the Queen and unlocks/ejects Samus through
             // the native big-enemy death path.
             repeat(4) { cycle ->
-                if (cycle < 3) {
-                    writeWord(core, queen + QUEEN_PHASE_OFFSET, QUEEN_PHASE_STOMACH_HELD)
-                    armBomb(core, queenHomeX + QUEEN_STOMACH_X_OFFSET, queenHomeY + QUEEN_STOMACH_Y_OFFSET)
+                writeWord(core, queen + QUEEN_PHASE_OFFSET, QUEEN_PHASE_STOMACH_HELD)
+                writeWord(core, queen + QUEEN_INVINCIBILITY_OFFSET, 0)
+                armBomb(core, queenHomeX + QUEEN_STOMACH_X_OFFSET, queenHomeY + QUEEN_STOMACH_Y_OFFSET)
+                val expectedHealth = QUEEN_FULL_HEALTH - QUEEN_STOMACH_BOMB_DAMAGE * (cycle + 2)
+                var armedFrames = 0
+                while (word(core, queen + QUEEN_HEALTH_OFFSET) != expectedHealth && armedFrames < 4) {
                     core.run()
+                    armedFrames++
+                }
+                assertEquals(
+                    expectedHealth,
+                    word(core, queen + QUEEN_HEALTH_OFFSET),
+                    "Synthetic stomach hit $cycle missed after $armedFrames frames",
+                )
+                if (cycle < 3) {
                     assertEquals(
-                        QUEEN_FULL_HEALTH - QUEEN_STOMACH_BOMB_DAMAGE * (cycle + 2),
-                        word(core, queen + QUEEN_HEALTH_OFFSET),
+                        QUEEN_PHASE_VOMIT_EXTEND,
+                        word(core, queen + QUEEN_PHASE_OFFSET),
                     )
                 } else {
-                    writeWord(core, queen + QUEEN_PHASE_OFFSET, QUEEN_PHASE_STOMACH_HELD)
-                    armBomb(core, queenHomeX + QUEEN_STOMACH_X_OFFSET, queenHomeY + QUEEN_STOMACH_Y_OFFSET)
-                    core.run()
-                    assertEquals(0, word(core, queen), "Five stomach bombs did not kill the Queen")
+                    var deathFrames = 0
+                    while (word(core, queen) == QUEEN_ID && deathFrames < 16) {
+                        core.run()
+                        deathFrames++
+                    }
+                    assertEquals(0, word(core, queen), "Five stomach bombs did not finish the Queen death transition")
                     assertEquals(SAMUS_NORMAL_HANDLER, word(core, SAMUS_CURRENT_STATE_HANDLER))
                     assertEquals(SAMUS_DEFAULT_DRAWING_HANDLER, word(core, SAMUS_DRAWING_HANDLER))
                 }
@@ -621,10 +800,16 @@ class MetroidQueenRenderProbeRuntimeTest {
 
     private fun armBomb(core: LibretroCore, x: Int, y: Int) {
         writeWord(core, SAMUS_BOMB_COUNTER, 1)
+        writeWord(core, SAMUS_PROJECTILE_INSTRUCTION_POINTERS + FIRST_BOMB_SLOT_OFFSET, BOMB_EXPLOSION_INSTRUCTION_LIST)
+        writeWord(core, SAMUS_PROJECTILE_INSTRUCTION_TIMERS + FIRST_BOMB_SLOT_OFFSET, 1)
+        writeWord(core, SAMUS_PROJECTILE_PRE_INSTRUCTIONS + FIRST_BOMB_SLOT_OFFSET, BOMB_PRE_INSTRUCTION)
         writeWord(core, SAMUS_PROJECTILE_TYPES + FIRST_BOMB_SLOT_OFFSET, BOMB_TYPE)
+        writeWord(core, SAMUS_PROJECTILE_DIRECTIONS + FIRST_BOMB_SLOT_OFFSET, 0)
+        writeWord(core, SAMUS_PROJECTILE_X_RADII + FIRST_BOMB_SLOT_OFFSET, BOMB_INITIAL_EXPLOSION_RADIUS)
+        writeWord(core, SAMUS_PROJECTILE_Y_RADII + FIRST_BOMB_SLOT_OFFSET, BOMB_INITIAL_EXPLOSION_RADIUS)
         writeWord(core, SAMUS_PROJECTILE_X + FIRST_BOMB_SLOT_OFFSET, x)
         writeWord(core, SAMUS_PROJECTILE_Y + FIRST_BOMB_SLOT_OFFSET, y)
-        writeWord(core, SAMUS_BOMB_TIMERS, BOMB_EXPLOSION_TIMER)
+        writeWord(core, SAMUS_BOMB_TIMERS, 0)
     }
 
     private fun fireBomb(core: LibretroCore): Int {
@@ -635,7 +820,12 @@ class MetroidQueenRenderProbeRuntimeTest {
             (FIRST_BOMB_SLOT_OFFSET until SAMUS_PROJECTILE_BYTES step 2).firstOrNull { offset ->
                 word(core, SAMUS_PROJECTILE_TYPES + offset) and 0xFF00 == BOMB_TYPE
             },
-            "Captured Morph Ball input did not create a native bomb",
+            "Captured Morph Ball input did not create a native bomb: " +
+                "pose=${word(core, SAMUS_POSE).toString(16)}, " +
+                "movement=${byte(core, SAMUS_MOVEMENT_TYPE).toString(16)}, " +
+                "cooldown=${word(core, SAMUS_PROJECTILE_COOLDOWN_TIMER)}, " +
+                "bombs=${word(core, SAMUS_BOMB_COUNTER)}, " +
+                "handler=${word(core, SAMUS_CURRENT_STATE_HANDLER).toString(16)}",
         )
     }
 
@@ -672,6 +862,7 @@ class MetroidQueenRenderProbeRuntimeTest {
         const val QUEEN_NECK_OFFSET = 0x3C
         const val QUEEN_HEALTH_OFFSET = 0x14
         const val QUEEN_GFX_OFFSET = 0x20
+        const val QUEEN_INVINCIBILITY_OFFSET = 0x28
         const val QUEEN_PHASE_IDLE = 0x0000
         const val QUEEN_PHASE_ADVANCE = 0x0001
         const val QUEEN_PHASE_ATTACK_OPEN = 0x0002
@@ -690,8 +881,9 @@ class MetroidQueenRenderProbeRuntimeTest {
         const val QUEEN_PHASE_VOMIT_HOLD = 0x000F
         const val QUEEN_PHASE_UNKNOWN = 0xFFFF
         const val QUEEN_FULL_HEALTH = 3000
+        const val QUEEN_DESPERATE_HEALTH = 1000
         const val QUEEN_ATTACK_OPEN_FRAMES = 0x12
-        const val QUEEN_STUN_FRAMES = 0x1E0
+        const val QUEEN_STUN_FRAMES = 0x60
         const val QUEEN_MISSILE_DAMAGE = 20
         const val QUEEN_MOUTH_BOMB_DAMAGE = 200
         const val QUEEN_STOMACH_BOMB_DAMAGE = 600
@@ -712,9 +904,16 @@ class MetroidQueenRenderProbeRuntimeTest {
         const val QUEEN_STOMACH_Y_OFFSET = 0x08
         const val QUEEN_VOMIT_PATTERN = 3
         const val QUEEN_VOMIT_NECK_LENGTH = 7
+        const val QUEEN_VOMIT_HOLD_FRAMES = 0x50
+        const val QUEEN_VOMIT_EJECT_FRAMES = 0x18
+        const val QUEEN_VOMIT_EJECT_X_DISTANCE = 0x30
+        const val QUEEN_VOMIT_EJECT_Y_DISTANCE = -0x08
+        const val QUEEN_POST_RELEASE_FRAME_LIMIT = 0x80
         const val QUEEN_ATTACK_COUNT = 0x0002
         const val QUEEN_FORWARD_NECK_LENGTH = 0x17
-        const val QUEEN_UP_NECK_LENGTH = 0x14
+        const val QUEEN_DOWN_NECK_LENGTH = 0x14
+        const val QUEEN_FORWARD_HEAD_CONTACT_X_OFFSET = 0x54
+        const val QUEEN_FORWARD_HEAD_CONTACT_Y_OFFSET = -0x01
         const val QUEEN_SPIT_PROJECTILE_ID = 0xF4A6
         const val QUEEN_SPIT_COUNT = 3
         const val QUEEN_SPIT_OPEN_FRAMES = 0x20
@@ -725,7 +924,12 @@ class MetroidQueenRenderProbeRuntimeTest {
         const val QUEEN_SPIT_HOMING_AFTER_FIRST_CORRECTION = 0x0D03
         const val QUEEN_SPIT_PROPERTIES = 0x1060
         const val QUEEN_SPIT_SPRITEMAP = 0xFFF1
-        const val QUEEN_SPIT_SOUND = 0x007C
+        const val QUEEN_SPIT_SOUND = 0x004C
+        const val QUEEN_BITE_SOUND = 0x0053
+        const val QUEEN_NORMAL_ROAR = 0x0080
+        const val QUEEN_HURT_ROAR = 0x0030
+        const val QUEEN_FOOTSTEP_HARD = 0x0004
+        const val QUEEN_FOOTSTEP_SOFT = 0x0005
         const val ENEMY_PROJECTILE_SLOTS = 18
         const val ENEMY_PROJECTILE_BYTES = ENEMY_PROJECTILE_SLOTS * 2
         const val ENEMY_PROJECTILE_IDS = 0x1997
@@ -753,6 +957,8 @@ class MetroidQueenRenderProbeRuntimeTest {
         const val MORPH_BALL_MOVEMENT_TYPE = 0x04
         const val MORPH_BALL_X_RADIUS = 0x07
         const val MORPH_BALL_Y_RADIUS = 0x07
+        const val STANDING_SAMUS_X_RADIUS = 0x05
+        const val STANDING_SAMUS_Y_RADIUS = 0x18
         const val SAMUS_CURRENT_STATE_HANDLER = 0x0A42
         const val SAMUS_DRAWING_HANDLER = 0x0A5C
         const val SAMUS_NORMAL_HANDLER = 0xE695
@@ -763,15 +969,25 @@ class MetroidQueenRenderProbeRuntimeTest {
         const val SAMUS_KNOCKBACK_TIMER = 0x18AA
         const val SAMUS_PROJECTILE_X = 0x0B64
         const val SAMUS_PROJECTILE_Y = 0x0B78
+        const val SAMUS_PROJECTILE_X_RADII = 0x0BB4
+        const val SAMUS_PROJECTILE_Y_RADII = 0x0BC8
+        const val SAMUS_PROJECTILE_DIRECTIONS = 0x0C04
         const val SAMUS_PROJECTILE_TYPES = 0x0C18
+        const val SAMUS_PROJECTILE_INSTRUCTION_POINTERS = 0x0C40
+        const val SAMUS_PROJECTILE_INSTRUCTION_TIMERS = 0x0C54
+        const val SAMUS_PROJECTILE_PRE_INSTRUCTIONS = 0x0C68
         const val SAMUS_BOMB_TIMERS = 0x0C86
+        const val SAMUS_PROJECTILE_COOLDOWN_TIMER = 0x0CCC
         const val SAMUS_PROJECTILE_COUNTER = 0x0CCE
         const val SAMUS_BOMB_COUNTER = 0x0CD2
         const val SAMUS_PROJECTILE_BYTES = 0x14
         const val FIRST_BOMB_SLOT_OFFSET = 0x0A
         const val NORMAL_MISSILE_TYPE = 0x0100
         const val BOMB_TYPE = 0x0500
-        const val BOMB_EXPLOSION_TIMER = 0x0008
+        const val SPENT_BOMB_TYPE = 0x0600
+        const val BOMB_EXPLOSION_INSTRUCTION_LIST = 0xA06B
+        const val BOMB_PRE_INSTRUCTION = 0xB099
+        const val BOMB_INITIAL_EXPLOSION_RADIUS = 0x0008
         const val BOMBS_EQUIPPED = 0x1000
         const val SNES_X_MASK = 0x0040
         const val JOYPAD_BUTTONS = 12
@@ -784,6 +1000,7 @@ class MetroidQueenRenderProbeRuntimeTest {
         const val IDEAL_LAYER1_Y_POSITION = 0x0B0E
         const val SPAWN_ENEMY_PROJECTILE = 0x868027
         const val QUEUE_SOUND_LIB2_MAX6 = 0x8090CB
+        const val QUEUE_SOUND_LIB3_MAX3 = 0x809139
         const val VRAM_WRITE_TABLE = 0x00D0
         const val VRAM_WRITE_STACK = 0x0330
         const val VRAM_WRITE_RECORD_BYTES = 7

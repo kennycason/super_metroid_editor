@@ -2,6 +2,9 @@
 ; SMEDIT description: Placeable Metroid Queen with authentic art, articulated attacks, mouth capture, stomach bombs, homing spit, cries, and aggression.
 ; SMEDIT enemy: $F7D3 | Metroid Queen | gfx=$0C40
 ;;;
+;;; Audio dependency: the containing SMEDIT project owns the two-voice custom
+;;; effects 2:$80 (normal roar) and 3:$30 (hurt roar).
+;;;
 ;;; Milestone 8 keeps the proven Super Metroid integration seam and advances
 ;;; the M2 state cycle to wait -> advance -> open/close twice -> retreat ->
 ;;; three homing spit blobs. The independently rendered head now traverses the
@@ -14,11 +17,15 @@
 ;;; M2's 150/100/50 HP aggression thresholds are scaled exactly to this
 ;;; 3000-HP port: calm at 2000+, aggressive below 2000, and desperate below
 ;;; 1000. The tiers shorten her reset window; desperation also doubles the
-;;; attack animation rate and selects the strained Metroid cry. Spit follows
+;;; attack animation rate and selects a shorter, sharper authored Queen roar.
+;;; Both layered roars use the project-owned, song-independent SPC programs;
+;;; sparse native footsteps, bite, and acid-launch Foley mark transitions
+;;; without filling the sound queues every frame. Spit follows
 ;;; the original 16-frame initial bearing plus fourteen four-frame homing
-;;; corrections, and can be shot down by Samus. Contact/shot/power-bomb
+;;; corrections, then coasts until it actually leaves the screen; it can also
+;;; be shot down by Samus. Contact/shot/power-bomb
 ;;; behavior is native. The moving mouth now accepts missiles during a lunge,
-;;; freezes the articulated neck for a generous eight-second stun, and captures
+;;; freezes the articulated neck for M2's original 96-frame stun, and captures
 ;;; only Morph/Spring Ball Samus. The Queen latches the ball in her jaw,
 ;;; retracts with Samus pinned to the moving mouth, applies stomach acid, and
 ;;; accepts either a 200-damage mouth bomb or the authentic 600-damage stomach
@@ -62,12 +69,20 @@
 !MetroidQueen_Aggression_Desperate = $0002
 !MetroidQueen_AggressiveHealth = $07D0
 !MetroidQueen_DesperateHealth = $03E8
-!MetroidQueen_StunFrames = $01E0
+!MetroidQueen_StunFrames = $0060
 !MetroidQueen_MissileDamage = $0014
 !MetroidQueen_MouthBombDamage = $00C8
 !MetroidQueen_StomachBombDamage = $0258
-!MetroidQueen_VomitHoldFrames = $0018
+!MetroidQueen_VomitHoldFrames = $0050
+!MetroidQueen_VomitEjectFrames = $0018
+!MetroidQueen_VomitEjectStopTimer = !MetroidQueen_VomitHoldFrames-!MetroidQueen_VomitEjectFrames
 !MetroidQueen_VomitPattern = $0300
+!MetroidQueen_Sound_NormalRoar = $0080
+!MetroidQueen_Sound_HurtRoar = $0030
+!MetroidQueen_Sound_Spit = $004C
+!MetroidQueen_Sound_Bite = $0053
+!MetroidQueen_Sound_FootstepHard = $0004
+!MetroidQueen_Sound_FootstepSoft = $0005
 
 org Freespace_BankA0_F7D3
 EnemyHeaders_MetroidQueen:
@@ -129,6 +144,7 @@ MetroidQueen_MainAI:
     LDX.W EnemyIndex
     JSR.W MetroidQueen_UpdateAggression
     JSL.L MetroidQueen_DrawHead
+    JSL.L MetroidQueen_CheckHeadContact
     LDX.W EnemyIndex
     LDA.W Enemy.var0,X
     BEQ .idle
@@ -164,6 +180,7 @@ MetroidQueen_MainAI:
     RTL
 
 .advance:
+    JSL.L MetroidQueen_PlayMovementFootstep
     INC.W Enemy.XPosition,X
     DEC.W Enemy.var1,X
     BEQ +
@@ -236,6 +253,7 @@ MetroidQueen_MainAI:
     RTL
 
 .retreat:
+    JSL.L MetroidQueen_PlayMovementFootstep
     LDA.W Enemy.XPosition,X
     CMP.W Enemy.var2,X
     BEQ .finishRetreat
@@ -292,25 +310,45 @@ MetroidQueen_AttackOpenFramesByAggression:
 MetroidQueen_AttackClosedFramesByAggression:
     dw !MetroidQueen_AttackClosedFrames,!MetroidQueen_AttackClosedFrames,$0005
 
-; Cycle deterministically through M2's forward, upward, and downward neck
-; patterns. Enemy.init0 packs current pattern in the high byte and its traversal
-; cursor in the low byte; init1 retains the next selector across attack cycles.
+; M2 alternates a neutral strike with a height-selected strike while healthy;
+; below 100/150 HP it uses the height-selected branch every time, and below
+; 50/150 HP the neck also advances twice per frame. Translate that choice into
+; a room-independent comparison with Samus: attack upward at an airborne
+; target, downward at a low target, and forward through the middle band.
+; Enemy.init0 packs pattern/cursor; init1 retains the calm-tier toggle.
 MetroidQueen_SelectNextNeckPattern:
+    LDA.W Enemy.var5,X
+    BNE .selectByHeight
     LDA.W Enemy.init1,X
-    AND.W #$00FF
+    EOR.W #$0001
+    AND.W #$0001
+    STA.W Enemy.init1,X
+    BEQ .forward
+.selectByHeight:
+    LDA.W Enemy.YPosition,X
+    SEC
+    SBC.W #$000C
+    STA.B DP_Temp24
+    LDA.W SamusYPosition
+    CMP.B DP_Temp24
+    BCC .up
+    LDA.W Enemy.YPosition,X
+    CMP.W SamusYPosition
+    BCC .down
+    BEQ .down
+.forward:
+    LDA.W #$0000
+    BRA .store
+.up:
+    LDA.W #$0001
+    BRA .store
+.down:
+    LDA.W #$0002
+.store:
     PHA
     XBA
     STA.W Enemy.init0,X
     PLA
-    INC
-    CMP.W #$0003
-    BCC +
-    LDA.W #$0000
-+
-    STA.W Enemy.init1,X
-    LDA.W Enemy.init0,X
-    XBA
-    AND.W #$00FF
     RTS
 
 ; Queue one pose's changed head tiles to the Queen's own enemy-VRAM slot. Each
@@ -473,7 +511,7 @@ MetroidQueen_Spritemap_Breathe:
 
 MetroidQueen_Palette:
 ; SMEDIT_METROID_QUEEN_PALETTE
-    dw $0000,$2999,$18D2,$1C0A,$3BF7,$25B8,$142F,$637F
+    dw $0000,$0000,$18D2,$1C0A,$3BF7,$25B8,$142F,$637F
     dw $25D5,$0127,$42DB,$0DEB,$18E3,$45DB,$0012,$0029
 MetroidQueen_Palette_End:
 
@@ -493,13 +531,13 @@ MetroidQueen_Tiles:
     db $00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00
     db $00,$00,$06,$06,$28,$29,$05,$E5,$06,$1E,$10,$16,$08,$09,$08,$08
     db $07,$07,$39,$3F,$D6,$FF,$1A,$FF,$E1,$FF,$29,$3F,$16,$1F,$F7,$FF
-    db $00,$00,$70,$70,$1A,$FA,$C0,$F8,$4C,$4C,$23,$23,$31,$31,$6F,$EF
+    db $00,$00,$70,$70,$1B,$FA,$C0,$F8,$4C,$4C,$23,$23,$31,$31,$6F,$EF
     db $F1,$F1,$8D,$FD,$04,$FE,$07,$FF,$B3,$FF,$DC,$FF,$CE,$FF,$10,$FF
-    db $8E,$9E,$8B,$9B,$01,$09,$81,$89,$C0,$C4,$80,$84,$20,$24,$20,$24
+    db $8E,$9E,$8B,$9B,$81,$09,$C1,$89,$E0,$C4,$A0,$84,$30,$24,$30,$24
     db $61,$FF,$64,$FF,$76,$7F,$36,$BF,$1B,$DF,$5B,$DF,$CB,$EF,$CB,$EF
-    db $01,$0D,$10,$12,$38,$38,$C5,$C5,$83,$83,$82,$82,$CC,$CD,$B0,$B2
+    db $01,$0D,$10,$12,$38,$38,$C5,$C5,$83,$83,$82,$82,$CC,$CD,$B1,$B2
     db $F2,$FF,$ED,$FF,$C7,$FF,$3A,$FF,$7C,$FF,$7D,$FF,$32,$FF,$4C,$FE
-    db $00,$00,$C0,$C0,$F8,$F8,$80,$9E,$00,$60,$00,$80,$00,$00,$20,$20
+    db $00,$00,$C0,$C0,$F8,$F8,$80,$9E,$00,$60,$00,$80,$80,$00,$20,$20
     db $C0,$C0,$30,$F0,$07,$FF,$61,$FF,$9E,$FE,$00,$80,$60,$60,$DC,$FC
     db $00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00
     db $00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00
@@ -523,15 +561,15 @@ MetroidQueen_Tiles:
     db $00,$00,$00,$00,$00,$00,$01,$01,$03,$03,$04,$07,$08,$0F,$13,$1F
     db $01,$01,$0E,$0E,$38,$3B,$40,$4E,$07,$1F,$38,$38,$6C,$EC,$13,$73
     db $1E,$1F,$71,$7F,$C4,$FF,$B1,$FF,$E0,$FF,$C7,$FF,$13,$FF,$8C,$FF
-    db $90,$90,$40,$40,$1C,$9C,$44,$44,$02,$02,$F2,$F2,$2C,$2C,$84,$84
+    db $98,$90,$44,$40,$1E,$9C,$46,$44,$03,$02,$F3,$F2,$2E,$2C,$85,$84
     db $67,$F7,$BB,$FB,$61,$FD,$B9,$FD,$FC,$FE,$0C,$FE,$D1,$FD,$7A,$FE
     db $04,$44,$04,$44,$1A,$3A,$0F,$2F,$05,$25,$04,$44,$09,$49,$62,$E2
     db $BB,$FF,$BB,$FF,$C5,$FF,$D0,$FF,$DA,$FF,$BB,$FF,$B6,$FF,$1D,$FF
-    db $61,$69,$C6,$DE,$02,$06,$20,$20,$E6,$E6,$C2,$C2,$9B,$9B,$0C,$0F
+    db $71,$69,$E6,$DE,$1B,$06,$2E,$20,$EE,$E6,$D2,$C2,$BB,$9B,$2C,$0F
     db $86,$EF,$01,$DF,$E0,$E6,$D1,$F1,$11,$F7,$2D,$EF,$44,$DF,$D0,$DF
-    db $00,$0C,$00,$00,$01,$07,$4C,$4D,$69,$69,$EC,$EC,$18,$F8,$06,$06
+    db $02,$0C,$1F,$00,$E1,$07,$4C,$4D,$69,$69,$EC,$EC,$18,$F8,$FE,$06
     db $F1,$FD,$E0,$E0,$18,$1F,$B2,$FF,$96,$FF,$13,$FF,$07,$FF,$01,$07
-    db $74,$74,$76,$76,$06,$06,$02,$C2,$90,$F0,$A0,$A0,$E8,$E8,$58,$58
+    db $74,$74,$F6,$76,$06,$06,$02,$C2,$90,$F0,$A0,$A0,$E8,$E8,$58,$58
     db $8A,$FE,$09,$7F,$89,$8F,$21,$E3,$09,$F9,$5C,$FC,$16,$FE,$A6,$FE
     db $00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00
     db $00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00
@@ -543,27 +581,27 @@ MetroidQueen_Tiles:
     db $6F,$6F,$EF,$EF,$F6,$F6,$F1,$F1,$67,$67,$17,$17,$BB,$BB,$BC,$BC
     db $60,$00,$59,$19,$26,$26,$8C,$00,$9E,$0C,$9F,$0F,$0E,$04,$8A,$80
     db $00,$66,$19,$40,$26,$19,$00,$BF,$0C,$B2,$0F,$B0,$04,$3A,$80,$3A
-    db $02,$02,$03,$01,$03,$01,$03,$01,$03,$01,$03,$02,$01,$00,$20,$20
+    db $02,$02,$03,$01,$03,$01,$03,$01,$03,$01,$03,$02,$01,$00,$21,$20
     db $02,$01,$01,$02,$01,$02,$01,$02,$01,$02,$02,$01,$00,$01,$20,$1E
-    db $1C,$00,$43,$00,$4C,$0C,$2B,$03,$A5,$01,$64,$00,$D9,$00,$34,$00
+    db $1C,$00,$43,$00,$4C,$0C,$2B,$03,$A5,$01,$64,$00,$D9,$00,$F4,$00
     db $00,$FC,$00,$FF,$0C,$F3,$03,$FC,$01,$FE,$00,$FF,$00,$FF,$00,$3F
-    db $00,$00,$00,$00,$C0,$00,$21,$00,$93,$81,$CE,$42,$22,$02,$C9,$00
+    db $00,$00,$00,$00,$C0,$00,$21,$00,$93,$81,$CE,$42,$26,$02,$CD,$00
     db $00,$00,$00,$00,$00,$C0,$00,$E1,$81,$72,$42,$BD,$02,$F9,$00,$FB
     db $00,$00,$00,$00,$EF,$00,$FF,$EF,$18,$18,$70,$30,$E0,$20,$80,$00
     db $00,$00,$00,$00,$00,$EF,$EF,$10,$18,$E7,$30,$CF,$20,$DF,$00,$FF
     db $1D,$00,$00,$00,$80,$00,$C0,$80,$60,$40,$30,$20,$31,$20,$37,$30
     db $00,$1D,$00,$00,$00,$80,$80,$40,$40,$A0,$20,$D0,$20,$D3,$30,$C7
-    db $80,$90,$44,$4C,$41,$47,$00,$00,$09,$09,$48,$7B,$B9,$F9,$FE,$FE
+    db $A0,$90,$54,$4C,$79,$47,$3F,$00,$09,$09,$48,$7B,$B9,$F9,$FE,$FE
     db $4F,$DF,$A3,$EF,$80,$C7,$40,$40,$36,$3F,$84,$FF,$06,$FF,$01,$FF
-    db $80,$80,$98,$98,$88,$88,$11,$71,$80,$9C,$20,$23,$20,$A0,$C0,$C0
+    db $83,$80,$99,$98,$88,$88,$91,$71,$E0,$9C,$3C,$23,$37,$A0,$D4,$C0
     db $7C,$FC,$66,$FE,$77,$FF,$0E,$7F,$03,$9F,$C0,$E3,$48,$E8,$2B,$EB
-    db $22,$62,$01,$31,$03,$0F,$00,$03,$C0,$C0,$00,$F0,$00,$0F,$40,$40
+    db $A2,$62,$C1,$31,$73,$0F,$1C,$03,$CF,$C0,$00,$F0,$F0,$0F,$5F,$40
     db $1D,$7F,$0E,$3F,$80,$8F,$E0,$E3,$30,$F0,$0F,$FF,$00,$0F,$A0,$E0
-    db $B4,$04,$83,$00,$A7,$00,$A7,$00,$13,$00,$80,$00,$8F,$8F,$10,$10
+    db $F7,$04,$C7,$00,$EF,$00,$EF,$00,$D7,$00,$EF,$00,$FF,$8F,$F0,$10
     db $04,$B8,$00,$BB,$00,$B7,$00,$B7,$00,$3B,$00,$90,$8F,$00,$10,$0F
-    db $00,$00,$9C,$00,$39,$00,$30,$00,$98,$00,$5C,$00,$8F,$80,$E5,$E0
+    db $FE,$00,$FF,$00,$F9,$00,$F0,$00,$F8,$00,$FC,$00,$FF,$80,$FD,$E0
     db $00,$01,$00,$9C,$00,$3F,$00,$3F,$00,$9F,$00,$5F,$80,$0F,$E0,$07
-    db $0D,$00,$01,$00,$83,$00,$62,$00,$30,$00,$18,$00,$09,$00,$06,$00
+    db $0D,$00,$81,$00,$E3,$00,$72,$00,$38,$00,$1C,$00,$0D,$00,$06,$00
     db $00,$FF,$00,$7F,$00,$9F,$00,$EF,$00,$F7,$00,$FB,$00,$FB,$00,$FE
     db $00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00
     db $00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00
@@ -577,23 +615,23 @@ MetroidQueen_Tiles:
     db $01,$BC,$02,$D8,$04,$21,$01,$EC,$01,$DA,$00,$D5,$00,$D4,$00,$1E
     db $3D,$10,$32,$10,$3B,$10,$39,$10,$36,$10,$39,$20,$3E,$00,$01,$00
     db $10,$2F,$10,$2F,$10,$2F,$10,$2F,$10,$2F,$20,$1F,$00,$3F,$00,$01
-    db $0C,$00,$C7,$C0,$72,$60,$51,$10,$A9,$00,$30,$00,$D1,$01,$26,$06
+    db $3C,$00,$CF,$C0,$76,$60,$53,$10,$AB,$00,$31,$00,$D7,$01,$2E,$06
     db $00,$CF,$C0,$37,$60,$9B,$10,$ED,$00,$FD,$00,$FE,$01,$F8,$06,$F1
-    db $B1,$00,$41,$00,$C3,$00,$13,$10,$26,$20,$C4,$C0,$08,$00,$18,$08
+    db $B5,$00,$49,$00,$D3,$00,$33,$10,$E6,$20,$C4,$C0,$08,$00,$18,$08
     db $00,$FB,$00,$F7,$00,$EF,$10,$CF,$20,$1F,$C0,$3F,$00,$FF,$08,$F7
-    db $E0,$00,$80,$00,$10,$00,$0D,$01,$14,$00,$25,$00,$08,$00,$90,$00
+    db $E0,$00,$80,$00,$10,$00,$0D,$01,$17,$00,$27,$00,$0E,$00,$9F,$00
     db $00,$FF,$00,$FF,$00,$FF,$01,$FE,$00,$FC,$00,$FD,$00,$F9,$00,$F0
-    db $52,$10,$C8,$88,$C5,$85,$E4,$04,$F2,$02,$B1,$01,$D8,$00,$6C,$00
+    db $56,$10,$CC,$88,$C7,$85,$E7,$04,$F3,$02,$B1,$01,$D8,$00,$6C,$00
     db $10,$EB,$88,$73,$85,$78,$04,$F8,$02,$FC,$01,$FE,$00,$FF,$00,$FF
-    db $B8,$38,$C0,$C0,$0C,$00,$77,$00,$87,$00,$42,$00,$80,$80,$00,$00
+    db $B8,$38,$FC,$C0,$FF,$00,$FF,$00,$8F,$00,$CF,$00,$C6,$80,$06,$00
     db $38,$C7,$C0,$03,$00,$0C,$00,$77,$00,$F7,$00,$72,$80,$39,$00,$F9
-    db $D0,$D0,$B1,$B1,$E2,$E2,$72,$76,$22,$26,$E4,$EC,$00,$00,$D0,$D0
+    db $DA,$D0,$BB,$B1,$EB,$E2,$7B,$76,$3B,$26,$F7,$EC,$3E,$00,$FC,$D0
     db $25,$F5,$44,$F5,$14,$F6,$80,$F6,$C0,$E6,$00,$EC,$C1,$C1,$03,$D3
-    db $60,$E8,$53,$DB,$A1,$B1,$00,$E0,$00,$00,$00,$00,$00,$00,$00,$02
+    db $70,$E8,$73,$DB,$ED,$B1,$1F,$E0,$F7,$00,$C7,$00,$0F,$00,$0D,$02
     db $07,$EF,$04,$DF,$02,$B3,$00,$E0,$08,$08,$38,$38,$F0,$F0,$F0,$F2
-    db $20,$20,$20,$20,$26,$00,$7F,$07,$68,$08,$70,$00,$38,$00,$3F,$00
+    db $60,$20,$E0,$20,$A6,$00,$FF,$07,$E8,$08,$F0,$00,$F8,$00,$FF,$00
     db $20,$9F,$20,$1F,$00,$7F,$07,$78,$08,$77,$00,$7F,$00,$3F,$00,$3F
-    db $1A,$18,$05,$04,$23,$23,$10,$10,$14,$10,$26,$20,$AF,$20,$2F,$20
+    db $1E,$18,$07,$04,$23,$23,$18,$10,$1C,$10,$3E,$20,$BF,$20,$3F,$20
     db $18,$E3,$04,$F9,$23,$DC,$10,$E7,$10,$E7,$20,$C7,$20,$CF,$20,$CF
     db $84,$00,$C2,$00,$C1,$00,$F1,$C0,$08,$00,$08,$00,$00,$00,$C5,$00
     db $00,$FC,$00,$FE,$00,$FF,$C0,$3F,$00,$FF,$00,$FF,$00,$FF,$00,$FF
@@ -609,23 +647,23 @@ MetroidQueen_Tiles:
     db $40,$B8,$18,$E6,$80,$7F,$7E,$01,$81,$3E,$9A,$24,$BA,$04,$9B,$00
     db $00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$07,$00
     db $00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$07
-    db $A9,$08,$5A,$10,$74,$20,$78,$20,$F1,$41,$E0,$00,$C0,$00,$82,$80
+    db $B9,$08,$7A,$10,$74,$20,$79,$20,$F3,$41,$E4,$00,$C0,$00,$82,$80
     db $08,$E7,$10,$4F,$20,$5F,$20,$5E,$41,$BC,$00,$FB,$00,$FF,$80,$7F
-    db $31,$10,$65,$20,$4A,$40,$8A,$80,$16,$00,$25,$00,$2F,$00,$5D,$10
+    db $31,$10,$65,$20,$CA,$40,$8A,$80,$16,$00,$25,$00,$2F,$00,$5D,$10
     db $10,$EF,$20,$DF,$40,$3F,$80,$7F,$00,$FF,$00,$FF,$00,$FF,$10,$EF
-    db $C4,$C4,$89,$89,$98,$98,$13,$13,$2B,$2B,$11,$11,$05,$05,$04,$04
+    db $DF,$C4,$BD,$89,$BC,$98,$77,$13,$6F,$2B,$D3,$11,$87,$05,$C5,$04
     db $20,$E4,$42,$CB,$43,$DB,$88,$9B,$90,$BB,$2C,$3D,$78,$7D,$3A,$3E
-    db $34,$00,$37,$00,$1B,$00,$0C,$00,$03,$00,$00,$00,$20,$00,$7F,$00
+    db $B4,$00,$F7,$00,$5B,$00,$EC,$00,$FB,$00,$7F,$00,$3F,$00,$7F,$00
     db $00,$7F,$00,$3F,$00,$BF,$00,$1F,$00,$07,$00,$80,$00,$E0,$00,$FF
-    db $00,$00,$01,$00,$E2,$00,$84,$00,$0D,$00,$1B,$00,$F2,$00,$CC,$00
+    db $04,$00,$0D,$00,$EB,$00,$97,$00,$7F,$00,$DF,$00,$FE,$00,$FC,$00
     db $00,$FB,$00,$F3,$00,$F6,$00,$EC,$00,$8D,$00,$3B,$00,$F3,$00,$CF
-    db $27,$27,$2F,$2F,$AD,$EF,$80,$C4,$00,$C8,$00,$88,$00,$90,$10,$01
+    db $FF,$27,$FF,$2F,$BD,$EF,$BB,$C4,$37,$C8,$77,$88,$6F,$90,$FE,$01
     db $27,$27,$2F,$2F,$EF,$EF,$C4,$C4,$C8,$C8,$88,$88,$90,$90,$11,$11
-    db $C1,$E0,$C0,$E1,$80,$90,$08,$00,$05,$23,$90,$81,$01,$91,$12,$03
+    db $DF,$E0,$DE,$E1,$EF,$90,$FF,$00,$DD,$23,$FE,$81,$6F,$91,$FE,$03
     db $E1,$E1,$E1,$E1,$90,$90,$08,$08,$27,$27,$91,$91,$91,$91,$13,$13
-    db $25,$00,$28,$00,$08,$00,$08,$00,$88,$00,$89,$00,$99,$00,$BC,$00
+    db $E5,$00,$E9,$00,$49,$00,$48,$00,$C8,$00,$89,$00,$99,$00,$BC,$00
     db $00,$3F,$00,$3E,$00,$BE,$00,$BF,$00,$BF,$00,$FF,$00,$FF,$00,$FF
-    db $3C,$20,$63,$20,$50,$10,$00,$00,$00,$00,$80,$00,$CE,$0E,$1E,$1E
+    db $3C,$20,$63,$20,$50,$10,$20,$00,$90,$00,$C0,$00,$CE,$0E,$1E,$1E
     db $20,$DF,$20,$C3,$10,$E0,$00,$D0,$00,$68,$00,$B1,$0E,$C0,$1E,$80
     db $FD,$00,$3A,$00,$C4,$00,$38,$00,$00,$00,$00,$00,$38,$38,$7C,$7C
     db $00,$FF,$00,$FE,$00,$FC,$00,$38,$00,$00,$00,$80,$38,$00,$7C,$00
@@ -639,21 +677,21 @@ MetroidQueen_Tiles:
     db $09,$C0,$00,$F6,$00,$3F,$00,$FF,$00,$07,$00,$00,$00,$00,$00,$00
     db $D3,$93,$11,$11,$00,$00,$0E,$0E,$18,$08,$E0,$00,$00,$00,$00,$00
     db $93,$40,$11,$00,$00,$E0,$0E,$F0,$08,$F0,$00,$E0,$00,$00,$00,$00
-    db $1F,$07,$30,$10,$78,$18,$FF,$7C,$C4,$C4,$BF,$81,$C1,$01,$01,$00
+    db $1F,$07,$3C,$10,$7C,$18,$FF,$7C,$C7,$C4,$BF,$81,$C1,$01,$01,$00
     db $07,$18,$10,$23,$18,$63,$7C,$83,$C4,$38,$81,$7E,$01,$C0,$00,$01
-    db $64,$00,$3C,$04,$99,$18,$60,$60,$F0,$F0,$87,$80,$70,$00,$80,$00
+    db $64,$00,$3C,$04,$F9,$18,$F0,$60,$F0,$F0,$87,$80,$70,$00,$80,$00
     db $00,$FF,$04,$FB,$18,$87,$60,$0F,$F0,$07,$80,$77,$00,$F0,$00,$80
-    db $1C,$10,$08,$08,$83,$03,$C3,$03,$C7,$07,$F9,$01,$06,$00,$01,$00
+    db $1D,$10,$0B,$08,$87,$03,$C7,$03,$CF,$07,$F9,$01,$06,$00,$01,$00
     db $10,$EE,$08,$F4,$03,$F8,$03,$F8,$07,$F0,$01,$FE,$00,$07,$00,$01
-    db $C0,$C0,$E0,$E0,$30,$30,$00,$00,$00,$80,$00,$C0,$80,$C0,$00,$00
+    db $E1,$C0,$F0,$E0,$B8,$30,$86,$00,$00,$80,$00,$C0,$80,$C0,$00,$00
     db $1E,$DE,$0F,$EF,$47,$77,$79,$79,$0E,$8E,$20,$E0,$20,$E0,$C0,$C0
-    db $00,$00,$00,$00,$00,$00,$01,$01,$07,$07,$00,$00,$00,$00,$00,$00
+    db $81,$00,$FF,$00,$7C,$00,$01,$01,$07,$07,$00,$00,$00,$00,$00,$00
     db $7E,$7E,$00,$00,$83,$83,$FE,$FF,$78,$7F,$0F,$0F,$00,$00,$00,$00
-    db $02,$02,$00,$00,$30,$30,$0F,$0F,$80,$80,$00,$00,$00,$00,$00,$00
+    db $F2,$02,$99,$00,$FE,$30,$7F,$0F,$80,$80,$00,$00,$00,$00,$00,$00
     db $0D,$0F,$66,$66,$01,$31,$80,$8F,$7F,$FF,$80,$80,$00,$00,$00,$00
-    db $00,$00,$07,$00,$FC,$00,$03,$00,$FC,$00,$00,$00,$00,$00,$00,$00
+    db $EE,$00,$F7,$00,$FC,$00,$03,$00,$FC,$00,$00,$00,$00,$00,$00,$00
     db $00,$11,$00,$0F,$00,$FF,$00,$FF,$00,$FC,$00,$00,$00,$00,$00,$00
-    db $39,$00,$C6,$00,$38,$00,$C0,$00,$00,$00,$00,$00,$00,$00,$00,$00
+    db $F9,$00,$C6,$00,$38,$00,$C0,$00,$00,$00,$00,$00,$00,$00,$00,$00
     db $00,$3F,$00,$FE,$00,$F8,$00,$C0,$00,$00,$00,$00,$00,$00,$00,$00
     db $00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00
     db $00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00
@@ -779,7 +817,11 @@ InitAI_EnemyProjectile_MetroidQueenSpit:
 
 PreInstruction_EnemyProjectile_MetroidQueenSpit:
     JSR.W Move_EnemyProjectile_AccordingToAngleAndSpeed
+    JSR.W MetroidQueenSpit_IsWithinScreenMargin
+    BCC .delete
     LDA.W EnemyProjectile_Timers,X
+    CMP.W #$FFFF
+    BEQ .return
     AND.W #$00FF
     BEQ .retarget
     DEC.W EnemyProjectile_Timers,X
@@ -788,7 +830,7 @@ PreInstruction_EnemyProjectile_MetroidQueenSpit:
 .retarget:
     LDA.W EnemyProjectile_Timers,X
     AND.W #$FF00
-    BEQ .delete
+    BEQ .coast
     SEC
     SBC.W #$0100
     ORA.W #$0003
@@ -796,8 +838,36 @@ PreInstruction_EnemyProjectile_MetroidQueenSpit:
     JSL.L CalculateAngleOfSamusFromEnemyProjectile
     JSR.W MetroidQueenSpit_SetVelocityFromAngle
     RTS
+.coast:
+    LDA.W #$FFFF
+    STA.W EnemyProjectile_Timers,X
+    RTS
 .delete:
     STZ.W EnemyProjectile_ID,X
+    RTS
+
+; M2 keeps spent homing blobs alive until their screen coordinate reaches its
+; off-screen boundary. Use the SNES viewport plus a 16-pixel sprite margin so
+; they do not vanish in the middle of a large room or linger after exiting it.
+MetroidQueenSpit_IsWithinScreenMargin:
+    LDA.W EnemyProjectile_XPositions,X
+    SEC
+    SBC.W Layer1XPosition
+    CLC
+    ADC.W #$0010
+    CMP.W #$0120
+    BCS .outside
+    LDA.W EnemyProjectile_YPositions,X
+    SEC
+    SBC.W Layer1YPosition
+    CLC
+    ADC.W #$0010
+    CMP.W #$0100
+    BCS .outside
+    SEC
+    RTS
+.outside:
+    CLC
     RTS
 
 MetroidQueenSpit_SetVelocityFromAngle:
@@ -891,6 +961,35 @@ MetroidQueen_HandleExtendedOrInvalidState:
     JSR.W MetroidQueen_ResetIdleTimer
     RTL
 
+; The Queen advances and retreats one pixel per frame. Sound only at the three
+; 16-pixel gait boundaries in either direction, alternating the two restrained
+; native landing thuds. Distance zero is excluded so arriving home and starting
+; the spit sequence do not stack a fourth footstep into the launch Foley.
+MetroidQueen_PlayMovementFootstep:
+    LDA.W Enemy.var0,X
+    CMP.W #!MetroidQueen_State_Advance
+    BEQ .advance
+    LDA.W Enemy.XPosition,X
+    SEC
+    SBC.W Enemy.var2,X
+    BRA .test
+.advance:
+    LDA.W Enemy.var1,X
+.test:
+    BEQ .return
+    BIT.W #$000F
+    BNE .return
+    BIT.W #$0010
+    BEQ .soft
+    LDA.W #!MetroidQueen_Sound_FootstepHard
+    BRA .queue
+.soft:
+    LDA.W #!MetroidQueen_Sound_FootstepSoft
+.queue:
+    JSL.L QueueSound_Lib3_Max3
+.return:
+    RTL
+
 MetroidQueen_BeginSpit:
     LDA.W #!MetroidQueen_State_SpitOpen
     STA.W Enemy.var0,X
@@ -908,7 +1007,9 @@ MetroidQueen_BeginSpit:
     LDA.W #$0002
     LDY.W #EnemyProjectile_MetroidQueenSpit
     JSL.L SpawnEnemyProjectileY_ParameterA_XGraphics
-    LDA.W #$007C
+    ; Native acid-launch Foley gives the three blobs a wet attack transient;
+    ; the independent Queen roar underneath it is stable in every music bank.
+    LDA.W #!MetroidQueen_Sound_Spit
     JSL.L QueueSound_Lib2_Max6
     JSR.W MetroidQueen_PlayHealthCry
     RTL
@@ -951,15 +1052,17 @@ MetroidQueen_ResetIdleTimer:
     RTS
 
 MetroidQueen_PlayHealthCry:
-    LDA.W Enemy.var5,X
-    CMP.W #!MetroidQueen_Aggression_Desperate
-    BEQ .hurt
-    LDA.W #$0050
-    BRA .queue
-.hurt:
-    LDA.W #$005A
-.queue:
+    ; Compare live health rather than the cached aggression tier so the very
+    ; hit that crosses the threshold immediately gets the sharper cry.
+    LDA.W Enemy.health,X
+    CMP.W #!MetroidQueen_DesperateHealth
+    BCC .hurt
+    LDA.W #!MetroidQueen_Sound_NormalRoar
     JSL.L QueueSound_Lib2_Max6
+    RTS
+.hurt:
+    LDA.W #!MetroidQueen_Sound_HurtRoar
+    JSL.L QueueSound_Lib3_Max3
     RTS
 
 ; The Queen's native header necessarily owns a broad body rectangle. Once the
@@ -978,21 +1081,103 @@ MetroidQueen_TouchAIExtended:
     JSL.L Common_NormalEnemyTouchAI
     RTL
 
+; The independently rendered articulated head lies outside the native body
+; rectangle during a strike. Give its visible 48x40 area a matching contact
+; box, while keeping the stunned/captured sequence harmless so Morph Ball can
+; enter and remain in the jaw. Native invincibility prevents duplicate body and
+; head damage on the same frame.
+MetroidQueen_CheckHeadContact:
+    LDX.W EnemyIndex
+    LDA.W Enemy.var0,X
+    CMP.W #!MetroidQueen_State_Stunned
+    BCS .return
+    LDA.W SamusInvincibilityTimer
+    BNE .return
+    JSR.W MetroidQueen_CalculateHeadWorldOrigin
+    LDA.B DP_Temp14
+    SEC
+    SBC.W SamusXRadius
+    STA.B DP_Temp24
+    LDA.W SamusXPosition
+    CMP.B DP_Temp24
+    BCC .return
+    LDA.B DP_Temp14
+    CLC
+    ADC.W #$0030
+    ADC.W SamusXRadius
+    STA.B DP_Temp24
+    CMP.W SamusXPosition
+    BCC .return
+    LDA.B DP_Temp12
+    SEC
+    SBC.W SamusYRadius
+    STA.B DP_Temp24
+    LDA.W SamusYPosition
+    CMP.B DP_Temp24
+    BCC .return
+    LDA.B DP_Temp12
+    CLC
+    ADC.W #$0028
+    ADC.W SamusYRadius
+    STA.B DP_Temp24
+    CMP.W SamusYPosition
+    BCC .return
+    JSL.L Common_NormalEnemyTouchAI
+.return:
+    RTL
+
 MetroidQueen_ShotAIExtended:
+    LDX.W EnemyIndex
+    LDA.W Enemy.var0,X
+    CMP.W #!MetroidQueen_State_MouthHeld
+    BEQ .mouthBomb
+    CMP.W #!MetroidQueen_State_StomachHeld
+    BEQ .stomachBomb
+.normal:
     JSL.L Common_NormalEnemyShotAI
     LDX.W EnemyIndex
     LDA.W Enemy.health,X
     BEQ .return
-    CMP.W #!MetroidQueen_DesperateHealth
-    BCC .hurt
-    LDA.W #$0050
-    BRA .queue
-.hurt:
-    LDA.W #$005A
-.queue:
-    JSL.L QueueSound_Lib2_Max6
+    JSR.W MetroidQueen_PlayHealthCry
 .return:
     RTL
+.mouthBomb:
+    JSR.W MetroidQueen_ClaimExplodedCapturedBomb
+    BCC .normal
+    JSR.W MetroidQueen_HandleMouthBombHit
+    RTL
+.stomachBomb:
+    JSR.W MetroidQueen_ClaimExplodedCapturedBomb
+    BCC .normal
+    JSR.W MetroidQueen_HandleStomachBombHit
+    RTL
+
+; Native enemy collision invokes the shot callback only when a bomb's fuse has
+; reached zero. Reclassify that initialized explosion so it is not collided a
+; second time, and clear the engine's eager deletion bit so the animation can
+; finish visibly while the Queen begins her reaction.
+MetroidQueen_ClaimExplodedCapturedBomb:
+    LDA.W CollisionIndex
+    ASL
+    TAY
+    LDA.W SamusProjectile_Types,Y
+    AND.W #$FF00
+    CMP.W #$0500
+    BNE .notBomb
+    LDA.W SamusProjectile_BombTimers-$A,Y
+    BNE .notBomb
+    LDA.W SamusProjectile_Types,Y
+    AND.W #$00FF
+    ORA.W #$0600
+    STA.W SamusProjectile_Types,Y
+    LDA.W SamusProjectile_Directions,Y
+    AND.W #$FF0F
+    STA.W SamusProjectile_Directions,Y
+    SEC
+    RTS
+.notBomb:
+    CLC
+    RTS
 
 ; Scan Samus's five ordinary projectile slots against the independently moving
 ; mouth. Native enemy collision only knows the Queen's broad body rectangle,
@@ -1059,8 +1244,8 @@ MetroidQueen_CheckOpenMouthMissile:
     RTL
 
 ; The paralysis window freezes both the neck cursor and its hold timer. M2's
-; original $60 frames are expanded to eight seconds for Super Metroid's larger
-; rooms and more momentum-heavy Morph Ball approach.
+; original $60-frame window is retained: long enough to roll into the jaw, but
+; short enough that a missed capture resumes the interrupted lunge promptly.
 ; Morph/Spring Ball contact with the stunned mouth begins capture; otherwise the
 ; interrupted lunge resumes when the window expires. Hold Select during the
 ; stun to display the mouth actor centre and the ball-centre catch boundary.
@@ -1159,6 +1344,9 @@ MetroidQueen_CheckMorphAtStunnedMouth:
     JSL.L MetroidQueen_QueueHeadFrame_Long
     LDX.W EnemyIndex
     JSR.W MetroidQueen_PinSamusToMouth
+    ; One wet bite at ownership transfer; no per-frame capture noise.
+    LDA.W #!MetroidQueen_Sound_Bite
+    JSL.L QueueSound_Lib2_Max6
     SEC
     RTS
 .noCapture:
@@ -1193,22 +1381,6 @@ MetroidQueen_CaptureRetractAI:
 MetroidQueen_MouthHeldAI:
     JSR.W MetroidQueen_PinSamusToMouth
     JSR.W MetroidQueen_ApplyStomachAcid
-    JSR.W MetroidQueen_CalculateCapturedMouthPosition
-    JSR.W MetroidQueen_CheckBombAtTarget
-    BCC .checkLeft
-    LDA.W #!MetroidQueen_MouthBombDamage
-    JSR.W MetroidQueen_HurtByAmount
-    BCS .killed
-    JSR.W MetroidQueen_LockSamus
-    LDA.W #!MetroidQueen_State_MouthEject
-    STA.W Enemy.var0,X
-    LDA.W #$0018
-    STA.W Enemy.var1,X
-    LDY.W #MetroidQueen_HeadFrameB_Uploads
-    JSL.L MetroidQueen_QueueHeadFrame_Long
-    JSR.W MetroidQueen_PlayHealthCry
-    RTL
-.checkLeft:
     ; Held input is intentional. A player already holding left during the bite
     ; should continue into the stomach as soon as jaw retraction completes.
     LDA.B DP_Controller1Input
@@ -1220,9 +1392,25 @@ MetroidQueen_MouthHeldAI:
     STZ.W Enemy.var1,X
 .return:
     RTL
+
+MetroidQueen_HandleMouthBombHit:
+    LDA.W #!MetroidQueen_MouthBombDamage
+    JSR.W MetroidQueen_HurtByAmount
+    BCS .killed
+    LDA.W #$0010
+    STA.W Enemy.flashTimer,X
+    JSR.W MetroidQueen_LockSamus
+    LDA.W #!MetroidQueen_State_MouthEject
+    STA.W Enemy.var0,X
+    LDA.W #$0018
+    STA.W Enemy.var1,X
+    LDY.W #MetroidQueen_HeadFrameB_Uploads
+    JSL.L MetroidQueen_QueueHeadFrame_Long
+    JSR.W MetroidQueen_PlayHealthCry
+    RTS
 .killed:
     JSR.W MetroidQueen_KillWhileCaptured
-    RTL
+    RTS
 
 MetroidQueen_SwallowAI:
     JSR.W MetroidQueen_ApplyStomachAcid
@@ -1239,18 +1427,19 @@ MetroidQueen_StomachHeldAI:
     JSR.W MetroidQueen_CalculateStomachPosition
     JSR.W MetroidQueen_SetSamusToTarget
     JSR.W MetroidQueen_ApplyStomachAcid
-    JSR.W MetroidQueen_CalculateStomachPosition
-    JSR.W MetroidQueen_CheckBombAtTarget
-    BCC .return
+    RTL
+
+MetroidQueen_HandleStomachBombHit:
     LDA.W #!MetroidQueen_StomachBombDamage
     JSR.W MetroidQueen_HurtByAmount
     BCS .killed
+    LDA.W #$0010
+    STA.W Enemy.flashTimer,X
     JSR.W MetroidQueen_BeginVomit
-.return:
-    RTL
+    RTS
 .killed:
     JSR.W MetroidQueen_KillWhileCaptured
-    RTL
+    RTS
 
 MetroidQueen_MouthEjectAI:
     JSR.W MetroidQueen_ApplyStomachAcid
@@ -1302,13 +1491,37 @@ MetroidQueen_VomitExtendAI:
     RTL
 
 MetroidQueen_VomitHoldAI:
+    ; M2 holds this state for $50 frames, but Samus's movement ends earlier.
+    ; This port has already carried her from the stomach into the extended
+    ; mouth, so use a short 48-pixel up/level/down release rather than applying
+    ; M2's entire stomach-to-screen path a second time. The Queen keeps holding
+    ; the neck pose after Samus regains control.
+    LDA.W Enemy.var1,X
+    CMP.W #!MetroidQueen_VomitEjectStopTimer
+    BEQ .countdown
+    BCC .countdown
     INC.W SamusXPosition
     INC.W SamusXPosition
+    CMP.W #$0049
+    BCS .moveUp
+    CMP.W #$0041
+    BCS .zeroMotion
+    INC.W SamusYPosition
+    BRA .zeroMotion
+.moveUp:
     DEC.W SamusYPosition
+    DEC.W SamusYPosition
+.zeroMotion:
     JSR.W MetroidQueen_ZeroSamusMotion
+.countdown:
     DEC.W Enemy.var1,X
+    BEQ .beginRetract
+    LDA.W Enemy.var1,X
+    CMP.W #!MetroidQueen_VomitEjectStopTimer
     BNE .return
     JSR.W MetroidQueen_UnlockSamus
+    RTL
+.beginRetract:
     LDX.W EnemyIndex
     LDA.W #!MetroidQueen_State_VomitRetract
     STA.W Enemy.var0,X
@@ -1578,50 +1791,6 @@ MetroidQueen_ApplyStomachAcid:
     ADC.W #$0002
     STA.W PeriodicDamage
 .return:
-    RTS
-
-; DP $14/$12 is the target centre. Only the five bomb slots are scanned, and
-; only on native explosion frame 8; consuming the bomb prevents duplicate hits.
-MetroidQueen_CheckBombAtTarget:
-    LDY.W #$000A
-.loop:
-    LDA.W SamusProjectile_Types,Y
-    AND.W #$FF00
-    CMP.W #$0500
-    BNE .next
-    LDA.W SamusProjectile_BombTimers-$A,Y
-    CMP.W #$0008
-    BNE .next
-    LDA.B DP_Temp14
-    SEC
-    SBC.W #$0020
-    STA.B DP_Temp24
-    LDA.W SamusProjectile_XPositions,Y
-    SEC
-    SBC.B DP_Temp24
-    CMP.W #$0040
-    BCS .next
-    LDA.B DP_Temp12
-    SEC
-    SBC.W #$0020
-    STA.B DP_Temp24
-    LDA.W SamusProjectile_YPositions,Y
-    SEC
-    SBC.B DP_Temp24
-    CMP.W #$0040
-    BCS .next
-    PHX
-    TYX
-    JSL.L Clear_Projectile
-    PLX
-    SEC
-    RTS
-.next:
-    INY
-    INY
-    CPY.W #$0014
-    BCC .loop
-    CLC
     RTS
 
 ; A is the scaled damage amount. Carry means the hit was lethal.
@@ -2257,7 +2426,7 @@ MetroidQueen_HeadFrameC_Tiles:
     db $26,$26,$27,$23,$A4,$A0,$24,$20,$24,$20,$12,$10,$12,$10,$12,$10
     db $26,$18,$23,$9C,$A0,$1C,$20,$1C,$20,$9C,$10,$CE,$10,$CE,$10,$CE
     db $00,$00,$80,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00
-    db $00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00
+    db $00,$00,$80,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00,$00
     db $00,$00,$00,$00,$00,$01,$00,$00,$07,$07,$1F,$1F,$3C,$3F,$3F,$3F
     db $00,$00,$01,$01,$02,$03,$0E,$0E,$18,$1F,$20,$3F,$40,$7F,$40,$7F
     db $1C,$1F,$E7,$E7,$FB,$FB,$3C,$FC,$06,$1E,$E3,$E7,$E2,$E2,$40,$C0
