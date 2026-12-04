@@ -1428,6 +1428,9 @@ internal fun TilePropertiesPanel(
             val existingDoorCap = remember(blockX, blockY, editorState.editVersion) {
                 editorState.existingDoorCapForPlacement(blockX, blockY, doorCapSuggestion)
             }
+            val canRestoreDoorCap = remember(existingDoorCap, editorState.editVersion) {
+                existingDoorCap?.let(editorState::hasDoorCapRomOverride) == true
+            }
             val autoDir = doorCapSuggestion?.direction ?: when {
                 blockX % 16 == 0 -> "Right"   // left edge of screen → door opens right
                 blockX % 16 == 15 -> "Left"   // right edge → opens left
@@ -1458,6 +1461,23 @@ internal fun TilePropertiesPanel(
                     expanded = addDoorCapExpanded,
                     onDismissRequest = { addDoorCapExpanded = false }
                 ) {
+                    if (existingDoorCap != null && canRestoreDoorCap) {
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    "Restore ROM Default",
+                                    fontSize = LocalEditorTheme.current.fontSize.value.body,
+                                    fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                                )
+                            },
+                            onClick = {
+                                addDoorCapExpanded = false
+                                editorState.restoreDoorCapRomDefault(existingDoorCap)
+                            },
+                            modifier = Modifier.height(28.dp),
+                        )
+                        Divider()
+                    }
                     // If on screen edge, show auto-detected direction first
                     if (autoDir != null) {
                         Text(

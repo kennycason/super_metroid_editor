@@ -6,6 +6,7 @@ import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
 import org.junit.jupiter.api.io.TempDir
 
 class AsmProjectModuleAuditorTest {
@@ -118,6 +119,61 @@ class AsmProjectModuleAuditorTest {
 
         assertEquals(0x42, compiled.romBytes[checkNotNull(snesLoRomToPc(0xE08010))].toInt() and 0xFF)
         assertEquals(0x24, compiled.romBytes[patchPc].toInt() and 0xFF)
+        AsmProjectCompiler.clearBuildCacheForTests()
+    }
+
+    @Test
+    fun `changed module reuses immutable module free and unrelated audit variants`() {
+        AsmProjectCompiler.clearBuildCacheForTests()
+        val fixture = AsmProjectTestFixture.synthetic(
+            temporary,
+            ByteArray(AsmProjectCompiler.ASM_ROM_SIZE) { 0xFF.toByte() },
+        )
+        val repository = AsmProjectWorkspaceRepository(
+            starterModules = emptyList(),
+            augmentation = AsmSourceAugmentation.NONE,
+        )
+        val firstSource = "org ${'$'}E08010\ndb ${'$'}42\n"
+        val (_, firstId) = repository.createModule(
+            fixture.projectFile.path,
+            "first_incremental",
+            initialSource = firstSource,
+        )
+        repository.createModule(
+            fixture.projectFile.path,
+            "second_incremental",
+            initialSource = "org ${'$'}E08020\ndb ${'$'}24\n",
+        )
+        val compiler = AsmProjectCompiler(repository)
+
+        val before = compiler.compile(
+            fixture.projectFile.path,
+            fixture.rom,
+            outputRomSize = RomConstants.EXPANDED_ROM_SIZE,
+        )
+        assertTrue(before.compilerOutput.any { "(0 cached, 5 Asar)" in it })
+        val exactReuse = compiler.compile(
+            fixture.projectFile.path,
+            fixture.rom,
+            outputRomSize = RomConstants.EXPANDED_ROM_SIZE,
+        )
+        assertTrue(exactReuse.compilerOutput.any { "compiled-base cache hit (0 Asar)" in it })
+
+        repository.saveSource(
+            fixture.projectFile.path,
+            firstId,
+            firstSource.replace("${'$'}42", "${'$'}43"),
+            expectedText = firstSource,
+        )
+        val after = compiler.compile(
+            fixture.projectFile.path,
+            fixture.rom,
+            outputRomSize = RomConstants.EXPANDED_ROM_SIZE,
+        )
+
+        assertEquals(0x43, after.romBytes[checkNotNull(snesLoRomToPc(0xE08010))].toInt() and 0xFF)
+        assertEquals(0x24, after.romBytes[checkNotNull(snesLoRomToPc(0xE08020))].toInt() and 0xFF)
+        assertTrue(after.compilerOutput.any { "(3 cached, 2 Asar)" in it }, after.compilerOutput.joinToString("\n"))
         AsmProjectCompiler.clearBuildCacheForTests()
     }
 }

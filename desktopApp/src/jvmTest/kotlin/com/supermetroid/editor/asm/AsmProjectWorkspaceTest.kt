@@ -1199,6 +1199,35 @@ class AsmProjectWorkspaceTest {
     }
 
     @Test
+    fun `paged editor applies a verified absolute delta without replacing stale source`() = runBlocking {
+        val reference = fakeReference(emptyList())
+        val projectRepository = AsmProjectWorkspaceRepository(emptyList(), starterModules = emptyList())
+        val projectFile = File(tempDirectory, "DirectSourceEdit.smedit").apply { writeText("{}") }
+        projectRepository.initialize(projectFile.absolutePath, reference)
+        val state = AsmWorkspaceState(projectRepository = projectRepository)
+        state.bindProject(projectFile.absolutePath, enabled = true)
+        val fileId = "bank_80.asm"
+        val before = state.sourceEditText(fileId)
+        val offset = before.indexOfFirst { !it.isWhitespace() }.coerceAtLeast(0)
+        val removed = before.substring(offset, (offset + 1).coerceAtMost(before.length))
+        val inserted = if (removed == ";") "!" else ";"
+        val change = AsmSourceTextChange(offset, removed, inserted)
+
+        assertTrue(state.updateSourceEditChange(fileId, change, 0, before))
+        assertEquals(before.replaceRange(offset, offset + removed.length, inserted), state.sourceEditText(fileId))
+        assertTrue(state.undoSourceEdit(fileId))
+        assertEquals(before, state.sourceEditText(fileId))
+
+        state.updateSourceEditText(fileId, "prefix\n$before")
+        val staleInsertion = AsmSourceTextChange(offset, "", "typed")
+        assertFalse(
+            state.updateSourceEditChange(fileId, staleInsertion, 0, before),
+            "a stale insert-only page delta must not overwrite shifted source",
+        )
+        assertEquals("prefix\n$before", state.sourceEditText(fileId))
+    }
+
+    @Test
     fun `workspace state manages project modules as saved build inputs`() = runBlocking {
         val range = AsmAssetRange("Tiles_Test.bin", 0x10, 4)
         val reference = fakeReference(listOf(range))

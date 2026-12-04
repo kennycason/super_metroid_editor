@@ -89,7 +89,7 @@ EnemyHeaders_MetroidQueen:
     %EnemyHeader(\
     %tileDataSize($0C40),
     %palette(MetroidQueen_Palette),
-    %health(3000),
+    %health(500),
     %damage(80),
     %width($0040),
     %height($0018),

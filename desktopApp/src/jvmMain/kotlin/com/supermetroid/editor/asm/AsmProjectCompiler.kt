@@ -1,5 +1,6 @@
 package com.supermetroid.editor.asm
 
+import com.supermetroid.editor.data.ProjectPaths
 import com.supermetroid.editor.rom.RomConstants
 import com.supermetroid.editor.rom.RomFreeSpaceAllocator
 import com.supermetroid.editor.rom.RomSegmentAllocationRegistry
@@ -8,6 +9,7 @@ import com.supermetroid.editor.rom.RomSegmentPlacement
 import com.supermetroid.editor.rom.RomSegmentRequest
 import com.supermetroid.editor.rom.RomVerifiedFreeRange
 import java.io.File
+import java.io.IOException
 import java.nio.file.AccessDeniedException
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
@@ -15,8 +17,20 @@ import java.nio.file.LinkOption
 import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.DosFileAttributeView
 import java.security.MessageDigest
+import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+
+/** Replaces the directory entry before writing so a hard-linked staging file
+ * can never mutate the project workspace that supplied it. */
+private fun replaceFileText(file: File, text: String) {
+    Files.createDirectories(file.toPath().parent)
+    Files.deleteIfExists(file.toPath())
+    file.writeText(text)
+}
 
 internal data class AsmSourceOwnedRange(
     val pcOffset: Int,
@@ -188,7 +202,8 @@ internal object AsmProjectModuleGateway {
         if (enabledNames.isEmpty()) return emptyList()
         val gateway = File(sourceRoot, GENERATED_FILE)
         require(!gateway.exists()) { "Project source uses reserved SMEDIT file name $GENERATED_FILE" }
-        gateway.writeText(
+        replaceFileText(
+            gateway,
             buildString {
                 append("; SMEDIT project modules — explicit order\n")
                 enabledNames.forEach { append("incsrc \"project/").append(it).append("\"\n") }
@@ -198,7 +213,8 @@ internal object AsmProjectModuleGateway {
         val include = "; SMEDIT project module gateway\nincsrc \"$GENERATED_FILE\"\n\n"
         val original = main.readText()
         val marker = "print \"Assembly complete. Total bytes written: \", bytes"
-        main.writeText(
+        replaceFileText(
+            main,
             if (marker in original) original.replaceFirst(marker, include + marker)
             else original + "\n" + include,
         )
@@ -228,6 +244,224 @@ private object AsmCompiledBuildCache {
     fun clear() = entries.clear()
 }
 
+/** Source analysis is substantially more expensive than Asar for this large
+ * disassembly. Cache it for the app session by exact source/data contents; an
+ * app update naturally starts with an empty cache and re-runs current rules. */
+private object AsmSourceLintCache {
+    private const val MAX_ENTRIES = 8
+    private val entries = object : LinkedHashMap<String, List<AsmBuildDiagnostic>>(MAX_ENTRIES, 0.75f, true) {
+        override fun removeEldestEntry(
+            eldest: MutableMap.MutableEntry<String, List<AsmBuildDiagnostic>>?,
+        ): Boolean = size > MAX_ENTRIES
+    }
+
+    @Synchronized
+    fun get(key: String): List<AsmBuildDiagnostic>? = entries[key]?.toList()
+
+    @Synchronized
+    fun put(key: String, value: List<AsmBuildDiagnostic>) {
+        entries[key] = value.toList()
+    }
+
+    @Synchronized
+    fun clear() = entries.clear()
+}
+
+private data class AsmCompileTreeTiming(
+    val purpose: String,
+    val totalNanos: Long,
+    val cacheHit: Boolean,
+    val cacheNanos: Long,
+    val stagingNanos: Long,
+    val asarNanos: Long,
+    val outputNanos: Long,
+    val cleanupNanos: Long,
+)
+
+/** Per-build measurements are intentionally emitted with the compiler output:
+ * users can copy them from Build Output when a real project is unexpectedly
+ * slow. The synchronized boundary also keeps the measurements valid when
+ * independent safety audits run concurrently. */
+private class AsmBuildTimings {
+    private val compileTrees = mutableListOf<AsmCompileTreeTiming>()
+    private val phases = mutableListOf<Pair<String, Long>>()
+
+    @Synchronized
+    fun record(timing: AsmCompileTreeTiming) {
+        compileTrees += timing
+    }
+
+    @Synchronized
+    fun recordPhase(name: String, nanos: Long) {
+        phases += name to nanos
+    }
+
+    @Synchronized
+    fun report(totalNanos: Long): List<String> {
+        val snapshot = compileTrees.toList()
+        val cacheHits = snapshot.count(AsmCompileTreeTiming::cacheHit)
+        val cache = snapshot.sumOf(AsmCompileTreeTiming::cacheNanos)
+        val staging = snapshot.sumOf(AsmCompileTreeTiming::stagingNanos)
+        val asar = snapshot.sumOf(AsmCompileTreeTiming::asarNanos)
+        val output = snapshot.sumOf(AsmCompileTreeTiming::outputNanos)
+        val cleanup = snapshot.sumOf(AsmCompileTreeTiming::cleanupNanos)
+        val slowest = snapshot.sortedByDescending(AsmCompileTreeTiming::totalNanos).take(3)
+        val phaseSnapshot = phases.toList().sortedByDescending { it.second }
+        return listOf(
+            "SMEDIT ASM timing: ${formatNanos(totalNanos)} wall; ${snapshot.size} compile variant" +
+                "${if (snapshot.size == 1) "" else "s"} ($cacheHits cached, ${snapshot.size - cacheHits} Asar); " +
+                "cache ${formatNanos(cache)}; staging ${formatNanos(staging)}; Asar ${formatNanos(asar)}; " +
+                "output ${formatNanos(output)}; cleanup ${formatNanos(cleanup)}.",
+            "SMEDIT ASM slowest: " + slowest.joinToString("; ") {
+                "${it.purpose} ${formatNanos(it.totalNanos)}"
+            },
+            "SMEDIT ASM phases: " + phaseSnapshot.joinToString("; ") { (name, nanos) ->
+                "$name ${formatNanos(nanos)}"
+            },
+        )
+    }
+
+    private fun formatNanos(nanos: Long): String = when {
+        nanos < 1_000_000L -> "${nanos / 1_000}us"
+        nanos < 1_000_000_000L -> "${nanos / 1_000_000}ms"
+        else -> String.format(Locale.ROOT, "%.2fs", nanos / 1_000_000_000.0)
+    }
+}
+
+/** Builds exact keys from the inputs a compile variant can observe. Project
+ * modules are keyed separately from the shared disassembly/data tree so an
+ * edit to one module does not invalidate unrelated isolated-module audits. */
+private class AsmCompileTreeCacheContext(
+    val directory: File,
+    private val toolchainIdentity: String,
+) {
+    private data class CommonTreeInput(val identity: String, val projectDependencies: Set<String>)
+    private val commonTreeInputs = ConcurrentHashMap<String, CommonTreeInput>()
+
+    fun key(
+        sourceTree: File,
+        assetOverrides: Map<String, ByteArray>,
+        generatedRoomSource: String,
+        generatedPatchSource: String,
+        generatedBank8FSource: String,
+        generatedManagedAssetSource: String,
+        managedHookHelperOverrides: Map<String, Map<String, AsmManagedHookHelperOverride>>,
+        muteFastDoors: Boolean,
+        muteCheckedHookDemo: Boolean,
+        onlyProjectModules: Set<String>?,
+        romSize: Int,
+        fillByte: Int,
+    ): String {
+        val canonical = sourceTree.canonicalFile
+        val sourceRoot = File(canonical, "src")
+        val projectModules = File(sourceRoot, "project").listFiles().orEmpty()
+            .filter { it.isFile && it.extension.equals("asm", ignoreCase = true) }
+            .associateBy { ASM_PROJECT_MODULE_PREFIX + it.name }
+        val common = commonTreeInputs.computeIfAbsent(canonical.path) {
+            val excluded = projectModules.keys
+            val identity = BuildFingerprint().apply {
+                addText(COMPILE_TREE_CACHE_FORMAT)
+                addTree("src", sourceRoot, excluded)
+                addTree("data", File(canonical, "data"))
+            }.finish()
+            CommonTreeInput(identity, externalProjectDependencies(sourceRoot, projectModules))
+        }
+        val requested = onlyProjectModules
+            ?: AsmProjectModuleGateway.enabledModules(sourceRoot).toSet()
+        val effectiveModules = projectModuleDependencies(
+            sourceRoot,
+            requested + common.projectDependencies,
+            projectModules,
+        )
+        return BuildFingerprint().apply {
+            addText(COMPILE_TREE_CACHE_FORMAT)
+            addText(toolchainIdentity)
+            addText(common.identity)
+            addText("module-mode:${onlyProjectModules?.sorted()?.joinToString() ?: "all"}")
+            effectiveModules.forEach { fileId -> addFile(fileId, projectModules.getValue(fileId)) }
+            assetOverrides.toSortedMap().forEach { (path, bytes) -> addBytes("asset:$path", bytes) }
+            addText("rooms:$generatedRoomSource")
+            addText("patches:$generatedPatchSource")
+            addText("bank8f:$generatedBank8FSource")
+            addText("managed-assets:$generatedManagedAssetSource")
+            managedHookHelperOverrides.toSortedMap().forEach { (fileId, overrides) ->
+                overrides.toSortedMap().forEach { (label, override) ->
+                    addText("hook:$fileId:$label:${override.address}:${override.limitAddress}")
+                }
+            }
+            addText("mute:$muteFastDoors:$muteCheckedHookDemo")
+            addText("rom:$romSize:$fillByte")
+        }.finish()
+    }
+
+    private fun projectModuleDependencies(
+        sourceRoot: File,
+        requested: Set<String>,
+        available: Map<String, File>,
+    ): List<String> {
+        val included = linkedSetOf<String>()
+        val pending = ArrayDeque(requested.sorted())
+        while (pending.isNotEmpty()) {
+            val fileId = pending.removeFirst()
+            if (!included.add(fileId)) continue
+            val file = available[fileId] ?: continue
+            var uncertainInclude = false
+            file.readLines().forEach { line ->
+                val code = asmCodeBeforeComment(line)
+                if (!Regex("(?i)\\bincsrc\\b").containsMatchIn(code)) return@forEach
+                val include = asmSourceInclude(line)
+                if (include == null) {
+                    uncertainInclude = true
+                    return@forEach
+                }
+                val dependency = resolveProjectDependency(sourceRoot, file, include.path, available)
+                if (dependency != null && dependency !in included) pending.addLast(dependency)
+            }
+            // Dynamic include expressions cannot be dependency-traced safely.
+            if (uncertainInclude) available.keys.sorted().filterNot(included::contains).forEach(pending::addLast)
+        }
+        return included.toList()
+    }
+
+    private fun externalProjectDependencies(
+        sourceRoot: File,
+        available: Map<String, File>,
+    ): Set<String> {
+        if (available.isEmpty()) return emptySet()
+        val moduleFiles = available.values.mapTo(hashSetOf()) { it.canonicalFile }
+        val dependencies = linkedSetOf<String>()
+        var uncertainInclude = false
+        sourceRoot.walkTopDown().filter { file ->
+            file.isFile && file.extension.equals("asm", ignoreCase = true) && file.canonicalFile !in moduleFiles
+        }.forEach { file ->
+            file.useLines { lines -> lines.forEach lineLoop@ { line ->
+                val code = asmCodeBeforeComment(line)
+                if (!Regex("(?i)\\bincsrc\\b").containsMatchIn(code)) return@lineLoop
+                val include = asmSourceInclude(line)
+                if (include == null) uncertainInclude = true
+                else resolveProjectDependency(sourceRoot, file, include.path, available)?.let(dependencies::add)
+            } }
+        }
+        return if (uncertainInclude) available.keys else dependencies
+    }
+
+    private fun resolveProjectDependency(
+        sourceRoot: File,
+        includingFile: File,
+        path: String,
+        available: Map<String, File>,
+    ): String? {
+        val candidates = listOf(File(includingFile.parentFile, path), File(sourceRoot, path))
+            .mapNotNull { runCatching { it.canonicalFile }.getOrNull() }
+            .toSet()
+        return available.entries.firstOrNull { (_, candidate) -> candidate.canonicalFile in candidates }?.key
+    }
+
+    companion object {
+        private const val COMPILE_TREE_CACHE_FORMAT = "smedit-compile-tree-v1"
+    }
+}
+
 /** Clean, out-of-tree Asar compiler for a project-owned ASM workspace. */
 internal class AsmProjectCompiler(
     private val workspaceRepository: AsmProjectWorkspaceRepository = AsmProjectWorkspaceRepository(),
@@ -239,6 +473,7 @@ internal class AsmProjectCompiler(
         val length: Long,
         val lastModified: Long,
         val version: String,
+        val cacheIdentity: String,
     )
 
     @Volatile
@@ -274,31 +509,28 @@ internal class AsmProjectCompiler(
         expandedFillByte: Int,
         onProgress: (String) -> Unit,
     ): AsmCompiledBuildBase {
+        val buildStarted = System.nanoTime()
+        val timings = AsmBuildTimings()
         val loadedHeaderSize = if (loadedRom.size % 0x8000 == 0x200) 0x200 else 0
         val loadedBodySize = loadedRom.size - loadedHeaderSize
         require(outputRomSize in loadedBodySize..RomConstants.EXPANDED_ROM_SIZE && outputRomSize % 0x8000 == 0) {
             "ASM output size must be a bank-aligned ROM body between $loadedBodySize and ${RomConstants.EXPANDED_ROM_SIZE} bytes"
         }
         require(expandedFillByte in 0..0xFF) { "Expanded ROM fill byte must be 0..255" }
+        val workspaceStarted = System.nanoTime()
         val workspace = workspaceRepository.loadForBuild(projectFilePath)
             ?: throw AsmCompilationException("Project ASM is enabled, but its local workspace is missing or incomplete")
-        val sourceDiagnostics = AsmSourceLinter.lintTree(
-            sourceRoot = File(workspace.workingDirectory, "src"),
-            excludedFileIds = workspace.disabledProjectModuleFileIds,
-        )
-        val sourceDiagnosticOutput = sourceDiagnostics.map(AsmSourceLinter::format)
-        val sourceErrors = sourceDiagnostics.filter { it.severity == AsmDiagnosticSeverity.ERROR }
-        if (sourceErrors.isNotEmpty()) {
-            val output = sourceErrors.map(AsmSourceLinter::format)
-            runCatching { buildArtifacts.publishFailure(projectFilePath, output) }
-            throw AsmCompilationException(
-                "SMEDIT source validation found ${sourceErrors.size} source error(s)",
-                compilerOutput = output,
-            )
-        }
+        timings.recordPhase("workspace synchronization", System.nanoTime() - workspaceStarted)
+        val toolchainStarted = System.nanoTime()
         val resolved = resolveToolchain(workspace.workingDirectory, onProgress)
         val asar = resolved.executable
         val version = resolved.version
+        val compileCache = AsmCompileTreeCacheContext(
+            directory = File(ProjectPaths.asmCacheIn(workspace.root.parentFile), "build/compile-trees"),
+            toolchainIdentity = resolved.cacheIdentity,
+        )
+        timings.recordPhase("toolchain", System.nanoTime() - toolchainStarted)
+        val fingerprintStarted = System.nanoTime()
         val cacheKey = buildCacheKey(
             workspace = workspace,
             asar = asar,
@@ -313,7 +545,16 @@ internal class AsmProjectCompiler(
             outputRomSize = outputRomSize,
             expandedFillByte = expandedFillByte,
         )
+        timings.recordPhase("build fingerprint", System.nanoTime() - fingerprintStarted)
         AsmCompiledBuildCache.get(cacheKey)?.let { cached ->
+            val cacheTiming = "SMEDIT ASM timing: ${(System.nanoTime() - buildStarted) / 1_000_000}ms wall; " +
+                "compiled-base cache hit (0 Asar)."
+            val reused = cached.copy(
+                compilerOutput = cached.compilerOutput.filterNot { line ->
+                    line.startsWith("SMEDIT ASM timing:") || line.startsWith("SMEDIT ASM slowest:") ||
+                        line.startsWith("SMEDIT ASM phases:")
+                } + cacheTiming,
+            )
             val label = if (materialization.isEmpty && patchMaterialization.isEmpty && roomMaterialization.isEmpty) {
                 "ASM source unchanged — reusing compiled base…"
             } else {
@@ -323,13 +564,34 @@ internal class AsmProjectCompiler(
             runCatching {
                 buildArtifacts.publishSuccess(
                     projectFilePath = projectFilePath,
-                    symbols = cached.compilerSymbols,
-                    output = cached.compilerOutput,
-                    assemblerVersion = cached.assemblerVersion,
+                    symbols = reused.compilerSymbols,
+                    output = reused.compilerOutput,
+                    assemblerVersion = reused.assemblerVersion,
                     generatedRoomSource = roomMaterialization.source,
                 )
             }
-            return cached
+            return reused
+        }
+        val lintStarted = System.nanoTime()
+        val lintKey = sourceLintCacheKey(workspace)
+        val cachedDiagnostics = AsmSourceLintCache.get(lintKey)
+        val sourceDiagnostics = cachedDiagnostics ?: AsmSourceLinter.lintTree(
+            sourceRoot = File(workspace.workingDirectory, "src"),
+            excludedFileIds = workspace.disabledProjectModuleFileIds,
+        ).also { AsmSourceLintCache.put(lintKey, it) }
+        timings.recordPhase(
+            if (cachedDiagnostics == null) "source lint" else "source lint (cached)",
+            System.nanoTime() - lintStarted,
+        )
+        val sourceDiagnosticOutput = sourceDiagnostics.map(AsmSourceLinter::format)
+        val sourceErrors = sourceDiagnostics.filter { it.severity == AsmDiagnosticSeverity.ERROR }
+        if (sourceErrors.isNotEmpty()) {
+            val output = sourceErrors.map(AsmSourceLinter::format)
+            runCatching { buildArtifacts.publishFailure(projectFilePath, output, version) }
+            throw AsmCompilationException(
+                "SMEDIT source validation found ${sourceErrors.size} source error(s)",
+                compilerOutput = output,
+            )
         }
 
         val reference: CompiledTree
@@ -353,9 +615,12 @@ internal class AsmProjectCompiler(
         )
         val verifiedFreeRanges: List<RomVerifiedFreeRange>
         try {
+            val referenceStarted = System.nanoTime()
             reference = if (referenceRomBody == null) {
                 onProgress("Compiling immutable ASM snapshot…")
-                compileTree(workspace.originalDirectory, asar, romSize = outputRomSize, fillByte = expandedFillByte)
+                compileTree(workspace.originalDirectory, asar, purpose = "immutable snapshot", timings = timings,
+                    compileCache = compileCache,
+                    romSize = outputRomSize, fillByte = expandedFillByte)
             } else {
                 require(referenceRomBody.size == outputRomSize) {
                     "Reusable immutable ASM snapshot has ${referenceRomBody.size} bytes; expected $outputRomSize"
@@ -369,6 +634,8 @@ internal class AsmProjectCompiler(
                 originalRomBodySize = loadedBodySize,
                 expandedFillByte = expandedFillByte,
             )
+            timings.recordPhase("immutable snapshot", System.nanoTime() - referenceStarted)
+            val sourcePlanningStarted = System.nanoTime()
             val managedManifest = AsmManagedAssets.validateWorkspace(
                 workspace.root,
                 workspace.workingDirectory,
@@ -410,6 +677,8 @@ internal class AsmProjectCompiler(
                         excludedBanks = setOf(0x8F),
                     )
                     val authored = compileTree(workspace.workingDirectory, asar,
+                        purpose = "bank-8F discovery", timings = timings,
+                        compileCache = compileCache,
                         generatedBank8FSource = AsmManagedBank8FCode.render(predicates, null),
                         generatedManagedAssetSource = mutedManagedAssets,
                         managedHookHelperOverrides = discoveryHookOverrides,
@@ -417,6 +686,9 @@ internal class AsmProjectCompiler(
                     val sizeProbe = compileTree(
                         sourceTree = workspace.workingDirectory,
                         asar = asar,
+                        purpose = "bank-8F size probe",
+                        timings = timings,
+                        compileCache = compileCache,
                         generatedBank8FSource = AsmManagedBank8FCode.render(predicates, 0x8F8000),
                         generatedManagedAssetSource = mutedManagedAssets,
                         managedHookHelperOverrides = discoveryHookOverrides,
@@ -434,6 +706,8 @@ internal class AsmProjectCompiler(
                     ).also { predicatePlacement = it }.allocation.snesAddress
                 }
             }
+            timings.recordPhase("source planning", System.nanoTime() - sourcePlanningStarted)
+            val allocationStarted = System.nanoTime()
             if (managedRecords.isNotEmpty() || hasManagedHooks) {
                 val planningKinds = listOfNotNull(
                     managedRecords.takeIf { it.isNotEmpty() }?.let { "${it.size} source asset${if (it.size == 1) "" else "s"}" },
@@ -443,6 +717,9 @@ internal class AsmProjectCompiler(
                 val allocationBase = compileTree(
                     sourceTree = workspace.workingDirectory,
                     asar = asar,
+                    purpose = "allocation baseline",
+                    timings = timings,
+                    compileCache = compileCache,
                     assetOverrides = materialization.assetOverrides,
                     generatedRoomSource = roomMaterialization.source,
                     generatedPatchSource = patchMaterialization.source,
@@ -478,6 +755,8 @@ internal class AsmProjectCompiler(
                     generatedManagedAssetSource = mutedManagedAssets,
                     romSize = outputRomSize,
                     fillByte = expandedFillByte,
+                    timings = timings,
+                    compileCache = compileCache,
                 )
                 occupied += hookInspection.fixedClaims.map { it.pcOffset until it.pcOffset + it.length }
                 occupied += materialization.claims.map { it.pcOffset until it.endExclusive }
@@ -537,10 +816,15 @@ internal class AsmProjectCompiler(
                     managedAssetSource,
                 )
             }
+            timings.recordPhase("asset and hook allocation", System.nanoTime() - allocationStarted)
+            val projectCompileStarted = System.nanoTime()
             onProgress("Compiling project ASM source…")
             project = compileTree(
                 sourceTree = workspace.workingDirectory,
                 asar = asar,
+                purpose = "project source",
+                timings = timings,
+                compileCache = compileCache,
                 assetOverrides = materialization.assetOverrides,
                 generatedRoomSource = roomMaterialization.source,
                 generatedPatchSource = patchMaterialization.source,
@@ -598,6 +882,8 @@ internal class AsmProjectCompiler(
                     "Generated room/assets/patches overlap managed bank-8F code; no ROM was produced.",
                 )
             }
+            timings.recordPhase("project compile", System.nanoTime() - projectCompileStarted)
+            val moduleAuditStarted = System.nanoTime()
             if (enabledModules.isNotEmpty()) {
                 onProgress("Auditing ${enabledModules.size} Project Module${if (enabledModules.size == 1) "" else "s"} for ROM collisions…")
                 val audit = auditProjectModules(
@@ -614,6 +900,8 @@ internal class AsmProjectCompiler(
                     verifiedFreeRanges = verifiedFreeRanges,
                     romSize = outputRomSize,
                     fillByte = expandedFillByte,
+                    timings = timings,
+                    compileCache = compileCache,
                 )
                 val moduleFree = audit.moduleFree
                 val auditedModules = audit.modules
@@ -640,11 +928,15 @@ internal class AsmProjectCompiler(
                 )
                 AsmProjectModuleAuditor.requireDeterministicComposition(moduleFree.rom, project.rom, auditedModules)
             }
+            timings.recordPhase("module audits", System.nanoTime() - moduleAuditStarted)
+            val specialBaselinesStarted = System.nanoTime()
             val fastDoors = File(workspace.workingDirectory, "src/${AsmFastDoorsModule.FILE}")
             if (fastDoors.isFile && AsmFastDoorsModule.hasGate(fastDoors.readText()) && AsmFastDoorsModule.enabled(fastDoors.readText()) &&
                 AsmFastDoorsModule.FILE !in workspace.disabledProjectModuleFileIds) {
                 onProgress("Checking Fast Doors hooks and free space against the rest of the authored source…")
                 curatedBaseline = compileTree(workspace.workingDirectory, asar,
+                    purpose = "Fast Doors baseline", timings = timings,
+                    compileCache = compileCache,
                     assetOverrides = materialization.assetOverrides, generatedRoomSource = roomMaterialization.source,
                     generatedPatchSource = patchMaterialization.source,
                     generatedBank8FSource = AsmManagedBank8FCode.render(predicates, predicateStart),
@@ -657,6 +949,9 @@ internal class AsmProjectCompiler(
                 checkedHookDemoBaseline = compileTree(
                     sourceTree = workspace.workingDirectory,
                     asar = asar,
+                    purpose = "checked-hook demo baseline",
+                    timings = timings,
+                    compileCache = compileCache,
                     assetOverrides = materialization.assetOverrides,
                     generatedRoomSource = roomMaterialization.source,
                     generatedPatchSource = patchMaterialization.source,
@@ -668,17 +963,22 @@ internal class AsmProjectCompiler(
                     fillByte = expandedFillByte,
                 ).rom
             }
+            timings.recordPhase("special baselines", System.nanoTime() - specialBaselinesStarted)
         } catch (problem: AsmCompilationException) {
+            val timingReport = timings.report(System.nanoTime() - buildStarted)
+            val timedOutput = (problem.compilerOutput.ifEmpty { listOfNotNull(problem.message) } + timingReport).distinct()
+            onProgress(timingReport.first())
             runCatching {
                 buildArtifacts.publishFailure(
                     projectFilePath = projectFilePath,
-                    output = problem.compilerOutput.ifEmpty { listOfNotNull(problem.message) },
+                    output = timedOutput,
                     assemblerVersion = version,
                     generatedSources = generatedSourcesForDiagnostics,
                 )
             }
-            throw problem
+            throw AsmCompilationException(problem.message ?: "ASM compilation failed", timedOutput)
         }
+        val outputValidationStarted = System.nanoTime()
         if (reference.rom.size != project.rom.size) {
             throw AsmCompilationException(
                 "Project ASM produced ${project.rom.size} bytes; the immutable snapshot produced ${reference.rom.size}"
@@ -750,6 +1050,9 @@ internal class AsmProjectCompiler(
         } else {
             loadedRom.copyOfRange(0, headerSize) + project.rom
         }
+        timings.recordPhase("output validation", System.nanoTime() - outputValidationStarted)
+        val timingReport = timings.report(System.nanoTime() - buildStarted)
+        onProgress(timingReport.first())
         val compiled = AsmCompiledBuildBase(
             romBytes = output,
             referenceRomBody = reference.rom,
@@ -803,7 +1106,7 @@ internal class AsmProjectCompiler(
                 } }) { "Compiled ROM segment placements overlap" }
             },
             assemblerVersion = version.lineSequence().firstOrNull().orEmpty(),
-            compilerOutput = (sourceDiagnosticOutput + reference.output + project.output).distinct(),
+            compilerOutput = (sourceDiagnosticOutput + reference.output + project.output + timingReport).distinct(),
             compilerSymbols = project.symbols,
             managedBank8FStart = predicateStart,
             curatedBaselineRomBody = curatedBaseline,
@@ -869,6 +1172,7 @@ internal class AsmProjectCompiler(
             length = executable.length(),
             lastModified = executable.lastModified(),
             version = toolchain.version(executable),
+            cacheIdentity = sha256(executable.readBytes()),
         ).also { resolvedToolchain = it }
     }
 
@@ -942,6 +1246,13 @@ internal class AsmProjectCompiler(
         return fingerprint.finish()
     }
 
+    private fun sourceLintCacheKey(workspace: AsmProjectBuildWorkspace): String = BuildFingerprint().apply {
+        addText("smedit-source-lint-session-v1")
+        workspace.disabledProjectModuleFileIds.sorted().forEach { addText("excluded:$it") }
+        addTree("source", File(workspace.workingDirectory, "src"))
+        addTree("data", File(workspace.workingDirectory, "data"))
+    }.finish()
+
     private data class ProjectModuleAudit(
         val moduleFree: CompiledTree,
         val modules: List<AsmAuditedModuleOutput>,
@@ -957,6 +1268,34 @@ internal class AsmProjectCompiler(
         val requests: List<ManagedHookRequest>,
         val fixedClaims: List<AsmSourceOwnedRange>,
     )
+
+    private fun <T, R> parallelMapOrdered(
+        values: List<T>,
+        threadName: String,
+        transform: (T) -> R,
+    ): List<R> {
+        val workerCount = minOf(values.size, 4, maxOf(1, Runtime.getRuntime().availableProcessors() - 1))
+        if (workerCount <= 1) return values.map(transform)
+        val executor = Executors.newFixedThreadPool(workerCount) { runnable ->
+            Thread(runnable, threadName).apply { isDaemon = true }
+        }
+        return try {
+            val futures = values.map { value -> executor.submit<R> { transform(value) } }
+            futures.map { future ->
+                try {
+                    future.get()
+                } catch (problem: ExecutionException) {
+                    when (val cause = problem.cause ?: problem) {
+                        is RuntimeException -> throw cause
+                        is Error -> throw cause
+                        else -> throw AsmCompilationException(cause.message ?: "Parallel ASM validation failed")
+                    }
+                }
+            }
+        } finally {
+            executor.shutdownNow()
+        }
+    }
 
     /** Temporary compile-only locations used only to measure semantic helper
      * bodies. Each helper gets a whole independent LoROM bank envelope so one
@@ -998,10 +1337,12 @@ internal class AsmProjectCompiler(
         generatedManagedAssetSource: String,
         romSize: Int,
         fillByte: Int,
+        timings: AsmBuildTimings,
+        compileCache: AsmCompileTreeCacheContext,
     ): ManagedHookInspection {
-        val requests = mutableListOf<ManagedHookRequest>()
-        val fixedClaims = mutableListOf<AsmSourceOwnedRange>()
-        enabledModules.forEach { fileId ->
+        fun inspect(fileId: String): ManagedHookInspection {
+            val requests = mutableListOf<ManagedHookRequest>()
+            val fixedClaims = mutableListOf<AsmSourceOwnedRange>()
             val text = File(sourceTree, "src/$fileId").readText()
             val contracts = try {
                 AsmCheckedHookContract.parseAll(text)
@@ -1014,6 +1355,9 @@ internal class AsmProjectCompiler(
                 compileTree(
                     sourceTree = sourceTree,
                     asar = asar,
+                    purpose = "managed-hook probe $fileId",
+                    timings = timings,
+                    compileCache = compileCache,
                     assetOverrides = assetOverrides,
                     generatedRoomSource = generatedRoomSource,
                     generatedPatchSource = generatedPatchSource,
@@ -1067,7 +1411,11 @@ internal class AsmProjectCompiler(
                 }
                 fixedClaims += pieces.map { piece -> AsmSourceOwnedRange(piece.first, piece.count(), fileId) }
             }
+            return ManagedHookInspection(requests, fixedClaims)
         }
+        val inspections = parallelMapOrdered(enabledModules, "smedit-asm-hook-probe", ::inspect)
+        val requests = inspections.flatMap(ManagedHookInspection::requests)
+        val fixedClaims = inspections.flatMap(ManagedHookInspection::fixedClaims)
         require(requests.map { it.request.id }.distinct().size == requests.size) {
             "Managed checked-hook helper identities must be unique"
         }
@@ -1088,10 +1436,15 @@ internal class AsmProjectCompiler(
         verifiedFreeRanges: List<RomVerifiedFreeRange>,
         romSize: Int,
         fillByte: Int,
+        timings: AsmBuildTimings,
+        compileCache: AsmCompileTreeCacheContext,
     ): ProjectModuleAudit {
         val moduleFree = compileTree(
             sourceTree = sourceTree,
             asar = asar,
+            purpose = "module-free audit",
+            timings = timings,
+            compileCache = compileCache,
             assetOverrides = assetOverrides,
             generatedRoomSource = generatedRoomSource,
             generatedPatchSource = generatedPatchSource,
@@ -1102,11 +1455,14 @@ internal class AsmProjectCompiler(
             romSize = romSize,
             fillByte = fillByte,
         )
-        val modules = enabledModules.map { fileId ->
+        fun audit(fileId: String): AsmAuditedModuleOutput {
             val isolated = try {
                 compileTree(
                     sourceTree = sourceTree,
                     asar = asar,
+                    purpose = "module audit $fileId",
+                    timings = timings,
+                    compileCache = compileCache,
                     assetOverrides = assetOverrides,
                     generatedRoomSource = generatedRoomSource,
                     generatedPatchSource = generatedPatchSource,
@@ -1149,14 +1505,18 @@ internal class AsmProjectCompiler(
             } catch (problem: Exception) {
                 throw AsmCompilationException(problem.message ?: "$fileId failed checked-hook segment planning")
             }
-            AsmProjectModuleAuditor.capture(fileId, validatedClaims, isolated.rom, segmentPlacements)
+            return AsmProjectModuleAuditor.capture(fileId, validatedClaims, isolated.rom, segmentPlacements)
         }
+        val modules = parallelMapOrdered(enabledModules, "smedit-asm-audit", ::audit)
         return ProjectModuleAudit(moduleFree, modules)
     }
 
     private fun compileTree(
         sourceTree: File,
         asar: File,
+        purpose: String = "ASM source",
+        timings: AsmBuildTimings? = null,
+        compileCache: AsmCompileTreeCacheContext? = null,
         assetOverrides: Map<String, ByteArray> = emptyMap(),
         generatedRoomSource: String = "",
         generatedPatchSource: String = "",
@@ -1169,19 +1529,63 @@ internal class AsmProjectCompiler(
         romSize: Int = ASM_ROM_SIZE,
         fillByte: Int = 0xFF,
     ): CompiledTree {
+        val totalStarted = System.nanoTime()
+        var cacheNanos: Long
+        var stagingNanos = 0L
+        var asarNanos = 0L
+        var outputNanos = 0L
         require(File(sourceTree, "src/main.asm").isFile) { "ASM source tree has no src/main.asm: $sourceTree" }
         require(File(sourceTree, "data").isDirectory) { "ASM source tree has no extracted data: $sourceTree" }
+        val cacheStarted = System.nanoTime()
+        val cacheKey = compileCache?.let { cache ->
+            runCatching {
+                cache.key(
+                    sourceTree = sourceTree,
+                    assetOverrides = assetOverrides,
+                    generatedRoomSource = generatedRoomSource,
+                    generatedPatchSource = generatedPatchSource,
+                    generatedBank8FSource = generatedBank8FSource,
+                    generatedManagedAssetSource = generatedManagedAssetSource,
+                    managedHookHelperOverrides = managedHookHelperOverrides,
+                    muteFastDoors = muteFastDoors,
+                    muteCheckedHookDemo = muteCheckedHookDemo,
+                    onlyProjectModules = onlyProjectModules,
+                    romSize = romSize,
+                    fillByte = fillByte,
+                )
+            }.getOrNull()
+        }
+        val cached = if (compileCache != null && cacheKey != null) {
+            AsmCompileTreeDiskCache.load(compileCache.directory, cacheKey, romSize)
+        } else null
+        cacheNanos = System.nanoTime() - cacheStarted
+        if (cached != null) {
+            timings?.record(
+                AsmCompileTreeTiming(
+                    purpose = purpose,
+                    totalNanos = System.nanoTime() - totalStarted,
+                    cacheHit = true,
+                    cacheNanos = cacheNanos,
+                    stagingNanos = 0,
+                    asarNanos = 0,
+                    outputNanos = 0,
+                    cleanupNanos = 0,
+                ),
+            )
+            return CompiledTree(cached.rom, cached.output, cached.symbols)
+        }
         val staging = Files.createTempDirectory("smedit-asm-build-").toFile()
         try {
-            copyTree(File(sourceTree, "src"), File(staging, "src"))
-            copyTree(File(sourceTree, "data"), File(staging, "data"))
+            val stagingStarted = System.nanoTime()
+            stageTree(File(sourceTree, "src"), File(staging, "src"))
+            stageTree(File(sourceTree, "data"), File(staging, "data"))
             if (muteFastDoors) {
                 val module = File(staging, "src/${AsmFastDoorsModule.FILE}")
-                module.writeText(AsmFastDoorsModule.withEnabled(module.readText(), false))
+                replaceFileText(module, AsmFastDoorsModule.withEnabled(module.readText(), false))
             }
             if (muteCheckedHookDemo) {
                 val module = File(staging, "src/${AsmCheckedHookDemo.FILE}")
-                module.writeText(AsmCheckedHookDemo.withEnabled(module.readText(), false))
+                replaceFileText(module, AsmCheckedHookDemo.withEnabled(module.readText(), false))
             }
             applyAssetOverrides(File(staging, "data"), assetOverrides)
             managedHookHelperOverrides.forEach { (fileId, overrides) ->
@@ -1189,7 +1593,7 @@ internal class AsmProjectCompiler(
                 require(module.isFile && fileId.startsWith(ASM_PROJECT_MODULE_PREFIX)) {
                     "Managed checked-hook override references invalid module $fileId"
                 }
-                module.writeText(applyManagedHookHelperOverrides(module.readText(), overrides))
+                replaceFileText(module, applyManagedHookHelperOverrides(module.readText(), overrides))
             }
             AsmProjectModuleGateway.apply(File(staging, "src"), onlyProjectModules)
             applyGeneratedBank8FSource(File(staging, "src"), generatedBank8FSource)
@@ -1201,6 +1605,8 @@ internal class AsmProjectCompiler(
                 if (romSize > ASM_ROM_SIZE) bytes.fill(fillByte.toByte(), ASM_ROM_SIZE, romSize)
             })
             val symbols = File(staging, "symbols.sym")
+            stagingNanos = System.nanoTime() - stagingStarted
+            val asarStarted = System.nanoTime()
             val result = runProcess(
                 command = listOf(
                     asar.absolutePath,
@@ -1213,6 +1619,7 @@ internal class AsmProjectCompiler(
                 workingDirectory = staging,
                 timeoutMinutes = 5,
             )
+            asarNanos = System.nanoTime() - asarStarted
             if (result.exitCode != 0) {
                 throw AsmCompilationException(
                     buildString {
@@ -1228,9 +1635,35 @@ internal class AsmProjectCompiler(
             if (!symbols.isFile || symbols.length() == 0L) {
                 throw AsmCompilationException("Asar completed without a symbol map")
             }
-            return CompiledTree(rom.readBytes(), result.output, symbols.readBytes())
+            val outputStarted = System.nanoTime()
+            val compiled = CompiledTree(rom.readBytes(), result.output, symbols.readBytes())
+            outputNanos = System.nanoTime() - outputStarted
+            if (compileCache != null && cacheKey != null) {
+                val cacheStoreStarted = System.nanoTime()
+                AsmCompileTreeDiskCache.store(
+                    compileCache.directory,
+                    cacheKey,
+                    AsmCompileTreeCacheEntry(compiled.rom, compiled.output, compiled.symbols),
+                )
+                cacheNanos += System.nanoTime() - cacheStoreStarted
+            }
+            return compiled
         } finally {
+            val cleanupStarted = System.nanoTime()
             deleteTree(staging)
+            val cleanupNanos = System.nanoTime() - cleanupStarted
+            timings?.record(
+                AsmCompileTreeTiming(
+                    purpose = purpose,
+                    totalNanos = System.nanoTime() - totalStarted,
+                    cacheHit = false,
+                    cacheNanos = cacheNanos,
+                    stagingNanos = stagingNanos,
+                    asarNanos = asarNanos,
+                    outputNanos = outputNanos,
+                    cleanupNanos = cleanupNanos,
+                ),
+            )
         }
     }
 
@@ -1255,36 +1688,37 @@ internal class AsmProjectCompiler(
         if (source.isBlank()) return
         val generated = File(sourceRoot, GENERATED_BANK8F_FILE)
         require(!generated.exists()) { "Project source uses reserved SMEDIT file name $GENERATED_BANK8F_FILE" }
-        generated.writeText(source)
+        replaceFileText(generated, source)
         val main = File(sourceRoot, "main.asm")
         val original = main.readText()
         val include = "; SMEDIT managed bank-8F code\nincsrc \"$GENERATED_BANK8F_FILE\"\n\n"
         val marker = "print \"Assembly complete. Total bytes written: \", bytes"
-        main.writeText(if (marker in original) original.replaceFirst(marker, include + marker) else original + "\n" + include)
+        replaceFileText(main, if (marker in original) original.replaceFirst(marker, include + marker) else original + "\n" + include)
     }
 
     private fun applyGeneratedManagedAssetSource(sourceRoot: File, source: String) {
         if (source.isBlank()) return
         val generated = File(sourceRoot, GENERATED_MANAGED_ASSET_FILE)
         require(!generated.exists()) { "Project source uses reserved SMEDIT file name $GENERATED_MANAGED_ASSET_FILE" }
-        generated.writeText(source)
+        replaceFileText(generated, source)
         val main = File(sourceRoot, "main.asm")
         val original = main.readText()
         val include = "; SMEDIT managed source assets\nincsrc \"$GENERATED_MANAGED_ASSET_FILE\"\n\n"
         val marker = "print \"Assembly complete. Total bytes written: \", bytes"
-        main.writeText(if (marker in original) original.replaceFirst(marker, include + marker) else original + "\n" + include)
+        replaceFileText(main, if (marker in original) original.replaceFirst(marker, include + marker) else original + "\n" + include)
     }
 
     private fun applyGeneratedPatchSource(sourceRoot: File, source: String) {
         if (source.isBlank()) return
         val generated = File(sourceRoot, GENERATED_PATCH_FILE)
         require(!generated.exists()) { "Project source uses reserved SMEDIT file name $GENERATED_PATCH_FILE" }
-        generated.writeText(source)
+        replaceFileText(generated, source)
         val main = File(sourceRoot, "main.asm")
         val include = "; SMEDIT generated patch backend\nincsrc \"$GENERATED_PATCH_FILE\"\n\n"
         val original = main.readText()
         val marker = "print \"Assembly complete. Total bytes written: \", bytes"
-        main.writeText(
+        replaceFileText(
+            main,
             if (marker in original) original.replaceFirst(marker, include + marker)
             else original + "\n" + include
         )
@@ -1294,12 +1728,13 @@ internal class AsmProjectCompiler(
         if (source.isBlank()) return
         val generated = File(sourceRoot, GENERATED_ROOM_FILE)
         require(!generated.exists()) { "Project source uses reserved SMEDIT file name $GENERATED_ROOM_FILE" }
-        generated.writeText(source)
+        replaceFileText(generated, source)
         val main = File(sourceRoot, "main.asm")
         val include = "; SMEDIT generated room backend\nincsrc \"$GENERATED_ROOM_FILE\"\n\n"
         val original = main.readText()
         val marker = "print \"Assembly complete. Total bytes written: \", bytes"
-        main.writeText(
+        replaceFileText(
+            main,
             if (marker in original) original.replaceFirst(marker, include + marker)
             else original + "\n" + include
         )
@@ -1314,11 +1749,14 @@ internal class AsmProjectCompiler(
             require(Files.size(target) == bytes.size.toLong()) {
                 "Generated ASM asset $relativePath has ${bytes.size} bytes; expected ${Files.size(target)}"
             }
+            Files.delete(target)
             Files.write(target, bytes)
         }
     }
 
-    private fun copyTree(source: File, destination: File) {
+    /** Asar treats source/data as read-only. Hard links make clean staging
+     * inexpensive; files SMEDIT changes are replaced before writing. */
+    private fun stageTree(source: File, destination: File) {
         val sourcePath = source.canonicalFile.toPath()
         val destinationPath = destination.toPath().normalize()
         Files.walk(sourcePath).use { paths ->
@@ -1328,7 +1766,15 @@ internal class AsmProjectCompiler(
                 if (Files.isDirectory(input)) Files.createDirectories(output)
                 else {
                     Files.createDirectories(output.parent)
-                    Files.copy(input, output, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.COPY_ATTRIBUTES)
+                    try {
+                        Files.createLink(output, input)
+                    } catch (_: UnsupportedOperationException) {
+                        Files.copy(input, output, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.COPY_ATTRIBUTES)
+                    } catch (_: IOException) {
+                        Files.copy(input, output, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.COPY_ATTRIBUTES)
+                    } catch (_: SecurityException) {
+                        Files.copy(input, output, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.COPY_ATTRIBUTES)
+                    }
                 }
             }
         }
@@ -1360,7 +1806,11 @@ internal class AsmProjectCompiler(
         private const val GENERATED_MANAGED_ASSET_FILE = "__smedit_managed_assets.asm"
         private const val CACHE_FORMAT_VERSION = "smedit-asm-build-cache-v12-managed-assets"
 
-        internal fun clearBuildCacheForTests() = AsmCompiledBuildCache.clear()
+        internal fun clearBuildCacheForTests() {
+            AsmCompiledBuildCache.clear()
+            AsmSourceLintCache.clear()
+            AsmCompileTreeDiskCache.clearForTests()
+        }
 
         private fun generatedSourceArtifacts(
             roomSource: String,

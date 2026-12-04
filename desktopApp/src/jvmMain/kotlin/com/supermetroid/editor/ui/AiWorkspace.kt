@@ -1703,11 +1703,12 @@ fun AiWorkspaceCanvas(
             }
                 .testTag("ai-conversation"),
         ) {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize().testTag("ai-message-list"),
-                state = listState,
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
+            SelectionContainer {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize().testTag("ai-message-list"),
+                    state = listState,
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
                     if (conversationItems.isEmpty()) {
                         item {
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1729,7 +1730,11 @@ fun AiWorkspaceCanvas(
                             }
                         }
                     }
-                    items(conversationItems, key = { it.sequence }) { item ->
+                    items(
+                        items = conversationItems,
+                        key = { "${state.activeConversationId}:${it.sequence}" },
+                        contentType = { it::class },
+                    ) { item ->
                         when (item) {
                             is AiChatMessage -> {
                                 Row(
@@ -1743,24 +1748,22 @@ fun AiWorkspaceCanvas(
                                             MaterialTheme.colorScheme.primaryContainer
                                         } else MaterialTheme.colorScheme.surfaceVariant,
                                     ) {
-                                        SelectionContainer {
-                                            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                                Text(
-                                                    if (item.role == AiChatRole.USER) "You" else state.selectedProvider.displayName,
-                                                    fontSize = fs.detail,
-                                                    fontWeight = FontWeight.Bold,
+                                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Text(
+                                                if (item.role == AiChatRole.USER) "You" else state.selectedProvider.displayName,
+                                                fontSize = fs.detail,
+                                                fontWeight = FontWeight.Bold,
+                                            )
+                                            if (item.role == AiChatRole.ASSISTANT) {
+                                                AiSmartText(
+                                                    item.text,
+                                                    smartLinkRoomIds,
+                                                    asmSmartLinksEnabled,
+                                                    onSmartLink,
+                                                    fontSize = fs.body,
                                                 )
-                                                if (item.role == AiChatRole.ASSISTANT) {
-                                                    AiSmartText(
-                                                        item.text,
-                                                        smartLinkRoomIds,
-                                                        asmSmartLinksEnabled,
-                                                        onSmartLink,
-                                                        fontSize = fs.body,
-                                                    )
-                                                } else {
-                                                    Text(item.text, fontSize = fs.body)
-                                                }
+                                            } else {
+                                                Text(item.text, fontSize = fs.body)
                                             }
                                         }
                                     }
@@ -1791,6 +1794,7 @@ fun AiWorkspaceCanvas(
                             }
                         }
                     }
+                }
             }
         }
         Row(
@@ -2030,8 +2034,7 @@ private fun AiMutationApprovalCard(
         color = if (awaitingApproval) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
         shape = RoundedCornerShape(10.dp),
     ) {
-        SelectionContainer {
-            Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
             Text(statusLabel, fontSize = fs.body, fontWeight = FontWeight.Bold)
             AiSmartText(
                 plan.title,
@@ -2525,7 +2528,6 @@ private fun AiMutationApprovalCard(
                     }
                 }
             }
-        }
     }
 }
 }
@@ -2542,8 +2544,7 @@ private fun AiMutationNoticeCard(
         color = if (notice.isError) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.secondaryContainer,
         shape = RoundedCornerShape(8.dp),
     ) {
-        SelectionContainer {
-            Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(
                     notice.title ?: if (notice.isError) "SMEDIT action blocked" else "SMEDIT",
                     fontSize = fs.detail,
@@ -2558,7 +2559,6 @@ private fun AiMutationNoticeCard(
                     fontSize = fs.detail,
                     color = if (notice.isError) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSecondaryContainer,
                 )
-            }
         }
     }
 }

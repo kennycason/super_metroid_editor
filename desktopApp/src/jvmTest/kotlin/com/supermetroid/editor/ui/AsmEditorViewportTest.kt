@@ -133,7 +133,7 @@ class AsmEditorViewportTest {
             val editor = editableNode(scene)
             val editorLayout = textLayout(editor)
             assertEquals(editorLayout.lineCount, layout.lineCount)
-            for (line in listOf(0, 125, 249)) {
+            for (line in listOf(0, 32, 63)) {
                 assertEquals(editor.positionInRoot.y + editorLayout.getLineTop(line),
                     gutter.positionInRoot.y + layout.getLineTop(line), 1f, "Gutter row $line must align with its source")
             }
@@ -173,14 +173,14 @@ class AsmEditorViewportTest {
 
     @Test fun `typing at a window boundary keeps the inserted line visible and preserves following source`() = runBlocking {
         val state = workspace()
-        state.openSource("bank_8F.asm", 249, columnIndex = "; source line 249".length)
+        state.openSource("bank_8F.asm", 63, columnIndex = "; source line 63".length)
         val original = state.sourceEditText("bank_8F.asm")
         withEditor(state) { scene, render ->
             val node = editableNode(scene)
             assertTrue(node.config[SemanticsActions.OnClick].action!!.invoke())
             assertTrue(node.config[SemanticsActions.InsertTextAtCursor].action!!.invoke(AnnotatedString("\n")))
             render()
-            assertEquals(original.replace("; source line 249\n", "; source line 249\n\n"), state.sourceEditText("bank_8F.asm"))
+            assertEquals(original.replace("; source line 63\n", "; source line 63\n\n"), state.sourceEditText("bank_8F.asm"))
             val editor = editableNode(scene)
             val layout = textLayout(editor)
             val selection = editor.config[SemanticsProperties.TextSelectionRange]

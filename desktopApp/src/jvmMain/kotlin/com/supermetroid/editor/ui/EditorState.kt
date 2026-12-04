@@ -8287,6 +8287,62 @@ class EditorState(
         (first in setOf(0xC826, 0xC82A) && second in setOf(0xC826, 0xC82A)) ||
         (first in setOf(0xC82E, 0xC832) && second in setOf(0xC82E, 0xC832))
 
+    fun hasDoorCapRomOverride(plm: RomParser.PlmEntry): Boolean {
+        if (!RomParser.isDoorCapPlm(plm.id)) return false
+        val room = project.rooms[project.roomKey(currentRoomId)] ?: return false
+        return (room.plmChanges.asSequence() + room.states.asSequence().flatMap { it.plmChanges.asSequence() })
+            .any { it.x == plm.x && it.y == plm.y && RomParser.isDoorCapPlm(it.plmId) }
+    }
+
+    /**
+     * Remove the editor's door-cap delta at this native anchor. Unlike choosing
+     * the native color again, this restores each room state's own ROM PLM list.
+     */
+    fun restoreDoorCapRomDefault(plm: RomParser.PlmEntry): Boolean {
+        if (!hasDoorCapRomOverride(plm)) return false
+        if (hasManagedPlms()) {
+            postStatus("This room's objects are authored in ASM; restore the door cap in its object source.")
+            return false
+        }
+        if (blockLinkedPlmMutation(allStates = true) || !ensureProjectObjectEdit()) return false
+        val parser = currentRomParser ?: return false
+        val room = project.getOrCreateRoom(currentRoomId)
+        val before = itemScopeSnapshot()
+        fun matches(change: PlmChange): Boolean =
+            change.x == plm.x && change.y == plm.y && RomParser.isDoorCapPlm(change.plmId)
+        val removedChanges = (room.plmChanges.filter(::matches) + room.states.flatMap { it.plmChanges.filter(::matches) })
+            .distinct()
+        if (removedChanges.isEmpty()) return false
+        room.plmChanges.removeAll(::matches)
+        room.states.forEach { it.plmChanges.removeAll(::matches) }
+
+        val selectedState = currentStateEdits()
+        val sourceIndex = selectedState?.baseSourceStateIndex() ?: currentStateIndex
+        val runtimeState = parser.parseRoomStatesWithData(currentRoomId).getOrNull(sourceIndex)
+            ?: run { restoreItemScopeSnapshot(before); return false }
+        val native = parser.parsePlmSet(runtimeState.plmSetPtr)
+        val restored = applyPlmChanges(
+            applyPlmChanges(native, room.plmChanges),
+            selectedState?.plmChanges.orEmpty(),
+        )
+        _workingPlms.clear()
+        _workingPlms.addAll(restored)
+
+        val operation = EditOperation(
+            description = "Restore ROM default door cap (${plm.x},${plm.y})",
+            plmRemoves = removedChanges,
+            itemScope = ItemStateScope.ALL_STATES,
+        )
+        undoStack.add(operation)
+        itemScopeSnapshots[operation] = ItemScopeUndo(before, itemScopeSnapshot())
+        redoStack.clear()
+        undoVersion++
+        dirty = true
+        editVersion++
+        postStatus("Restored the ROM's door cap for every room state at tile (${plm.x + 1}, ${plm.y + 1}).")
+        return true
+    }
+
     private fun gateBodyIds(shotId: Int): Set<Int> = when (shotId) {
         0xC836 -> setOf(0xC826, 0xC82A)
         0xC83A -> setOf(0xC82E, 0xC832)

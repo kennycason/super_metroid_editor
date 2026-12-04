@@ -212,6 +212,36 @@ class EditorStateTest {
     @Nested
     inner class DoorCapEditing {
         @Test
+        fun `restore ROM default clears recolor history and remains undoable`() {
+            val parser = TestRomHelper.loadRomParser() ?: return
+            val room = parser.readRoomHeader(0x91F8) ?: return
+            state.loadRoom(0x91F8, parser, room)
+            val native = state.workingPlms.single {
+                it.id == 0xC8A8 && it.x == 1 && it.y == 70
+            }
+
+            state.addPlm(0xC878, native.x, native.y, native.param, ItemStateScope.ALL_STATES)
+            state.addPlm(0xC8A8, native.x, native.y, native.param, ItemStateScope.ALL_STATES)
+            val effectiveBlue = state.workingPlms.single {
+                it.id == 0xC8A8 && it.x == native.x && it.y == native.y
+            }
+            assertTrue(state.hasDoorCapRomOverride(effectiveBlue))
+
+            assertTrue(state.restoreDoorCapRomDefault(effectiveBlue))
+            val edits = state.project.getOrCreateRoom(0x91F8)
+            assertFalse((edits.plmChanges + edits.states.flatMap { it.plmChanges }).any {
+                it.x == native.x && it.y == native.y && RomParser.isDoorCapPlm(it.plmId)
+            })
+            assertTrue(native in state.workingPlms)
+
+            assertTrue(state.undo())
+            assertTrue(state.hasDoorCapRomOverride(effectiveBlue))
+            assertTrue(state.redo())
+            assertFalse(state.hasDoorCapRomOverride(native))
+            assertTrue(native in state.workingPlms)
+        }
+
+        @Test
         fun `recoloring from a cap sub-tile preserves its anchor and replaces the old cap`() {
             state.addPlm(0xC85A, 1, 0, 0) // Yellow Left, vertically spans y=0..3.
 

@@ -1725,6 +1725,26 @@ private fun librarySidebarIndex(
 }
 
 @Composable
+private fun AsmSourceSearchEffect(
+    state: AsmWorkspaceState,
+    index: AsmReferenceIndex,
+    query: String,
+    onResults: (List<AsmSearchResult>) -> Unit,
+) {
+    val revision = state.sourceBufferRevision
+    val currentOnResults by rememberUpdatedState(onResults)
+    LaunchedEffect(index, query, revision, state.roomSourceInspection) {
+        if (query.isEmpty()) {
+            currentOnResults(emptyList())
+            return@LaunchedEffect
+        }
+        delay(ASM_SOURCE_SEARCH_IDLE_DELAY_MS)
+        val texts = state.searchSourceTexts()
+        currentOnResults(withContext(Dispatchers.Default) { sourceSearch(index, texts, query) })
+    }
+}
+
+@Composable
 private fun AsmSourceTree(
     state: AsmWorkspaceState,
     index: AsmReferenceIndex,
@@ -1736,9 +1756,11 @@ private fun AsmSourceTree(
 ) {
     val fs = LocalEditorTheme.current.fontSize.value
     val query = state.query.trim()
-    val results = remember(index, query, state.sourceBufferRevision, state.roomSourceInspection) {
-        if (query.isEmpty()) emptyList() else sourceSearch(index, state.searchSourceTexts(), query)
+    var settledResults by remember(index, query, state.roomSourceInspection) {
+        mutableStateOf(emptyList<AsmSearchResult>())
     }
+    AsmSourceSearchEffect(state, index, query) { settledResults = it }
+    val results = if (query.isEmpty()) emptyList() else settledResults
     val roomGroups = remember(state.roomDataSnapshot, roomNames, query) { state.roomDataSnapshot?.groups(roomNames, query).orEmpty() }
     val writeGroups = remember(state.generatedRoomInput, roomNames, query) { state.generatedRoomInput?.groups(roomNames, query).orEmpty() }
     val showGenerated = state.workspaceKind == AsmWorkspaceKind.PROJECT &&
@@ -3447,6 +3469,24 @@ internal fun asmRoomDataTextBlock(
     }
 }
 
+/** Observe the hot per-keystroke revision in a deliberately tiny composition
+ * scope. Source links, compiled-output inspection, and other whole-document
+ * helpers can trail typing by a short idle window; rebuilding them for every
+ * character made even a modest project module feel like a megabyte bank. */
+@Composable
+private fun AsmSettledSourceTextEffect(
+    state: AsmWorkspaceState,
+    fileId: String,
+    onSettled: (String) -> Unit,
+) {
+    val revision = state.sourceBufferRevision
+    val currentOnSettled by rememberUpdatedState(onSettled)
+    LaunchedEffect(fileId, revision, state.roomSourceInspection) {
+        delay(ASM_SOURCE_ANALYSIS_IDLE_DELAY_MS)
+        currentOnSettled(state.sourceEditorText(fileId))
+    }
+}
+
 @Composable
 @OptIn(ExperimentalComposeUiApi::class)
 private fun AsmSourceCanvas(
@@ -3472,8 +3512,14 @@ private fun AsmSourceCanvas(
     val find = remember(pane.id, source.id, state.workspaceKind) { AsmDocumentFindState() }
     val textFocus = remember(pane.id) { FocusRequester() }
     val closeFind = { find.close(); runCatching { textFocus.requestFocus() }; Unit }
-    val documentText = remember(source, state.sourceBufferRevision, find.open, state.workspaceKind, state.roomSourceInspection) {
-        if (!find.open) "" else if (state.workspaceKind == AsmWorkspaceKind.PROJECT) state.sourceEditorText(source.id)
+    var settledSourceText by remember(source.id, state.editSessionSerial, state.roomSourceInspection) {
+        mutableStateOf(state.sourceEditorText(source.id))
+    }
+    AsmSettledSourceTextEffect(state, source.id) { latest ->
+        if (latest != settledSourceText) settledSourceText = latest
+    }
+    val documentText = remember(source, settledSourceText, find.open, state.workspaceKind, state.roomSourceInspection) {
+        if (!find.open) "" else if (state.workspaceKind == AsmWorkspaceKind.PROJECT) settledSourceText
         else source.lines.joinToString("\n")
     }
     val lineOffsets = remember(source) { asmDocumentLineOffsets(source.lines) }
@@ -3514,8 +3560,8 @@ private fun AsmSourceCanvas(
     LaunchedEffect(pane.navigationSerial, source.id) {
         if (source.lines.isNotEmpty()) listState.revealItemIfNeeded(pane.lineIndex.coerceIn(source.lines.indices))
     }
-    val editorLines = remember(source, state.workspaceKind, state.sourceBufferRevision, state.roomSourceInspection) {
-        if (state.workspaceKind == AsmWorkspaceKind.PROJECT) state.sourceEditorText(source.id).lines() else source.lines
+    val editorLines = remember(source, state.workspaceKind, settledSourceText, state.roomSourceInspection) {
+        if (state.workspaceKind == AsmWorkspaceKind.PROJECT) settledSourceText.lines() else source.lines
     }
     var visualEditorLine by remember(pane.id, source.id, pane.navigationSerial, state.editSessionSerial, state.workspaceKind) {
         mutableStateOf(pane.lineIndex)
@@ -3523,7 +3569,7 @@ private fun AsmSourceCanvas(
     val bankBudget = state.sourceBankBudget(source.id, visualEditorLine)
     // Links can depend on other banks, including ones absent from the startup index.
     val visualEditors = remember(source, editorLines, semanticIndex, visualEditorAddresses,
-        state.workspaceKind, state.sourceEditorLinks, state.sourceBufferRevision) {
+        state.workspaceKind, state.sourceEditorLinks) {
         AsmVisualEditorResolver(source, editorLines, semanticIndex, visualEditorAddresses,
             if (state.workspaceKind == AsmWorkspaceKind.PROJECT) ({ line -> state.sourceEditorLinks?.invoke(source.id, line).orEmpty() }) else null)
     }
@@ -3531,7 +3577,7 @@ private fun AsmSourceCanvas(
     val compiledOutput = remember(
         source.id,
         visualEditorLine,
-        state.sourceBufferRevision,
+        settledSourceText,
         state.buildReport,
         state.romPreview,
         state.romSpacePlan,
@@ -3588,9 +3634,9 @@ private fun AsmSourceCanvas(
                 }
             }, confirmButton = { TextButton(onClick = { visualEditorChoices = emptyList() }) { Text("Close") } })
     }
-    val roomSourceLinks = remember(index, semanticIndex, source, visualEditorLine, state.workspaceKind, state.sourceBufferRevision, state.roomSourceInspection) {
+    val roomSourceLinks = remember(index, semanticIndex, source, visualEditorLine, state.workspaceKind, settledSourceText, state.roomSourceInspection) {
         asmRoomSourceLinksAt(index, source, visualEditorLine, semanticIndex,
-            if (state.workspaceKind == AsmWorkspaceKind.PROJECT) state.sourceEditorText(source.id) else null)
+            if (state.workspaceKind == AsmWorkspaceKind.PROJECT) settledSourceText else null)
     }
     val referenceLabel = remember(index, source.id, pane.lineIndex, pane.referenceSymbol) {
         index.label(pane.referenceSymbol)
@@ -5788,6 +5834,38 @@ private fun AsmSourceToolbarActions(
     }
 }
 
+/** Debounced diagnostics own the source-revision subscription so the editor
+ * pane itself is not invalidated a second time for every local character. */
+@Composable
+private fun AsmLiveSourceDiagnosticsEffect(
+    state: AsmWorkspaceState,
+    fileId: String,
+    analysisIndex: AsmReferenceIndex?,
+    indexedMacros: List<AsmMacro>,
+    inactiveModuleFileIds: Set<String>,
+) {
+    val revision = state.sourceBufferRevision
+    LaunchedEffect(fileId, revision, analysisIndex, indexedMacros, inactiveModuleFileIds, state.roomSourceInspection) {
+        delay(ASM_LIVE_DIAGNOSTIC_DELAY_MS)
+        val text = state.sourceEditorText(fileId)
+        val analysisTexts = state.sourceAnalysisTexts(fileId, text)
+        val macros = indexedMacros.filterNot { it.fileId == fileId } + parseAsmMacros(fileId, text)
+        val diagnostics = withContext(Dispatchers.Default) {
+            AsmSourceLinter.lintText(
+                fileId,
+                text,
+                macros,
+                com.supermetroid.editor.asm.AsmEditorAnalysisContext(
+                    analysisIndex,
+                    analysisTexts,
+                    inactiveModuleFileIds,
+                ),
+            )
+        }
+        state.publishLiveDiagnostics(fileId, revision, diagnostics)
+    }
+}
+
 @Composable
 @OptIn(ExperimentalComposeUiApi::class)
 private fun AsmEditableSourcePane(
@@ -5811,10 +5889,9 @@ private fun AsmEditableSourcePane(
     val fs = LocalEditorTheme.current.fontSize.value
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
-    val sourceText = remember(source.id, state.sourceBufferRevision, state.editSessionSerial, state.roomSourceInspection) {
-        state.sourceEditorText(source.id)
+    var totalLineCount by remember(source.id, state.editSessionSerial, state.roomSourceInspection) {
+        mutableStateOf(state.sourceEditorText(source.id).count { it == '\n' } + 1)
     }
-    val totalLineCount = remember(sourceText) { sourceText.count { it == '\n' } + 1 }
     var pageStartLine by remember(pane.id, source.id, state.editSessionSerial) {
         mutableStateOf(asmEditPageStartForLine(pane.lineIndex, totalLineCount))
     }
@@ -6019,43 +6096,14 @@ private fun AsmEditableSourcePane(
     LaunchedEffect(fieldValue.selection, fieldValue.text, pageKey) {
         onContextLineChanged(page.startLine + asmLineIndexAtOffset(fieldValue.text, fieldValue.selection.end.coerceIn(0, fieldValue.text.length)))
     }
-    LaunchedEffect(source.id, page.startLine, state.sourceBufferRevision, state.roomSourceInspection) {
-        val latest = asmSourceEditPage(state.sourceEditorText(source.id), page.startLine, ASM_EDIT_PAGE_LINES)
-        if (latest.text != fieldValue.text) {
-            val selection = fieldValue.selection
-            fieldValue = fieldValue.copy(
-                text = latest.text,
-                selection = TextRange(
-                    selection.start.coerceIn(0, latest.text.length),
-                    selection.end.coerceIn(0, latest.text.length),
-                ),
-            )
-        }
+    val inactiveModuleFileIds = remember(state.disabledProjectModuleFileIds, source.id) {
+        state.disabledProjectModuleFileIds - source.id
     }
-    val liveDiagnosticRevision = state.sourceBufferRevision
-    val inactiveModuleFileIds = state.disabledProjectModuleFileIds - source.id
-    val indexedMacros = state.workspace?.index?.macros.orEmpty()
-        .filterNot { it.fileId in inactiveModuleFileIds }
-    LaunchedEffect(source.id, liveDiagnosticRevision, indexedMacros, inactiveModuleFileIds, state.roomSourceInspection) {
-        delay(ASM_LIVE_DIAGNOSTIC_DELAY_MS)
-        val text = state.sourceEditorText(source.id)
-        val analysisIndex = state.workspace?.index
-        val analysisTexts = state.sourceAnalysisTexts(source.id, text)
-        val macros = indexedMacros.filterNot { it.fileId == source.id } + parseAsmMacros(source.id, text)
-        val diagnostics = withContext(Dispatchers.Default) {
-            AsmSourceLinter.lintText(
-                source.id,
-                text,
-                macros,
-                com.supermetroid.editor.asm.AsmEditorAnalysisContext(
-                    analysisIndex,
-                    analysisTexts,
-                    inactiveModuleFileIds,
-                ),
-            )
-        }
-        state.publishLiveDiagnostics(source.id, liveDiagnosticRevision, diagnostics)
+    val analysisIndex = state.workspace?.index
+    val indexedMacros = remember(analysisIndex, inactiveModuleFileIds) {
+        analysisIndex?.macros.orEmpty().filterNot { it.fileId in inactiveModuleFileIds }
     }
+    AsmLiveSourceDiagnosticsEffect(state, source.id, analysisIndex, indexedMacros, inactiveModuleFileIds)
     val completionResult = remember(
         fieldValue.text,
         fieldValue.selection,
@@ -6110,17 +6158,16 @@ private fun AsmEditableSourcePane(
         // the paged source view to reposition after an ordinary click.
         if (!textChanged) { fieldValue = adjusted; return }
         state.activateSourcePane(pane.id)
-        val currentPage = asmSourceEditPage(state.sourceEditorText(source.id), page.startLine, ASM_EDIT_PAGE_LINES)
-        val pageChange = if (currentPage.text == previousPageText) {
-            AsmSourceTextChange.between(previousPageText, adjusted.text)
-                ?.let { it.copy(offset = currentPage.prefix.length + it.offset) }
-        } else null
-        val applied = state.updateSourceEditText(
+        val pageChange = AsmSourceTextChange.between(previousPageText, adjusted.text) ?: return
+        val documentChange = pageChange.copy(offset = page.prefix.length + pageChange.offset)
+        val applied = state.updateSourceEditChange(
             source.id,
-            currentPage.merge(adjusted.text),
-            undoChange = pageChange,
+            documentChange,
+            expectedWindowOffset = page.prefix.length,
+            expectedWindow = previousPageText,
         )
         if (!applied) return
+        totalLineCount += pageChange.inserted.count { it == '\n' } - pageChange.removed.count { it == '\n' }
         fieldValue = adjusted
         val activeOffset = adjusted.selection.end.coerceIn(0, adjusted.text.length)
         state.selectSourcePosition(
@@ -6315,19 +6362,26 @@ private fun AsmEditableSourcePane(
         hoverColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.78f),
     )
     val syntaxColors = asmEditSyntaxColors()
-    val transformation = remember(presentation, syntaxColors, state.workspace?.index, source.id, page.startLine, page.prefix.length, find.open, find.matches, find.selectedIndex) {
-        VisualTransformation { _ ->
-            TransformedText(
-                presentation.annotated(asmHighlightDocumentMatches(asmEditableHighlight(
-                    text = presentation.source,
-                    colors = syntaxColors,
-                    index = state.workspace?.index,
-                    fileId = source.id,
-                    pageStartLine = page.startLine,
-                ), page.prefix.length, find, Color(0xFFFFC857))),
-                OffsetMapping.Identity,
-            )
-        }
+    val sourceHighlighter = remember(syntaxColors, state.workspace?.index, source.id, page.startLine) {
+        AsmEditableHighlighter(syntaxColors, state.workspace?.index, source.id, page.startLine)
+    }
+    val transformedSource = remember(
+        presentation,
+        sourceHighlighter,
+        page.prefix.length,
+        find.open,
+        find.matches,
+        find.selectedIndex,
+    ) {
+        presentation.annotated(asmHighlightDocumentMatches(
+            sourceHighlighter.highlight(presentation.source),
+            page.prefix.length,
+            find,
+            Color(0xFFFFC857),
+        ))
+    }
+    val transformation = remember(transformedSource) {
+        VisualTransformation { TransformedText(transformedSource, OffsetMapping.Identity) }
     }
     fun scrollSourceWheel(delta: Offset, shift: Boolean): Boolean {
         when {
@@ -8259,64 +8313,105 @@ private fun asmEditableHighlight(
     val lines = text.split('\n')
     return buildAnnotatedString {
         lines.forEachIndexed { lineIndex, line ->
-        val commentStart = asmCommentStart(line)
-        val code = line.substring(0, commentStart)
-        val matches = ASM_EDIT_TOKEN_REGEX.findAll(code).toList()
-        val definition = ASM_EDIT_DEFINITION_REGEX.find(code)?.let { match ->
-            match.groupValues[1].ifEmpty { match.groupValues[2] }
-        }
-        val localMacroDefinition = ASM_EDIT_MACRO_DEFINITION_REGEX.find(code)?.groupValues?.get(1)
-        val macroDefinition = if (index != null && fileId != null) {
-            index.macrosAt(fileId, pageStartLine + lineIndex).firstOrNull()
-        } else null
-        val includedFile = if (index != null && fileId != null) {
-            asmSourceInclude(line)?.let { index.resolveSourceInclude(fileId, it.path) }
-        } else null
-        val instruction = matches.firstOrNull { match ->
-            match.value != definition && AsmInstructionReference.find(match.value.substringBefore('.')) != null
-        }
-        var cursor = 0
-        matches.forEach { match ->
-            append(code.substring(cursor, match.range.first))
-            val token = match.value
-            val absoluteLineIndex = pageStartLine + lineIndex
-            val resolvedLabel = if (index != null && fileId != null) {
-                index.resolveLabel(fileId, absoluteLineIndex, token)
-            } else null
-            val style = when {
-                token.startsWith('"') -> {
-                    val asset = index?.resolveAsset(token.removeSurrounding("\""))
-                    SpanStyle(
-                        color = if (asset == null && includedFile == null) colors.string else colors.symbol,
-                    )
-                }
-                token == definition || token == localMacroDefinition || token == macroDefinition?.name -> SpanStyle(
-                    color = colors.definition,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                match == instruction -> SpanStyle(color = colors.directive, fontWeight = FontWeight.SemiBold)
-                token.startsWith('%') && index?.resolveMacro(token) != null ->
-                    SpanStyle(color = colors.symbol)
-                resolvedLabel != null -> SpanStyle(color = colors.symbol)
-                token.startsWith('!') -> SpanStyle(color = colors.symbol)
-                token.startsWith('$') || token.startsWith('%') || token.firstOrNull()?.isDigit() == true ->
-                    SpanStyle(color = colors.number)
-                token.lowercase() in ASM_DIRECTIVES -> SpanStyle(color = colors.directive)
-                else -> SpanStyle(color = colors.foreground)
-            }
-            pushStyle(style)
-            append(token)
-            pop()
-            cursor = match.range.last + 1
-        }
-        append(code.substring(cursor))
-        if (commentStart < line.length) {
-            pushStyle(SpanStyle(color = colors.comment))
-            append(line.substring(commentStart))
-            pop()
-        }
+            append(asmEditableHighlightLine(line, colors, index, fileId, pageStartLine + lineIndex))
             if (lineIndex != lines.lastIndex) append('\n')
         }
+    }
+}
+
+/** Keeps ordinary typing proportional to the edited line. BasicTextField may
+ * request its visual transformation more than once per frame; resolving every
+ * symbol in the whole page each time makes a large source window feel sticky. */
+private class AsmEditableHighlighter(
+    private val colors: AsmEditSyntaxColors,
+    private val index: AsmReferenceIndex?,
+    private val fileId: String,
+    private val pageStartLine: Int,
+) {
+    private var cachedLines = emptyList<String>()
+    private var cachedHighlights = emptyList<AnnotatedString>()
+    private var cachedText: String? = null
+    private var cachedResult = AnnotatedString("")
+
+    fun highlight(text: String): AnnotatedString {
+        if (text == cachedText) return cachedResult
+        val lines = text.split('\n')
+        val highlights = lines.mapIndexed { lineIndex, line ->
+            cachedHighlights.getOrNull(lineIndex)
+                ?.takeIf { cachedLines.getOrNull(lineIndex) == line }
+                ?: asmEditableHighlightLine(line, colors, index, fileId, pageStartLine + lineIndex)
+        }
+        cachedLines = lines
+        cachedHighlights = highlights
+        cachedText = text
+        cachedResult = buildAnnotatedString {
+            highlights.forEachIndexed { lineIndex, highlight ->
+                append(highlight)
+                if (lineIndex != highlights.lastIndex) append('\n')
+            }
+        }
+        return cachedResult
+    }
+}
+
+private fun asmEditableHighlightLine(
+    line: String,
+    colors: AsmEditSyntaxColors,
+    index: AsmReferenceIndex?,
+    fileId: String?,
+    absoluteLineIndex: Int,
+): AnnotatedString = buildAnnotatedString {
+    val commentStart = asmCommentStart(line)
+    val code = line.substring(0, commentStart)
+    val matches = ASM_EDIT_TOKEN_REGEX.findAll(code).toList()
+    val definition = ASM_EDIT_DEFINITION_REGEX.find(code)?.let { match ->
+        match.groupValues[1].ifEmpty { match.groupValues[2] }
+    }
+    val localMacroDefinition = ASM_EDIT_MACRO_DEFINITION_REGEX.find(code)?.groupValues?.get(1)
+    val macroDefinition = if (index != null && fileId != null) {
+        index.macrosAt(fileId, absoluteLineIndex).firstOrNull()
+    } else null
+    val includedFile = if (index != null && fileId != null) {
+        asmSourceInclude(line)?.let { index.resolveSourceInclude(fileId, it.path) }
+    } else null
+    val instruction = matches.firstOrNull { match ->
+        match.value != definition && AsmInstructionReference.find(match.value.substringBefore('.')) != null
+    }
+    var cursor = 0
+    matches.forEach { match ->
+        append(code.substring(cursor, match.range.first))
+        val token = match.value
+        val resolvedLabel = if (index != null && fileId != null) {
+            index.resolveLabel(fileId, absoluteLineIndex, token)
+        } else null
+        val style = when {
+            token.startsWith('"') -> {
+                val asset = index?.resolveAsset(token.removeSurrounding("\""))
+                SpanStyle(color = if (asset == null && includedFile == null) colors.string else colors.symbol)
+            }
+            token == definition || token == localMacroDefinition || token == macroDefinition?.name -> SpanStyle(
+                color = colors.definition,
+                fontWeight = FontWeight.SemiBold,
+            )
+            match == instruction -> SpanStyle(color = colors.directive, fontWeight = FontWeight.SemiBold)
+            token.startsWith('%') && index?.resolveMacro(token) != null -> SpanStyle(color = colors.symbol)
+            resolvedLabel != null -> SpanStyle(color = colors.symbol)
+            token.startsWith('!') -> SpanStyle(color = colors.symbol)
+            token.startsWith('$') || token.startsWith('%') || token.firstOrNull()?.isDigit() == true ->
+                SpanStyle(color = colors.number)
+            token.lowercase() in ASM_DIRECTIVES -> SpanStyle(color = colors.directive)
+            else -> SpanStyle(color = colors.foreground)
+        }
+        pushStyle(style)
+        append(token)
+        pop()
+        cursor = match.range.last + 1
+    }
+    append(code.substring(cursor))
+    if (commentStart < line.length) {
+        pushStyle(SpanStyle(color = colors.comment))
+        append(line.substring(commentStart))
+        pop()
     }
 }
 
@@ -8349,7 +8444,7 @@ private val ASM_LABEL_ONLY_REGEX = Regex("(?:[A-Za-z_][A-Za-z0-9_.]*:|\\.+[A-Za-
 
 private val ASM_SCROLLBAR_SIZE = 13.dp
 private val ASM_CONTROL_SHAPE = RoundedCornerShape(5.dp)
-private const val ASM_EDIT_PAGE_LINES = 250
+private const val ASM_EDIT_PAGE_LINES = 64
 private const val ASM_EDIT_TARGET_CONTEXT_LINES = 4
 private val ASM_SOURCE_VERTICAL_PADDING = 5.dp
 private val ASM_DIAGNOSTIC_EDGE_WIDTH = 3.dp
@@ -8367,6 +8462,8 @@ private const val MAX_ASM_PROBLEMS_HEIGHT_DP = 420f
 private val ASM_PROBLEMS_DIVIDER_HEIGHT = 6.dp
 private const val ASM_OPCODE_INDENT = 4
 private const val ASM_MOUSE_WHEEL_SCALE = 38f
+private const val ASM_SOURCE_SEARCH_IDLE_DELAY_MS = 200L
+private const val ASM_SOURCE_ANALYSIS_IDLE_DELAY_MS = 300L
 private const val ASM_LIVE_DIAGNOSTIC_DELAY_MS = 350L
 private const val ASM_MODULE_DESCRIPTION_MAX_LENGTH = 240
 private const val ASM_LOW_BANK_SPACE_BYTES = 4096

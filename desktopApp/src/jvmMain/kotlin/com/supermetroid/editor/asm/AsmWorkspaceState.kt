@@ -1941,6 +1941,25 @@ internal class AsmWorkspaceState(
         return true
     }
 
+    /** Apply the editor's small, already-proven delta directly to the shared
+     * document. The paged editor must not rebuild/split a megabyte bank merely
+     * to publish one typed character. Verify the entire visible window first:
+     * an insertion has no removed text for [AsmSourceTextChange.redo] to check,
+     * but it still must never land in a page shifted by a newer visual edit. */
+    fun updateSourceEditChange(
+        fileId: String,
+        change: AsmSourceTextChange,
+        expectedWindowOffset: Int,
+        expectedWindow: String,
+    ): Boolean {
+        val previous = sourceEditorText(fileId)
+        if (expectedWindowOffset !in 0..previous.length ||
+            !previous.startsWith(expectedWindow, expectedWindowOffset)
+        ) return false
+        val updated = change.redo(previous) ?: return false
+        return updateSourceEditText(fileId, updated, undoChange = change)
+    }
+
     private fun applySourceEditText(fileId: String, text: String) {
         // A successful report still describes the saved source while this edit
         // is only in memory; sourceBuildRequired adds the star via dirty buffers.

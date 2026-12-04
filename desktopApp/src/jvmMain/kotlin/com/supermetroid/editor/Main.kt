@@ -45,12 +45,14 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -169,6 +171,8 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 private val mainLog = KotlinLogging.logger {}
@@ -185,6 +189,8 @@ private const val TAB_ENEMY = 8
 private const val TAB_BOSS = 9
 private const val TAB_ASM = 10
 internal const val TAB_AI = 11
+private const val ASM_VISUAL_PREVIEW_IDLE_DELAY_MS = 300L
+private val asmNativeSpritePreviewMutex = Mutex()
 
 internal data class MainTabActivation(
     val selectedTab: Int,
@@ -250,6 +256,114 @@ private fun floatingWindowConfig(windowState: WindowState): WindowConfig? {
         width = size.width.value.toInt(),
         height = size.height.value.toInt(),
     )
+}
+
+/** Keep the per-character source revision out of the application's root
+ * composition. Only this small effect needs to observe it; otherwise typing in
+ * ASM invalidates the entire editor window before the debounced refresh runs. */
+@Composable
+private fun AsmLinkedPlmRefreshEffect(
+    state: AsmWorkspaceState,
+    bridgeKey: Any?,
+    roomId: Int?,
+    stateIndex: Int,
+    refresh: () -> Unit,
+) {
+    val revision = state.sourceBufferRevision
+    val currentRefresh by rememberUpdatedState(refresh)
+    LaunchedEffect(revision, bridgeKey, roomId, stateIndex) {
+        delay(120)
+        currentRefresh()
+    }
+}
+
+/** The status summary counts source lines and resolves source addresses. Keep
+ * that whole-document work out of the root composition and debounce it with
+ * the same hot revision that drives editor diagnostics. */
+@Composable
+private fun AsmSourceStatusText(state: AsmWorkspaceState, fontFamily: FontFamily) {
+    val revision = state.sourceBufferRevision
+    val navigation = state.navigationSerial
+    val buildReport = state.buildReport
+    val liveDiagnostics = state.liveDiagnostics
+    val inspection = state.roomSourceInspection
+    var summary by remember(state) { mutableStateOf("") }
+    LaunchedEffect(revision, navigation, buildReport, liveDiagnostics, inspection) {
+        delay(120)
+        summary = state.sourceStatusSummary
+    }
+    if (summary.isNotBlank()) {
+        val fs = LocalEditorTheme.current.fontSize.value
+        Text(
+            summary,
+            fontSize = fs.statusBar,
+            fontFamily = fontFamily,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+        )
+    }
+}
+
+/** Observe hot ASM revisions in a small restart scope. The expensive preview
+ * parser copies and applies a complete ROM, so debounce it until typing is idle
+ * and build it away from the Compose/AWT thread. */
+@Composable
+internal fun AsmNativeSpritePreviewEffect(
+    editorState: EditorState,
+    romParser: RomParser?,
+) {
+    val revision = editorState.asmVisualSourceRevision
+    val spriteVersion = editorState.spriteVersion
+    val paletteVersion = editorState.paletteVersion
+    val projectIdentity = System.identityHashCode(editorState.project)
+    val currentParser by rememberUpdatedState(romParser)
+
+    LaunchedEffect(romParser) {
+        // Never leave another project's parser in the shared cache while its
+        // source-aware preview is still being prepared.
+        EnemySpriteCache.setRomParser(romParser)
+    }
+    LaunchedEffect(romParser, revision, spriteVersion, paletteVersion, projectIdentity) {
+        val parser = romParser ?: return@LaunchedEffect
+        if (revision >= 0) delay(ASM_VISUAL_PREVIEW_IDLE_DELAY_MS)
+        val preview = withContext(Dispatchers.Default) {
+            asmNativeSpritePreviewMutex.withLock {
+                runCatching { editorState.nativeSprites.previewParser(parser) }.getOrDefault(parser)
+            }
+        }
+        if (
+            currentParser === parser &&
+            editorState.asmVisualSourceRevision == revision &&
+            editorState.spriteVersion == spriteVersion &&
+            editorState.paletteVersion == paletteVersion &&
+            System.identityHashCode(editorState.project) == projectIdentity
+        ) {
+            EnemySpriteCache.setRomParser(preview)
+        }
+    }
+}
+
+/** Tileset source refreshes are relevant only after drafts are saved. Keeping
+ * the revision read here prevents an ASM keystroke from invalidating Main. */
+@Composable
+internal fun AsmTilesetVisualRefreshEffect(
+    editorState: EditorState,
+    workspaceState: AsmWorkspaceState,
+    romParser: RomParser?,
+    refreshGrid: () -> Unit,
+) {
+    val revision = editorState.asmTilesetSourceRevision
+    val hasUnsavedSources = workspaceState.unsavedSourceFileIds.isNotEmpty()
+    val currentRefreshGrid by rememberUpdatedState(refreshGrid)
+    LaunchedEffect(editorState.projectFilePath, revision, hasUnsavedSources, romParser) {
+        val parser = romParser
+        if (parser != null && revision >= 0 && !hasUnsavedSources) {
+            val refreshed = withContext(Dispatchers.Default) {
+                editorState.refreshTilesetVisualsAfterAsmSave(parser)
+            }
+            if (refreshed) currentRefreshGrid()
+        }
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -942,44 +1056,23 @@ fun main() = application {
                     editorState.objectPreviewLoading = false
                 }
             }
-            val tilesetAsmRevision = editorState.asmTilesetSourceRevision
-            val hasUnsavedAsmSources = asmWorkspaceState.unsavedSourceFileIds.isNotEmpty()
-            LaunchedEffect(
-                editorState.projectFilePath,
-                tilesetAsmRevision,
-                hasUnsavedAsmSources,
-                romParser,
-            ) {
-                val parser = romParser
-                if (parser != null && tilesetAsmRevision >= 0 && !hasUnsavedAsmSources) {
-                    val refreshed = withContext(Dispatchers.Default) {
-                        editorState.refreshTilesetVisualsAfterAsmSave(parser)
-                    }
-                    if (refreshed) refreshCurrentEditorTilesetGrid()
-                }
-            }
-            LaunchedEffect(
-                asmWorkspaceState.sourceBufferRevision, editorState.asmPlmSourceBridge,
-                editorState.currentRoomId, editorState.currentStateIndex,
-            ) {
-                kotlinx.coroutines.delay(120)
-                editorState.refreshLinkedPlms()
-            }
+            AsmTilesetVisualRefreshEffect(
+                editorState = editorState,
+                workspaceState = asmWorkspaceState,
+                romParser = romParser,
+                refreshGrid = ::refreshCurrentEditorTilesetGrid,
+            )
+            AsmLinkedPlmRefreshEffect(
+                state = asmWorkspaceState,
+                bridgeKey = editorState.asmPlmSourceBridge,
+                roomId = editorState.currentRoomId,
+                stateIndex = editorState.currentStateIndex,
+                refresh = editorState::refreshLinkedPlms,
+            )
             LaunchedEffect(romParser) {
                 asmWorkspaceState.observeRom(romParser?.copyRomData())
             }
-            // Install project-owned sprite bytes before room composition reads the cache.
-            remember(
-                romParser,
-                editorState.spriteVersion,
-                editorState.paletteVersion,
-                editorState.asmVisualSourceRevision,
-                System.identityHashCode(editorState.project),
-            ) {
-                EnemySpriteCache.setRomParser(romParser?.let { parser ->
-                    runCatching { editorState.nativeSprites.previewParser(parser) }.getOrDefault(parser)
-                })
-            }
+            AsmNativeSpritePreviewEffect(editorState, romParser)
             LaunchedEffect(romReadOnly, leftTab) {
                 if (!isTabAvailableForRom(leftTab, romReadOnly)) leftTab = TAB_ROOMS
             }
@@ -2004,7 +2097,6 @@ fun main() = application {
                                         }
 
                                         val brush = es.brush
-                                        val asmSourceStatus = asmWorkspaceState.sourceStatusSummary
                                         if (asmWorkspaceState.sourceIndexFailure != null) {
                                             Text("Index unavailable · Retry", fontSize = fs.statusBar,
                                                 color = MaterialTheme.colorScheme.error, maxLines = 1,
@@ -2025,14 +2117,8 @@ fun main() = application {
                                                     maxLines = 1,
                                                 )
                                             }
-                                        } else if (leftTab == TAB_ASM && asmSourceStatus.isNotBlank()) {
-                                            Text(
-                                                asmSourceStatus,
-                                                fontSize = fs.statusBar,
-                                                fontFamily = monoFont,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 1,
-                                            )
+                                        } else if (leftTab == TAB_ASM) {
+                                            AsmSourceStatusText(asmWorkspaceState, monoFont)
                                         } else if ((leftTab == TAB_ROOMS || leftTab == TAB_ITEMS) && brush != null) {
                                             val bt = brush.blockType
                                             Text(

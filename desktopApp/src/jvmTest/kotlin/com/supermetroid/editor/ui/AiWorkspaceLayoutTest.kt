@@ -5,6 +5,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.ComposeScene
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsActions
@@ -17,6 +20,7 @@ import com.supermetroid.editor.ai.AiCredentialStore
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertTrue
+import kotlinx.coroutines.runBlocking
 import org.jetbrains.skia.Surface
 import org.junit.jupiter.api.io.TempDir
 
@@ -81,6 +85,74 @@ class AiWorkspaceLayoutTest {
             assertTrue(grownComposerHeight <= 240f, "Composer exceeded its bounded maximum")
             assertConversationAtBottom(scene, listState)
             assertNewestMessageVisible(scene)
+        } finally {
+            scene.close()
+            surface.close()
+        }
+    }
+
+    @Test
+    fun `selectable messages survive conversation replacement and smart link changes`() {
+        val state = AiWorkspaceState(
+            credentialStore = AiCredentialStore(temporary) { null },
+            conversationStore = AiConversationStore(temporary),
+            providerList = emptyList(),
+        )
+        repeat(40) { index ->
+            state.addChatMessage(
+                if (index % 2 == 0) AiChatRole.USER else AiChatRole.ASSISTANT,
+                "Initial conversation $index references room 0x91F8 and ASM address \$8F:91F8.",
+            )
+        }
+        var roomIds by mutableStateOf(emptySet<Int>())
+        var asmLinksEnabled by mutableStateOf(false)
+        val listState = LazyListState()
+
+        val scene = ComposeScene()
+        val surface = Surface.makeRasterN32Premul(900, 600)
+        try {
+            scene.constraints = Constraints.fixed(900, 600)
+            scene.setContent {
+                CompositionLocalProvider(LocalEditorTheme provides EditorThemeState()) {
+                    MaterialTheme {
+                        Box(Modifier.fillMaxSize()) {
+                            AiWorkspaceCanvas(
+                                state = state,
+                                modifier = Modifier.fillMaxSize(),
+                                listState = listState,
+                                smartLinkRoomIds = roomIds,
+                                asmSmartLinksEnabled = asmLinksEnabled,
+                            )
+                        }
+                    }
+                }
+            }
+            var frameTime = System.nanoTime()
+            fun render() {
+                repeat(8) {
+                    frameTime += 16_666_667
+                    scene.render(surface.canvas, frameTime)
+                }
+            }
+
+            render()
+            repeat(8) {
+                runBlocking { listState.scrollToItem(0) }
+                render()
+                runBlocking { listState.scrollToItem(state.conversationItems.lastIndex) }
+                render()
+            }
+            repeat(12) { cycle ->
+                state.newConversation()
+                state.addChatMessage(AiChatRole.USER, "Inspect Landing Site state $cycle")
+                state.addChatMessage(
+                    AiChatRole.ASSISTANT,
+                    "Room 0x91F8 uses cap \$C8A8 and code \$8F:91F8 for cycle $cycle.",
+                )
+                roomIds = if (cycle % 2 == 0) setOf(0x91F8) else emptySet()
+                asmLinksEnabled = cycle % 3 == 0
+                render()
+            }
         } finally {
             scene.close()
             surface.close()
