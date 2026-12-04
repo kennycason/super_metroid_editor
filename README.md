@@ -262,6 +262,8 @@ non-commercial license.
 
 This project would not be possible without the incredible Super Metroid ROM hacking community and the resources they've built over the years.
 
+SMEDIT was developed with help from AI coding tools.
+
 ### Documentation & Research
 
 - **[Metroid Construction Wiki](https://wiki.metroidconstruction.com/)** — the central hub for Super Metroid ROM hacking knowledge
