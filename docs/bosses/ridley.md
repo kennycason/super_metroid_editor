@@ -87,10 +87,25 @@ Opening roar and turn lists are shared with the Norfair visual system. The turn'
 middle frames use `ExtendedSpritemap_Ridley_FacingForward` at `$A6:EAD7` exactly as
 the source does.
 
+Norfair's Ridley starts at `($0060, $018A)` in the lower screen of room `$B32E`.
+His AI checks Norfair's boss-defeated bit at initialization. With that bit clear,
+the entrance waits 170 frames after the door transition, then fades in his eyes
+and body. The native door from Lower Norfair Farming has an empty arrival ASM field.
+
 ## Palettes
 
-The base palette supplies all 16 colors. Three 14-color replacement rows at
-`$A6:E46A`, `$A6:E486`, and `$A6:E4A2` replace colors 1 through E.
+The header palette supplies 16 colors at `$A6:E14F`. Both encounters clear their
+target palette during initialization, then the entrance loads 16 eye steps
+from `$A6:E2AA` (colors 12–14) and 16 body steps from `$A6:E30A` (colors 1–11).
+Fully lit previews read the terminal colors from those same tables. A project
+header recolor supplies default entrance ramps for changed colors. Explicit eye
+or body table overrides take precedence.
+
+Three packed 14-color replacement rows at `$A6:E46A`, `$A6:E484`, and `$A6:E49E`
+replace colors 1 through E. They are editable as `sprite:boss_ridley_health`.
+Recolor both the entrance and health sources when the change should last
+throughout the fight. See the [boss palette handoffs](../graphics/sprites.md#boss-palette-handoffs)
+for the Super Norfair example and legacy override behavior.
 
 Norfair chooses them at HP thresholds 9000, 5400, and 1800. Ceres feeds the same
 rows from its hit counter; the vanilla routine begins changing at 50 hits and contains

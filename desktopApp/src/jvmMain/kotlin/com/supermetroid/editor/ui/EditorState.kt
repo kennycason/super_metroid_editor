@@ -51,6 +51,7 @@ import com.supermetroid.editor.rom.CreditsData
 import com.supermetroid.editor.data.CustomItemDef
 import com.supermetroid.editor.data.CommunitySamusSpriteSource
 import com.supermetroid.editor.data.DoorChange
+import com.supermetroid.editor.data.DoorConnectionReset
 import com.supermetroid.editor.data.EditOperation
 import com.supermetroid.editor.data.PatchRepository
 import com.supermetroid.editor.data.EnemyChange
@@ -3604,20 +3605,9 @@ class EditorState(
      * Returns BGR555 color array, or null if ROM not loaded.
      */
     fun readSpritePalette(regionId: String, romParser: RomParser): IntArray? {
-        val region = com.supermetroid.editor.rom.SpritePalettes.findRegion(regionId) ?: return null
-        val romData = romParser.getRomData()
-        // Start with ROM data
-        val colors = com.supermetroid.editor.rom.SpritePalettes.readColors(romData, region) ?: return null
-        // Apply project override if present
-        val b64 = project.customGfx.spritePalettes[regionId]
-        if (b64 != null) {
-            try {
-                val overrideBytes = java.util.Base64.getDecoder().decode(b64)
-                val overrideColors = com.supermetroid.editor.rom.SpritePalettes.bytesToColors(overrideBytes)
-                if (overrideColors.size == colors.size) return overrideColors
-            } catch (_: Exception) {}
-        }
-        return colors
+        val palettes = com.supermetroid.editor.rom.SpritePalettes
+        val region = palettes.findRegion(regionId) ?: return null
+        return palettes.readProjectColors(romParser.getRomData(), project.customGfx.spritePalettes, region)
     }
 
     /** Save a sprite palette override to the project. */
@@ -10457,6 +10447,88 @@ class EditorState(
         return index
     }
 
+    private fun romDefaultDoor(index: Int): RomParser.DoorEntry? {
+        val current = doorEntries.getOrNull(index)?.takeIf { it.isConnection } ?: return null
+        val parser = currentRomParser ?: return null
+        if (project.newRoomForPreviewId(currentRoomId) != null) return null
+        val nativeIndex = if (hasManagedDoors()) doorSourceIdentities[index] ?: return null else index
+        val header = parser.readRoomHeader(currentRoomId) ?: return null
+        val native = parser.parseDoorList(header.doorOut).getOrNull(nativeIndex)?.takeIf { it.isConnection } ?: return null
+        if (current.doorDefPtr != 0 && current.doorDefPtr != native.doorDefPtr) return null
+        return native.copy(doorDefPtr = current.doorDefPtr)
+    }
+
+    internal fun hasDoorRomOverride(index: Int): Boolean {
+        val default = romDefaultDoor(index) ?: return false
+        if (hasManagedDoors()) return default != doorEntries[index] || index in doorArrivalBindings
+        return project.rooms[project.roomKey(currentRoomId)]?.doorChanges?.any { it.doorIndex == index } == true
+    }
+
+    internal fun restoreDoorRomDefault(index: Int, expected: RomParser.DoorEntry, expectedIdentity: Int? = null): Boolean =
+        runCatching {
+            val parser = requireNotNull(currentRomParser) { "Load the room's base ROM first." }
+            require(doorPreviewProblem == null) { doorPreviewProblem.orEmpty() }
+            require(doorEntries.getOrNull(index) == expected && doorSourceIdentities[index] == expectedIdentity) {
+                "Connection changed. Review the current connection and try again."
+            }
+            val default = requireNotNull(romDefaultDoor(index)) { "This connection has no original ROM record." }
+            if (!hasDoorRomOverride(index)) return false
+            require(!asmNavigationEnabled || sharedDoorRooms(expected.doorDefPtr).size < 2 || canEditSharedDoor(expected.doorDefPtr)) {
+                "Review the affected rooms and choose Edit shared record or Make this connection independent first."
+            }
+            val roomId = currentRoomId
+            val description = "Restore ROM default for connection ${index + 1}"
+            if (hasManagedDoors()) {
+                recordRoomSourceOperation(roomId, description) { bridge, undo, redo ->
+                    val view = bridge.doors.view(roomId)
+                    require(view.problem == null) { view.problem.orEmpty() }
+                    val current = view.resource?.entries?.getOrNull(index)
+                    require(current != null && current.entry() == expected && current.identity == expectedIdentity) {
+                        "Door source changed. Review the current connection and try again."
+                    }
+                    bridge.doors.edit(roomId, index, default, restoreNativeArrival = true, afterUndo = undo, afterRedo = redo)
+                }
+                refreshDoorSource()
+                refreshSelectors()
+            } else {
+                val room = project.rooms.getValue(project.roomKey(roomId))
+                val changes = room.doorChanges.filter { it.doorIndex == index }
+                room.doorChanges.removeAll { it.doorIndex == index }
+                doorEntries = effectiveDoorsForRoom(roomId, parser)
+                undoStack.add(EditOperation(description, doorConnectionReset = DoorConnectionReset(roomId, expected.doorDefPtr, changes)))
+                redoStack.clear()
+                undoVersion++
+                dirty = true
+                editVersion++
+            }
+            postStatus("Restored the ROM default for connection ${index + 1}.")
+            true
+        }.getOrElse { postStatus("Connection restore blocked: ${it.message}"); false }
+
+    private fun restoreDoorConnectionHistory(operation: EditOperation, undo: Boolean): Boolean = runCatching {
+        val reset = requireNotNull(operation.doorConnectionReset)
+        val parser = requireNotNull(currentRomParser)
+        val index = reset.previousChanges.first().doorIndex
+        val room = project.rooms[project.roomKey(reset.roomId)]
+        val expectedChanges = if (undo) emptyList() else reset.previousChanges
+        require(currentRoomId == reset.roomId && !hasManagedDoors() &&
+            romDefaultDoor(index)?.doorDefPtr == reset.doorDefPtr &&
+            room?.doorChanges?.filter { it.doorIndex == index } == expectedChanges) {
+            "Connection changed since the reset. Review the current connection first."
+        }
+        val changes = requireNotNull(room).doorChanges
+        if (undo) changes.addAll(reset.previousChanges) else changes.removeAll { it.doorIndex == index }
+        doorEntries = effectiveDoorsForRoom(currentRoomId, parser)
+        val from = if (undo) undoStack else redoStack
+        val to = if (undo) redoStack else undoStack
+        from.removeAt(from.lastIndex)
+        to.add(operation)
+        undoVersion++
+        dirty = true
+        editVersion++
+        true
+    }.getOrElse { postStatus(it.message ?: "The connection history is unavailable."); false }
+
     fun updateDoor(index: Int, entry: RomParser.DoorEntry, expectedIdentity: Int? = null) {
         if (index < 0 || index >= _workingDoors.size) return
         if (!_workingDoors[index].isConnection || !entry.isConnection) {
@@ -13505,6 +13577,7 @@ class EditorState(
         if (pending in introSequenceHistory) return restoreIntroSequence(pending, true)
         if (pending in creditsHistory) return restoreCredits(pending, true)
         if (pending in musicCatalogHistory) return restoreMusicCatalogHistory(pending, true)
+        if (pending.doorConnectionReset != null) return restoreDoorConnectionHistory(pending, true)
         if (hasManagedLayouts() && pending.edits.isNotEmpty() && pending !in managedPlmUndo) {
             postStatus("Undo the layout source adoption in ASM before undoing older GUI tile edits."); return false
         }
@@ -13604,6 +13677,7 @@ class EditorState(
         if (pending in introSequenceHistory) return restoreIntroSequence(pending, false)
         if (pending in creditsHistory) return restoreCredits(pending, false)
         if (pending in musicCatalogHistory) return restoreMusicCatalogHistory(pending, false)
+        if (pending.doorConnectionReset != null) return restoreDoorConnectionHistory(pending, false)
         if (hasManagedEnemies() && (pending.enemyAdds.isNotEmpty() || pending.enemyRemoves.isNotEmpty() || pending.enemyUpdates.isNotEmpty())) {
             postStatus("Enemy edit blocked: older ROM enemy edits cannot overwrite authored population source."); return false
         }

@@ -1233,28 +1233,20 @@ class SmeditBuildService(
     ) {
         if (gfx.spritePalettes.isEmpty()) return
 
+        val fixedWrites = SpritePalettes.projectOverrideIds(gfx.spritePalettes).mapNotNull { regionId ->
+            if (regionId.startsWith(ENEMY_PALETTE_PREFIX)) return@mapNotNull null
+            val region = requireNotNull(SpritePalettes.findRegion(regionId)) {
+                "Sprite palette '$regionId' is not a known fixed palette region."
+            }
+            SpritePalettes.projectOverrideBytes(context.outputRom, gfx.spritePalettes, region)?.let { region to it }
+        }
+        for ((region, bytes) in fixedWrites) {
+            writeBytes(context, region.offset, bytes.toIntList(), region.name)
+        }
         for ((regionId, paletteBase64) in gfx.spritePalettes) {
             if (regionId.startsWith(ENEMY_PALETTE_PREFIX)) {
                 applyEnemyPaletteOverride(regionId, paletteBase64, context)
-                continue
             }
-
-            val region = SpritePalettes.findRegion(regionId)
-            if (region == null) {
-                throw IllegalArgumentException("Sprite palette '$regionId' is not a known fixed palette region.")
-            }
-            val rawBytes = try {
-                Base64.getDecoder().decode(paletteBase64)
-            } catch (e: IllegalArgumentException) {
-                throw IllegalArgumentException("Sprite palette '${region.id}' is not valid base64: ${e.message}", e)
-            }
-            val colors = SpritePalettes.bytesToColors(rawBytes)
-            if (colors.size != region.colorCount) {
-                throw IllegalArgumentException(
-                    "Sprite palette '${region.id}' has ${rawBytes.size} bytes; expected ${region.byteSize}."
-                )
-            }
-            writeBytes(context, region.offset, SpritePalettes.colorsToBytes(colors).toIntList(), region.name)
         }
     }
 

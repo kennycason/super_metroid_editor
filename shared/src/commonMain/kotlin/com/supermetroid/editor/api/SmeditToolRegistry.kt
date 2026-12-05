@@ -1710,7 +1710,7 @@ class SmeditToolRegistry(private val access: SmeditWorkspaceAccess) {
         ),
         SmeditToolDefinition(
             name = "set_palette_colors",
-            description = "Stage exact partial color changes to one or more tileset or sprite palettes in one atomic approval. Use get_palette first. Always send palette_edits, including for one palette. Include exactly one entry per unique palette id and combine every row/index for that palette in its changes array. SMEDIT defensively merges repeated entries when their indices do not conflict. Omit an already-correct target, or include its current requested colors and SMEDIT will treat it as satisfied without writing it. Each index is row * 16 + column; unchanged indices are preserved. Sprite and boss preview caches refresh after approval.",
+            description = "Stage exact partial color changes to one or more tileset or sprite palettes in one atomic approval. Use get_palette first. Always send palette_edits, including for one palette. Include exactly one entry per unique palette id and combine every row/index for that palette in its changes array. SMEDIT merges repeated entries with compatible indices. Each index is row * colors_per_row + column using that palette's reported width. Unmentioned colors in explicit targets are preserved. Ridley's inherited entrance fades update when their header colors change. Include a fade target to preserve specified colors during a header change. Sprite and boss preview caches refresh after approval.",
             inputSchema = objectSchema(
                 properties = mapOf(
                     "palette_edits" to paletteEditsSchema(),
@@ -2499,7 +2499,7 @@ class SmeditToolRegistry(private val access: SmeditWorkspaceAccess) {
             put("items", buildJsonObject {
                 put("type", "object")
                 put("properties", buildJsonObject {
-                    put("index", integerSchema("Zero-based color index, equal to row * 16 + column.", 0, 4095))
+                    put("index", integerSchema("Zero-based color index, equal to row * colors_per_row + column.", 0, 4095))
                     put("color", stringSchema("Six-digit RGB color such as #FF8000."))
                 })
                 put("required", JsonArray(listOf("index", "color").map(::JsonPrimitive)))

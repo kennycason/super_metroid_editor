@@ -43,6 +43,7 @@ import com.supermetroid.editor.headless.SHORT_CHARGE_TAPS_KEY
 import com.supermetroid.editor.headless.SmeditPatchCatalog
 import com.supermetroid.editor.headless.ZEBES_ESCAPE_CONFIG_TYPE
 import com.supermetroid.editor.rom.RomValidator
+import com.supermetroid.editor.rom.SpritePalettes
 import com.supermetroid.editor.rom.NativeLiquidOptions
 import com.supermetroid.editor.rom.MinimapData
 import com.supermetroid.editor.rom.RomParser
@@ -529,6 +530,7 @@ internal class DesktopSmeditMutationController(
         override val presentation: SmeditMutationPlan,
         override val projectId: String,
         val mutations: List<AiPaletteMutation>,
+        val readDependencies: Map<String, String?>,
     ) : PendingPlan
 
     private data class AppliedPaletteAction(
@@ -2597,6 +2599,11 @@ internal class DesktopSmeditMutationController(
             }
         }
 
+        val ridleyBaseTarget = "sprite:${SpritePalettes.RIDLEY_BASE_ID}"
+        val changedRidleyHeaderColumns = resolvedRequests[ridleyBaseTarget]?.let { base ->
+            base.changes.values.filter { base.details.colorsBgr555.getOrNull(it.index) != it.bgr555 }.map { it.index }
+        }.orEmpty()
+        val savedSpritePalettes = editorState.project.customGfx.spritePalettes
         for (resolved in resolvedRequests.values) {
             val details = resolved.details
             val changes = resolved.changes.values.toList()
@@ -2606,7 +2613,13 @@ internal class DesktopSmeditMutationController(
             val afterColors = details.colorsBgr555.toIntArray()
             changes.forEach { afterColors[it.index] = it.bgr555 }
             val effectiveChanges = changes.filter { details.colorsBgr555[it.index] != it.bgr555 }
-            if (effectiveChanges.isEmpty()) {
+            val regionId = details.id.removePrefix("sprite:")
+            val pinsInheritedFade = SpritePalettes.ridleyEntranceColumns(regionId)?.let { columns ->
+                regionId !in savedSpritePalettes && changes.any {
+                    columns.first + it.index % details.colorsPerRow in changedRidleyHeaderColumns
+                }
+            } == true
+            if (effectiveChanges.isEmpty() && !pinsInheritedFade) {
                 if (resolvedRequests.size == 1) {
                     return failure("no_changes", "${details.name} already has the requested colors.")
                 }
@@ -2665,6 +2678,9 @@ internal class DesktopSmeditMutationController(
                     add("${edit.details.name} shares its source and also updates ${edit.details.affectedPaletteIds.joinToString()}.")
                 }
                 edit.details.usage?.let { add("${edit.details.name}: $it") }
+                if (edit.target.colorChanges.isEmpty()) {
+                    add("${edit.details.name} will save its current colors as an explicit override to preserve the requested colors.")
+                }
             }
             alreadyMatching.forEach { palette ->
                 add("${palette.name} already matches the requested colors; no write is needed for that target.")
@@ -2693,6 +2709,23 @@ internal class DesktopSmeditMutationController(
                         (draygonRuntimeSet - targetIds).sorted().joinToString()
                     }; tileset row 5 is the spawn-state BG row and the bank-A5 rows drive post-hit states.",
                 )
+            }
+            if ("sprite:boss_phantoon" in targetIds && "sprite:boss_phantoon_health" !in targetIds) {
+                add("Phantoon's visible BG2 fade-in and combat use sprite:boss_phantoon_health. Inspect its eight rows for a whole-fight recolor.")
+            }
+            if (targetIds.any { it.removePrefix("sprite:") in SpritePalettes.RIDLEY_PALETTE_IDS } &&
+                !targetIds.containsAll(listOf(ridleyBaseTarget, "sprite:${SpritePalettes.RIDLEY_HEALTH_ID}"))
+            ) {
+                add("For a whole-fight Ridley recolor, check the entrance colors and all three health rows.")
+            }
+            for (id in SpritePalettes.RIDLEY_ENTRANCE_IDS) {
+                val columns = requireNotNull(SpritePalettes.ridleyEntranceColumns(id))
+                if (changedRidleyHeaderColumns.none { it in columns } || planned.any { it.details.id == "sprite:$id" }) continue
+                if (id in savedSpritePalettes) {
+                    add("Ridley's existing sprite:$id override supplies the entrance colors for header columns ${columns.first}–${columns.last}.")
+                } else {
+                    add("Preview and export regenerate sprite:$id for the changed header colors.")
+                }
             }
         }
         val primary = planned.first().target
@@ -2724,7 +2757,11 @@ internal class DesktopSmeditMutationController(
                 additionalTargets = planned.drop(1).map(PlannedPalette::target),
             ),
         )
-        pending = PalettePlan(presentation, editorState.project.projectId, planned.map(PlannedPalette::mutation))
+        val linkedEntranceIds = listOf(SpritePalettes.RIDLEY_BASE_ID) + SpritePalettes.RIDLEY_ENTRANCE_IDS
+        val readDependencies = if (linkedEntranceIds.any { "sprite:$it" in targetIds }) {
+            linkedEntranceIds.associateWith { savedSpritePalettes[it] }
+        } else emptyMap()
+        pending = PalettePlan(presentation, editorState.project.projectId, planned.map(PlannedPalette::mutation), readDependencies)
         return SmeditMutationPlanningResult(
             result = SmeditToolResult(buildJsonObject {
                 put("ok", true)
@@ -5407,6 +5444,9 @@ internal class DesktopSmeditMutationController(
             }
             is PalettePlan -> {
                 requireProject(plan.projectId)
+                require(plan.readDependencies.all { (id, value) -> editorState.project.customGfx.spritePalettes[id] == value }) {
+                    "Ridley's linked palettes changed after the AI plan was created. Nothing was changed."
+                }
                 applyPaletteMutations(plan.mutations, forward = true, operation = "approval")
                 undoStack += AppliedPaletteAction(plan)
                 redoStack.clear()

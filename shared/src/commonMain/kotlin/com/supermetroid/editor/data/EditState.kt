@@ -2,6 +2,7 @@ package com.supermetroid.editor.data
 
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.Required
+import kotlinx.serialization.Transient
 import kotlin.random.Random
 
 const val TILE_EDIT_LAYER_1 = 1
@@ -44,7 +45,10 @@ data class EditOperation(
     val stateDataAfter: StateDataChange? = null,
     val fxBefore: FxChange? = null,
     val fxAfter: FxChange? = null,
+    @Transient val doorConnectionReset: DoorConnectionReset? = null,
 )
+
+data class DoorConnectionReset(val roomId: Int, val doorDefPtr: Int, val previousChanges: List<DoorChange>)
 
 /**
  * Authoring scope for room PLMs, including items, stations, gates and triggers.

@@ -144,16 +144,18 @@ internal class AsmDoorSource(val text: String, private val arrivalSource: String
             }
         }
     }
-    fun edit(room: RoomEdits, parser: RomParser, index: Int, entry: RomParser.DoorEntry, dimensions: ((Int) -> Pair<Int, Int>?)? = null): String {
+    fun edit(room: RoomEdits, parser: RomParser, index: Int, entry: RomParser.DoorEntry,
+             dimensions: ((Int) -> Pair<Int, Int>?)? = null, restoreNativeArrival: Boolean = false): String {
         val current = resource(room, parser, dimensions)
         require(current.entries[index].doorDefPtr == entry.doorDefPtr || room.roomId in projectRoomIds) { "DoorDef identity changed; reopen this connection." }
-        require(current.entries[index].arrival == null || entry.entryCode == current.entries[index].change.entryCode) {
+        require(restoreNativeArrival || current.entries[index].arrival == null || entry.entryCode == current.entries[index].change.entryCode) {
             "Arrival target is managed in ASM. Edit its symbolic word in bank_83.asm; other connection fields remain reciprocal."
         }
         val values = listOf(entry.destRoomPtr, entry.bitflag and 255, entry.bitflag ushr 8, entry.doorCapCode and 255,
             entry.doorCapCode ushr 8, entry.screenX, entry.screenY, entry.distFromDoor, entry.entryCode)
         val result = fields(name(room.roomId, current.entries[index].identity)).mapIndexedNotNull { i, field ->
-            if (field.symbol != null || field.value == values[i]) null else field.range to (if (i == 0) projectRoomIds[values[i]]?.let(AsmProjectRoomLabels::entry) ?: hex(values[i], 4) else hex(values[i], field.width * 2))
+            if (field.symbol != null && !restoreNativeArrival || field.value == values[i]) null
+            else field.range to (if (i == 0) projectRoomIds[values[i]]?.let(AsmProjectRoomLabels::entry) ?: hex(values[i], 4) else hex(values[i], field.width * 2))
         }.sortedByDescending { it.first.first }.fold(text) { result, (range, value) -> result.replaceRange(range, value) }
         AsmDoorSource(result, arrivalSource, nativeSymbols, projectRoomIds, projectRooms).resource(room, parser, dimensions)
         return result

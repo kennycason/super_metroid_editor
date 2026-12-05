@@ -209,6 +209,37 @@ class EditorStateTest {
         }
     }
 
+    @Test
+    fun `restore ROM door connection removes just that override and round trips history`() {
+        val parser = TestRomHelper.requireRomParser()
+        val landingSite = 0x91F8
+        val room = requireNotNull(parser.readRoomHeader(landingSite))
+        state.loadRoom(landingSite, parser, room)
+        val original = state.doorEntries[0]
+        assertEquals(0x92FD, original.destRoomPtr)
+        val shortcut = original.copy(destRoomPtr = 0xB32E, bitflag = 0x0540, doorCapCode = 0x060E, screenX = 0)
+        val otherDoor = state.doorEntries[1].copy(distFromDoor = 0x1234)
+        state.updateDoor(0, shortcut)
+        state.updateDoor(1, otherDoor)
+
+        assertTrue(state.hasDoorRomOverride(0))
+        assertTrue(state.restoreDoorRomDefault(0, shortcut))
+        assertEquals(original, state.doorEntries[0])
+        assertEquals(otherDoor, state.doorEntries[1])
+        assertEquals(listOf(1), state.project.getOrCreateRoom(landingSite).doorChanges.map { it.doorIndex })
+        assertFalse(state.hasDoorRomOverride(0))
+
+        assertTrue(state.undo())
+        assertEquals(shortcut, state.doorEntries[0])
+        assertTrue(state.redo())
+        assertEquals(original, state.doorEntries[0])
+        assertEquals(otherDoor, state.doorEntries[1])
+        val build = requireNotNull(RomExporter(state.project.copy(romPath = "base.sfc"), parser).build())
+        val exported = RomParser(build.resultRom).parseDoorList(room.doorOut)
+        assertEquals(original, exported[0])
+        assertEquals(otherDoor, exported[1])
+    }
+
     @Nested
     inner class DoorCapEditing {
         @Test
@@ -217,25 +248,26 @@ class EditorStateTest {
             val room = parser.readRoomHeader(0x91F8) ?: return
             state.loadRoom(0x91F8, parser, room)
             val native = state.workingPlms.single {
-                it.id == 0xC8A8 && it.x == 1 && it.y == 70
+                RomParser.isDoorCapPlm(it.id) && it.x == 0x8E && it.y == 0x46
             }
 
-            state.addPlm(0xC878, native.x, native.y, native.param, ItemStateScope.ALL_STATES)
-            state.addPlm(0xC8A8, native.x, native.y, native.param, ItemStateScope.ALL_STATES)
-            val effectiveBlue = state.workingPlms.single {
-                it.id == 0xC8A8 && it.x == native.x && it.y == native.y
-            }
-            assertTrue(state.hasDoorCapRomOverride(effectiveBlue))
-
-            assertTrue(state.restoreDoorCapRomDefault(effectiveBlue))
             val edits = state.project.getOrCreateRoom(0x91F8)
+            edits.plmChanges += PlmChange("remove", native.id, native.x, native.y, native.param)
+            edits.plmChanges += PlmChange("add", 0xC85A, native.x, native.y, native.param)
+            state.loadRoom(0x91F8, parser, room)
+            val effectiveCap = state.workingPlms.single {
+                it.id == 0xC85A && it.x == native.x && it.y == native.y
+            }
+            assertTrue(state.hasDoorCapRomOverride(effectiveCap))
+
+            assertTrue(state.restoreDoorCapRomDefault(effectiveCap))
             assertFalse((edits.plmChanges + edits.states.flatMap { it.plmChanges }).any {
                 it.x == native.x && it.y == native.y && RomParser.isDoorCapPlm(it.plmId)
             })
             assertTrue(native in state.workingPlms)
 
             assertTrue(state.undo())
-            assertTrue(state.hasDoorCapRomOverride(effectiveBlue))
+            assertTrue(state.hasDoorCapRomOverride(effectiveCap))
             assertTrue(state.redo())
             assertFalse(state.hasDoorCapRomOverride(native))
             assertTrue(native in state.workingPlms)

@@ -179,6 +179,8 @@ Enemy sprites are assembled directly from ROM tiles, palettes and OAM/BG maps.
 Legacy SMILE PNG resources and fallback loaders have been removed. See
 [`graphics/sprites.md`](graphics/sprites.md#native-only-enemy-previews) for rendering
 coverage, composite bosses and the native-only regression tests.
+See [boss palette handoffs](graphics/sprites.md#boss-palette-handoffs) for the
+spawn and runtime palette tables to check when recoloring a boss.
 
 ---
 

@@ -172,7 +172,8 @@ catalog snapshots and rebuild the editor's derived music state.
 `list_palettes` exposes stable tileset and sprite-palette IDs, while
 `get_palette` returns the complete current color table in native SNES BGR555 and
 provider-friendly `#RRGGBB` form. `set_palette_colors` accepts partial indexed
-changes only; an index is `row * 16 + column`, and every unmentioned color is
+changes only. Compute an index as `row * colors_per_row + column` using that
+palette's returned width. Every unmentioned color is
 preserved. RGB inputs are quantized to the SNES five-bit channels before the
 approval plan is frozen.
 
@@ -199,12 +200,20 @@ tables; editing only the base `sprite:boss_kraid` palette will not recolor that
 view. `set_palette_colors.palette_edits` can freeze the related base, BG, and OAM
 diffs into one atomic approval.
 
-Phantoon likewise has two initial/base rows in `sprite:boss_phantoon` and eight
-fight-time rows in `sprite:boss_phantoon_health`. Its assembled editor preview
-uses the full-health runtime row 7 (indices 112–127), so a visible whole-boss
-recolor must inspect and normally edit both related resources atomically. After approval, SMEDIT
-invalidates the relevant palette and boss preview caches so the editor reflects
-the approved colors before export or in-game testing.
+Use the [boss palette handoffs](../graphics/sprites.md#boss-palette-handoffs) to
+choose the tables for each encounter. Draygon has an 8×4 health table and needs
+its spawn BG row aligned with the runtime BG row. Spore Spawn packs projectile,
+body/stalk health, and death rows into one region. Phantoon uses full-health
+runtime row 7 (indices 112–127) for BG2 fade-in, combat, and the default assembled
+preview. The second header row is unused.
+
+Ridley's header, entrance fades, and damage stages have separate palette IDs.
+Header edits generate matching entrance ramps where no explicit fade overrides
+exist. Inspect both fade tables for existing authored values. Stage a matching
+three-row health palette for a whole-fight recolor, using 14 colors per row.
+The approval describes the requested changes and related runtime sources.
+After approval, SMEDIT refreshes preview caches. Report the project and preview
+results separately from observations of an exported ROM or gameplay.
 
 ## Item placement
 

@@ -1,5 +1,8 @@
 package com.supermetroid.editor.rom
 
+import kotlin.io.encoding.Base64
+import kotlin.io.encoding.ExperimentalEncodingApi
+
 /**
  * Raw sprite palette reading/writing for Samus, beams, bosses, and enemies.
  *
@@ -13,6 +16,11 @@ package com.supermetroid.editor.rom
  * ROM addresses verified against super_metroid_colors regions.ts.
  */
 object SpritePalettes {
+    const val RIDLEY_BASE_ID = "boss_ridley"
+    const val RIDLEY_EYE_FADE_ID = "boss_ridley_eye_fade"
+    const val RIDLEY_BODY_FADE_ID = "boss_ridley_body_fade"
+    const val RIDLEY_HEALTH_ID = "boss_ridley_health"
+
 
     // ─── ROM PC offsets (unheadered) ───────────────────────────────
 
@@ -34,6 +42,7 @@ object SpritePalettes {
 
         val byteSize: Int get() = colorCount * 2
         val rowCount: Int get() = colorCount / colorsPerRow
+        val rowByteSize: Int get() = colorsPerRow * 2
     }
 
     private fun region(
@@ -53,13 +62,16 @@ object SpritePalettes {
     val BEAM_STANDARD = region("beam_standard", "Standard Beam", "Power beam projectile colors", 0x0D7C00, 16, "beams")
 
     val BOSS_REGIONS: List<PaletteRegion> = listOf(
-        region("boss_spore_spawn", "Spore Spawn", "Spore Spawn palette (all rows)", 0x12E359, 176, "bosses"),
-        region("boss_ridley", "Ridley", "Ridley sprite palettes (all rows)", 0x13614F, 160, "bosses"),
+        region("boss_spore_spawn", "Spore Spawn", "Spore projectiles, four health rows, and eight body death rows", 0x12E359, 208, "bosses"),
+        region(RIDLEY_BASE_ID, "Ridley", "Shared Ceres and Norfair header palette", 0x13614F, 16, "bosses"),
+        region(RIDLEY_EYE_FADE_ID, "Ridley (eye entrance fade)", "16 steps for OBJ colors 12–14, brightest first", 0x1362AA, 48, "bosses", colorsPerRow = 3),
+        region(RIDLEY_BODY_FADE_ID, "Ridley (body entrance fade)", "16 steps for OBJ colors 1–11, darkest first", 0x13630A, 176, "bosses", colorsPerRow = 11),
+        region(RIDLEY_HEALTH_ID, "Ridley (health stages)", "Three runtime stages for OBJ colors 1–14", 0x13646A, 42, "bosses", colorsPerRow = 14),
         region("boss_kraid", "Kraid", "Kraid initial/base rows; runtime health palettes can overwrite these", 0x138687, 48, "bosses"),
         region("boss_kraid_bg", "Kraid (room background)", "Kraid room environment palette; not the body palette", 0x13AAA6, 16, "bosses"),
         region("boss_kraid_health_bg", "Kraid (health stages · BG)", "Kraid BG2 body palettes: hurt, health 1–8, and death", 0x13B3D3, 160, "bosses"),
         region("boss_kraid_health_oam", "Kraid (health stages · OAM)", "Kraid arm, foot, lint, and nail palettes: hurt and health 1–8", 0x13B513, 144, "bosses"),
-        region("boss_phantoon", "Phantoon", "Phantoon initial/base rows; runtime health palettes replace these during the fight", 0x13CA01, 32, "bosses"),
+        region("boss_phantoon", "Phantoon", "Initial enemy-header palette followed by an unused row; combat uses separate health stages", 0x13CA01, 32, "bosses"),
         region("boss_phantoon_health", "Phantoon (health stages)", "Phantoon runtime health palettes from health 1/8 through full health", 0x13CB41, 128, "bosses"),
         region(
             "boss_draygon",
@@ -175,6 +187,77 @@ object SpritePalettes {
 
     fun findRegion(id: String): PaletteRegion? = REGIONS.find { it.id == id }
 
+    val RIDLEY_ENTRANCE_IDS: List<String> = listOf(RIDLEY_EYE_FADE_ID, RIDLEY_BODY_FADE_ID)
+    val RIDLEY_PALETTE_IDS: List<String> = listOf(RIDLEY_BASE_ID, RIDLEY_HEALTH_ID) + RIDLEY_ENTRANCE_IDS
+
+    fun ridleyEntranceColumns(regionId: String): IntRange? = when (regionId) {
+        RIDLEY_EYE_FADE_ID -> 12..14
+        RIDLEY_BODY_FADE_ID -> 1..11
+        else -> null
+    }
+
+    fun projectOverrideIds(overrides: Map<String, String>): Set<String> =
+        if (RIDLEY_BASE_ID in overrides) overrides.keys + RIDLEY_ENTRANCE_IDS else overrides.keys
+
+    fun supportsOverrideSize(region: PaletteRegion, size: Int): Boolean =
+        size == region.byteSize ||
+            (region.id == RIDLEY_BASE_ID && size == 320) ||
+            (region.id == "boss_spore_spawn" && size == 352)
+
+    /**
+     * Resolve the bytes shared by preview and ROM export. The legacy Ridley range included
+     * adjacent actors and the entrance index table. Only its first row belongs to Ridley.
+     * A legacy Spore Spawn override is an editable prefix of the full sprite palette.
+     */
+    @OptIn(ExperimentalEncodingApi::class)
+    fun projectOverrideBytes(
+        romData: ByteArray?,
+        overrides: Map<String, String>,
+        region: PaletteRegion,
+    ): ByteArray? {
+        overrides[region.id]?.let {
+            val bytes = Base64.decode(it)
+            require(supportsOverrideSize(region, bytes.size)) {
+                "Sprite palette '${region.name}' has ${bytes.size} bytes; expected ${region.byteSize}."
+            }
+            return if (region.id == RIDLEY_BASE_ID && bytes.size > region.byteSize) bytes.copyOf(region.byteSize) else bytes
+        }
+        val columns = ridleyEntranceColumns(region.id) ?: return null
+        val baseRegion = requireNotNull(findRegion(RIDLEY_BASE_ID))
+        val base = projectOverrideBytes(romData, overrides, baseRegion)?.let(::bytesToColors) ?: return null
+        val originalBase = romData?.let { readColors(it, baseRegion) }
+        val originalFade = romData?.let { readColors(it, region) }
+        val eye = region.id == RIDLEY_EYE_FADE_ID
+        val brightest = region.rowCount - 1
+        val colors = IntArray(region.colorCount) { index ->
+            val colorIndex = columns.first + index % region.colorsPerRow
+            val color = base[colorIndex]
+            if (originalFade != null && color == originalBase?.get(colorIndex)) {
+                originalFade[index]
+            } else {
+                val row = index / region.colorsPerRow
+                val step = if (eye) brightest - row else row
+                fun fadeChannel(shift: Int): Int {
+                    val channel = (color ushr shift) and 31
+                    return ((channel * step + brightest / 2) / brightest) shl shift
+                }
+                fadeChannel(0) or fadeChannel(5) or fadeChannel(10)
+            }
+        }
+        if (originalFade != null && colors.contentEquals(originalFade)) return null
+        return colorsToBytes(colors)
+    }
+
+    fun readProjectColors(romData: ByteArray, overrides: Map<String, String>, region: PaletteRegion): IntArray? {
+        val original = readColors(romData, region) ?: return null
+        val override = runCatching { projectOverrideBytes(romData, overrides, region) }.getOrNull()
+        if (override != null) bytesToColors(override).copyInto(original)
+        return original
+    }
+
+    private fun headerSize(romData: ByteArray): Int =
+        if (romData.size % 0x8000 == RomConstants.SMC_HEADER_SIZE) RomConstants.SMC_HEADER_SIZE else 0
+
     // ─── Read/write BGR555 colors from ROM ─────────────────────────
 
     /**
@@ -182,7 +265,7 @@ object SpritePalettes {
      * Returns null if the offset is out of range.
      */
     fun readColors(romData: ByteArray, region: PaletteRegion): IntArray? {
-        val offset = region.offset
+        val offset = region.offset + headerSize(romData)
         if (offset + region.byteSize > romData.size) return null
         val colors = IntArray(region.colorCount)
         for (i in 0 until region.colorCount) {
@@ -199,8 +282,8 @@ object SpritePalettes {
      */
     fun readRow(romData: ByteArray, region: PaletteRegion, row: Int): IntArray? {
         if (row < 0 || row >= region.rowCount) return null
-        val rowByteSize = region.colorsPerRow * 2
-        val offset = region.offset + row * rowByteSize
+        val rowByteSize = region.rowByteSize
+        val offset = region.offset + headerSize(romData) + row * rowByteSize
         if (offset + rowByteSize > romData.size) return null
         val colors = IntArray(region.colorsPerRow)
         for (i in 0 until region.colorsPerRow) {
@@ -219,7 +302,7 @@ object SpritePalettes {
         require(colors.size == region.colorCount) {
             "Expected ${region.colorCount} colors for ${region.id}, got ${colors.size}"
         }
-        val offset = region.offset
+        val offset = region.offset + headerSize(romData)
         for (i in colors.indices) {
             val addr = offset + i * 2
             romData[addr] = (colors[i] and 0xFF).toByte()

@@ -868,6 +868,8 @@ internal class DesktopSmeditWorkspaceAccess(
                 )
                 "boss_phantoon" -> listOf("sprite:boss_phantoon_health")
                 "boss_phantoon_health" -> listOf("sprite:boss_phantoon")
+                in SpritePalettes.RIDLEY_PALETTE_IDS ->
+                    SpritePalettes.RIDLEY_PALETTE_IDS.filterNot { it == region.id }.map { "sprite:$it" }
                 else -> emptyList()
             }
             val usage = when (region.id) {
@@ -877,8 +879,13 @@ internal class DesktopSmeditWorkspaceAccess(
                 "boss_kraid_health_oam" -> "Kraid arm, foot, lint, and nail runtime stages. Row 8 (indices 128–143) is the full-health post-hit OBJ state."
                 "boss_draygon" -> "Rows 0–3 are OBJ palettes; row 4 (indices 64–79) is runtime BG row 5 and should match tileset 28 (\$1C) row 5 at spawn; row 5 is hurt flash."
                 "boss_draygon_health" -> "Eight four-color health stages. Each row replaces BG row 5 columns 9–12 after Draygon's palette handler runs."
-                "boss_phantoon" -> "Phantoon's initial/base rows. The fight's health handler replaces these with the separate runtime health-stage table."
-                "boss_phantoon_health" -> "Phantoon's eight runtime health stages. Row 7 (indices 112–127) drives the default full-health assembled preview."
+                "boss_phantoon" -> "Row 0 is Phantoon's initial enemy-header palette. Row 1 is an unused copy. The fight fades to and updates the separate health-stage table."
+                "boss_phantoon_health" -> "Phantoon's eight runtime health stages drive the BG2 fade-in and combat. Row 7 (indices 112–127) also drives the default full-health assembled preview."
+                "boss_spore_spawn" -> "Row 0 colors spore projectiles. Rows 1–4 color the body/stalk from full health through critical. Rows 5–12 color the hardening and defeated body. Room death effects use separate ASM tables."
+                SpritePalettes.RIDLEY_BASE_ID -> "Both encounters share this 16-color header palette. SMEDIT uses changed colors 1–14 to generate matching entrance fades unless those tables have explicit overrides. Recolor the separate health table for all combat stages."
+                SpritePalettes.RIDLEY_EYE_FADE_ID -> "16 rows of 3 colors for OBJ columns 12–14. Row 0 is fully lit. An explicit project override supplies this entire table."
+                SpritePalettes.RIDLEY_BODY_FADE_ID -> "16 rows of 11 colors for OBJ columns 1–11. Row 15 is fully lit. An explicit project override supplies this entire table."
+                SpritePalettes.RIDLEY_HEALTH_ID -> "Three rows of 14 colors for OBJ columns 1–14. Norfair uses the rows below 9000, 5400, and 1800 HP. Ceres uses the same palette table with hit-count thresholds."
                 else -> null
             }
             SmeditPaletteSummary(
@@ -895,6 +902,12 @@ internal class DesktopSmeditWorkspaceAccess(
                 modified = editorState.hasSpritePaletteOverride(region.id),
                 relatedPaletteIds = related,
                 usage = usage,
+                message = if (region.id in SpritePalettes.RIDLEY_ENTRANCE_IDS &&
+                    !editorState.hasSpritePaletteOverride(region.id) &&
+                    editorState.hasSpritePaletteOverride(SpritePalettes.RIDLEY_BASE_ID)
+                ) {
+                    "This table follows Ridley's header palette until an explicit override is saved."
+                } else null,
             )
         }
         return tilesets + sprites

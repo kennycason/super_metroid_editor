@@ -78,13 +78,12 @@ class EnemySpriteEditorState(
             } catch (_: Exception) { /* fall through to ROM */ }
         }
         paletteRegionSlice(romParser, speciesId)?.let { slice ->
-            val encoded = palettes[slice.region.id] ?: return@let
-            try {
-                val raw = Base64.getDecoder().decode(encoded)
-                if (raw.size == slice.region.byteSize) {
-                    return enemyPalBytesToArgb(raw.copyOfRange(slice.byteOffset, slice.byteOffset + 32))
-                }
-            } catch (_: Exception) { /* fall through to ROM */ }
+            val raw = runCatching {
+                SpritePalettes.projectOverrideBytes(romParser.getRomData(), palettes, slice.region)
+            }.getOrNull()
+            if (raw != null && raw.size >= slice.byteOffset + 32) {
+                return enemyPalBytesToArgb(raw.copyOfRange(slice.byteOffset, slice.byteOffset + 32))
+            }
         }
         return EnemySpriteGraphics.readEnemyPalette(romParser, speciesId)
     }
@@ -97,15 +96,11 @@ class EnemySpriteEditorState(
         if (slice == null) {
             gfx.spritePalettes[legacyKey] = Base64.getEncoder().encodeToString(raw)
         } else {
-            val original = romParser.getRomData().copyOfRange(
-                slice.region.offset,
-                slice.region.offset + slice.region.byteSize,
+            val rom = romParser.getRomData()
+            val original = SpritePalettes.colorsToBytes(requireNotNull(SpritePalettes.readColors(rom, slice.region)))
+            val current = SpritePalettes.colorsToBytes(
+                requireNotNull(SpritePalettes.readProjectColors(rom, gfx.spritePalettes, slice.region)),
             )
-            val current = gfx.spritePalettes[slice.region.id]?.let { encoded ->
-                runCatching { Base64.getDecoder().decode(encoded) }
-                    .getOrNull()
-                    ?.takeIf { it.size == slice.region.byteSize }
-            }?.copyOf() ?: original.copyOf()
             raw.copyInto(current, slice.byteOffset)
             if (current.contentEquals(original)) gfx.spritePalettes.remove(slice.region.id)
             else gfx.spritePalettes[slice.region.id] = Base64.getEncoder().encodeToString(current)
@@ -126,14 +121,15 @@ class EnemySpriteEditorState(
         val gfx = customGfx()
         var changed = gfx.spritePalettes.remove(enemyPalKey(speciesId)) != null
         paletteRegionSlice(romParser, speciesId)?.let { slice ->
-            val encoded = gfx.spritePalettes[slice.region.id]
-            if (encoded != null) {
-                val original = romParser.getRomData().copyOfRange(
-                    slice.region.offset,
-                    slice.region.offset + slice.region.byteSize,
-                )
-                val current = runCatching { Base64.getDecoder().decode(encoded) }.getOrNull()
-                if (current?.size == slice.region.byteSize) {
+            if (slice.region.id in gfx.spritePalettes) {
+                val rom = romParser.getRomData()
+                val original = SpritePalettes.readColors(rom, slice.region)?.let(SpritePalettes::colorsToBytes)
+                val override = runCatching {
+                    SpritePalettes.projectOverrideBytes(rom, gfx.spritePalettes, slice.region)
+                }.getOrNull()
+                if (original != null && override != null && override.size >= slice.byteOffset + 32) {
+                    val current = original.copyOf()
+                    override.copyInto(current)
                     original.copyInto(
                         current,
                         destinationOffset = slice.byteOffset,
@@ -159,9 +155,12 @@ class EnemySpriteEditorState(
 
     private fun paletteRegionSlice(romParser: RomParser, speciesId: Int): PaletteRegionSlice? {
         val source = EnemySpriteGraphics.loadEnemyPreviewPaletteSource(romParser, speciesId) ?: return null
-        val pc = romParser.snesToPc(source.snesAddress)
+        val headerSize = romParser.snesToPc(0x808000)
+        val pc = romParser.snesToPc(source.snesAddress) - headerSize
+        val romSize = romParser.getRomData().size - headerSize
         val region = SpritePalettes.REGIONS.firstOrNull {
-            pc >= it.offset && pc + 32 <= it.offset + it.byteSize
+            it.colorsPerRow == 16 && pc >= it.offset && pc + 32 <= it.offset + it.byteSize &&
+                it.offset + it.byteSize <= romSize
         } ?: return null
         return PaletteRegionSlice(region, pc - region.offset)
     }

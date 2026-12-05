@@ -39,9 +39,9 @@ class SpritePalettesTest {
     fun `region catalog includes colorizer boss and enemy categories`() {
         assertEquals(4, SpritePalettes.SAMUS_REGIONS.size)
         assertEquals(1, SpritePalettes.BEAM_REGIONS.size)
-        assertEquals(20, SpritePalettes.BOSSES_REGIONS.size)
+        assertEquals(23, SpritePalettes.BOSSES_REGIONS.size)
         assertEquals(71, SpritePalettes.ENEMIES_REGIONS.size)
-        assertEquals(96, SpritePalettes.REGIONS.size)
+        assertEquals(99, SpritePalettes.REGIONS.size)
     }
 
     @Test

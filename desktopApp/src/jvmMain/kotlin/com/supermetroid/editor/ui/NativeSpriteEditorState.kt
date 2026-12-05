@@ -66,10 +66,11 @@ internal class NativeSpriteEditorState(
         )
         NativeSpriteAssets.planEdits(sourceParser, legacyVisuals).forEach(plan::add)
         // Reuse existing palette owners, including shared Samus and boss palette ranges.
-        for ((id, b64) in gfx.spritePalettes) {
+        val headerSize = sourceParser.snesToPc(0x808000)
+        for (id in SpritePalettes.projectOverrideIds(gfx.spritePalettes)) {
             if (id.startsWith("enemy_pal:")) {
                 val speciesId = requireNotNull(id.removePrefix("enemy_pal:").toIntOrNull(16))
-                val bytes = Base64.getDecoder().decode(b64)
+                val bytes = Base64.getDecoder().decode(gfx.spritePalettes.getValue(id))
                 require(bytes.size == 32)
                 val header = parser.snesToPc(RomConstants.BANK_ENEMY_AI or speciesId)
                 require(header >= 0 && header + 0x0D <= parser.getRomData().size)
@@ -79,15 +80,16 @@ internal class NativeSpriteEditorState(
                 continue
             }
             val region = SpritePalettes.findRegion(id) ?: continue
-            val bytes = Base64.getDecoder().decode(b64)
-            require(bytes.size == region.byteSize)
+            val bytes = SpritePalettes.projectOverrideBytes(sourceRom, gfx.spritePalettes, region) ?: continue
+            val palettePc = region.offset + headerSize
             if (sourceBackedPalettePcs.isEmpty()) {
-                plan.add(RomWriteIntent("graphics:sprite-palette-$id", region.name, region.offset, bytes.map { it.toInt() and 255 }))
+                plan.add(RomWriteIntent("graphics:sprite-palette-$id", region.name, palettePc, bytes.map { it.toInt() and 255 }))
             } else {
-                repeat(region.rowCount) { row ->
-                    val offset = region.offset + row * 32
+                repeat(bytes.size / region.rowByteSize) { row ->
+                    val start = row * region.rowByteSize
+                    val offset = palettePc + start
                     if (offset !in sourceBackedPalettePcs) {
-                        val rowBytes = bytes.copyOfRange(row * 32, row * 32 + 32)
+                        val rowBytes = bytes.copyOfRange(start, start + region.rowByteSize)
                         plan.add(RomWriteIntent(
                             "graphics:sprite-palette-$id-row-$row",
                             "${region.name} · row ${row + 1}",

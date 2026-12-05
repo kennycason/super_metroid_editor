@@ -56,6 +56,11 @@ full-health palette is `Palette_Phantoon_HealthBased_7` at **`$A7:CC21`**.
 `$A7:CA21` contains a byte-identical clone, but the source marks it unused; editor
 code must not use it as the active ownership address.
 
+The BG2 fade-in and fight routines both read `sprite:boss_phantoon_health`.
+Edit its eight rows in Palettes to carry a body recolor through the fight.
+Super Norfair's saved health rows reach those addresses on export. See the
+[boss palette handoffs](../graphics/sprites.md#boss-palette-handoffs).
+
 SMEDIT's Components view exposes every active tilemap. The Compositions view assembles
 the closed-eye body and all nine gaze directions at their shared runtime coordinates,
 and the Animations view renders five exactly bounded source lists (eye open, two

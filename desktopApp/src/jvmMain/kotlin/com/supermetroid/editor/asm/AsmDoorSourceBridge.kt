@@ -250,11 +250,21 @@ internal class AsmDoorSourceBridge(private val catalog: AsmPlmSourceCatalog, pri
             beforeUndo = { transition(staged, original) }, beforeRedo = { transition(original, staged) })
         transition(original, staged)
     }
-    fun edit(roomId: Int, index: Int, entry: RomParser.DoorEntry) {
+    fun edit(roomId: Int, index: Int, entry: RomParser.DoorEntry, restoreNativeArrival: Boolean = false,
+             afterUndo: () -> Unit = {}, afterRedo: () -> Unit = {}) {
         require(view(roomId).problem == null) { view(roomId).problem ?: "Door source is invalid." }
         val room = project().rooms.getValue(project().roomKey(roomId))
         val before = sourceText()
-        workspace.replaceProjectSource(DOOR_SOURCE_FILE, before, document(before).edit(room, context.parser, index, entry, ::dimensions))
+        val after = document(before).edit(room, context.parser, index, entry, ::dimensions, restoreNativeArrival)
+        if (restoreNativeArrival) {
+            workspace.replaceProjectSources(
+                mapOf(DOOR_SOURCE_FILE to (before to after)),
+                afterUndo = afterUndo,
+                afterRedo = afterRedo,
+            )
+        } else {
+            workspace.replaceProjectSource(DOOR_SOURCE_FILE, before, after)
+        }
         refreshAll()
     }
 

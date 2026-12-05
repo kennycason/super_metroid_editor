@@ -608,6 +608,14 @@ internal fun TilePropertiesPanel(
                         },
                     )
                 }
+                if (currentDoor != null && editorState.hasDoorRomOverride(connectionIndex)) {
+                    TextButton(enabled = connectionFieldsEditable, onClick = {
+                        val restored = editorState.restoreDoorRomDefault(connectionIndex, currentDoor, declarationIdentity)
+                        doorConnectionError = if (restored) null else editorState.statusMessage
+                    }) {
+                        Text("Restore ROM default", fontSize = uiFont.detail)
+                    }
+                }
                 doorConnectionError?.let {
                     Text(it, fontSize = uiFont.statusBar, color = MaterialTheme.colorScheme.error)
                 }

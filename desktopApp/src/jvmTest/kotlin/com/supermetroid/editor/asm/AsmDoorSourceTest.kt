@@ -91,6 +91,31 @@ class AsmDoorSourceTest {
         assertEquals(original, f.parser.parseDoorList(assertNotNull(f.parser.readRoomHeader(0x91F8)).doorOut).single())
     }
 
+    @Test fun `restore ROM connection resets its destination and arrival binding with source history`() = runBlocking {
+        val f = fixture(nativeArrival = 0x9000, nativeDoors = 2)
+        val original = f.editor.doorEntries[0]
+        f.adopt()
+        assertTrue(f.editor.createManagedDoorArrival(0), f.editor.statusMessage)
+        f.editor.updateDoor(0, f.editor.doorEntries[0].copy(destRoomPtr = 0xA000, bitflag = 0x40))
+        f.editor.updateDoor(1, f.editor.doorEntries[1].copy(distFromDoor = 0x1234))
+        val before = f.input()
+        val arrivalCode = f.bridge.sourceText()
+        assertNotNull(before.entries[0].arrival)
+
+        val current = f.editor.doorEntries[0]
+        assertFalse(f.editor.restoreDoorRomDefault(0, current, expectedIdentity = 1))
+        assertTrue(f.editor.restoreDoorRomDefault(0, current, expectedIdentity = 0), f.editor.statusMessage)
+        assertEquals(original, f.input().entries[0].entry())
+        assertNull(f.input().entries[0].arrival)
+        assertEquals(before.entries[1], f.input().entries[1])
+        assertEquals(arrivalCode, f.bridge.sourceText())
+
+        assertTrue(f.workspace.undoSourceEdit(DOOR_SOURCE_FILE), f.workspace.error)
+        assertEquals(before, f.input())
+        assertTrue(f.editor.redo(), f.editor.statusMessage)
+        assertEquals(original, f.editor.doorEntries[0])
+    }
+
     @Test fun `AI door planning stages a checked source replacement without publishing`() = runBlocking {
         val f = fixture()
         f.adopt()

@@ -1092,13 +1092,19 @@ object RomValidator {
                     ))
                     continue
                 }
-                if (raw.size != region.byteSize) {
+                if (!SpritePalettes.supportsOverrideSize(region, raw.size)) {
                     issues.add(Issue(
                         Severity.ERROR, "Sprite Palettes", null, region.name,
                         "Sprite palette '${region.name}' has ${raw.size} bytes; expected ${region.byteSize} bytes."
                     ))
+                } else if (key == SpritePalettes.RIDLEY_BASE_ID && raw.size > region.byteSize) {
+                    issues.add(Issue(
+                        Severity.WARNING, "Boss Palettes", null, region.name,
+                        "Legacy Ridley palette contains adjacent actor colors and eye-fade timing data. " +
+                            "This build uses its first 16 colors and the separate Ridley entrance and health palettes."
+                    ))
                 }
-                if (region.offset < 0 || region.offset + region.byteSize > rom.size) {
+                if (region.offset < 0 || region.offset + parser.romStartOffsetForLayout() + region.byteSize > rom.size) {
                     issues.add(Issue(
                         Severity.ERROR, "Sprite Palettes", null, region.name,
                         "Sprite palette '${region.name}' writes outside ROM bounds at PC 0x${region.offset.toString(16).uppercase()}."

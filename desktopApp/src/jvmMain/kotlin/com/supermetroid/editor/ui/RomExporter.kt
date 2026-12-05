@@ -2123,20 +2123,20 @@ internal class RomExporter(
         }
 
         // Apply sprite palette overrides (Samus, beams, bosses, enemies — raw BGR555, no compression)
-        for ((regionId, palB64) in gfxData.spritePalettes) {
+        val spritePalettes = com.supermetroid.editor.rom.SpritePalettes
+        for (regionId in spritePalettes.projectOverrideIds(gfxData.spritePalettes)) {
             if (regionId.startsWith("enemy_pal:")) continue
-            val region = com.supermetroid.editor.rom.SpritePalettes.findRegion(regionId)
+            val region = spritePalettes.findRegion(regionId)
                 ?: throw RomWritePlanException("Sprite palette '$regionId' is not a known palette region")
-            val rawBytes = decode(palB64, "Sprite palette '$regionId'")
-            require(rawBytes.size == region.byteSize) {
-                "Sprite palette '${region.name}' has ${rawBytes.size} bytes; expected ${region.byteSize}"
-            }
+            val rawBytes = spritePalettes.projectOverrideBytes(romParser.getRomData(), gfxData.spritePalettes, region)
+                ?: continue
             if (sourceBackedNativeAssets) {
                 var rowsPatched = 0
-                repeat(region.rowCount) { row ->
-                    val offset = region.offset + row * 32
-                    if (offset in sourceBackedNativePalettePcs) return@repeat
-                    val bytes = rawBytes.copyOfRange(row * 32, row * 32 + 32)
+                repeat(rawBytes.size / region.rowByteSize) { row ->
+                    val start = row * region.rowByteSize
+                    val offset = region.offset + start
+                    if (offset + writePlan.headerSize in sourceBackedNativePalettePcs) return@repeat
+                    val bytes = rawBytes.copyOfRange(start, start + region.rowByteSize)
                     writePlan.add(com.supermetroid.editor.rom.RomWriteIntent(
                         owner = "graphics:sprite-palette-$regionId-row-$row",
                         label = "Sprite palette ${region.name} · row ${row + 1}",
@@ -2159,7 +2159,7 @@ internal class RomExporter(
                 )
             }
             gfxPatched++
-            onLog("Patched sprite palette '${region.name}' (${region.byteSize} bytes at 0x${region.offset.toString(16)})")
+            onLog("Patched sprite palette '${region.name}' (${rawBytes.size} bytes at 0x${region.offset.toString(16)})")
         }
 
         for (key in gfxData.spriteTileBlocks.keys) {

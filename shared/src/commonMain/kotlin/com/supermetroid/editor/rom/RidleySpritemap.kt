@@ -26,7 +26,11 @@ class RidleySpritemap(private val romParser: RomParser) {
         const val FORWARD_TILES_SIZE = 0x0400
         const val FORWARD_TILES_PHYSICAL_BASE = 0xE0
         const val BASE_PALETTE_SNES = 0xA6E14F
+        const val EYE_FADE_PALETTE_SNES = 0xA6E2AA
+        const val BODY_FADE_PALETTE_SNES = 0xA6E30A
         const val HEALTH_PALETTE_SNES = 0xA6E46A
+        private const val BODY_FADE_STEPS = 16
+        private const val BODY_FADE_COLORS = 11
 
         private const val SPECIES_TILES_PHYSICAL_BASE = 0x100
         private const val PHYSICAL_OBJ_TILE_COUNT = 0x200
@@ -255,14 +259,23 @@ class RidleySpritemap(private val romParser: RomParser) {
 
     fun readPalette(stage: PaletteStageDef = PALETTE_STAGES.first()): IntArray? {
         val palette = readPaletteAt(BASE_PALETTE_SNES) ?: return null
-        val tableIndex = stage.healthTableIndex ?: return palette
         val rom = romParser.getRomData()
-        val pc = romParser.snesToPc(HEALTH_PALETTE_SNES + tableIndex * 0x1C)
-        if (pc < 0 || pc + 0x1C > rom.size) return null
-        for (index in 0 until 14) {
-            palette[index + 1] = EnemySpriteGraphics.snesColorToArgb(readWord(rom, pc + index * 2))
+        fun applyColors(address: Int, firstColor: Int, count: Int): Boolean {
+            val pc = romParser.snesToPc(address)
+            if (pc < 0 || pc + count * 2 > rom.size) return false
+            repeat(count) { index ->
+                palette[firstColor + index] = EnemySpriteGraphics.snesColorToArgb(readWord(rom, pc + index * 2))
+            }
+            return true
         }
-        return palette
+        val tableIndex = stage.healthTableIndex
+        val loaded = if (tableIndex == null) {
+            val finalBodyStep = BODY_FADE_PALETTE_SNES + (BODY_FADE_STEPS - 1) * BODY_FADE_COLORS * 2
+            applyColors(finalBodyStep, 1, BODY_FADE_COLORS) && applyColors(EYE_FADE_PALETTE_SNES, 12, 3)
+        } else {
+            applyColors(HEALTH_PALETTE_SNES + tableIndex * 0x1C, 1, 14)
+        }
+        return palette.takeIf { loaded }
     }
 
     fun renderComposition(

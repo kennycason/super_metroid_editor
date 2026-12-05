@@ -420,6 +420,43 @@ index 0). Adding unneeded entries corrupts VRAM layout.
 
 *Generated from ROM scan (`scan_enemies.py`)*
 
+### Boss palette handoffs
+
+A boss can load its colors from room data at entry, then write different colors
+to CGRAM as its fight logic advances. Check the spawn or entrance state, the first palette
+handoff, the health stages, and the death sequence when the recolor covers those
+phases. The Palettes workspace and AI catalog expose the following owners. Rows
+and columns are zero-based.
+
+| Boss | Initial colors | Runtime colors |
+|---|---|---|
+| [Spore Spawn](../bosses/spore_spawn.md) | `sprite:boss_spore_spawn` row 0 is the projectile/header palette. Row 1 is the full-health body and stalk. | Rows 1–4 are the health stages and rows 5–12 are the body death/hardening stages. Older saved palettes cover rows 0–10. Room and background death effects have their own ASM tables. |
+| [Draygon](../bosses/draygon.md) | `tileset:28` (`$1C`) row 5 colors the BG2 body. `sprite:boss_draygon` rows 0–3 color the OBJ parts. | Match the spawn row to `sprite:boss_draygon` row 4. `sprite:boss_draygon_health` has 8×4 colors, replacing body columns 9–12 at runtime. Row 5 of the base table is the hurt flash. |
+| [Kraid](../bosses/kraid.md) | `tileset:26` (`$1A`) row 7 colors the spawn BG2 body. `sprite:boss_kraid` starts the OBJ parts. | Match the spawn row to row 8 of `sprite:boss_kraid_health_bg`. Recolor the corresponding `sprite:boss_kraid_health_oam` stages for the linked OBJ parts. Default assembled previews use full-health runtime row 8 of both tables. |
+| [Phantoon](../bosses/phantoon.md) | `sprite:boss_phantoon` row 0 is the enemy-header palette. Row 1 is an unused copy. | The BG2 fade-in and combat handler both use `sprite:boss_phantoon_health` at `$A7:CB41`. Row 7 at `$A7:CC21` is the full-health color and the default assembled preview. |
+| [Ridley](../bosses/ridley.md) | `sprite:boss_ridley` is the 16-color header row. The game clears the palette, then loads separate eye and body entrance tables. | The fully lit entrance reads `sprite:boss_ridley_eye_fade` row 0 and `sprite:boss_ridley_body_fade` row 15. `sprite:boss_ridley_health` supplies three 14-color damage rows. Both fights share these OBJ tables. The explosion and Ceres Mode 7 getaway use separate palettes. |
+
+For Ridley, SMEDIT generates the affected entrance fade colors from a changed
+header row when no explicit override is saved for that fade table. The generated
+colors ramp from black to the authored color and preserve the original fade for
+unchanged columns when a base ROM is present. Edit the health table explicitly
+to carry the recolor through the three damage stages. Headless patch-only builds
+use the saved header colors for every inherited fade column.
+
+In Super Norfair v1.0, Kraid's spawn and runtime BG/OBJ changes reached the ROM.
+Draygon's spawn and base runtime changes reached it too. Its four-color health
+stages still used vanilla colors. Spore Spawn's saved palette covered rows 0–10,
+with rows 11–12 reading from the base ROM. Phantoon's export included all eight
+health palette rows at `$A7:CB41–CC40`, including the recolored full-health fade target.
+
+Ridley's exported header contained gray `$4210` at `$A6:E151` while its fully lit
+body fade still read vanilla `$56BA` at `$A6:E454`. All three damage rows still
+used vanilla colors. The old 320-byte override also reached adjacent palettes and
+corrupted entries in the eye-fade index table. On rebuild, SMEDIT uses the first
+32 bytes as the saved header row, regenerates the inherited fade colors, and
+takes any explicit damage rows from `sprite:boss_ridley_health`. Saving the
+header again replaces the old payload with the 32-byte row.
+
 ### Kraid (Room $A59F, AI Bank $A7)
 
 | Entity | Species ID | HP | Dmg | Hitbox | Palette | Init AI | Tile Size |

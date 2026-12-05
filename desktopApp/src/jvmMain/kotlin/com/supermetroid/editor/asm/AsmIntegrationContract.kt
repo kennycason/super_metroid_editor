@@ -251,7 +251,7 @@ internal object AsmIntegrationContracts {
             title = "Native sprite palettes",
             authority = "Strict contiguous literal-dw palette lens",
             shape = "Exact 16-colour native rows",
-            boundary = "Expressions, macros, runtime effects, and ambiguous rows remain ASM only",
+            boundary = "Expressions, macros, and ambiguous rows remain ASM only. Packed boss fight palettes use the project palette exporter.",
             location = location(AsmIntegrationVisualEditor.SPRITE_PALETTES, setOf("bank_8C.asm"),
                 implementation(AsmNativeSpritePaletteBridge::class)),
             aliases = true,

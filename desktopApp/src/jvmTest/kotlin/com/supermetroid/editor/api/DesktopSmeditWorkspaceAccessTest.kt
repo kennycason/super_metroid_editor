@@ -18,8 +18,12 @@ import com.supermetroid.editor.rom.SourceEnemyPopulation
 import com.supermetroid.editor.rom.emptyDefaultFxEntry
 import com.supermetroid.editor.rom.ensureStateManifest
 import com.supermetroid.editor.ui.EditorState
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import kotlin.test.Test
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.test.assertEquals
@@ -27,6 +31,39 @@ import java.io.File
 import kotlin.io.path.createTempDirectory
 
 class DesktopSmeditWorkspaceAccessTest {
+    @Test
+    fun `Ridley approval preserves explicitly requested fade colors`() {
+        val editor = EditorState()
+        val parser = RomParser(objectSourceTestRom())
+        val access = DesktopSmeditWorkspaceAccess(editor, AsmWorkspaceState(), { parser }, { emptyList() }, { null })
+        val controller = DesktopSmeditMutationController(editor, access, parser = { parser })
+        val fadeId = "sprite:boss_ridley_body_fade"
+        val fadeBefore = assertNotNull(access.palette(fadeId))
+        val finalColorIndex = (fadeBefore.rowCount - 1) * fadeBefore.colorsPerRow
+
+        fun edit(id: String, index: Int, color: String) = buildJsonObject {
+            put("palette", id)
+            put("changes", JsonArray(listOf(buildJsonObject {
+                put("index", index)
+                put("color", color)
+            })))
+        }
+        val planned = controller.plan("set_palette_colors", buildJsonObject {
+            put("palette_edits", JsonArray(listOf(
+                edit("sprite:boss_ridley", 1, "#FF0000"),
+                edit(fadeId, finalColorIndex, fadeBefore.colorsRgbHex[finalColorIndex]),
+            )))
+        })
+
+        val plan = assertNotNull(planned.plan, planned.result.output.toString())
+        controller.approve(plan.id)
+        val fadeAfter = assertNotNull(access.palette(fadeId))
+        assertEquals(fadeBefore.colorsBgr555, fadeAfter.colorsBgr555)
+        assertTrue(fadeAfter.modified)
+        controller.undo()
+        assertTrue(editor.project.customGfx.spritePalettes.isEmpty())
+    }
+
     @Test
     fun `music catalog exposes stable ids and bounded channel local note handles`() {
         val parser = TestRomHelper.requireRomParser()
@@ -212,6 +249,16 @@ class DesktopSmeditWorkspaceAccessTest {
         assertEquals(128, phantoon?.colorsBgr555?.size)
         assertTrue(phantoon?.usage?.contains("indices 112–127") == true)
         assertEquals(listOf("sprite:boss_phantoon"), phantoon?.relatedPaletteIds)
+        val ridley = access.palette("sprite:boss_ridley")
+        assertEquals(16, ridley?.colorCount)
+        assertEquals(
+            setOf("sprite:boss_ridley_health", "sprite:boss_ridley_eye_fade", "sprite:boss_ridley_body_fade"),
+            ridley?.relatedPaletteIds?.toSet(),
+        )
+        val ridleyHealth = access.palette("sprite:boss_ridley_health")
+        assertEquals(3, ridleyHealth?.rowCount)
+        assertEquals(14, ridleyHealth?.colorsPerRow)
+        assertEquals(13, access.palette("sprite:boss_spore_spawn")?.rowCount)
         assertTrue(access.itemTypes().any { it.name == "Missile" && it.variant == "Visible" })
         val roomItems = access.roomItems(0x91F8)
         assertEquals(2, roomItems?.states?.size)
