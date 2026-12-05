@@ -75,6 +75,7 @@ import com.supermetroid.editor.ui.MusicBankTransitions
 import com.supermetroid.editor.ui.MusicCatalog
 import com.supermetroid.editor.ui.MusicCreation
 import com.supermetroid.editor.ui.MusicEditConversion
+import com.supermetroid.editor.ui.MusicExpression
 import com.supermetroid.editor.ui.InstrumentDescriptions
 import com.supermetroid.editor.ui.MusicBankResolver
 import com.supermetroid.editor.ui.MusicInstrumentBanks
@@ -304,6 +305,8 @@ data class SmeditMusicMutationPlan(
     val independentBankCreated: Boolean = false,
     val instrumentChanges: List<SmeditMusicInstrumentMutationChange> = emptyList(),
     val affectedTrackNames: List<String> = emptyList(),
+    val beforeMasterVolumeLevels: List<Int> = emptyList(),
+    val afterMasterVolume: Int? = null,
 )
 
 data class SmeditMusicInstrumentMutationChange(
@@ -4734,14 +4737,18 @@ internal class DesktopSmeditMutationController(
             if ("tempo" in arguments && requestedTempo == null) {
                 return failure("invalid_arguments", "tempo must be an integer from 1 through 255.")
             }
+            val requestedMasterVolume = arguments.intIn("master_volume", 0, 255)
+            if ("master_volume" in arguments && requestedMasterVolume == null) {
+                return failure("invalid_arguments", "master_volume must be an integer from 0 through 255.")
+            }
             val rawOperations = arguments["note_operations"] ?: JsonArray(emptyList())
             val operations = rawOperations as? JsonArray
                 ?: return failure("invalid_arguments", "note_operations must be an array.")
             if (operations.size > MAX_MUSIC_NOTE_OPERATIONS) {
                 return failure("invalid_arguments", "note_operations may contain at most $MAX_MUSIC_NOTE_OPERATIONS entries.")
             }
-            if (requestedTempo == null && operations.isEmpty()) {
-                return failure("invalid_arguments", "Supply tempo and/or at least one note operation.")
+            if (requestedTempo == null && requestedMasterVolume == null && operations.isEmpty()) {
+                return failure("invalid_arguments", "Supply master_volume, tempo, or at least one note operation.")
             }
 
             val updates = linkedMapOf<Pair<Int, Int>, NspcSequence.Note>()
@@ -4836,21 +4843,23 @@ internal class DesktopSmeditMutationController(
                     }
                 }
             }
-            editedSong.channels.indices.forEach { channel ->
-                val sourceNotes = target.song.channels[channel].notes
-                editedSong.channels[channel].notes.clear()
-                editedSong.channels[channel].notes += sourceNotes.mapIndexedNotNull { noteIndex, note ->
-                    val ref = channel to noteIndex
-                    when {
-                        ref in deletes -> null
-                        ref in updates -> requireNotNull(updates[ref])
-                        else -> NspcSequence.Note(note.tick, note.duration, note.noteValue, note.velocity, note.quantize, note.instrument)
+            if (operations.isNotEmpty()) {
+                editedSong.channels.indices.forEach { channel ->
+                    val notes = editedSong.channels[channel].notes
+                    val updatedNotes = notes.mapIndexedNotNull { noteIndex, note ->
+                        val ref = channel to noteIndex
+                        if (ref in deletes) null else updates[ref] ?: note
                     }
+                    notes.clear()
+                    notes += updatedNotes
+                    notes += additions.filter { it.channel == channel }.map(PendingNoteAdd::note)
+                    notes.sortWith(compareBy<NspcSequence.Note> { it.tick }.thenBy { it.noteValue })
                 }
-                editedSong.channels[channel].notes += additions.filter { it.channel == channel }.map(PendingNoteAdd::note)
-                editedSong.channels[channel].notes.sortWith(compareBy<NspcSequence.Note> { it.tick }.thenBy { it.noteValue })
             }
-            if (editedSong == target.song) return failure("no_changes", "The requested tempo and notes already match the track.")
+            val beforeMasterVolume = requestedMasterVolume?.let { MusicExpression.startingMasterVolumeLevels(target.song) }.orEmpty()
+            val newMasterVolume = requestedMasterVolume?.takeUnless { beforeMasterVolume == listOf(it) }
+            if (newMasterVolume != null) MusicExpression.setStartingMasterVolume(editedSong, newMasterVolume)
+            if (editedSong == target.song) return failure("no_changes", "The requested edits already match the track.")
             val before = MusicBankTransitions.snapshot(project)
             val after = MusicBankTransitions.snapshot(project)
             val payload = MusicEditConversion.copyNativePayload(project.musicEdits[targetKey]?.nativePayload)
@@ -4870,12 +4879,16 @@ internal class DesktopSmeditMutationController(
                     updatedNotes = updatedCount,
                     deletedNotes = deletes.size,
                     totalNotesAfter = editedSong.channels.sumOf { it.notes.size },
+                    beforeMasterVolumeLevels = beforeMasterVolume,
+                    afterMasterVolume = newMasterVolume,
                 ),
-                warnings = emptyList(),
+                warnings = if (newMasterVolume != null && MusicExpression.hasMasterVolumeAutomation(editedSong)) {
+                    listOf("Existing master-volume fades or later events can change the level during playback.")
+                } else emptyList(),
             )
             stageMusicPlan(presentation, before, after)
         } catch (problem: IllegalArgumentException) {
-            failure("invalid_arguments", problem.message ?: "The note edit arguments are invalid.")
+            failure("invalid_arguments", problem.message ?: "The track edit arguments are invalid.")
         } catch (problem: Exception) {
             failure("music_plan_failed", problem.message ?: "The music edit could not be staged.")
         }
@@ -5286,6 +5299,7 @@ internal class DesktopSmeditMutationController(
                 put("plan_id", presentation.id)
                 put("tool", presentation.toolName)
                 put("track_id", presentation.music?.targetTrackId ?: "")
+                presentation.music?.afterMasterVolume?.let { put("master_volume", it) }
                 put("message", "The validated music change is waiting for user approval. No project data has changed.")
             }, isError = false),
             plan = presentation,

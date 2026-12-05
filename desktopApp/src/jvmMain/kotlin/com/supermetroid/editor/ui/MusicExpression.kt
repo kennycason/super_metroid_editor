@@ -5,6 +5,9 @@ import kotlin.math.roundToLong
 
 /** Typed native automation. Unknown/source control commands stay in the song untouched. */
 internal object MusicExpression {
+    private const val MASTER_VOLUME = 0xE5
+    private const val MASTER_FADE = 0xE6
+
     data class Parameter(val label: String, val range: IntRange = 0..255, val initial: Int = 0, val signed: Boolean = false, val mask: Int = 255) {
         fun value(raw: Int) = if (signed) raw.toByte().toInt() else raw and mask
         fun store(raw: Int, value: Int) = (raw and (mask xor 255)) or (value and mask)
@@ -18,8 +21,8 @@ internal object MusicExpression {
         Kind("Pan fade", 0xE2, listOf(p("Ticks", 1..255, 24), p("Target · R to L", 0..20, 10))),
         Kind("Tempo", 0xE7, listOf(p("Tempo", 1..255, 36))),
         Kind("Tempo fade", 0xE8, listOf(p("Ticks", 1..255, 48), p("Target tempo", 1..255, 36))),
-        Kind("Master volume", 0xE5, listOf(p("Level", initial = 192))),
-        Kind("Master fade", 0xE6, listOf(p("Ticks", 1..255, 24), p("Target", initial = 128))),
+        Kind("Master volume", MASTER_VOLUME, listOf(p("Level", initial = 192))),
+        Kind("Master fade", MASTER_FADE, listOf(p("Ticks", 1..255, 24), p("Target", initial = 128))),
         Kind("Vibrato", 0xE3, listOf(p("Delay", initial = 0), p("Rate", initial = 24), p("Depth", initial = 12))),
         Kind("Vibrato off", 0xE4, emptyList()),
         Kind("Vibrato fade", 0xF0, listOf(p("Ticks", initial = 24))),
@@ -51,8 +54,8 @@ internal object MusicExpression {
         0xE2 -> "Moves this channel's stereo position gradually towards the target."
         0xE7 -> "Changes the tempo of the whole track at this point."
         0xE8 -> "Changes the whole track's tempo gradually over the chosen number of ticks."
-        0xE5 -> "Sets the master volume for the whole track."
-        0xE6 -> "Fades the whole track's master volume towards the target."
+        MASTER_VOLUME -> "Sets the master volume for the whole track."
+        MASTER_FADE -> "Fades the whole track's master volume towards the target."
         0xE3 -> "Adds a repeating pitch variation to this channel's notes."
         0xE4 -> "Turns off this channel's vibrato."
         0xF0 -> "Fades in this channel's vibrato over the chosen number of ticks."
@@ -78,7 +81,7 @@ internal object MusicExpression {
                 else -> "${(value - 10) * 10}% left"
             }
             parameter.label == "Target pitch" -> NspcSequence.noteToName(value)
-            kind.opcode in listOf(0xED, 0xEE, 0xE5, 0xE6) && parameter.label in listOf("Level", "Target") -> "${value * 100 / 255}%"
+            kind.opcode in listOf(0xED, 0xEE, MASTER_VOLUME, MASTER_FADE) && parameter.label in listOf("Level", "Target") -> "${value * 100 / 255}%"
             else -> value.toString()
         }
     }
@@ -91,7 +94,7 @@ internal object MusicExpression {
         }.joinToString(" · ").ifEmpty { "${kind.name} at this position" }
     }
     fun lane(opcode: Int) = when (opcode) {
-        0xE5, 0xE6, 0xEB, 0xEC, 0xED, 0xEE -> 0
+        MASTER_VOLUME, MASTER_FADE, 0xEB, 0xEC, 0xED, 0xEE -> 0
         0xE1, 0xE2 -> 1
         0xE3, 0xE4, 0xE9, 0xEA, 0xF0, 0xF1, 0xF2, 0xF3, 0xF4, 0xF9 -> 2
         else -> 3
@@ -114,6 +117,33 @@ internal object MusicExpression {
         }
         result.isModified = true
         return result
+    }
+
+    private fun startingMasterVolumeEvents(song: NspcSequence.Song): Sequence<NspcSequence.ControlCommand> =
+        song.channels.asSequence().flatMap { it.commands.asSequence() }
+            .filter { it.tick == 0 && it.command == MASTER_VOLUME }
+
+    fun startingMasterVolumeLevels(song: NspcSequence.Song): List<Int> =
+        startingMasterVolumeEvents(song).mapNotNull { it.params.singleOrNull() }.distinct().toList()
+
+    fun hasMasterVolumeAutomation(song: NspcSequence.Song): Boolean = song.channels.any { channel ->
+        channel.commands.any { it.command == MASTER_FADE || it.command == MASTER_VOLUME && it.tick > 0 }
+    }
+
+    /** Apply a track-wide opening level to an editable song draft. */
+    fun setStartingMasterVolume(draft: NspcSequence.Song, level: Int) {
+        val event = NspcSequence.ControlCommand(0, MASTER_VOLUME, intArrayOf(level))
+        validate(event)
+        val existing = startingMasterVolumeEvents(draft).toList()
+        if (existing.isNotEmpty()) {
+            // A native arrangement can set the global level from more than one voice at tick zero.
+            existing.forEach { it.params = event.params.copyOf() }
+        } else {
+            val voice = requireNotNull(draft.channels.firstOrNull { it.notes.isNotEmpty() }) {
+                "Add a note before setting master volume on an empty track."
+            }
+            voice.commands.add(0, event)
+        }
     }
 
     /** Piecewise tick clock including native tempo events and fixed-point tempo fades. */

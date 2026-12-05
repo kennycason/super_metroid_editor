@@ -161,6 +161,11 @@ arrangement replacement, and note/command edits preserve validated native
 limits. Cross-bank arrangement replacement is rejected because instrument and
 sample numbers have bank-local meaning.
 
+`edit_music_track` accepts `master_volume` (0–255) for the track-wide level at
+tick 0. `get_music_track` reports the starting level and whether fades or later
+master-volume events can change it during playback. Those events stay on the
+track when its starting level is edited.
+
 Instrument source, envelope, tuning, and display-name edits compare every
 relevant current field. The approval plan reports every track sharing the bank
 and requires an explicit shared-bank acknowledgement when applicable. Planning

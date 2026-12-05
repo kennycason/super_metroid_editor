@@ -242,6 +242,8 @@ data class StoredAiMusicMutationPlan(
     val independentBankCreated: Boolean = false,
     val instrumentChanges: List<StoredAiMusicInstrumentMutationChange> = emptyList(),
     val affectedTrackNames: List<String> = emptyList(),
+    val beforeMasterVolumeLevels: List<Int> = emptyList(),
+    val afterMasterVolume: Int? = null,
 )
 
 @Serializable

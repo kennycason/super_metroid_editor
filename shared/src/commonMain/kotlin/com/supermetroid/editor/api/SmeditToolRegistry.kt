@@ -401,6 +401,9 @@ data class SmeditMusicTrackDetails(
     val tickRangeStart: Int,
     val tickRangeEndExclusive: Int,
     val channels: List<SmeditMusicChannelDetails> = emptyList(),
+    /** Distinct explicit native master-volume values at tick zero, independent of the returned channel window. */
+    val startingMasterVolumeLevels: List<Int> = emptyList(),
+    val hasMasterVolumeAutomation: Boolean = false,
 )
 
 @Serializable
@@ -1181,7 +1184,7 @@ class SmeditToolRegistry(private val access: SmeditWorkspaceAccess) {
         ),
         SmeditToolDefinition(
             name = "get_music_track",
-            description = "Inspect one effective music arrangement. Returns channel-local note and command indices, exact timing, pitches, instruments, and bounded tick ranges. Note indices are compare-and-set handles: inspect again after any track edit.",
+            description = "Inspect one effective music arrangement. Returns starting master-volume levels (empty when unset), whether the track has master fades or later master-volume events, and bounded channel-local notes and commands. Note indices are compare-and-set handles: inspect again after any track edit.",
             inputSchema = objectSchema(
                 properties = mapOf(
                     "track" to stringSchema("Stable track id such as 0C:05, or an exact unique track name."),
@@ -1974,12 +1977,13 @@ class SmeditToolRegistry(private val access: SmeditWorkspaceAccess) {
         ),
         SmeditToolDefinition(
             name = "edit_music_track",
-            description = "Stage bounded tempo and note edits to one inspected track. Update/delete operations require channel-local note_index plus expected_tick and expected_note_value from get_music_track, preventing stale-index edits. Existing control commands are preserved.",
+            description = "Stage starting master volume, tempo, or note edits to one inspected track. Master volume is track-wide and separate from voice or preview volume. Note updates/deletions require channel-local note_index plus expected_tick and expected_note_value from get_music_track.",
             inputSchema = objectSchema(
                 properties = mapOf(
                     "track" to stringSchema("Stable target track id from list_music_tracks."),
                     "expected_tempo" to integerSchema("Optional compare-and-set current tempo from 1 through 255.", 1, 255),
                     "tempo" to integerSchema("Optional replacement tempo from 1 through 255.", 1, 255),
+                    "master_volume" to integerSchema("Optional native master volume at tick 0 from 0 through 255 (255 is maximum). Adds the opening level if absent or updates existing opening levels. Master fades and later volume events are preserved.", 0, 255),
                     "note_operations" to musicNoteOperationsSchema(),
                 ),
                 required = listOf("track"),

@@ -1,5 +1,6 @@
 package com.supermetroid.editor.api
 
+import com.supermetroid.editor.asm.AsmWorkspaceState
 import com.supermetroid.editor.data.ProjectRomBuildMode
 import com.supermetroid.editor.data.FxChange
 import com.supermetroid.editor.data.MusicChannelEdit
@@ -18,6 +19,7 @@ import com.supermetroid.editor.data.StateDataChange
 import com.supermetroid.editor.rom.EnvironmentalDamagePatch
 import com.supermetroid.editor.rom.LZ5Compressor
 import com.supermetroid.editor.rom.NativeLiquidOptions
+import com.supermetroid.editor.rom.NspcSequence
 import com.supermetroid.editor.rom.RomParser
 import com.supermetroid.editor.rom.SourceEnemyGraphics
 import com.supermetroid.editor.rom.SourceEnemyPopulation
@@ -27,6 +29,7 @@ import com.supermetroid.editor.rom.projectRoomStateCondition
 import com.supermetroid.editor.asm.objectSourceTestRom
 import com.supermetroid.editor.ui.EditorState
 import com.supermetroid.editor.ui.MusicAiSupport
+import com.supermetroid.editor.ui.MusicEditConversion
 import com.supermetroid.editor.ui.effectiveMapStationData
 import com.supermetroid.editor.ui.effectiveMinimapData
 import com.supermetroid.editor.ui.findAvailableRoomMapPosition
@@ -47,6 +50,91 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 
 class SmeditMutationControllerTest {
+    @Test
+    fun `starting master volume is inspected staged encoded and undoable for one track`() {
+        val editor = editor().also(::installProjectMusicFixtures)
+        val parser = RomParser(objectSourceTestRom())
+        val key = "03:07"
+        val baseline = editor.project.musicTracks.getValue(key).baseline
+        val sibling = editor.project.musicTracks.getValue("03:08")
+        val voice = baseline.channels[1]
+        voice.notes += listOf(MusicNoteEdit(48, 24, 0x92), baseline.channels[0].notes.removeAt(0))
+        voice.commands += listOf(
+            MusicCommandEdit(0, 0xED, listOf(208)),
+            MusicCommandEdit(12, 0xE6, listOf(24, 200)),
+            MusicCommandEdit(36, 0xE5, listOf(224)),
+        )
+        val oldNotes = baseline.channels.map { it.notes.toList() }
+        val oldCommands = baseline.channels.map { it.commands.toList() }
+        val access = DesktopSmeditWorkspaceAccess(editor, AsmWorkspaceState(), { parser }, { emptyList() }, { null })
+        val registry = SmeditToolRegistry(access)
+        fun inspect() = registry.execute("get_music_track", buildJsonObject {
+            put("track", key)
+            put("channel", 7)
+            put("start_tick", 40)
+            put("command_limit", 1)
+        }).output.getValue("data").jsonObject
+
+        var encodedLevel: List<Int>? = null
+        val controller = DesktopSmeditMutationController(
+            editor, FakeWorkspace(), parser = { parser },
+            musicProjectValidator = { _, project ->
+                val edit = project.musicEdits.getValue(key)
+                val ram = ByteArray(65536)
+                NspcSequence.encode(MusicEditConversion.toSong(edit), 7, failOnOverflow = true)
+                    .forEach { (address, bytes) -> bytes.copyInto(ram, address) }
+                val song = NspcSequence.parse(ram, 7)
+                encodedLevel = song.channels[1].commands.single { it.tick == 0 && it.command == 0xE5 }.params.toList()
+            },
+        )
+        fun setVolume(level: Int) = controller.plan("edit_music_track", buildJsonObject {
+            put("track", key)
+            put("master_volume", level)
+        })
+
+        assertEquals(JsonArray(emptyList()), inspect().getValue("startingMasterVolumeLevels"))
+        assertEquals(JsonPrimitive(true), inspect().getValue("hasMasterVolumeAutomation"))
+        for (invalid in listOf(-1, 256)) assertEquals("invalid_arguments", setVolume(invalid).errorCode())
+        val planning = setVolume(255)
+        val plan = assertNotNull(planning.plan, planning.result.output.toString())
+        assertEquals(JsonPrimitive(255), planning.result.output.getValue("master_volume"))
+        assertEquals(emptyList(), plan.music?.beforeMasterVolumeLevels)
+        assertEquals(255, plan.music?.afterMasterVolume)
+        assertTrue(plan.warnings.any { "fades or later events" in it })
+        assertEquals(listOf(255), encodedLevel)
+        assertTrue(editor.project.musicEdits.isEmpty())
+        val direct = registry.execute("edit_music_track", buildJsonObject {
+            put("track", key)
+            put("master_volume", 255)
+        })
+        assertTrue(direct.isError)
+        assertEquals(JsonPrimitive("approval_required"), direct.output.getValue("error").jsonObject.getValue("code"))
+
+        controller.approve(plan.id)
+        val edit = editor.project.musicEdits.getValue(key)
+        assertEquals(oldNotes, edit.channels.map { it.notes })
+        assertEquals(oldCommands[0], edit.channels[0].commands)
+        assertEquals(listOf(MusicCommandEdit(0, 0xE5, listOf(255))) + oldCommands[1], edit.channels[1].commands)
+        assertEquals(sibling, editor.project.musicTracks.getValue("03:08"))
+        assertEquals(setOf(key), editor.project.musicEdits.keys)
+        assertEquals(JsonArray(listOf(JsonPrimitive(255))), inspect().getValue("startingMasterVolumeLevels"))
+
+        controller.undo()
+        assertTrue(editor.project.musicEdits.isEmpty())
+        controller.redo()
+        assertEquals(edit, editor.project.musicEdits.getValue(key))
+        assertEquals("no_changes", setVolume(255).errorCode())
+
+        val mute = setVolume(0)
+        val mutePlan = assertNotNull(mute.plan, mute.result.output.toString())
+        assertEquals(listOf(255), mutePlan.music?.beforeMasterVolumeLevels)
+        assertEquals(0, mutePlan.music?.afterMasterVolume)
+        assertEquals(listOf(0), encodedLevel)
+        controller.approve(mutePlan.id)
+        assertEquals(listOf(MusicCommandEdit(0, 0xE5, listOf(0))) + oldCommands[1],
+            editor.project.musicEdits.getValue(key).channels[1].commands)
+    }
+
     @Test
     fun `project owned note edits apply undo redo and reject stale handles without ROM fixtures`() {
         val editor = editor().also(::installProjectMusicFixtures)

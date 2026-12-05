@@ -7,6 +7,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -62,6 +63,10 @@ class SmeditToolRegistryTest {
         assertEquals(SmeditToolEffect.MUTATION, registry.definition("rename_music_track")?.effect)
         assertEquals(SmeditToolEffect.MUTATION, registry.definition("replace_music_track")?.effect)
         assertEquals(SmeditToolEffect.MUTATION, registry.definition("edit_music_track")?.effect)
+        val masterVolume = registry.definition("edit_music_track")!!.inputSchema
+            .getValue("properties").jsonObject.getValue("master_volume").jsonObject
+        assertEquals(JsonPrimitive(0), masterVolume.getValue("minimum"))
+        assertEquals(JsonPrimitive(255), masterVolume.getValue("maximum"))
         assertEquals(SmeditToolEffect.MUTATION, registry.definition("edit_music_instruments")?.effect)
         assertTrue(
             "tuning_mode" in registry.definition("edit_music_instruments")!!.inputSchema

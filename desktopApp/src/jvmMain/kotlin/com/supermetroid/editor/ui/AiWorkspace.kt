@@ -658,6 +658,8 @@ class AiWorkspaceState(
                 bankName = music.bankName,
                 beforeTempo = music.beforeTempo,
                 afterTempo = music.afterTempo,
+                beforeMasterVolumeLevels = music.beforeMasterVolumeLevels,
+                afterMasterVolume = music.afterMasterVolume,
                 addedNotes = music.addedNotes,
                 updatedNotes = music.updatedNotes,
                 deletedNotes = music.deletedNotes,
@@ -901,6 +903,8 @@ class AiWorkspaceState(
                 bankName = music.bankName,
                 beforeTempo = music.beforeTempo,
                 afterTempo = music.afterTempo,
+                beforeMasterVolumeLevels = music.beforeMasterVolumeLevels,
+                afterMasterVolume = music.afterMasterVolume,
                 addedNotes = music.addedNotes,
                 updatedNotes = music.updatedNotes,
                 deletedNotes = music.deletedNotes,
@@ -2461,17 +2465,23 @@ private fun AiMutationApprovalCard(
                         )
                     }
                     if (music.operation !in setOf("rename", "instrument_edit")) {
+                        music.afterMasterVolume?.let { level ->
+                            val previous = music.beforeMasterVolumeLevels.joinToString(" / ").ifEmpty { "Unset" }
+                            Text("Master volume at tick 0: $previous → $level / 255", fontSize = fs.detail)
+                        }
                         if (music.beforeTempo != null && music.beforeTempo != music.afterTempo) {
                             Text("Tempo: ${music.beforeTempo} → ${music.afterTempo}", fontSize = fs.detail)
-                        } else {
+                        } else if (music.afterMasterVolume == null) {
                             Text("Tempo: ${music.afterTempo}", fontSize = fs.detail)
                         }
                         if (music.operation == "edit") {
-                            Text(
-                                "Notes: +${music.addedNotes} · ${music.updatedNotes} updated · ${music.deletedNotes} deleted · " +
-                                    "${music.totalNotesAfter} total",
-                                fontSize = fs.detail,
-                            )
+                            if (music.afterMasterVolume == null || music.addedNotes + music.updatedNotes + music.deletedNotes > 0) {
+                                Text(
+                                    "Notes: +${music.addedNotes} · ${music.updatedNotes} updated · ${music.deletedNotes} deleted · " +
+                                        "${music.totalNotesAfter} total",
+                                    fontSize = fs.detail,
+                                )
+                            }
                         } else {
                             Text("${music.totalNotesAfter} notes in the staged arrangement", fontSize = fs.detail)
                         }

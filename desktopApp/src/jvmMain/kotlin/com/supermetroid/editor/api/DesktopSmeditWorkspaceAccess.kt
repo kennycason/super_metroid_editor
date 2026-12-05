@@ -36,6 +36,7 @@ import com.supermetroid.editor.asm.snapshotRoomForResize
 import com.supermetroid.editor.ui.EditorState
 import com.supermetroid.editor.ui.MusicAiSupport
 import com.supermetroid.editor.ui.MusicCatalog
+import com.supermetroid.editor.ui.MusicExpression
 import com.supermetroid.editor.ui.InstrumentDescriptions
 import com.supermetroid.editor.ui.MusicBankResolver
 import com.supermetroid.editor.ui.MusicInstrumentBanks
@@ -511,6 +512,8 @@ internal class DesktopSmeditWorkspaceAccess(
             tickRangeStart = startTick,
             tickRangeEndExclusive = endTickExclusive,
             channels = channels,
+            startingMasterVolumeLevels = MusicExpression.startingMasterVolumeLevels(song),
+            hasMasterVolumeAutomation = MusicExpression.hasMasterVolumeAutomation(song),
         )
     }
 
