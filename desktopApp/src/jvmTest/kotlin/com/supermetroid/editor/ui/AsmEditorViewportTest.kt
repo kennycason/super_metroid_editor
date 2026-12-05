@@ -1,7 +1,9 @@
 package com.supermetroid.editor.ui
 
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.ui.ComposeScene
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.geometry.Offset
@@ -14,6 +16,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.platform.ClipboardManager
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.unit.Constraints
@@ -341,15 +344,13 @@ class AsmEditorViewportTest {
             override fun getText(): AnnotatedString? = clipboardText
             override fun setText(annotatedString: AnnotatedString) { clipboardText = annotatedString }
         }
-        withEditor(state, clipboard) { scene, render ->
-            fun select(start: Int, end: Int) {
-                val node = editableNode(scene)
-                assertTrue(node.config[SemanticsActions.OnClick].action!!.invoke())
-                assertTrue(node.config[SemanticsActions.SetSelection].action!!.invoke(start, end, false)); render()
-            }
+        withHeadlessComposeScene(Constraints.fixed(1000, 800), content = {
+            CompositionLocalProvider(LocalClipboardManager provides clipboard) { ViewportEditor(state) }
+        }) { scene, render ->
+            suspend fun select(start: Int, end: Int) = selectComposeText(TextRange(start, end), render) { editableNode(scene) }
             val visible = AsmSourcePresentation(raw).text
-            select(0, visible.length)
-            assertTrue(editableNode(scene).config[SemanticsActions.CopyText].action!!.invoke()); render()
+            val selected = select(0, visible.length)
+            assertTrue(selected.config[SemanticsActions.CopyText].action!!.invoke()); render()
             assertEquals(visible, clipboardText?.text)
             val start = visible.indexOf("Load counter")
             select(start, start + "Load counter".length)
@@ -450,20 +451,12 @@ class AsmEditorViewportTest {
         }
     }
 
-    private fun withEditor(state: AsmWorkspaceState, clipboard: ClipboardManager? = null, test: (ComposeScene, () -> Unit) -> Unit) {
+    private fun withEditor(state: AsmWorkspaceState, test: (ComposeScene, () -> Unit) -> Unit) {
         val scene = ComposeScene()
         val surface = Surface.makeRasterN32Premul(1000, 800)
         try {
             scene.constraints = Constraints.fixed(1000, 800)
-            val theme = EditorThemeState().apply { fontSize.value = FontSize.LARGER }
-            scene.setContent {
-                CompositionLocalProvider(LocalEditorTheme provides theme) {
-                    MaterialTheme {
-                        if (clipboard == null) AsmWorkspaceCanvas(state)
-                        else CompositionLocalProvider(LocalClipboardManager provides clipboard) { AsmWorkspaceCanvas(state) }
-                    }
-                }
-            }
+            scene.setContent { ViewportEditor(state) }
             var frameTime = System.nanoTime()
             val render = { repeat(12) { frameTime += 16_666_667; scene.render(surface.canvas, frameTime) }; Unit }
             render()
@@ -471,6 +464,14 @@ class AsmEditorViewportTest {
         } finally {
             scene.close()
             surface.close()
+        }
+    }
+
+    @Composable
+    private fun ViewportEditor(state: AsmWorkspaceState) {
+        val theme = remember { EditorThemeState().apply { fontSize.value = FontSize.LARGER } }
+        CompositionLocalProvider(LocalEditorTheme provides theme) {
+            MaterialTheme { AsmWorkspaceCanvas(state) }
         }
     }
 

@@ -10,6 +10,8 @@ import kotlin.test.assertSame
 import com.supermetroid.editor.data.ProjectRomBuildMode
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.snapshots.SnapshotStateObserver
+import kotlinx.coroutines.runBlocking
+import org.jetbrains.skiko.MainUIDispatcher
 
 class AsmNavigationLinkTest {
     @Test fun `all editor shortcut shapes require enabled project ASM and source build mode`() {
@@ -42,12 +44,8 @@ class AsmNavigationLinkTest {
         assertEquals(0, calls, "Rendering or checking link availability must not navigate, enable ASM or edit data")
     }
 
-    @Test fun `mode toggles invalidate shortcuts even when the project is already dirty`() {
+    @Test fun `mode toggles invalidate shortcuts even when the project is already dirty`() = runBlocking(MainUIDispatcher) {
         val editor = EditorState().apply { testMode = true; markDirty() }
-        // State created since the last global snapshot advance is treated as initialization,
-        // so a same-snapshot write is not reported to apply observers. Make the boundary
-        // explicit instead of depending on whichever Compose test happened to run first.
-        Snapshot.notifyObjectsInitialized()
         val observer = SnapshotStateObserver { it() }
         var invalidations = 0
         val scope = Any()
@@ -56,14 +54,13 @@ class AsmNavigationLinkTest {
             fun observe() = observer.observeReads(scope, { _: Any -> invalidations++ }) { editor.asmNavigationEnabled }
             observe()
             assertFalse(editor.asmNavigationEnabled)
-            editor.enableProjectAsmWorkspace("fixture-source")
-            Snapshot.sendApplyNotifications()
+            // Applying a mutable snapshot delivers this change before returning.
+            Snapshot.withMutableSnapshot { editor.enableProjectAsmWorkspace("fixture-source") }
             assertTrue(editor.asmNavigationEnabled)
             assertTrue(invalidations > 0, "Source links need an observable mode dependency, not only dirty false-to-true")
             observe()
             val count = invalidations
-            editor.setProjectRomBuildMode(ProjectRomBuildMode.PATCHED_ROM)
-            Snapshot.sendApplyNotifications()
+            Snapshot.withMutableSnapshot { editor.setProjectRomBuildMode(ProjectRomBuildMode.PATCHED_ROM) }
             assertFalse(editor.asmNavigationEnabled, "An installed editable workspace alone must not expose mapped links")
             assertTrue(invalidations > count)
             assertTrue(editor.project.asmWorkspace.enabled, "Returning to ROM mode keeps the optional browser/workspace")
