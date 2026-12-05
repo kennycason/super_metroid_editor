@@ -18,12 +18,15 @@ import androidx.compose.ui.unit.Constraints
 import com.supermetroid.editor.data.*
 import com.supermetroid.editor.rom.RomParser
 import com.supermetroid.editor.ui.*
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
 import kotlinx.serialization.json.Json
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import org.jetbrains.skia.Surface
+import kotlin.coroutines.coroutineContext
 import kotlin.test.*
 
 @OptIn(ExperimentalComposeUiApi::class)
@@ -467,7 +470,7 @@ class AsmBeamDamageSourceTest {
 
     private suspend fun withSourceCanvas(f: Fixture, width: Int = 1400,
         check: suspend (ComposeScene, suspend () -> Unit, MutableList<AsmEditorTarget>) -> Unit) {
-        val scene = ComposeScene()
+        val scene = ComposeScene(coroutineContext = coroutineContext)
         val surface = Surface.makeRasterN32Premul(width, 1000)
         val opened = mutableListOf<AsmEditorTarget>()
         try {
@@ -478,10 +481,11 @@ class AsmBeamDamageSourceTest {
             render(); check(scene, render, opened)
         } finally { scene.close(); surface.close() }
     }
-    private fun sourceNodes(scene: ComposeScene): List<SemanticsNode> {
-        fun walk(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::walk)
-        return scene.roots.flatMap { walk(it.semanticsOwner.unmergedRootSemanticsNode) }
-    }
+    private fun sourceNodes(scene: ComposeScene): List<SemanticsNode> =
+        scene.roots.flatMap { sourceNodes(it.semanticsOwner.unmergedRootSemanticsNode) }
+
+    private fun sourceNodes(node: SemanticsNode): List<SemanticsNode> =
+        listOf(node) + node.children.flatMap(::sourceNodes)
     private fun sourceField(scene: ComposeScene, pane: Long) = sourceNodes(scene).single {
         it.config.getOrNull(SemanticsProperties.TestTag) == "asm-source-editor-$pane"
     }
@@ -494,10 +498,14 @@ class AsmBeamDamageSourceTest {
     private fun sourceText(scene: ComposeScene, text: String) = sourceNodes(scene).single {
         it.config.getOrNull(SemanticsProperties.Text)?.singleOrNull()?.text == text
     }
-    private fun clickSourceAction(scene: ComposeScene, text: String) {
+    private fun sourceAction(nodes: List<SemanticsNode>, text: String): (() -> Boolean)? {
         fun contains(node: SemanticsNode): Boolean = node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == text } || node.children.any(::contains)
-        val action = sourceNodes(scene).lastOrNull { it.config.getOrNull(SemanticsActions.OnClick)?.action != null && contains(it) }
-        assertTrue(assertNotNull(action, "Missing action: $text").config[SemanticsActions.OnClick].action!!.invoke())
+        return nodes.asReversed().firstNotNullOfOrNull { node ->
+            node.config.getOrNull(SemanticsActions.OnClick)?.action?.takeIf { contains(node) }
+        }
+    }
+    private fun clickSourceAction(scene: ComposeScene, text: String) {
+        assertTrue(assertNotNull(sourceAction(sourceNodes(scene), text), "Missing action: $text").invoke())
     }
     private fun selectField(scene: ComposeScene, pane: Long, key: String) {
         val node = sourceField(scene, pane); val at = fieldOffset(node, key)
@@ -561,8 +569,25 @@ class AsmBeamDamageSourceTest {
             rightClickField(scene, pane, "wave"); render()
             assertTrue(sourceText(scene, "Redo").positionInRoot.y < sourceText(scene, "Visual Editor…").positionInRoot.y)
             clickSourceAction(scene, "Visual Editor…"); render()
+
+            fun chooserNodes() = scene.roots.map { sourceNodes(it.semanticsOwner.unmergedRootSemanticsNode) }
+                .singleOrNull { nodes ->
+                    nodes.any { it.config.getOrNull(SemanticsProperties.Text)?.singleOrNull()?.text == "Visual Editor" }
+                }.orEmpty()
+            val wave = "Edit Wave Beam damage"
+            val power = "Edit Power Beam damage"
+            val waveAction = withTimeoutOrNull(2_000) {
+                var choices = chooserNodes()
+                while (sourceAction(choices, wave) == null || sourceAction(choices, power) == null) {
+                    delay(1)
+                    render()
+                    choices = chooserNodes()
+                }
+                sourceAction(choices, wave)
+            }
             assertEquals(1, opened.size)
-            clickSourceAction(scene, "Edit Wave Beam damage"); render()
+            assertTrue(assertNotNull(waveAction, "The Visual Editor dialog must offer both Power and Wave Beam damage").invoke())
+            render()
             assertEquals<List<AsmEditorTarget>>(listOf(AsmEditorTarget.BeamDamage("wave"), AsmEditorTarget.BeamDamage("wave")), opened.toList())
         }
     }
