@@ -1,21 +1,27 @@
 package com.supermetroid.editor.ui
 
+import androidx.compose.foundation.HorizontalScrollbar
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.FilterChip
@@ -59,6 +65,9 @@ import java.io.File
 import javax.imageio.ImageIO
 import javax.swing.JFileChooser
 import javax.swing.filechooser.FileNameExtensionFilter
+
+private val SamusAnimationListWidth = 450.dp
+private val SamusAnimationDividerWidth = 1.dp
 
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -647,11 +656,10 @@ fun SamusSpriteViewer(
             Text("Could not preview project sprite edits: ${nativePreview.exceptionOrNull()?.message}",
                 color = MaterialTheme.colorScheme.error, fontSize = LocalEditorTheme.current.fontSize.value.body,
                 modifier = Modifier.padding(12.dp))
-        } else {
-        Row(modifier = Modifier.fillMaxSize()) {
+        } else SamusAnimationPanes {
             // ── Left: Animation group list ──
             Column(
-                modifier = Modifier.width(180.dp).fillMaxSize()
+                modifier = Modifier.width(SamusAnimationListWidth).fillMaxHeight()
                     .verticalScroll(rememberScrollState())
                     .padding(8.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp)
@@ -686,7 +694,7 @@ fun SamusSpriteViewer(
             }
 
             // ── Divider ──
-            Box(Modifier.width(1.dp).fillMaxSize().background(MaterialTheme.colorScheme.surfaceVariant))
+            Box(Modifier.width(SamusAnimationDividerWidth).fillMaxHeight().background(MaterialTheme.colorScheme.surfaceVariant))
 
             // ── Right: Animation player + details ──
             Column(
@@ -836,6 +844,27 @@ fun SamusSpriteViewer(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun SamusAnimationPanes(content: @Composable RowScope.() -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val minimumWidth = SamusAnimationListWidth + SamusAnimationDividerWidth + 480.dp
+        val scroll = rememberScrollState()
+        val needsScroll = maxWidth < minimumWidth
+        val scrollbarHeight = 12.dp
+        val paneModifier = if (needsScroll) {
+            Modifier.fillMaxSize().padding(bottom = scrollbarHeight).horizontalScroll(scroll).width(minimumWidth)
+        } else {
+            Modifier.fillMaxSize()
+        }
+        Row(paneModifier, content = content)
+        if (needsScroll) {
+            HorizontalScrollbar(
+                adapter = rememberScrollbarAdapter(scroll),
+                modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth().height(scrollbarHeight),
+            )
         }
     }
 }

@@ -7,14 +7,20 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toComposeImageBitmap
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import com.supermetroid.editor.rom.*
 import java.awt.image.BufferedImage
 import kotlinx.coroutines.Dispatchers
@@ -115,6 +121,7 @@ internal fun NativeOamCompositionControls(
 }
 
 @Composable
+@OptIn(ExperimentalLayoutApi::class)
 internal fun NativeSpriteSourceControls(
     parser: RomParser, editor: EditorState, target: NativeSpriteTarget,
     onEdit: (NativeSpriteEditorState.Sheet) -> Unit,
@@ -199,22 +206,51 @@ internal fun NativeSpriteSourceControls(
             SpriteWorkspaceAction("Restore palette", { editor.nativeSprites.resetPalette(parser, paletteAddress) })
         }
     }
-    if (target.rows > 1) SpriteOptionSelector((1..target.rows).map { "Palette $it" }, row, { row = it; onPaletteRowChanged(it) }, Modifier.fillMaxWidth())
-    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-        palette.forEachIndexed { index, color ->
-            Box(Modifier.size(20.dp).clip(RoundedCornerShape(3.dp))
-                .clickable(enabled = index != 0 && paletteStatus.editable) { colorIndex = if (colorIndex == index) -1 else index }
-                .background(if (index == 0) MaterialTheme.colorScheme.surface else Color(color))
-                .border(if (colorIndex == index) 2.dp else 1.dp,
-                    if (colorIndex == index) Color.White else MaterialTheme.colorScheme.outline.copy(alpha = 0.3f), RoundedCornerShape(3.dp)))
+    if (target.rows > 1) {
+        FlowRow(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            repeat(target.rows) { index ->
+                SpriteOptionChip("Palette ${index + 1}", selected = row == index) {
+                    row = index
+                    onPaletteRowChanged(index)
+                }
+            }
         }
     }
-    if (colorIndex in 1..15 && paletteStatus.editable) HsvColorPicker(
-        bgr555 = EnemySpriteGraphics.argbToSnesColor(palette[colorIndex]),
-        onColorChanged = { bgr ->
-            editor.nativeSprites.savePalette(parser, paletteAddress, palette.copyOf().also { it[colorIndex] = EnemySpriteGraphics.snesColorToArgb(bgr) })
-        },
-    )
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        palette.forEachIndexed { index, color ->
+            Box(Modifier.size(20.dp).clip(RoundedCornerShape(3.dp))
+                .clickable(enabled = index != 0 && paletteStatus.editable) { colorIndex = index }
+                .semantics { contentDescription = if (index == 0) "Transparent color" else "Palette color $index" }
+                .background(if (index == 0) MaterialTheme.colorScheme.surface else Color(color))
+                .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.3f), RoundedCornerShape(3.dp)))
+        }
+    }
+    val selectedColor = colorIndex
+    if (selectedColor in 1..15 && paletteStatus.editable) {
+        val closePicker = { colorIndex = -1 }
+        AlertDialog(
+            onDismissRequest = closePicker,
+            modifier = Modifier.width(280.dp),
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+            title = { Text("Edit palette color $selectedColor", fontSize = fs.heading) },
+            text = {
+                HsvColorPicker(
+                    bgr555 = EnemySpriteGraphics.argbToSnesColor(palette[selectedColor]),
+                    onColorChanged = { bgr ->
+                        val updated = palette.copyOf()
+                        updated[selectedColor] = EnemySpriteGraphics.snesColorToArgb(bgr)
+                        editor.nativeSprites.savePalette(parser, paletteAddress, updated)
+                    },
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                )
+            },
+            confirmButton = { TextButton(onClick = closePicker) { Text("Done", fontSize = fs.body) } },
+        )
+    }
     sourceStatus.message?.let {
         Text(it, fontSize = fs.detail, color = if (sourceStatus.editable) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error)
     }

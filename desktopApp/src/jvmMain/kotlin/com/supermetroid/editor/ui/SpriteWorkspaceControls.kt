@@ -49,15 +49,24 @@ internal fun SpriteMenuItem(
 }
 
 /** Compact chips used by the existing Samus suit and boss palette selectors. */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun SpriteOptionSelector(labels: List<String>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
     Row(modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         labels.forEachIndexed { index, label ->
-            FilterChip(selected = selected == index, onClick = { onSelect(index) },
-                label = { Text(label, fontSize = LocalEditorTheme.current.fontSize.value.detail) }, modifier = Modifier.height(28.dp))
+            SpriteOptionChip(label, selected == index) { onSelect(index) }
         }
     }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun SpriteOptionChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    FilterChip(
+        selected = selected,
+        onClick = onClick,
+        label = { Text(label, fontSize = LocalEditorTheme.current.fontSize.value.detail) },
+        modifier = Modifier.height(28.dp),
+    )
 }
 
 @Composable

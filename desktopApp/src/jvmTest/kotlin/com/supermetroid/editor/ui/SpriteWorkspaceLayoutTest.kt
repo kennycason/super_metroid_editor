@@ -2,16 +2,22 @@ package com.supermetroid.editor.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.ComposeScene
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.PointerButton
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Constraints
 import com.supermetroid.editor.data.CommunitySamusSpriteSource
 import com.supermetroid.editor.rom.MapRandoSamusSprite
@@ -37,7 +43,7 @@ class SpriteWorkspaceLayoutTest {
         val scene = ComposeScene()
         val surface = Surface.makeRasterN32Premul(width, height)
         try {
-            scene.constraints = Constraints.fixed(width, height)
+            scene.constraints = Constraints(maxWidth = width, maxHeight = height)
             val settings = EditorThemeState().apply { fontSize.value = font }
             scene.setContent {
                 CompositionLocalProvider(LocalEditorTheme provides settings) {
@@ -312,6 +318,100 @@ class SpriteWorkspaceLayoutTest {
             assertTrue(poses.map { it.positionInRoot.y }.distinct().size >= 3, "Pose cells did not wrap into rows")
             poses.forEach { pose ->
                 assertEquals(pose.size.width.toFloat(), pose.boundsInRoot.width, "Pose is horizontally clipped")
+            }
+        }
+    }
+
+    @Test
+    fun `suitless Samus palette rows wrap and the compact hue picker edits the selected color`() {
+        val parser = TestRomHelper.requireRomParser()
+        val workspace = VISUAL_SPRITE_WORKSPACES.single { it.group == "Scenes" }
+        val selected = visualSpriteNames(workspace).indexOf("Ending · suitless Samus tiles")
+        val target = visualSpriteTargets(parser, workspace, selected).single()
+        val row = target.defaultRow
+        val paletteAddress = target.paletteBase + row * 32
+        val width = 300
+        val height = 520
+        val editor = EditorState().apply { testMode = true }
+        val original = editor.nativeSprites.palette(parser, paletteAddress)
+        val otherPalette = editor.nativeSprites.palette(parser, target.paletteBase + 15 * 32)
+        var selectedRow = row
+
+        withScene(width, FontSize.LARGER, height = height, content = {
+            Column {
+                NativeSpriteSourceControls(parser, editor, target, onEdit = {}, onPaletteRowChanged = { selectedRow = it })
+            }
+        }) { scene, _, render ->
+            fun click(node: SemanticsNode) {
+                val point = node.boundsInRoot.center
+                scene.sendPointerEvent(PointerEventType.Move, point)
+                scene.sendPointerEvent(PointerEventType.Press, point, button = PointerButton.Primary)
+                render()
+                scene.sendPointerEvent(PointerEventType.Release, point, button = PointerButton.Primary)
+                render()
+            }
+            fun nodeWithDescription(description: String): SemanticsNode = nodes(scene).single {
+                description in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
+            }
+
+            val options = (1..16).map { index -> nodes(scene).single { text(it) == "Palette $index" } }
+            assertTrue(options.first().boundsInRoot.top < options.last().boundsInRoot.top)
+            for (option in options) assertEquals(option.size.width.toFloat(), option.boundsInRoot.width)
+            click(options.last())
+            assertEquals(15, selectedRow)
+            click(options[row])
+            assertEquals(row, selectedRow)
+
+            val lastSwatch = nodeWithDescription("Palette color 15")
+            assertEquals(20f, lastSwatch.boundsInRoot.width)
+            click(nodeWithDescription("Palette color 1"))
+            assertTrue(nodes(scene).any { text(it) == "Edit palette color 1" })
+            val hue = nodeWithDescription("Hue")
+            assertTrue(hue.boundsInRoot.width in 1f..232f, "Hue strip bounds: ${hue.boundsInRoot}")
+            assertEquals(20f, hue.boundsInRoot.height)
+            click(hue)
+
+            val updated = editor.nativeSprites.palette(parser, paletteAddress)
+            assertNotEquals(original[1], updated[1])
+            assertEquals(listOf(1), updated.indices.filter { original[it] != updated[it] })
+            assertContentEquals(otherPalette, editor.nativeSprites.palette(parser, target.paletteBase + 15 * 32))
+            click(nodes(scene).single { text(it) == "Done" })
+            assertTrue(nodes(scene).none { text(it) == "Edit palette color 1" })
+        }
+    }
+
+    @Test
+    fun `Samus animation names and summaries stay readable as the preview pane scrolls`() {
+        val parser = TestRomHelper.requireRomParser()
+        for (width in listOf(490, 1150)) {
+            val editor = EditorState().apply { testMode = true }
+            withScene(width, FontSize.LARGER, content = { SamusSpriteViewer(parser, editor) }) { scene, _, render ->
+                val elements = nodes(scene)
+                val summary = elements.single { text(it)?.endsWith("Power and Varia/Gravity loading poses") == true }
+                val layouts = mutableListOf<TextLayoutResult>()
+                assertTrue(summary.config[SemanticsActions.GetTextLayoutResult].action!!.invoke(layouts))
+                assertTrue(layouts.single().lineCount <= 2, "Facing Forward summary at width $width")
+
+                val overflow = elements.mapNotNull { node ->
+                    node.config.getOrNull(SemanticsProperties.HorizontalScrollAxisRange)?.maxValue?.invoke()
+                }.maxOrNull() ?: 0f
+                if (width == 490) {
+                    assertTrue(overflow > 0f)
+                    val scrollbar = Offset(20f, 794f)
+                    val rightEdge = scrollbar.copy(x = width - 1f)
+                    scene.sendPointerEvent(PointerEventType.Move, scrollbar)
+                    scene.sendPointerEvent(PointerEventType.Press, scrollbar, button = PointerButton.Primary)
+                    render()
+                    scene.sendPointerEvent(PointerEventType.Move, rightEdge)
+                    render()
+                    scene.sendPointerEvent(PointerEventType.Release, rightEdge, button = PointerButton.Primary)
+                    render()
+                } else {
+                    assertEquals(0f, overflow)
+                }
+                val export = nodes(scene).single { text(it) == "Sprite Sheet" }
+                assertTrue(export.size.width > 0)
+                assertEquals(export.size.width.toFloat(), export.boundsInRoot.width, "Sprite Sheet must be visible at width $width")
             }
         }
     }
