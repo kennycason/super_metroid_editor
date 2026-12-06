@@ -381,6 +381,32 @@ class SpriteWorkspaceLayoutTest {
     }
 
     @Test
+    fun `Golden Four background statues link to their tileset editors`() {
+        val parser = TestRomHelper.requireRomParser()
+        val editor = EditorState().apply { testMode = true }
+        val statueWorkspace = VISUAL_SPRITE_WORKSPACES.single { it.name == "Golden Four statue" }
+        val opened = mutableListOf<Pair<Int, Boolean>>()
+        withScene(850, FontSize.LARGER, content = {
+            SpritesTabCanvas(statueWorkspace.index, parser, editor, onOpenTileset = { id, palette -> opened += id to palette })
+        }) { scene, _, render ->
+            fun clickLabel(label: String) {
+                val labelNode = nodes(scene).first { text(it) == label }
+                val button = generateSequence(labelNode) { it.parent }.first { it.config.contains(SemanticsActions.OnClick) }
+                assertTrue(button.config[SemanticsActions.OnClick].action!!.invoke())
+                render()
+            }
+
+            for ((name, row) in listOf("Kraid statue" to 7, "Draygon statue" to 6)) {
+                clickLabel(name)
+                assertTrue(nodes(scene).any { text(it)?.startsWith("Tileset 21 · Palette row $row") == true })
+                clickLabel("Open tileset graphics")
+                clickLabel("Open tileset palette")
+            }
+            assertEquals(listOf(21 to false, 21 to true, 21 to false, 21 to true), opened)
+        }
+    }
+
+    @Test
     fun `Samus animation names and summaries stay readable as the preview pane scrolls`() {
         val parser = TestRomHelper.requireRomParser()
         for (width in listOf(490, 1150)) {

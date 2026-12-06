@@ -100,14 +100,49 @@ class SpriteWorkspaceCoverageTest {
                 directions.forEach { direction ->
                     val context = "${workspace.name} / ${visualSpriteNames(workspace)[selected]} / $direction"
                     val targets = visualSpriteTargets(parser, workspace, selected, direction)
-                    assertTrue(targets.isNotEmpty(), "$context editor target")
-                    targets.forEach { target ->
-                        val paletteAddress = target.paletteBase + target.defaultRow * 32
-                        assertNotNull(state.loadSheet(parser, target.sourceKey, paletteAddress), "$context source sheet")
+                    val bgPart = visualStatueBackgroundPart(workspace, selected)
+                    if (bgPart != null) {
+                        val tileset = assertNotNull(parser.readRoomHeader(TourianStatueSprites.ROOM_ID)).tileset
+                        val graphics = TileGraphics(parser)
+                        assertTrue(graphics.loadTileset(tileset), "$context tileset source")
+                        assertNotNull(graphics.getPalettes()?.getOrNull(bgPart.paletteRow), "$context palette row")
+                        assertTrue(targets.isEmpty(), "$context must use the tileset editor")
+                    } else {
+                        assertTrue(targets.isNotEmpty(), "$context editor target")
+                        targets.forEach { target ->
+                            val paletteAddress = target.paletteBase + target.defaultRow * 32
+                            assertNotNull(state.loadSheet(parser, target.sourceKey, paletteAddress), "$context source sheet")
+                        }
                     }
-                    assertNotNull(renderVisualSprite(parser, workspace, selected, direction, targets.first().defaultRow), "$context preview")
+                    val row = bgPart?.paletteRow ?: targets.first().defaultRow
+                    assertNotNull(renderVisualSprite(parser, workspace, selected, direction, row), "$context preview")
                 }
             }
+        }
+    }
+
+    @Test
+    fun `Golden Four BG entries render isolated native idle loops and tileset palette edits`() {
+        val parser = TestRomHelper.requireRomParser()
+        val workspace = VISUAL_SPRITE_WORKSPACES.single { it.name == "Golden Four statue" }
+        for ((name, row) in listOf("Kraid statue" to 7, "Draygon statue" to 6)) {
+            val index = visualSpriteNames(workspace).indexOf(name)
+            val animation = assertNotNull(renderVisualSprite(parser, workspace, index, 2, row))
+            assertEquals(name, animation.name)
+            assertTrue(animation.loop)
+            assertEquals(listOf(12, 12, 12, 16), animation.frames.map { it.durationTicks })
+            val first = animation.frames.first()
+            assertTrue(first.width < 100 && first.height <= 100, "$name uses its own compact canvas")
+            assertTrue(animation.frames.all { it.width == first.width && it.height == first.height })
+            assertFalse(first.pixels.contentEquals(animation.frames[1].pixels), "$name eye animation is visible")
+            assertTrue(first.pixels.contentEquals(animation.frames[2].pixels), "$name repeats the middle pose")
+
+            val edited = assertNotNull(renderVisualSprite(parser, workspace, index, 2, row) { graphics, tileset ->
+                assertEquals(21, tileset)
+                for (color in 1..15) graphics.setPaletteEntry(row, color, 0x7C1F)
+            })
+            val opaqueColors = edited.frames.flatMap { frame -> frame.pixels.filter { it ushr 24 != 0 } }.toSet()
+            assertEquals(setOf(EnemySpriteGraphics.snesColorToArgb(0x7C1F)), opaqueColors)
         }
     }
 }

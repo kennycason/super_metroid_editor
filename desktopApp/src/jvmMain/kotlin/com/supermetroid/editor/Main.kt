@@ -1917,7 +1917,8 @@ fun main() = application {
                                         onSelectSprite = { spriteIndex ->
                                             if (selectedSpriteIdx != spriteIndex) navigate { selectedSpriteIdx = spriteIndex }
                                         },
-                                        modifier = Modifier.fillMaxSize()
+                                        modifier = Modifier.fillMaxSize(),
+                                        onOpenTileset = { id, palette -> openAsmEditorTarget(AsmEditorTarget.Tileset(id, palette)) },
                                     )
                                     TAB_MAP -> MinimapCanvas(
                                         state = minimapEditorState,

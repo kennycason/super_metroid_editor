@@ -445,11 +445,13 @@ class TileGraphics(private val romParser: RomParser) {
      * library-background layouts.
      * Each word: bits 0-9 = tile number, bits 10-12 = palette, bit 13 = priority,
      * bit 14 = H-flip, bit 15 = V-flip.
+     * With [paletteRow] set, cells using other rows are transparent.
      * Returns (pixels, width, height) or null if tileset is not loaded.
      */
     fun renderBgTilemap(
         tilemapWords: IntArray,
         columns: Int = if (tilemapWords.size > 1024) 64 else 32,
+        paletteRow: Int? = null,
     ): Triple<IntArray, Int, Int>? {
         val pal = cachedPalette ?: return null
         if (rawTileData == null) return null
@@ -465,7 +467,7 @@ class TileGraphics(private val romParser: RomParser) {
             val paletteIdx = (word shr 10) and 7
             val hFlip = (word shr 14) and 1
             val vFlip = (word shr 15) and 1
-            if (tileNum >= TOTAL_TILES) continue
+            if (tileNum >= TOTAL_TILES || (paletteRow != null && paletteIdx != paletteRow)) continue
             val tilePixels = decode4bppTileWithPalette(tileNum, pal, paletteIdx)
             val cx = (i % cols) * 8
             val cy = (i / cols) * 8

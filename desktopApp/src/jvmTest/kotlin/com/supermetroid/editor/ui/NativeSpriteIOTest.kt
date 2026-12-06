@@ -184,13 +184,14 @@ class NativeSpriteIOTest {
     @Test
     fun `new sprites export native frames timed GIFs and animation sheets`() {
         val parser = TestRomHelper.requireRomParser()
+        val statues = TourianStatueSprites(parser)
         val examples = listOf(
             requireNotNull(ProjectileSprites(parser).render(ProjectileSprites.WEAPONS.single { it.name == "Super Missile" })),
             ShipSpritemap(parser).animations().first { it.frames.size > 1 },
             requireNotNull(CinematicSprites(parser).render(CinematicSprites.SEQUENCES.first())),
             requireNotNull(SamusDeathSprites(parser).render(0, false)),
-            SpriteAnimation("G4", listOf(requireNotNull(TourianStatueSprites(parser).renderComplete())), false),
-        )
+            SpriteAnimation("G4", listOf(requireNotNull(statues.renderComplete())), false),
+        ) + TourianStatueSprites.BACKGROUND_PARTS.map { requireNotNull(statues.renderBackgroundPart(it)) }
         for ((index, animation) in examples.withIndex()) {
             val frame = animation.frames.first()
             val png = File(directory, "$index-frame.png")

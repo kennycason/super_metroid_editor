@@ -177,10 +177,11 @@ class NativeSpriteEditorStateTest {
     }
 
     @Test
-    fun `all native workspace choices resolve whitelisted editable owners and palette rows`() {
+    fun `sprite source choices resolve whitelisted editable owners and palette rows`() {
         val parser = TestRomHelper.requireRomParser()
         val rows = NativeSpriteAssets.paletteRows(parser)
         for (workspace in VISUAL_SPRITE_WORKSPACES) for (index in visualSpriteNames(workspace).indices) {
+            if (visualStatueBackgroundPart(workspace, index) != null) continue
             val targets = visualSpriteTargets(parser, workspace, index)
             assertTrue(targets.isNotEmpty(), "${workspace.name} choice $index")
             for (target in targets) {

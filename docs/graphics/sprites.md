@@ -70,10 +70,12 @@ same selection rows and palette controls as the existing sprite editors:
 - **Shared sprites and effects** exposes common effects, grapple tiles, gunship
   dust and beam source sheets. These source sheets are not full effect simulations.
 - **Golden Four statue** combines the room BG sculpture with the three real
-  bank-`$8D` projectile maps, rather than the deleted enemy instruction maps. Its
-  shared `$87:B364` OBJ tiles and three `$AA:D745..D7A4` palette rows are editable;
-  Kraid/Draygon's BG sculpture remains owned by room tileset 21. The assembled preview
-  trims transparent room-canvas padding without changing the room overlay's anchors.
+  bank `$8D` projectile maps. Its shared `$87:B364` OBJ tiles and three
+  `$AA:D745..D7A4` palette rows are editable. The **Kraid statue** and **Draygon statue**
+  entries isolate BG2 palette rows 7 and 6 respectively and show their native idle loops.
+  They link to the graphics and palette editors for room tileset 21. The idle frames
+  overlay separate animated tiles from bank `$87`. The assembled preview trims
+  transparent padding and preserves the room overlay's anchors.
 
 The **Samus** section owns **Death**, including the separate ROM death graphics and
 suit/suitless palette tracks for all suits and both directions. It retains source-sheet

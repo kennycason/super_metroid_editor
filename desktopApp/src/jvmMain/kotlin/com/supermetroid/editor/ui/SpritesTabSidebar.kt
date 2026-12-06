@@ -227,9 +227,10 @@ internal fun SpritesTabCanvas(
     editorState: EditorState,
     onSelectSprite: (Int) -> Unit = {},
     modifier: Modifier = Modifier,
+    onOpenTileset: ((Int, Boolean) -> Unit)? = null,
 ) {
     VISUAL_SPRITE_WORKSPACES.firstOrNull { it.index == selectedSpriteIdx }?.let {
-        VisualSpriteViewer(it, romParser, editorState, modifier)
+        VisualSpriteViewer(it, romParser, editorState, modifier, onOpenTileset)
         return
     }
     if (selectedSpriteIdx == -1) {

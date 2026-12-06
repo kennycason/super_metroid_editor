@@ -17,6 +17,7 @@ import com.supermetroid.editor.rom.NativeSpriteAssets
 import com.supermetroid.editor.rom.IntroSceneCodec
 import com.supermetroid.editor.rom.IntroRomImageResolver
 import com.supermetroid.editor.rom.SpriteAnimationFrame
+import com.supermetroid.editor.rom.TileGraphics
 import com.supermetroid.editor.rom.TourianStatueSprites
 import com.supermetroid.editor.data.effectiveImageSource
 import com.supermetroid.editor.data.effectiveVignetteSource
@@ -40,15 +41,20 @@ internal val VISUAL_SPRITE_WORKSPACES = listOf(
 )
 
 internal fun visualSpriteNames(workspace: VisualSpriteWorkspace): List<String> = when (workspace.index) {
-    -6 -> listOf("Golden Four statue") + TourianStatueSprites.PARTS.map { it.name }
+    -6 -> listOf(workspace.name) + TourianStatueSprites.PARTS.map { it.name } + TourianStatueSprites.BACKGROUND_PARTS.map { it.name }
     -2 -> ProjectileSprites.WEAPONS.map { it.name }
     -3 -> CinematicSprites.SEQUENCES.map { it.name } + RomVisualAssets.ASSETS.filter { it.group == workspace.group }.map { it.name }
     else -> RomVisualAssets.ASSETS.filter { it.group == workspace.group }.map { it.name }
 }
 
+internal fun visualStatueBackgroundPart(workspace: VisualSpriteWorkspace, selected: Int) =
+    if (workspace.index == -6) TourianStatueSprites.BACKGROUND_PARTS.getOrNull(selected - 1 - TourianStatueSprites.PARTS.size)
+    else null
+
 internal fun visualSpriteTargets(parser: RomParser, workspace: VisualSpriteWorkspace, selected: Int, direction: Int = 2): List<NativeSpriteTarget> {
     if (workspace.index == -6) {
         val part = TourianStatueSprites.PARTS.getOrNull(selected - 1)
+        if (selected != 0 && part == null) return emptyList()
         val row = part?.let { (it.palette - TourianStatueSprites.PALETTE) / 32 } ?: 0
         return listOf(NativeSpriteTarget(NativeSpriteAssets.key(TourianStatueSprites.TILES), TourianStatueSprites.PALETTE, 3, row))
     }
@@ -96,11 +102,20 @@ internal fun visualSpriteAsset(workspace: VisualSpriteWorkspace, selected: Int):
         .getOrNull(selected - CinematicSprites.SEQUENCES.size)
 }
 
-internal fun renderVisualSprite(parser: RomParser, workspace: VisualSpriteWorkspace, selected: Int, direction: Int, paletteRow: Int): SpriteAnimation? {
+internal fun renderVisualSprite(
+    parser: RomParser,
+    workspace: VisualSpriteWorkspace,
+    selected: Int,
+    direction: Int,
+    paletteRow: Int,
+    applyStatueTilesetEdits: (TileGraphics, Int) -> Unit = { _, _ -> },
+): SpriteAnimation? {
     if (workspace.index == -6) {
-        val renderer = TourianStatueSprites(parser)
+        val renderer = TourianStatueSprites(parser, applyStatueTilesetEdits)
+        visualStatueBackgroundPart(workspace, selected)?.let { return renderer.renderBackgroundPart(it) }
         val frame = if (selected == 0) renderer.renderComplete() else {
-            val sprite = renderer.renderObjects(TourianStatueSprites.PARTS.getOrNull(selected - 1)) ?: return null
+            val part = TourianStatueSprites.PARTS.getOrNull(selected - 1) ?: return null
+            val sprite = renderer.renderObjects(part) ?: return null
             com.supermetroid.editor.rom.SpriteAnimationFrame(sprite.pixels, sprite.width, sprite.height, label = visualSpriteNames(workspace).getOrNull(selected).orEmpty())
         } ?: return null
         return SpriteAnimation(frame.label, listOf(frame), loop = false)
@@ -115,7 +130,14 @@ internal fun renderVisualSprite(parser: RomParser, workspace: VisualSpriteWorksp
 }
 
 @Composable
-internal fun VisualSpriteViewer(workspace: VisualSpriteWorkspace, parser: RomParser?, editor: EditorState, modifier: Modifier = Modifier) {
+@OptIn(ExperimentalLayoutApi::class)
+internal fun VisualSpriteViewer(
+    workspace: VisualSpriteWorkspace,
+    parser: RomParser?,
+    editor: EditorState,
+    modifier: Modifier = Modifier,
+    onOpenTileset: ((Int, Boolean) -> Unit)? = null,
+) {
     if (parser == null) {
         Text("Load a ROM to view and edit sprites.", modifier = modifier.padding(16.dp))
         return
@@ -143,6 +165,10 @@ internal fun VisualSpriteViewer(workspace: VisualSpriteWorkspace, parser: RomPar
     }
     var selectedSource by remember(workspace, selected) { mutableStateOf(0) }
     val target = targets.getOrNull(selectedSource)
+    val backgroundPart = visualStatueBackgroundPart(workspace, nativeSelected)
+    val backgroundTileset = remember(parser, backgroundPart) {
+        backgroundPart?.let { parser.readRoomHeader(TourianStatueSprites.ROOM_ID)?.tileset }
+    }
     var paletteRow by remember(workspace, selected) { mutableStateOf(targets.firstOrNull()?.defaultRow ?: 0) }
     var editing by remember(parser, System.identityHashCode(editor.project), workspace) { mutableStateOf<NativeSpriteEditorState.Sheet?>(null) }
     var editingMap by remember(parser, System.identityHashCode(editor.project), workspace) {
@@ -202,7 +228,7 @@ internal fun VisualSpriteViewer(workspace: VisualSpriteWorkspace, parser: RomPar
                 }
                 SpriteAnimation(scene.name, frames, loop = frames.size > 1)
             }.getOrNull()
-        } else renderVisualSprite(rom, workspace, nativeSelected, direction, paletteRow)
+        } else renderVisualSprite(rom, workspace, nativeSelected, direction, paletteRow, editor::applyCustomGfxToTileGraphics)
     }
     editing?.let { sheet ->
         NativeSpritePixelEditing(parser, editor, sheet, renderPreview, { editing = null }, modifier)
@@ -233,9 +259,17 @@ internal fun VisualSpriteViewer(workspace: VisualSpriteWorkspace, parser: RomPar
             }
         }
         Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(animation?.name ?: workspace.name, fontSize = fs.heading)
+            Text(animation?.name ?: backgroundPart?.name ?: workspace.name, fontSize = fs.heading)
             if (selected < customCount) Text("Project-owned flattened intro scene. Edit it in Patches › Intro Sequence Manager.", fontSize = fs.detail)
-            if (workspace.index == -6) Text("OBJ pieces are editable here; the Kraid/Draygon background sculpture belongs to room tileset 21.", fontSize = fs.detail)
+            if (backgroundPart != null && backgroundTileset != null) {
+                Text("Tileset $backgroundTileset · Palette row ${backgroundPart.paletteRow} · Eye animation uses separate ROM tiles", fontSize = fs.detail)
+                if (onOpenTileset != null) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        SpriteWorkspaceAction("Open tileset graphics", { onOpenTileset(backgroundTileset, false) })
+                        SpriteWorkspaceAction("Open tileset palette", { onOpenTileset(backgroundTileset, true) })
+                    }
+                }
+            }
             if (workspace.index == -2) {
                 SpriteOptionSelector(ProjectileSprites.DIRECTIONS, direction, { direction = it }, Modifier.fillMaxWidth())
             }
