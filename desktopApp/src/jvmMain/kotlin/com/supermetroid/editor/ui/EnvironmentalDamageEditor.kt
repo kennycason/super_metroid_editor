@@ -26,6 +26,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Divider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -333,7 +334,7 @@ fun EnvironmentalDamageEditor(
                         if (sourceMode) {
                             "Available for managed patched-ROM builds. ASM-project support can be added separately."
                         } else {
-                            "Adds a per-save TEMPERATURE above LANGUAGE and shows its preset on each title-screen save slot. Changes save immediately. Each preset's actual per-region values are shown and editable below."
+                            "Adds a per-save preset above LANGUAGE and displays the selection on each title-screen save slot. In-game changes save immediately."
                         },
                         fontSize = LocalEditorTheme.current.fontSize.value.body,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -343,6 +344,27 @@ fun EnvironmentalDamageEditor(
                             "Enable Per-Area Rates first.",
                             fontSize = LocalEditorTheme.current.fontSize.value.detail,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (temperatureMenu && perAreaRates && !sourceMode) {
+                        var editingBlankLabel by remember(editorState.project.projectId, patch.id) { mutableStateOf(false) }
+                        OutlinedTextField(
+                            value = patch.temperatureMenuLabel.orEmpty().ifBlank {
+                                if (editingBlankLabel) "" else EnvironmentalTemperatureMenuPatch.DEFAULT_MENU_LABEL
+                            },
+                            onValueChange = { label ->
+                                if (EnvironmentalTemperatureMenuPatch.isValidMenuLabel(label)) {
+                                    editingBlankLabel = label.isBlank()
+                                    editorState.setEnvironmentalTemperatureMenuLabel(patch, label)
+                                }
+                            },
+                            label = { Text("Options Menu Label") },
+                            supportingText = {
+                                Text("Up to ${EnvironmentalTemperatureMenuPatch.MAX_MENU_LABEL_LENGTH} letters and spaces. Blank uses HEAT.")
+                            },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().testTag("environmental-temperature-menu-label")
+                                .onFocusChanged { if (!it.isFocused) editingBlankLabel = false },
                         )
                     }
                 }

@@ -1,8 +1,10 @@
 # Super Norfair
 
-Super Norfair is a temperature-driven Super Metroid remix. Choose a
-`TEMPERATURE` for each save file from the Options screen; the selected preset is
-saved immediately and appears beneath that slot's play time on the title screen.
+Super Norfair is a temperature-driven Super Metroid remix. In new exports, use
+the Options screen's `HEAT` selector to choose a preset for each save file. The
+game saves the selection immediately and shows it beneath that slot's play time
+on the title screen.
+For custom builds, edit **Options Menu Label** in the **Environmental Damage** patch.
 
 ## Temperature presets
 

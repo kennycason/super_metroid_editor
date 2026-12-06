@@ -352,6 +352,12 @@ class SmeditBuildService(
             val patch = entry.patch
             patch.enabled = patchRequest.enabled
             if (patchRequest.configType != null) patch.configType = patchRequest.configType
+            patchRequest.temperatureMenuLabel?.let { label ->
+                require(patch.configType == EnvironmentalDamagePatch.CONFIG_TYPE) {
+                    "Patch '$key' does not support temperatureMenuLabel."
+                }
+                patch.temperatureMenuLabel = label
+            }
             val config = patchRequest.configData + patchRequest.config
             if (patch.configType == SHORT_CHARGE_CONFIG_TYPE && (patchRequest.configValue != null || config.isNotEmpty())) {
                 val model = com.supermetroid.editor.rom.ShortChargePatch
@@ -1637,7 +1643,7 @@ class SmeditBuildService(
                 EnvironmentalDamagePatch.decodeEnergyPerSecond(fixed.lowWord, fixed.highWord)
             }
             val temperatureInstallation = if (temperatureMenu) {
-                EnvironmentalTemperatureMenuPatch.build(normalizedData, fallbackFixedRates)
+                EnvironmentalTemperatureMenuPatch.build(normalizedData, fallbackFixedRates, patch.temperatureMenuLabel)
             } else {
                 null
             }
@@ -2570,4 +2576,5 @@ private fun SmPatch.deepCopy(): SmPatch =
         resources = resources.map { it.copy() }.toMutableList(),
         exclusiveGroup = exclusiveGroup,
         incompatiblePatchIds = incompatiblePatchIds.toMutableList(),
+        temperatureMenuLabel = temperatureMenuLabel,
     )

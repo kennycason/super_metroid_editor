@@ -135,12 +135,13 @@ runtime at `$DF:FDC0`. Invalid area indexes safely use Crateria's entry.
 ## In-game temperature menu
 
 With **Per-Area Rates** enabled, the optional **In-Game Temperature Menu** adds
-`TEMPERATURE` immediately above the single `LANGUAGE` row on the native option
-screen. It deliberately keeps the native five-item cursor layout:
+a preset selector above `LANGUAGE` on the native Options screen. The
+**Options Menu Label** field accepts up to 12 letters and spaces and displays
+them in uppercase. Leave it blank to use `HEAT`, the default.
 
 ```text
 START GAME
-TEMPERATURE   < HOT >
+HEAT          < HOT >
 LANGUAGE      < ENGLISH >
 CONTROLLER SETTING MODE
 SPECIAL SETTING MODE
@@ -169,7 +170,7 @@ object check as ordinary per-area heat.
 The selection and a magic/version word occupy unused bytes `$7E:09EC-$09EF`,
 inside the native per-save `$09A2-$0A01` block. New games initialize HOT. Old saves
 or invalid indexes also migrate to HOT instead of interpreting their zero-filled
-unused byte as ZERO. Changing TEMPERATURE immediately runs the native save routine
+unused byte as ZERO. Changing the preset immediately runs the native save routine
 for the selected slot, including its normal checksum update, so resetting before a
 save station cannot lose the choice. The main title-screen file selector displays
 the centered preset name (`ZERO` through `HELL`) below each populated slot's time;
@@ -242,7 +243,22 @@ builds.
 
 `temperature_menu_enabled` accepts `0` or `1`, defaults to `0`, and requires
 `per_area_rates: 1`. It requires a ROM-backed managed build for the checked menu
-hooks described above.
+hooks described above. Set `temperatureMenuLabel` on the patch request, alongside
+`config`, to override the label in a headless build. An empty string restores `HEAT`.
+
+```json
+{
+  "patches": {
+    "environmental_damage": {
+      "temperatureMenuLabel": "Temp",
+      "config": {
+        "per_area_rates": 1,
+        "temperature_menu_enabled": 1
+      }
+    }
+  }
+}
+```
 
 The visual editor exposes the complete table used by every preset. `ZERO` and
 `VANILLA` are fixed definitions. `WARM`, `WARMER`, `HOT`, `HOTTER`, `HOTTEST`,

@@ -460,7 +460,7 @@ class SmeditBuildServiceTest {
         )
         val request = SmeditBuildRequest(
             patches = mapOf(
-                EnvironmentalDamagePatch.CONFIG_TYPE to SmeditPatchRequest(config = config),
+                EnvironmentalDamagePatch.CONFIG_TYPE to SmeditPatchRequest(config = config, temperatureMenuLabel = "Temp"),
             ),
         )
         val patchOnlyError = assertFailsWith<IllegalArgumentException> {
@@ -470,7 +470,7 @@ class SmeditBuildServiceTest {
 
         val original = TestRomHelper.requireRomBytes()
         val result = SmeditBuildService().build(original, request)
-        val installation = EnvironmentalTemperatureMenuPatch.build(config)
+        val installation = EnvironmentalTemperatureMenuPatch.build(config, menuLabel = "TEMP")
         installation.writes.forEach { write ->
             assertEquals(
                 write.bytes,

@@ -4,8 +4,8 @@ package com.supermetroid.editor.rom
  * Managed in-game temperature selector for the environmental-damage patch.
  *
  * The options screen already has five cursor rows. This patch repurposes the
- * separate English/Japanese rows as one TEMPERATURE row and one LANGUAGE row.
- * The remaining rows and cursor stops are shifted down one tile after TEMPERATURE
+ * separate English/Japanese rows as one heat selector and one LANGUAGE row.
+ * The remaining rows and cursor stops are shifted down one tile after the selector
  * so all five choices have even spacing. Temperature is a versioned per-save
  * value in the unused $09EC..09EF portion of the save block.
  */
@@ -28,6 +28,9 @@ object EnvironmentalTemperatureMenuPatch {
     const val NEW_GAME_DEFAULTS_HOOK_PC = 0x00B36C
     const val TEMPERATURE_ROW_TILEMAP_OFFSET = 0x0288
     const val TEMPERATURE_VALUE_TILEMAP_OFFSET = 0x02A2
+    const val DEFAULT_MENU_LABEL = "HEAT"
+    // Two bytes per tile, with one blank tile before the opening preset bracket.
+    const val MAX_MENU_LABEL_LENGTH = (TEMPERATURE_VALUE_TILEMAP_OFFSET - TEMPERATURE_ROW_TILEMAP_OFFSET) / 2 - 1
     const val LANGUAGE_ROW_TILEMAP_OFFSET = 0x0388
     const val LANGUAGE_VALUE_TILEMAP_OFFSET = 0x03A2
     const val CONTROLLER_ROW_TILEMAP_OFFSET = 0x0488
@@ -66,6 +69,9 @@ object EnvironmentalTemperatureMenuPatch {
 
     fun addsRegionalHeat(storedMagic: Int, storedIndex: Int): Boolean =
         validatedPresetIndex(storedMagic, storedIndex) >= FIRST_HEATED_PRESET_INDEX
+
+    fun isValidMenuLabel(value: String): Boolean =
+        value.length <= MAX_MENU_LABEL_LENGTH && value.all { it == ' ' || it in 'A'..'Z' || it in 'a'..'z' }
 
     data class PresetTables(
         private val values: Map<Preset, Map<String, List<EnvironmentalDamagePatch.FixedRate>>>,
@@ -233,9 +239,14 @@ object EnvironmentalTemperatureMenuPatch {
     fun build(
         config: Map<String, Int>,
         fallbackFixedRates: Map<String, EnvironmentalDamagePatch.FixedRate> = emptyMap(),
+        menuLabel: String? = null,
     ): Installation {
         require(EnvironmentalDamagePatch.perAreaRatesEnabled(config)) {
             "The in-game temperature menu requires per-area environmental rates."
+        }
+        val label = menuLabel.orEmpty()
+        require(isValidMenuLabel(label)) {
+            "The temperature menu label must use at most $MAX_MENU_LABEL_LENGTH letters and spaces."
         }
         val tables = presetTables(config, fallbackFixedRates)
         val assembler = Assembler(CODE_SNES)
@@ -439,7 +450,7 @@ object EnvironmentalTemperatureMenuPatch {
         PRESETS.forEach { assembler.wordLabel("fileSelectTemperature_${it.name}") }
 
         assembler.label("temperatureTemplate")
-        assembler.emitAll(compactText("TEMPERATURE".padEnd(25)))
+        assembler.emitAll(compactText(label.trim().uppercase().ifEmpty { DEFAULT_MENU_LABEL }.padEnd(25)))
         assembler.label("blankTemplate")
         assembler.emitAll(compactText("".padEnd(25)))
         assembler.label("languageTemplate")

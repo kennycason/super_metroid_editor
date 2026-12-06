@@ -1,5 +1,7 @@
 package com.supermetroid.editor.data
 
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.Required
 import kotlinx.serialization.Transient
@@ -661,6 +663,10 @@ data class SmPatch(
      * [exclusiveGroup], this supports one patch conflicting with several
      * otherwise unrelated features. The relationship is treated symmetrically. */
     val incompatiblePatchIds: MutableList<String> = mutableListOf(),
+    /** Options-screen label for the environmental damage preset selector. */
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    var temperatureMenuLabel: String? = null,
 )
 
 private val SHARED_ROM_RESOURCE_NAMESPACES = setOf("rom_hook", "rom_region")

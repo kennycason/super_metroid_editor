@@ -5366,6 +5366,14 @@ class EditorState(
         dirty = true; patchVersion++
     }
 
+    internal fun setEnvironmentalTemperatureMenuLabel(patch: SmPatch, label: String) {
+        val customLabel = label.uppercase().takeUnless { it.isBlank() }
+        if (patch.temperatureMenuLabel == customLabel) return
+        patch.temperatureMenuLabel = customLabel
+        dirty = true
+        patchVersion++
+    }
+
     fun clearPatchConfigData(id: String, keys: Collection<String>) {
         val patch = project.patches.find { it.id == id } ?: return
         val data = patch.configData ?: return

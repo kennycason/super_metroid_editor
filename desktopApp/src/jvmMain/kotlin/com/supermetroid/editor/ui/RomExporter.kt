@@ -1450,7 +1450,7 @@ internal class RomExporter(
                         EnvironmentalDamagePatch.decodeEnergyPerSecond(fixed.lowWord, fixed.highWord)
                     }
                     val temperatureInstallation = if (temperatureMenu) {
-                        EnvironmentalTemperatureMenuPatch.build(data, fallbackFixedRates)
+                        EnvironmentalTemperatureMenuPatch.build(data, fallbackFixedRates, patch.temperatureMenuLabel)
                     } else {
                         null
                     }
@@ -1591,7 +1591,7 @@ internal class RomExporter(
                             )
                         }
                         if (temperatureRuntime != null) {
-                            onLog("[EXPORT]   Environmental damage: TEMPERATURE menu installed; WARM through HELL heat all regions")
+                            onLog("[EXPORT]   Environmental damage: preset menu installed; WARM through HELL heat all regions")
                         } else {
                             val heatedLabels = EnvironmentalDamagePatch.RATE_REGIONS
                                 .filter { it.index in heatedRegionIndexes }

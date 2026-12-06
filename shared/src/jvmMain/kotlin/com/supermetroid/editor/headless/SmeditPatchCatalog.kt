@@ -1020,7 +1020,7 @@ object SmeditPatchCatalog {
                 min = 0,
                 max = 1,
                 defaultValue = 0,
-                description = "Add a per-save TEMPERATURE selector above LANGUAGE, save changes immediately, and show the preset on each title-screen save slot. HOT uses the authored per-area rates.",
+                description = "Add a per-save preset selector above LANGUAGE (labeled HEAT by default), save changes immediately, and show the preset on each title-screen save slot. HOT uses the authored per-area rates.",
                 category = "Scope",
                 choices = listOf(
                     SmeditConfigChoiceSchema("Disabled", 0),

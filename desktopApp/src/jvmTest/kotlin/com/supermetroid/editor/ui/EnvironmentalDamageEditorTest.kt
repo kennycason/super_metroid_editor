@@ -1,12 +1,25 @@
 package com.supermetroid.editor.ui
 
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.focus.FocusManager
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.unit.Constraints
 import com.supermetroid.editor.data.SmEditProject
+import com.supermetroid.editor.data.SmEditProjectFormat
 import com.supermetroid.editor.data.PatchWrite
 import com.supermetroid.editor.data.SmPatch
 import com.supermetroid.editor.rom.EnvironmentalDamagePatch
 import com.supermetroid.editor.rom.EnvironmentalTemperatureMenuPatch
 import com.supermetroid.editor.rom.RomParser
 import com.supermetroid.editor.rom.TestRomHelper
+import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
@@ -225,6 +238,79 @@ class EnvironmentalDamageEditorTest {
     }
 
     @Test
+    @OptIn(ExperimentalComposeUiApi::class)
+    fun `menu label shows HEAT before focus and after clearing`() = runBlocking {
+        val editor = EditorState()
+        val patch = ENVIRONMENTAL_DAMAGE_PATCH.copy(
+            enabled = true,
+            configData = mutableMapOf(
+                EnvironmentalDamagePatch.PER_AREA_RATES_KEY to 1,
+                EnvironmentalDamagePatch.TEMPERATURE_MENU_ENABLED_KEY to 1,
+            ),
+        )
+        editor.project.patches += patch
+        lateinit var focusManager: FocusManager
+        withHeadlessComposeScene(Constraints.fixed(1000, 850), content = {
+            focusManager = LocalFocusManager.current
+            CompositionLocalProvider(LocalEditorTheme provides EditorThemeState()) {
+                MaterialTheme(colorScheme = EditorTheme.DARK.colorScheme) {
+                    EnvironmentalDamageEditor(patch, editor, null)
+                }
+            }
+        }) { scene, render ->
+            fun descendants(node: SemanticsNode): Sequence<SemanticsNode> =
+                sequenceOf(node) + node.children.asSequence().flatMap(::descendants)
+            fun field() = scene.roots.asSequence().flatMap {
+                descendants(it.semanticsOwner.unmergedRootSemanticsNode)
+            }.single { it.config.getOrNull(SemanticsProperties.TestTag) == "environmental-temperature-menu-label" }
+            fun text() = field().config[SemanticsProperties.EditableText].text
+            suspend fun setText(value: String) {
+                assertTrue(field().config[SemanticsActions.SetText].action!!.invoke(AnnotatedString(value)))
+                render()
+            }
+
+            assertFalse(field().config[SemanticsProperties.Focused])
+            assertEquals("HEAT", text())
+            assertTrue(field().config[SemanticsActions.RequestFocus].action!!.invoke())
+            render()
+            setText("Temp")
+            assertEquals("TEMP", text())
+            setText("")
+            assertEquals("", text())
+            focusManager.clearFocus()
+            render()
+            assertEquals("HEAT", text())
+            assertEquals(null, patch.temperatureMenuLabel)
+        }
+    }
+
+    @Test
+    fun `menu label defaults to HEAT and custom text replaces only its tiles`() {
+        val config = mapOf(EnvironmentalDamagePatch.PER_AREA_RATES_KEY to 1)
+        val default = EnvironmentalTemperatureMenuPatch.build(config)
+        val custom = EnvironmentalTemperatureMenuPatch.build(config, menuLabel = "Temp")
+        val heatTiles = listOf(0x21, 0x31, 0x0E, 0x1E, 0x0A, 0x1A, 0x2C, 0x11) + List(42) { 0x0F }
+        val tempTiles = listOf(0x2C, 0x11, 0x0E, 0x1E, 0x26, 0x36, 0x0D, 0x38) + List(42) { 0x0F }
+        val code = default.writes.last()
+        val labelOffset = code.bytes.windowed(heatTiles.size).indexOf(heatTiles)
+
+        assertTrue(labelOffset >= 0, "The default menu must contain the HEAT row")
+        val expectedCode = code.bytes.toMutableList().apply {
+            tempTiles.forEachIndexed { index, tile -> this[labelOffset + index] = tile }
+        }
+        assertEquals(default.writes.dropLast(1) + code.copy(bytes = expectedCode), custom.writes)
+        assertEquals(default.writes, EnvironmentalTemperatureMenuPatch.build(config, menuLabel = " ").writes)
+        assertTrue(EnvironmentalTemperatureMenuPatch.isValidMenuLabel("Temperature"))
+        assertTrue(EnvironmentalTemperatureMenuPatch.isValidMenuLabel("Ambient Heat"))
+        kotlin.test.assertFailsWith<IllegalArgumentException> {
+            EnvironmentalTemperatureMenuPatch.build(config, menuLabel = "Heat Settings")
+        }
+        kotlin.test.assertFailsWith<IllegalArgumentException> {
+            EnvironmentalTemperatureMenuPatch.build(config, menuLabel = "Heat!")
+        }
+    }
+
+    @Test
     fun `temperature menu installs checked hooks persistence and runtime tables`() {
         val config = mapOf(
             EnvironmentalDamagePatch.PER_AREA_RATES_KEY to 1,
@@ -297,7 +383,7 @@ class EnvironmentalDamageEditorTest {
         }, "New games must initialize HOT with the version magic and restore the native zero accumulator")
         assertTrue(payload.windowed(7).any {
             it == listOf(0xAD, 0x52, 0x09, 0x22, 0x00, 0x80, 0x81)
-        }, "Changing TEMPERATURE must immediately save the selected slot with the native checksum routine")
+        }, "Changing the preset must immediately save the selected slot with the native checksum routine")
         assertTrue(payload.windowed(14).any {
             it == listOf(
                 0x7F, 0x20, 0x6A, 0x20, 0x77, 0x20, 0x72, 0x20,
@@ -777,9 +863,19 @@ class EnvironmentalDamageEditorTest {
                 ),
             )
         }
+        val editor = EditorState().apply {
+            testMode = true
+            initForProject(File(tempDir, "environmental-temperature-menu.smedit"), project)
+        }
+        val environmentalPatch = project.patches.single { it.configType == EnvironmentalDamagePatch.CONFIG_TYPE }
+        editor.setEnvironmentalTemperatureMenuLabel(environmentalPatch, "Temp")
+        assertTrue(editor.dirty)
+        val savedProject = SmEditProjectFormat.encode(project)
+        val reopened = SmEditProjectFormat.decode(savedProject)
+        assertEquals("TEMP", reopened.patches.single { it.id == environmentalPatch.id }.temperatureMenuLabel)
 
-        val built = kotlin.test.assertNotNull(RomExporter(project, RomParser(original!!)).build()).resultRom
-        val installation = EnvironmentalTemperatureMenuPatch.build(config)
+        val built = kotlin.test.assertNotNull(RomExporter(reopened, RomParser(original!!)).build()).resultRom
+        val installation = EnvironmentalTemperatureMenuPatch.build(config, menuLabel = "TEMP")
 
         installation.writes.forEach { write ->
             assertEquals(
@@ -804,15 +900,13 @@ class EnvironmentalDamageEditorTest {
         val header = ByteArray(512) { 0x5A }
         val headeredInput = File(tempDir, "environmental-temperature-menu-headered.smc")
             .apply { writeBytes(header + original) }
-        val headeredProject = SmEditProject(headeredInput.absolutePath).apply {
-            patches += ENVIRONMENTAL_DAMAGE_PATCH.copy(enabled = true, configData = config.toMutableMap())
-            patches += project.patches.last().copy(writes = project.patches.last().writes.toMutableList())
-        }
+        val headeredProject = SmEditProjectFormat.decode(savedProject).copy(romPath = headeredInput.absolutePath)
         val headeredBuilt = kotlin.test.assertNotNull(
             RomExporter(headeredProject, RomParser(header + original)).build(),
         ).resultRom
         kotlin.test.assertContentEquals(header, headeredBuilt.copyOfRange(0, 512))
-        kotlin.test.assertContentEquals(built, headeredBuilt.copyOfRange(512, headeredBuilt.size))
+        assertTrue(built.contentEquals(headeredBuilt.copyOfRange(512, headeredBuilt.size)),
+            "The headered ROM body must match the headerless export")
         kotlin.test.assertContentEquals(
             original,
             input.readBytes(),
