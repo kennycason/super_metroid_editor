@@ -8,6 +8,7 @@ import com.supermetroid.editor.data.RoomHeaderChange
 import com.supermetroid.editor.data.ProjectCreditsGroup
 import com.supermetroid.editor.data.SmEditProject
 import com.supermetroid.editor.data.SmPatch
+import com.supermetroid.editor.data.TemperaturePresetSetting
 import com.supermetroid.editor.rom.EnvironmentalDamagePatch
 import com.supermetroid.editor.rom.EnvironmentalTemperatureMenuPatch
 import com.supermetroid.editor.rom.BabyMetroidPatch
@@ -16,6 +17,7 @@ import com.supermetroid.editor.rom.MinimapData
 import com.supermetroid.editor.rom.PaletteEffects
 import com.supermetroid.editor.rom.RomConstants
 import com.supermetroid.editor.rom.RomParser
+import com.supermetroid.editor.rom.RomWritePreconditionException
 import com.supermetroid.editor.rom.RoomNamePauseMapPatch
 import com.supermetroid.editor.rom.SaveLoadHeatProtectionPatch
 import com.supermetroid.editor.rom.SpritePalettes
@@ -238,7 +240,7 @@ class SmeditBuildServiceTest {
             it[SaveLoadHeatProtectionPatch.HEAT_PREINSTRUCTION_POINTER_PCS.first()] = 0x00
         }
         val before = conflicting.copyOf()
-        assertFailsWith<IllegalArgumentException> {
+        assertFailsWith<RomWritePreconditionException> {
             SmeditBuildService().build(
                 conflicting,
                 SmeditBuildRequest(
@@ -458,9 +460,17 @@ class SmeditBuildServiceTest {
                 EnvironmentalDamagePatch.HEAT_KEY,
             ) to 475,
         )
+        val presets = mapOf(
+            "WARMER" to TemperaturePresetSetting(enabled = false),
+            "HOT" to TemperaturePresetSetting(label = "BLAZE"),
+        )
         val request = SmeditBuildRequest(
             patches = mapOf(
-                EnvironmentalDamagePatch.CONFIG_TYPE to SmeditPatchRequest(config = config, temperatureMenuLabel = "Temp"),
+                EnvironmentalDamagePatch.CONFIG_TYPE to SmeditPatchRequest(
+                    config = config,
+                    temperatureMenuLabel = "Temp",
+                    temperaturePresets = presets,
+                ),
             ),
         )
         val patchOnlyError = assertFailsWith<IllegalArgumentException> {
@@ -470,7 +480,7 @@ class SmeditBuildServiceTest {
 
         val original = TestRomHelper.requireRomBytes()
         val result = SmeditBuildService().build(original, request)
-        val installation = EnvironmentalTemperatureMenuPatch.build(config, menuLabel = "TEMP")
+        val installation = EnvironmentalTemperatureMenuPatch.build(config, menuLabel = "TEMP", presetSettings = presets)
         installation.writes.forEach { write ->
             assertEquals(
                 write.bytes,

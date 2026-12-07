@@ -1,5 +1,8 @@
 package com.supermetroid.editor.rom
 
+import com.supermetroid.editor.data.TemperaturePresetSetting
+import kotlin.math.abs
+
 /**
  * Managed in-game temperature selector for the environmental-damage patch.
  *
@@ -31,6 +34,7 @@ object EnvironmentalTemperatureMenuPatch {
     const val DEFAULT_MENU_LABEL = "HEAT"
     // Two bytes per tile, with one blank tile before the opening preset bracket.
     const val MAX_MENU_LABEL_LENGTH = (TEMPERATURE_VALUE_TILEMAP_OFFSET - TEMPERATURE_ROW_TILEMAP_OFFSET) / 2 - 1
+    const val MAX_PRESET_LABEL_LENGTH = 7
     const val LANGUAGE_ROW_TILEMAP_OFFSET = 0x0388
     const val LANGUAGE_VALUE_TILEMAP_OFFSET = 0x03A2
     const val CONTROLLER_ROW_TILEMAP_OFFSET = 0x0488
@@ -71,7 +75,15 @@ object EnvironmentalTemperatureMenuPatch {
         validatedPresetIndex(storedMagic, storedIndex) >= FIRST_HEATED_PRESET_INDEX
 
     fun isValidMenuLabel(value: String): Boolean =
-        value.length <= MAX_MENU_LABEL_LENGTH && value.all { it == ' ' || it in 'A'..'Z' || it in 'a'..'z' }
+        isValidLabel(value, MAX_MENU_LABEL_LENGTH)
+
+    fun isValidPresetLabel(value: String): Boolean = isValidLabel(value, MAX_PRESET_LABEL_LENGTH)
+
+    private fun isValidLabel(value: String, maxLength: Int): Boolean =
+        value.length <= maxLength && value.all { it == ' ' || it in 'A'..'Z' || it in 'a'..'z' }
+
+    fun presetLabel(preset: Preset, setting: TemperaturePresetSetting?): String =
+        setting?.label.orEmpty().trim().uppercase().ifEmpty { preset.menuText }
 
     data class PresetTables(
         private val values: Map<Preset, Map<String, List<EnvironmentalDamagePatch.FixedRate>>>,
@@ -240,6 +252,7 @@ object EnvironmentalTemperatureMenuPatch {
         config: Map<String, Int>,
         fallbackFixedRates: Map<String, EnvironmentalDamagePatch.FixedRate> = emptyMap(),
         menuLabel: String? = null,
+        presetSettings: Map<String, TemperaturePresetSetting> = emptyMap(),
     ): Installation {
         require(EnvironmentalDamagePatch.perAreaRatesEnabled(config)) {
             "The in-game temperature menu requires per-area environmental rates."
@@ -248,6 +261,21 @@ object EnvironmentalTemperatureMenuPatch {
         require(isValidMenuLabel(label)) {
             "The temperature menu label must use at most $MAX_MENU_LABEL_LENGTH letters and spaces."
         }
+        presetSettings.forEach { (name, setting) ->
+            require(PRESETS.any { it.name == name }) { "Unknown temperature preset '$name'." }
+            require(isValidPresetLabel(setting.label.orEmpty())) {
+                "The $name preset label must use at most $MAX_PRESET_LABEL_LENGTH letters and spaces."
+            }
+        }
+        val enabledPresets = PRESETS.filter { presetSettings[it.name]?.enabled != false }
+        require(enabledPresets.isNotEmpty()) { "Enable at least one temperature preset." }
+        val skipsPresets = enabledPresets.size < PRESETS.size
+        // Preserve preset IDs in SRAM and resolve a removed selection by its position
+        // in the native order. Ties favor the milder preset.
+        val resolvedIndices = PRESETS.map { preset ->
+            enabledPresets.minBy { abs(it.ordinal - preset.ordinal) }.ordinal
+        }
+        val defaultIndex = resolvedIndices[DEFAULT_PRESET_INDEX]
         val tables = presetTables(config, fallbackFixedRates)
         val assembler = Assembler(CODE_SNES)
 
@@ -317,9 +345,14 @@ object EnvironmentalTemperatureMenuPatch {
         assembler.label("leftTemperature")
         assembler.sound(0x37)
         assembler.jsl("getTemperature")
-        assembler.emit(0x3A)                                           // DEC A
-        assembler.branchFar(0x10, "storeTemperature")                  // BPL
-        assembler.emit(0xA9, 0x07, 0x00)
+        if (skipsPresets) {
+            assembler.emit(0x0A, 0xAA)                                 // Preset index -> word offset
+            assembler.absolute(0xBD, "previousPreset")                 // LDA table,X
+        } else {
+            assembler.emit(0x3A)                                       // DEC A
+            assembler.branchFar(0x10, "storeTemperature")              // BPL
+            assembler.emit(0xA9, PRESETS.lastIndex, 0x00)
+        }
         assembler.jump("storeTemperature")
 
         assembler.label("right")
@@ -334,9 +367,14 @@ object EnvironmentalTemperatureMenuPatch {
         assembler.sound(0x37)
         assembler.label("temperatureForward")
         assembler.jsl("getTemperature")
-        assembler.emit(0x1A, 0xC9, 0x08, 0x00)                         // INC / CMP #8
-        assembler.branchFar(0x90, "storeTemperature")                  // BCC
-        assembler.emit(0xA9, 0x00, 0x00)
+        if (skipsPresets) {
+            assembler.emit(0x0A, 0xAA)
+            assembler.absolute(0xBD, "nextPreset")
+        } else {
+            assembler.emit(0x1A, 0xC9, PRESETS.size, 0x00)              // INC / CMP preset count
+            assembler.branchFar(0x90, "storeTemperature")              // BCC
+            assembler.emit(0xA9, 0x00, 0x00)
+        }
 
         assembler.label("storeTemperature")
         assembler.emit(0x8D, 0xEC, 0x09, 0xA9, 0x4D, 0x54, 0x8D, 0xEE, 0x09)
@@ -370,7 +408,7 @@ object EnvironmentalTemperatureMenuPatch {
         assembler.emit(0x68, 0x0A, 0xAA)                               // Preset index -> pointer index
         assembler.absolute(0xBD, "temperaturePointers")                // LDA table,X
         assembler.emit(
-            0xA8, 0xA9, 0x0B, 0x00, 0xA2,
+            0xA8, 0xA9, MAX_PRESET_LABEL_LENGTH + 4, 0x00, 0xA2,
             TEMPERATURE_VALUE_TILEMAP_OFFSET and 0xFF,
             TEMPERATURE_VALUE_TILEMAP_OFFSET ushr 8 and 0xFF,
         )                                                               // TAY / count / destination
@@ -399,17 +437,22 @@ object EnvironmentalTemperatureMenuPatch {
         assembler.label("getTemperature")
         assembler.emit(0xAD, 0xEE, 0x09, 0xC9, 0x4D, 0x54)
         assembler.branch(0xD0, "initializeTemperature")
-        assembler.emit(0xAD, 0xEC, 0x09, 0xC9, 0x08, 0x00)
+        assembler.emit(0xAD, 0xEC, 0x09, 0xC9, PRESETS.size, 0x00)
         assembler.branch(0xB0, "initializeTemperature")                // BCS invalid
+        if (skipsPresets) {
+            assembler.emit(0xDA, 0x0A, 0xAA)                           // PHX / ASL / TAX
+            assembler.long(0xBF, "resolvedPreset")                     // LDA.l table,X independent of caller DB
+            assembler.emit(0xFA, 0x8D, 0xEC, 0x09)                     // PLX / STA saved preset
+        }
         assembler.emit(0x6B)
         assembler.label("initializeTemperature")
-        assembler.emit(0xA9, DEFAULT_PRESET_INDEX, 0x00, 0x8D, 0xEC, 0x09)
+        assembler.emit(0xA9, defaultIndex, 0x00, 0x8D, 0xEC, 0x09)
         assembler.emit(0xA9, 0x4D, 0x54, 0x8D, 0xEE, 0x09)
-        assembler.emit(0xA9, DEFAULT_PRESET_INDEX, 0x00, 0x6B)
+        assembler.emit(0xA9, defaultIndex, 0x00, 0x6B)
 
         assembler.label("newGameDefaults")
         assembler.emit(0xA2, 0x00, 0x00)                               // Original LDX #$0000
-        assembler.emit(0xA9, DEFAULT_PRESET_INDEX, 0x00, 0x8D, 0xEC, 0x09)
+        assembler.emit(0xA9, defaultIndex, 0x00, 0x8D, 0xEC, 0x09)
         assembler.emit(0xA9, 0x4D, 0x54, 0x8D, 0xEE, 0x09)
         assembler.emit(0xA9, 0x00, 0x00, 0x6B)                         // Original LDA #$0000 / RTL
 
@@ -432,7 +475,7 @@ object EnvironmentalTemperatureMenuPatch {
         assembler.jsl("getTemperature")
         assembler.emit(0x0A, 0xAA, 0x4B, 0xAB)                         // Index pointer table / PHK / PLB
         assembler.absolute(0xBD, "fileSelectTemperaturePointers")
-        assembler.emit(0xA8, 0x68, 0xAA, 0xA9, 0x07, 0x00, 0x85, 0x12)// Source / destination / count
+        assembler.emit(0xA8, 0x68, 0xAA, 0xA9, MAX_PRESET_LABEL_LENGTH, 0x00, 0x85, 0x12)
         assembler.label("drawFileSelectTemperatureLoop")
         assembler.emit(0xB9, 0x00, 0x00, 0x9F, 0x00, 0x36, 0x7E)
         assembler.emit(0xC8, 0xC8, 0xE8, 0xE8, 0xC6, 0x12)
@@ -462,7 +505,8 @@ object EnvironmentalTemperatureMenuPatch {
 
         PRESETS.forEach { preset ->
             assembler.label("temperature_${preset.name}")
-            assembler.emitAll(compactText("< ${center(preset.menuText, 7)} >"))
+            val name = presetLabel(preset, presetSettings[preset.name])
+            assembler.emitAll(compactText("< ${center(name, MAX_PRESET_LABEL_LENGTH)} >"))
         }
         assembler.label("language_ENGLISH")
         assembler.emitAll(compactText("< ${center("ENGLISH", 8)} >"))
@@ -470,7 +514,22 @@ object EnvironmentalTemperatureMenuPatch {
         assembler.emitAll(compactText("< ${center("JAPANESE", 8)} >"))
         PRESETS.forEach { preset ->
             assembler.label("fileSelectTemperature_${preset.name}")
-            assembler.emitAll(fileSelectText(center(preset.menuText, 7)))
+            val name = presetLabel(preset, presetSettings[preset.name])
+            assembler.emitAll(fileSelectText(center(name, MAX_PRESET_LABEL_LENGTH)))
+        }
+        if (skipsPresets) {
+            assembler.label("resolvedPreset")
+            resolvedIndices.forEach { assembler.emit(it, 0x00) }
+            assembler.label("previousPreset")
+            PRESETS.forEach { preset ->
+                val previous = enabledPresets.lastOrNull { it.ordinal < preset.ordinal } ?: enabledPresets.last()
+                assembler.emit(previous.ordinal, 0x00)
+            }
+            assembler.label("nextPreset")
+            PRESETS.forEach { preset ->
+                val next = enabledPresets.firstOrNull { it.ordinal > preset.ordinal } ?: enabledPresets.first()
+                assembler.emit(next.ordinal, 0x00)
+            }
         }
 
         val payload = assembler.finish()
@@ -655,8 +714,10 @@ object EnvironmentalTemperatureMenuPatch {
             fixups += Fixup(bytes.lastIndex - 1, target, Kind.ABSOLUTE_16)
         }
 
-        fun jsl(target: String) {
-            emit(0x22, 0, 0, 0)
+        fun jsl(target: String) = long(0x22, target)
+
+        fun long(opcode: Int, target: String) {
+            emit(opcode, 0, 0, 0)
             fixups += Fixup(bytes.lastIndex - 2, target, Kind.LONG_24)
         }
 

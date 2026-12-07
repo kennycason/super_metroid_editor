@@ -4,8 +4,8 @@ package com.supermetroid.editor.rom
  * Parser and encoder for Super Metroid's end-of-game credits.
  *
  * The credits system has two parts:
- * 1. **Credits tilemap** — LZ5-compressed at SNES $97:EEFF, decompresses to 8192 bytes
- *    (128 rows × 64 bytes). Each row is 32 SNES BG-word tiles.
+ * 1. **Credits tilemap** — LZ5-compressed at SNES $97:EEFF. The native tilemap
+ *    contains 128 rows × 64 bytes. Each row is 32 SNES BG-word tiles.
  * 2. **Credits instruction list** — In bank $8C starting at $8C:D91B. Sequences which
  *    tilemap rows to display, with timing. Rows are referenced by byte offset into the
  *    decompressed tilemap ($7F:0000).
@@ -40,9 +40,27 @@ object CreditsData {
     const val ROW_TILES = 32
     const val TOTAL_ROWS = 128
     const val TILEMAP_SIZE = ROW_BYTES * TOTAL_ROWS  // 8192
+    // During credits, the next live cinematic asset starts at $7F:4000.
+    private const val EXPANDED_TILEMAP_SIZE = 0x4000
     const val BLANK_ROW_OFFSET = 0x1FC0   // Row 127 = universal blank spacer
     private const val SECTION_BLANK_ROWS = 0x0010
     private const val MIN_FINAL_BLANK_ROWS = 0x0022
+
+    // Require the NTSC tilemap load to $7F:0000 and the native row copier
+    // before extending into the adjacent credits work RAM.
+    private const val TILEMAP_LOAD_SNES = 0x8BE0BD
+    private val nativeTilemapLoad = intArrayOf(
+        0xA9, 0x00, 0x97, 0x85, 0x48, 0xA9, 0xFF, 0xEE, 0x85, 0x47,
+        0x22, 0xFF, 0xB0, 0x80, 0x00, 0x00, 0x7F,
+    )
+    private const val ROW_COPY_SNES = 0x8B99C1
+    private val nativeRowCopy = intArrayOf(
+        0x08, 0xC2, 0x30, 0xA9, 0x00, 0x7F, 0x85, 0x01, 0x64, 0x00, 0x5A,
+        0xE2, 0x20, 0xA9, 0x40, 0x8D, 0x02, 0x42, 0xAD, 0x01, 0x1A, 0x8D, 0x03, 0x42,
+        0xEA, 0xEA, 0xEA, 0xC2, 0x20, 0xAD, 0x16, 0x42, 0xAA, 0xA9, 0x1F, 0x00,
+        0x8D, 0x14, 0x00, 0xB9, 0x02, 0x00, 0xA8, 0xB7, 0x00, 0x9F, 0x00, 0x30, 0x7E,
+        0xE8, 0xE8, 0xC8, 0xC8, 0xCE, 0x14, 0x00, 0x10, 0xF1, 0x7A, 0x28, 0x60,
+    )
 
     // Font tile encoding
     const val SPACE_TILE = 0x4F
@@ -192,26 +210,28 @@ object CreditsData {
         val tilemapRows: List<ByteArray>,
         val usedRowIndices: Set<Int>,
         val freeRowIndices: List<Int>,
+        val maxTilemapRows: Int,
         val compressedTilemapSize: Int,
         val instListSnesAddr: Int,
         val instListSize: Int,
-    )
+    ) {
+        val availableCustomRows: Int get() = freeRowIndices.size + maxTilemapRows - tilemapRows.size
+    }
 
     /** Parse credits from the ROM. Returns null if data is unreadable. */
     fun parseCredits(parser: RomParser): ParsedCredits? {
         val rom = parser.getRomData()
-        // Decompress tilemap
-        val tilemapData = try {
-            parser.decompressLZ2(CREDITS_TILEMAP_SNES)
+        val (tilemapData, compressedSize) = try {
+            parser.decompressLZ2WithSize(CREDITS_TILEMAP_SNES)
         } catch (_: Exception) { return null }
-
-        if (tilemapData.size < TILEMAP_SIZE) return null
-        val compressedSize = try {
-            parser.decompressLZ2WithSize(CREDITS_TILEMAP_SNES).second
-        } catch (_: Exception) { return null }
+        val maxTilemapSize = if (
+            matchesRomBytes(parser, TILEMAP_LOAD_SNES, nativeTilemapLoad) &&
+            matchesRomBytes(parser, ROW_COPY_SNES, nativeRowCopy)
+        ) EXPANDED_TILEMAP_SIZE else TILEMAP_SIZE
+        if (tilemapData.size !in TILEMAP_SIZE..maxTilemapSize || tilemapData.size % ROW_BYTES != 0) return null
 
         // Split into rows
-        val rows = (0 until TOTAL_ROWS).map { i ->
+        val rows = (0 until tilemapData.size / ROW_BYTES).map { i ->
             tilemapData.copyOfRange(i * ROW_BYTES, (i + 1) * ROW_BYTES)
         }
 
@@ -272,7 +292,7 @@ object CreditsData {
                 // Positive = row copy: word1 (ignored), word2 (tilemap offset)
                 if (pos + 3 >= instListEndPc || pos + 3 >= rom.size) return null
                 val offset = readWordRom(rom, pos + 2)
-                if (offset % ROW_BYTES != 0 || offset !in 0 until TILEMAP_SIZE) return null
+                if (offset % ROW_BYTES != 0 || offset !in tilemapData.indices) return null
                 usedOffsets.add(offset)
                 if (offset != BLANK_ROW_OFFSET) {
                     sectionRows.add(offset)
@@ -287,17 +307,25 @@ object CreditsData {
         }
 
         val usedRowIndices = usedOffsets.map { it / ROW_BYTES }.toSet()
-        val freeIndices = (0 until TOTAL_ROWS).filter { it !in usedRowIndices && it != TOTAL_ROWS - 1 }
+        val freeIndices = rows.indices.filter { it !in usedRowIndices && it != BLANK_ROW_OFFSET / ROW_BYTES }
 
         return ParsedCredits(
             sections = sections,
             tilemapRows = rows,
             usedRowIndices = usedRowIndices,
             freeRowIndices = freeIndices,
+            maxTilemapRows = maxTilemapSize / ROW_BYTES,
             compressedTilemapSize = compressedSize,
             instListSnesAddr = instListSnes,
             instListSize = pos - instListPc,
         )
+    }
+
+    private fun matchesRomBytes(parser: RomParser, snes: Int, expected: IntArray): Boolean {
+        val rom = parser.getRomData()
+        val pc = parser.snesToPc(snes)
+        return pc >= 0 && pc + expected.size <= rom.size &&
+            expected.indices.all { (rom[pc + it].toInt() and 0xFF) == expected[it] }
     }
 
     private fun buildSection(
@@ -358,35 +386,33 @@ object CreditsData {
         if (newGroups.isEmpty()) return null
 
         val parsed = parseCredits(parser) ?: return null
-        if (validateGroups(newGroups, parsed.freeRowIndices.size).isNotEmpty()) return null
+        if (validateGroups(newGroups, parsed.availableCustomRows).isNotEmpty()) return null
         val rom = parser.getRomData()
 
         // ── 1. Build modified tilemap ─────────────────────────────
-        val tilemap = ByteArray(TILEMAP_SIZE)
+        val extraRows = (rowsRequired(newGroups) - parsed.freeRowIndices.size).coerceAtLeast(0)
+        val outputRowCount = parsed.tilemapRows.size + extraRows
+        val tilemap = ByteArray(outputRowCount * ROW_BYTES)
         // Copy original tilemap
         for (i in parsed.tilemapRows.indices) {
             parsed.tilemapRows[i].copyInto(tilemap, i * ROW_BYTES)
         }
 
         // Write new group rows into free slots
-        val freeRows = parsed.freeRowIndices.toMutableList()
+        val freeRows = (parsed.freeRowIndices + (parsed.tilemapRows.size until outputRowCount)).iterator()
         val groupRowAssignments = mutableListOf<GroupRowAssignment>()
 
         for (group in newGroups) {
             val headerText = group.header.uppercase().take(ROW_TILES - 2)
             val nameTexts = group.names.map { it.uppercase().take(ROW_TILES - 2) }
 
-            // Need: 1 header row + 2 rows per name (large font top + bottom)
-            val rowsNeeded = 1 + nameTexts.size * 2
-            if (freeRows.size < rowsNeeded) return null  // out of space
-
-            val headerIdx = freeRows.removeFirst()
+            val headerIdx = freeRows.next()
             encodeHeaderRow(headerText).copyInto(tilemap, headerIdx * ROW_BYTES)
 
             val nameRowPairs = mutableListOf<Pair<Int, Int>>()
             for (name in nameTexts) {
-                val topIdx = freeRows.removeFirst()
-                val bottomIdx = freeRows.removeFirst()
+                val topIdx = freeRows.next()
+                val bottomIdx = freeRows.next()
                 encodeNameTopRow(name).copyInto(tilemap, topIdx * ROW_BYTES)
                 encodeNameBottomRow(name).copyInto(tilemap, bottomIdx * ROW_BYTES)
                 nameRowPairs.add(topIdx to bottomIdx)
@@ -578,7 +604,7 @@ object CreditsData {
 
     const val MAX_HEADER_LENGTH = 26
     const val MAX_NAME_LENGTH = 26
-    const val MAX_NAMES_PER_GROUP = 6
+    const val MAX_NAMES_PER_GROUP = (EXPANDED_TILEMAP_SIZE / ROW_BYTES - 2) / 2
     const val MAX_CUSTOM_GROUPS = 5
     val ALLOWED_CHARS = ('A'..'Z').toSet() + setOf(' ')
 

@@ -489,9 +489,9 @@ private fun CreditsGroupsEditor(
     val editVersion = editorState.editVersion
     val groups = remember(editVersion) { editorState.project.creditsGroups.toList() }
     val parsed = remember(romParser) { CreditsData.parseCredits(romParser) }
-    val freeRows = parsed?.freeRowIndices?.size ?: 0
+    val availableRows = parsed?.availableCustomRows ?: 0
     val usedRows = groups.sumOf { 1 + it.names.size * 2 }
-    val remainingRows = (freeRows - usedRows).coerceAtLeast(0)
+    val remainingRows = (availableRows - usedRows).coerceAtLeast(0)
 
     TextSectionHeading(
         id = TEXT_CREDITS_SECTION_ID,
@@ -500,7 +500,8 @@ private fun CreditsGroupsEditor(
     )
     Text(
         "Browse the original ROM credits and add custom groups after them. " +
-            "Custom text uses A-Z and spaces only. $remainingRows of $freeRows tilemap rows remain.",
+            "Custom text uses A-Z and spaces only. $remainingRows tilemap rows remain in memory. " +
+            "Export also checks the compressed size in ROM.",
         fontSize = fs.detail, color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
     editorState.creditsSourceProblem?.let { problem ->
@@ -517,9 +518,9 @@ private fun CreditsGroupsEditor(
         Spacer(Modifier.height(8.dp))
         CreditsInsertionBoundary(parsed.sections.size)
         Spacer(Modifier.height(8.dp))
-        if (usedRows > freeRows) {
+        if (usedRows > availableRows) {
             Text(
-                "Credits exceed the ROM row budget by ${usedRows - freeRows}; remove names or groups before export.",
+                "Credits need ${usedRows - availableRows} more tilemap rows than fit in memory. Remove names or groups before export.",
                 fontSize = fs.detail, color = MaterialTheme.colorScheme.error,
             )
         }
@@ -552,7 +553,7 @@ private fun CreditsGroupsEditor(
             group = group,
             groupIndex = groupIdx,
             editorState = editorState,
-            availableRows = freeRows,
+            availableRows = availableRows,
         )
         Spacer(Modifier.height(8.dp))
     }
@@ -560,7 +561,7 @@ private fun CreditsGroupsEditor(
     if (groups.size < CreditsData.MAX_CUSTOM_GROUPS && remainingRows >= 3) {
         Surface(
             modifier = Modifier.fillMaxWidth()
-                .clickable { editorState.addCreditsGroup(freeRows) },
+                .clickable { editorState.addCreditsGroup(availableRows) },
             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
             shape = RoundedCornerShape(6.dp),
         ) {
@@ -758,20 +759,13 @@ private fun CreditsGroupEditor(
             // Add name button
             val rowsUsed = editorState.project.creditsGroups.sumOf { 1 + it.names.size * 2 }
             if (names.size < CreditsData.MAX_NAMES_PER_GROUP && rowsUsed + 2 <= availableRows) {
-                Row(modifier = Modifier.fillMaxWidth().padding(top = 2.dp)) {
-                    Text(
-                        "+ Add Name",
-                        fontSize = fs.detail,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.clickable { editorState.addCreditsName(groupIndex, availableRows) },
-                    )
-                    Spacer(Modifier.weight(1f))
-                    Text(
-                        "${names.size}/${CreditsData.MAX_NAMES_PER_GROUP}",
-                        fontSize = fs.detail,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+                Text(
+                    "+ Add Name",
+                    fontSize = fs.detail,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(top = 2.dp)
+                        .clickable { editorState.addCreditsName(groupIndex, availableRows) },
+                )
             }
 
             // Footer info

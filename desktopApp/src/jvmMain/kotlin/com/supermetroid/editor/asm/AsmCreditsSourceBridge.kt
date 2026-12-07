@@ -70,7 +70,7 @@ internal object AsmCreditsSourceModule {
             "The live ROM credits are unsupported; $FILE cannot be projected safely."
         }
         val model = groups.map { CreditsData.CreditGroup(it.header, it.names.toList()) }
-        CreditsData.validateGroups(model, parsed.freeRowIndices.size).takeIf(List<String>::isNotEmpty)?.let {
+        CreditsData.validateGroups(model, parsed.availableCustomRows).takeIf(List<String>::isNotEmpty)?.let {
             error(it.joinToString("; "))
         }
         return groups
@@ -81,7 +81,7 @@ internal object AsmCreditsSourceModule {
         val parsed = requireNotNull(CreditsData.parseCredits(parser)) {
             "The live ROM credits are unsupported; the managed source module cannot be generated."
         }
-        CreditsData.validateGroups(model, parsed.freeRowIndices.size).takeIf(List<String>::isNotEmpty)?.let {
+        CreditsData.validateGroups(model, parsed.availableCustomRows).takeIf(List<String>::isNotEmpty)?.let {
             error(it.joinToString("; "))
         }
         val export = if (model.isEmpty()) null else requireNotNull(

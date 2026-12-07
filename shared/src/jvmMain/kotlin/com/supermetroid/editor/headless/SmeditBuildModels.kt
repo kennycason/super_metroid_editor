@@ -1,6 +1,7 @@
 package com.supermetroid.editor.headless
 
 import com.supermetroid.editor.data.PatchResourceClaim
+import com.supermetroid.editor.data.TemperaturePresetSetting
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -22,6 +23,7 @@ data class SmeditPatchRequest(
     val config: Map<String, Int> = emptyMap(),
     val configData: Map<String, Int> = emptyMap(),
     val temperatureMenuLabel: String? = null,
+    val temperaturePresets: Map<String, TemperaturePresetSetting>? = null,
 )
 
 @Serializable

@@ -5,13 +5,18 @@ import com.supermetroid.editor.data.SmEditProject
 import com.supermetroid.editor.rom.CreditsData
 import com.supermetroid.editor.rom.RomParser
 import com.supermetroid.editor.rom.TestRomHelper
+import java.io.File
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 
 class CreditsRomExporterTest {
+    @TempDir lateinit var temporary: File
+
     @Test
     fun `desktop export relocates credits transactionally and reparses them`() {
         val rom = TestRomHelper.requireRomBytes()
@@ -23,9 +28,41 @@ class CreditsRomExporterTest {
 
         assertEquals("SMEDIT TEAM", parsed.sections.last().header)
         assertEquals(listOf("SAMUS ARAN", "BABY METROID"), parsed.sections.last().names)
+        assertEquals(CreditsData.TOTAL_ROWS, parsed.tilemapRows.size)
         assertTrue(parsed.instListSnesAddr ushr 16 == CreditsData.INST_LIST_BANK)
         assertTrue(built.writeReport.writes.any { it.label == "Credits tilemap (recompressed)" })
         assertTrue(built.writeReport.writes.any { it.label == "Credits instruction list pointer" })
+    }
+
+    @Test
+    fun `seventh beta tester exports as two rows after the original credits`() {
+        val parser = RomParser(TestRomHelper.requireRomBytes())
+        val native = assertNotNull(CreditsData.parseCredits(parser))
+        val project = SmEditProject("fixture.sfc").apply {
+            creditsGroups += ProjectCreditsGroup("ROM HACK DEV", mutableListOf("SAMUS ARAN"))
+            creditsGroups += ProjectCreditsGroup(
+                "BETA TESTERS",
+                mutableListOf("ADAM", "ANTHONY", "DAVID", "EMILY", "JOHN", "KARA"),
+            )
+        }
+        val editor = EditorState().apply {
+            testMode = true
+            initForProject(File(temporary, "credits.smedit"), project)
+        }
+        val name = "NEW TESTER"
+        assertTrue(editor.addCreditsName(1, native.availableCustomRows), editor.statusMessage)
+        assertTrue(editor.updateCreditsGroupName(1, 6, name), editor.statusMessage)
+
+        val built = assertNotNull(RomExporter(project, parser).build())
+        val parsed = assertNotNull(CreditsData.parseCredits(RomParser(built.resultRom)))
+        assertEquals(native.sections.map { it.header to it.names }, parsed.sections.dropLast(2).map { it.header to it.names })
+        assertEquals(project.creditsGroups.map { it.header to it.names }, parsed.sections.takeLast(2).map { it.header to it.names })
+        assertEquals(CreditsData.TOTAL_ROWS + 1, parsed.tilemapRows.size)
+        val topRow = native.freeRowIndices.last()
+        val bottomRow = CreditsData.TOTAL_ROWS
+        assertTrue(topRow in parsed.usedRowIndices && bottomRow in parsed.usedRowIndices)
+        assertContentEquals(CreditsData.encodeNameTopRow(name), parsed.tilemapRows[topRow])
+        assertContentEquals(CreditsData.encodeNameBottomRow(name), parsed.tilemapRows[bottomRow])
     }
 
     @Test

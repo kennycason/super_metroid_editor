@@ -667,6 +667,15 @@ data class SmPatch(
     @OptIn(ExperimentalSerializationApi::class)
     @EncodeDefault(EncodeDefault.Mode.NEVER)
     var temperatureMenuLabel: String? = null,
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    var temperaturePresets: Map<String, TemperaturePresetSetting> = emptyMap(),
+)
+
+@Serializable
+data class TemperaturePresetSetting(
+    val enabled: Boolean = true,
+    val label: String? = null,
 )
 
 private val SHARED_ROM_RESOURCE_NAMESPACES = setOf("rom_hook", "rom_region")

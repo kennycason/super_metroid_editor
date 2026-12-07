@@ -48,6 +48,7 @@ import com.supermetroid.editor.rom.withFxChange
 import com.supermetroid.editor.rom.emptyDefaultFxEntry
 import com.supermetroid.editor.rom.CinematicMapAssets
 import com.supermetroid.editor.rom.CreditsData
+import com.supermetroid.editor.rom.EnvironmentalTemperatureMenuPatch
 import com.supermetroid.editor.data.CustomItemDef
 import com.supermetroid.editor.data.CommunitySamusSpriteSource
 import com.supermetroid.editor.data.DoorChange
@@ -70,6 +71,7 @@ import com.supermetroid.editor.rom.indexOfEnemyChangeOriginal
 import com.supermetroid.editor.rom.words
 import com.supermetroid.editor.data.SmEditProject
 import com.supermetroid.editor.data.SmPatch
+import com.supermetroid.editor.data.TemperaturePresetSetting
 import com.supermetroid.editor.data.isDeclaredIncompatibleWith
 import com.supermetroid.editor.data.StateDataChange
 import com.supermetroid.editor.data.TILE_EDIT_LAYER_1
@@ -5372,6 +5374,30 @@ class EditorState(
         patch.temperatureMenuLabel = customLabel
         dirty = true
         patchVersion++
+    }
+
+    internal fun setEnvironmentalTemperaturePreset(
+        patch: SmPatch,
+        preset: EnvironmentalTemperatureMenuPatch.Preset,
+        setting: TemperaturePresetSetting,
+    ): Boolean {
+        val menu = EnvironmentalTemperatureMenuPatch
+        if (!menu.isValidPresetLabel(setting.label.orEmpty())) return false
+        if (!setting.enabled && menu.PRESETS.none { it != preset && patch.temperaturePresets[it.name]?.enabled != false }) {
+            return false
+        }
+        val label = setting.label?.uppercase()?.takeUnless { it.isBlank() || it == preset.menuText }
+        val updated = setting.copy(label = label)
+        val settings = if (updated == TemperaturePresetSetting()) {
+            patch.temperaturePresets - preset.name
+        } else {
+            patch.temperaturePresets + (preset.name to updated)
+        }
+        if (settings == patch.temperaturePresets) return true
+        patch.temperaturePresets = settings
+        dirty = true
+        patchVersion++
+        return true
     }
 
     fun clearPatchConfigData(id: String, keys: Collection<String>) {

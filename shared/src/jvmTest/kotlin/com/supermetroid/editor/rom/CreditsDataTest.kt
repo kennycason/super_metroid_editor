@@ -254,6 +254,19 @@ class CreditsDataTest {
     }
 
     @Test
+    fun `modified credits copier keeps the native row budget`() {
+        val parser = RomParser(TestRomHelper.requireRomBytes())
+        val modified = parser.copyRomData()
+        val copierNop = parser.snesToPc(0x8B99D9)
+        modified[copierNop] = 0x18.toByte()
+        val modifiedParser = RomParser(modified)
+        val parsed = requireNotNull(CreditsData.parseCredits(modifiedParser))
+        assertEquals(parsed.freeRowIndices.size, parsed.availableCustomRows)
+        val groups = listOf(CreditsData.CreditGroup("TEAM", List(parsed.availableCustomRows / 2 + 1) { "NAME" }))
+        assertNull(CreditsData.buildCreditsExport(modifiedParser, groups))
+    }
+
+    @Test
     fun `validation rejects empty header`() {
         assertNotNull(CreditsData.validateHeader(""))
         assertNotNull(CreditsData.validateHeader("   "))

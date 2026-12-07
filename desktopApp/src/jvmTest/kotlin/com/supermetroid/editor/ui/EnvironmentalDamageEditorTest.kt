@@ -15,6 +15,7 @@ import com.supermetroid.editor.data.SmEditProject
 import com.supermetroid.editor.data.SmEditProjectFormat
 import com.supermetroid.editor.data.PatchWrite
 import com.supermetroid.editor.data.SmPatch
+import com.supermetroid.editor.data.TemperaturePresetSetting
 import com.supermetroid.editor.rom.EnvironmentalDamagePatch
 import com.supermetroid.editor.rom.EnvironmentalTemperatureMenuPatch
 import com.supermetroid.editor.rom.RomParser
@@ -282,6 +283,89 @@ class EnvironmentalDamageEditorTest {
             assertEquals("HEAT", text())
             assertEquals(null, patch.temperatureMenuLabel)
         }
+    }
+
+    @Test
+    @OptIn(ExperimentalComposeUiApi::class)
+    fun `preset controls show the current name before focus and support rename hide and reset`() = runBlocking {
+        val editor = EditorState()
+        val patch = ENVIRONMENTAL_DAMAGE_PATCH.copy(
+            enabled = true,
+            configData = mutableMapOf(
+                EnvironmentalDamagePatch.PER_AREA_RATES_KEY to 1,
+                EnvironmentalDamagePatch.TEMPERATURE_MENU_ENABLED_KEY to 1,
+            ),
+            temperaturePresets = mapOf("HELL" to TemperaturePresetSetting(label = "HEAT")),
+        )
+        editor.project.patches += patch
+        lateinit var focusManager: FocusManager
+        withHeadlessComposeScene(Constraints.fixed(1000, 1000), content = {
+            focusManager = LocalFocusManager.current
+            CompositionLocalProvider(LocalEditorTheme provides EditorThemeState()) {
+                MaterialTheme(colorScheme = EditorTheme.DARK.colorScheme) {
+                    EnvironmentalDamageEditor(patch, editor, null)
+                }
+            }
+        }) { scene, render ->
+            fun descendants(node: SemanticsNode): Sequence<SemanticsNode> =
+                sequenceOf(node) + node.children.asSequence().flatMap(::descendants)
+            fun control(tag: String) = scene.roots.asSequence().flatMap {
+                descendants(it.semanticsOwner.unmergedRootSemanticsNode)
+            }.single { it.config.getOrNull(SemanticsProperties.TestTag) == tag }.config
+            fun nameField() = control("environmental-preset-name")
+            fun name() = nameField()[SemanticsProperties.EditableText].text
+            suspend fun selectPreset(tag: String) {
+                assertTrue(control("environmental-preset-$tag")[SemanticsActions.OnClick].action!!.invoke())
+                render()
+            }
+            suspend fun setName(value: String) {
+                assertTrue(nameField()[SemanticsActions.SetText].action!!.invoke(AnnotatedString(value)))
+                render()
+            }
+
+            assertFalse(nameField()[SemanticsProperties.Focused])
+            assertEquals("HOT", name())
+            selectPreset("hell")
+            assertFalse(nameField()[SemanticsProperties.Focused])
+            assertEquals("HEAT", name())
+            selectPreset("warmer")
+            assertEquals("WARMER", name())
+            setName("Mild")
+            assertEquals("MILD", name())
+            assertTrue(control("environmental-preset-enabled")[SemanticsActions.OnClick].action!!.invoke())
+            render()
+            assertEquals(TemperaturePresetSetting(enabled = false, label = "MILD"), patch.temperaturePresets["WARMER"])
+            assertTrue(control("environmental-preset-enabled")[SemanticsActions.OnClick].action!!.invoke())
+            render()
+            assertEquals(TemperaturePresetSetting(label = "MILD"), patch.temperaturePresets["WARMER"])
+
+            assertTrue(nameField()[SemanticsActions.RequestFocus].action!!.invoke())
+            render()
+            setName("")
+            assertEquals("", name())
+            focusManager.clearFocus()
+            render()
+            assertEquals("WARMER", name())
+            assertEquals(null, patch.temperaturePresets["WARMER"])
+        }
+    }
+
+    @Test
+    fun `temperature menu requires an enabled preset and a label that fits the file card`() {
+        val config = mapOf(EnvironmentalDamagePatch.PER_AREA_RATES_KEY to 1)
+        val allDisabled = EnvironmentalTemperatureMenuPatch.PRESETS.associate {
+            it.name to TemperaturePresetSetting(enabled = false)
+        }
+        kotlin.test.assertFailsWith<IllegalArgumentException> {
+            EnvironmentalTemperatureMenuPatch.build(config, presetSettings = allDisabled)
+        }
+        kotlin.test.assertFailsWith<IllegalArgumentException> {
+            EnvironmentalTemperatureMenuPatch.build(
+                config,
+                presetSettings = mapOf("HOT" to TemperaturePresetSetting(label = "VERY HOT")),
+            )
+        }
+        EnvironmentalTemperatureMenuPatch.build(config, presetSettings = allDisabled - "HOT")
     }
 
     @Test
@@ -869,13 +953,21 @@ class EnvironmentalDamageEditorTest {
         }
         val environmentalPatch = project.patches.single { it.configType == EnvironmentalDamagePatch.CONFIG_TYPE }
         editor.setEnvironmentalTemperatureMenuLabel(environmentalPatch, "Temp")
+        val presets = mapOf(
+            "WARMER" to TemperaturePresetSetting(enabled = false),
+            "HOT" to TemperaturePresetSetting(label = "BLAZE"),
+        )
+        assertTrue(editor.setEnvironmentalTemperaturePreset(environmentalPatch, EnvironmentalTemperatureMenuPatch.Preset.WARMER, presets.getValue("WARMER")))
+        assertTrue(editor.setEnvironmentalTemperaturePreset(environmentalPatch, EnvironmentalTemperatureMenuPatch.Preset.HOT, presets.getValue("HOT")))
         assertTrue(editor.dirty)
         val savedProject = SmEditProjectFormat.encode(project)
         val reopened = SmEditProjectFormat.decode(savedProject)
-        assertEquals("TEMP", reopened.patches.single { it.id == environmentalPatch.id }.temperatureMenuLabel)
+        val reopenedPatch = reopened.patches.single { it.id == environmentalPatch.id }
+        assertEquals("TEMP", reopenedPatch.temperatureMenuLabel)
+        assertEquals(presets, reopenedPatch.temperaturePresets)
 
         val built = kotlin.test.assertNotNull(RomExporter(reopened, RomParser(original!!)).build()).resultRom
-        val installation = EnvironmentalTemperatureMenuPatch.build(config, menuLabel = "TEMP")
+        val installation = EnvironmentalTemperatureMenuPatch.build(config, menuLabel = "TEMP", presetSettings = presets)
 
         installation.writes.forEach { write ->
             assertEquals(

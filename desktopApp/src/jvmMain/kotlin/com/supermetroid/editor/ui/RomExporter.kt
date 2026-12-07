@@ -1450,7 +1450,9 @@ internal class RomExporter(
                         EnvironmentalDamagePatch.decodeEnergyPerSecond(fixed.lowWord, fixed.highWord)
                     }
                     val temperatureInstallation = if (temperatureMenu) {
-                        EnvironmentalTemperatureMenuPatch.build(data, fallbackFixedRates, patch.temperatureMenuLabel)
+                        EnvironmentalTemperatureMenuPatch.build(
+                            data, fallbackFixedRates, patch.temperatureMenuLabel, patch.temperaturePresets,
+                        )
                     } else {
                         null
                     }
@@ -2379,7 +2381,7 @@ internal class RomExporter(
         val currentParser = RomParser(writePlan.romData)
         val parsed = CreditsData.parseCredits(currentParser)
             ?: throw RomWritePlanException("Credits export failed: the live credits pointer, tilemap, or instruction list is unsupported")
-        CreditsData.validateGroups(groups, parsed.freeRowIndices.size).takeIf(List<String>::isNotEmpty)?.let { errors ->
+        CreditsData.validateGroups(groups, parsed.availableCustomRows).takeIf(List<String>::isNotEmpty)?.let { errors ->
             throw RomWritePlanException("Credits export failed: ${errors.joinToString("; ")}")
         }
         val preview = CreditsData.buildCreditsExport(currentParser, groups, parsed.instListSnesAddr)

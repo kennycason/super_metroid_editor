@@ -34,6 +34,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -48,6 +49,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.supermetroid.editor.data.SmPatch
+import com.supermetroid.editor.data.TemperaturePresetSetting
 import com.supermetroid.editor.rom.EnvironmentalDamagePatch
 import com.supermetroid.editor.rom.EnvironmentalTemperatureMenuPatch
 import com.supermetroid.editor.rom.RomParser
@@ -131,6 +133,7 @@ fun EnvironmentalDamageEditor(
     var selectedTemperaturePreset by remember(patch.id) {
         mutableStateOf(EnvironmentalTemperatureMenuPatch.Preset.HOT)
     }
+    val selectedSetting = patch.temperaturePresets[selectedTemperaturePreset.name] ?: TemperaturePresetSetting()
     val sourceViews = if (sourceMode) EnvironmentalDamagePatch.FIELDS.associate { field ->
         field.key to (bridge?.value(patch, field.key)
             ?: com.supermetroid.editor.asm.AsmEnvironmentalDamageView(null, "—", "Wait for environmental source indexing."))
@@ -347,25 +350,17 @@ fun EnvironmentalDamageEditor(
                         )
                     }
                     if (temperatureMenu && perAreaRates && !sourceMode) {
-                        var editingBlankLabel by remember(editorState.project.projectId, patch.id) { mutableStateOf(false) }
-                        OutlinedTextField(
-                            value = patch.temperatureMenuLabel.orEmpty().ifBlank {
-                                if (editingBlankLabel) "" else EnvironmentalTemperatureMenuPatch.DEFAULT_MENU_LABEL
-                            },
-                            onValueChange = { label ->
-                                if (EnvironmentalTemperatureMenuPatch.isValidMenuLabel(label)) {
-                                    editingBlankLabel = label.isBlank()
-                                    editorState.setEnvironmentalTemperatureMenuLabel(patch, label)
-                                }
-                            },
-                            label = { Text("Options Menu Label") },
-                            supportingText = {
-                                Text("Up to ${EnvironmentalTemperatureMenuPatch.MAX_MENU_LABEL_LENGTH} letters and spaces. Blank uses HEAT.")
-                            },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth().testTag("environmental-temperature-menu-label")
-                                .onFocusChanged { if (!it.isFocused) editingBlankLabel = false },
-                        )
+                        key(editorState.project.projectId, patch.id) {
+                            TemperatureLabelField(
+                                label = "Options Menu Label",
+                                customLabel = patch.temperatureMenuLabel,
+                                defaultLabel = EnvironmentalTemperatureMenuPatch.DEFAULT_MENU_LABEL,
+                                maxLength = EnvironmentalTemperatureMenuPatch.MAX_MENU_LABEL_LENGTH,
+                                isValid = EnvironmentalTemperatureMenuPatch::isValidMenuLabel,
+                                onChange = { editorState.setEnvironmentalTemperatureMenuLabel(patch, it) },
+                                modifier = Modifier.fillMaxWidth().testTag("environmental-temperature-menu-label"),
+                            )
+                        }
                     }
                 }
                 Switch(
@@ -443,13 +438,16 @@ fun EnvironmentalDamageEditor(
                         ) {
                             EnvironmentalTemperatureMenuPatch.PRESETS.forEach { preset ->
                                 val select = { selectedTemperaturePreset = preset }
+                                val setting = patch.temperaturePresets[preset.name]
+                                val label = EnvironmentalTemperatureMenuPatch.presetLabel(preset, setting)
+                                val tabText = if (setting?.enabled == false) "$label (hidden)" else label
                                 if (preset == selectedTemperaturePreset) {
                                     Button(
                                         onClick = select,
                                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 3.dp),
                                         modifier = Modifier.height(30.dp).testTag("environmental-preset-${preset.name.lowercase()}"),
                                     ) {
-                                        Text(preset.menuText, fontSize = LocalEditorTheme.current.fontSize.value.body)
+                                        Text(tabText, fontSize = LocalEditorTheme.current.fontSize.value.body)
                                     }
                                 } else {
                                     OutlinedButton(
@@ -457,9 +455,23 @@ fun EnvironmentalDamageEditor(
                                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 3.dp),
                                         modifier = Modifier.height(30.dp).testTag("environmental-preset-${preset.name.lowercase()}"),
                                     ) {
-                                        Text(preset.menuText, fontSize = LocalEditorTheme.current.fontSize.value.body)
+                                        Text(tabText, fontSize = LocalEditorTheme.current.fontSize.value.body)
                                     }
                                 }
+                            }
+                        }
+                        if (!sourceMode) {
+                            Spacer(Modifier.height(8.dp))
+                            val canDisable = EnvironmentalTemperatureMenuPatch.PRESETS.any {
+                                it != selectedTemperaturePreset && patch.temperaturePresets[it.name]?.enabled != false
+                            }
+                            key(editorState.project.projectId, patch.id, selectedTemperaturePreset) {
+                                TemperaturePresetControls(
+                                    selectedTemperaturePreset,
+                                    selectedSetting,
+                                    canDisable = canDisable,
+                                    onChange = { editorState.setEnvironmentalTemperaturePreset(patch, selectedTemperaturePreset, it) },
+                                )
                             }
                         }
                         if (selectedPresetKey != null) {
@@ -505,7 +517,7 @@ fun EnvironmentalDamageEditor(
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (temperatureMenu) {
                         Text(
-                            "${selectedTemperaturePreset.menuText} · actual energy/second",
+                            "${EnvironmentalTemperatureMenuPatch.presetLabel(selectedTemperaturePreset, selectedSetting)} · actual energy/second",
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.primary,
                         )
@@ -735,6 +747,68 @@ private fun DamageRateInput(
             }
         },
     )
+}
+
+@Composable
+private fun TemperatureLabelField(
+    label: String,
+    customLabel: String?,
+    defaultLabel: String,
+    maxLength: Int,
+    isValid: (String) -> Boolean,
+    onChange: (String) -> Unit,
+    modifier: Modifier,
+) {
+    var editingBlank by remember { mutableStateOf(false) }
+    OutlinedTextField(
+        value = customLabel.orEmpty().ifBlank { if (editingBlank) "" else defaultLabel },
+        onValueChange = { value ->
+            if (isValid(value)) {
+                editingBlank = value.isBlank()
+                onChange(value)
+            }
+        },
+        label = { Text(label) },
+        supportingText = { Text("Up to $maxLength letters and spaces. Blank uses $defaultLabel.") },
+        singleLine = true,
+        modifier = modifier.onFocusChanged { if (!it.isFocused) editingBlank = false },
+    )
+}
+
+@Composable
+private fun TemperaturePresetControls(
+    preset: EnvironmentalTemperatureMenuPatch.Preset,
+    setting: TemperaturePresetSetting,
+    canDisable: Boolean,
+    onChange: (TemperaturePresetSetting) -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        TemperatureLabelField(
+            label = "In-game name",
+            customLabel = setting.label,
+            defaultLabel = preset.menuText,
+            maxLength = EnvironmentalTemperatureMenuPatch.MAX_PRESET_LABEL_LENGTH,
+            isValid = EnvironmentalTemperatureMenuPatch::isValidPresetLabel,
+            onChange = { onChange(setting.copy(label = it)) },
+            modifier = Modifier.weight(1f).testTag("environmental-preset-name"),
+        )
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text("Show in game", fontSize = LocalEditorTheme.current.fontSize.value.detail)
+            Switch(
+                checked = setting.enabled,
+                onCheckedChange = { onChange(setting.copy(enabled = it)) },
+                enabled = !setting.enabled || canDisable,
+                modifier = Modifier.testTag("environmental-preset-enabled"),
+            )
+        }
+    }
+    if (setting.enabled && !canDisable) {
+        Text("Keep at least one preset enabled.", fontSize = LocalEditorTheme.current.fontSize.value.detail)
+    }
 }
 
 @Composable
