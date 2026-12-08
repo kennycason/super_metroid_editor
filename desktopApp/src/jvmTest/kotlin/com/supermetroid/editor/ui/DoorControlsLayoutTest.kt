@@ -7,6 +7,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.ComposeScene
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -75,6 +76,26 @@ class DoorControlsLayoutTest {
                 assertTrue(first.boundsInRoot.bottom <= second.boundsInRoot.top, "Connection labels must not overlap")
             }
             assertTrue(nodes(scene).none { text(it) == "Use existing connection…" })
+        }
+    }
+
+    @Test
+    fun `tile subtype menu fits complete labels on one line`() {
+        val fixture = fixture(asm = false)
+        for (font in FontSize.entries) withScene(font = font, content = {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopEnd) {
+                tilePanel(fixture, initialBlockType = 0xC)
+            }
+        }) { scene, render ->
+            click(nodes(scene).single { text(it) == "Any Weapon (reform, 1x1)" })
+            render()
+
+            val options = nodes(scene).filter { text(it).startsWith("0x0") }
+            assertEquals(12, options.size)
+            for (option in options) {
+                assertFits(option, "$font ${text(option)}")
+                assertEquals(1, layout(option).lineCount, text(option))
+            }
         }
     }
 
@@ -397,9 +418,9 @@ class DoorControlsLayoutTest {
     }
 
     @Composable
-    private fun tilePanel(fixture: Fixture, rooms: List<RoomInfo> = fixture.rooms, initialBts: Int = 0,
+    private fun tilePanel(fixture: Fixture, rooms: List<RoomInfo> = fixture.rooms, initialBts: Int = 0, initialBlockType: Int = 0x9,
         onSource: ((Int) -> Unit)? = null, onArrival: ((Int, Boolean, Int?) -> Unit)? = null) {
-        TilePropertiesPanel(0, 0, 0, 0x9, initialBts, editorState = fixture.editor, romParser = fixture.parser,
+        TilePropertiesPanel(0, 0, 0, initialBlockType, initialBts, editorState = fixture.editor, romParser = fixture.parser,
             rooms = rooms, roomHeader = fixture.room, roomId = fixture.room.roomId, emulatorConnected = false,
             onMoveSamusHere = null, onNavigateToDoorSource = onSource, onNavigateToDoorArrival = onArrival, onDismiss = {})
     }

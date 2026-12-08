@@ -1630,11 +1630,8 @@ class SmeditBuildService(
                         )
                     }
                 }
-                listOf(
-                    EnvironmentalDamagePatch.TEMPERATURE_MENU_ENABLED_KEY,
-                    EnvironmentalDamagePatch.TOURIAN_NO_HEAT_BABY_TO_MB_KEY,
-                    EnvironmentalDamagePatch.TOURIAN_NO_HEAT_ESCAPE_KEY,
-                ).forEach { key -> this[key]?.let { this[key] = it.coerceIn(0, 1) } }
+                (EnvironmentalDamagePatch.TOURIAN_HEAT_OPTION_KEYS + EnvironmentalDamagePatch.TEMPERATURE_MENU_ENABLED_KEY)
+                    .forEach { key -> this[key]?.let { this[key] = it.coerceIn(0, 1) } }
             }
             val fallbackFixedRates = EnvironmentalDamagePatch.FIELDS.associate { field ->
                 val low = context.readWordOrNull(field.lowWordPc)
@@ -1730,6 +1727,7 @@ class SmeditBuildService(
                     noHeatBabyToMotherBrain = EnvironmentalDamagePatch.tourianNoHeatBabyToMotherBrain(normalizedData),
                     noHeatDuringEscape = EnvironmentalDamagePatch.tourianNoHeatDuringEscape(normalizedData),
                     temperatureRuntime = temperatureRuntime,
+                    babyMetroidHeat = EnvironmentalDamagePatch.tourianBabyMetroidHeat(normalizedData),
                 )) {
                     if (writeBytes(
                             context = context,

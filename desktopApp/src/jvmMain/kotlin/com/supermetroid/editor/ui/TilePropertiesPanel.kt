@@ -51,8 +51,11 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -403,13 +406,37 @@ internal fun TilePropertiesPanel(
                             Text("▾", fontSize = LocalEditorTheme.current.fontSize.value.body)
                         }
                     }
-                    DropdownMenu(expanded = btsDropExpanded, onDismissRequest = { btsDropExpanded = false }) {
-                        for ((btsVal, btsOptName) in btsOptions) {
+                    val labels = remember(btsOptions) {
+                        btsOptions.map { (value, name) ->
+                            value to "0x${value.toString(16).uppercase().padStart(2, '0')} $name"
+                        }
+                    }
+                    val labelStyle = MaterialTheme.typography.labelLarge.copy(fontSize = uiFont.body)
+                    val density = LocalDensity.current
+                    val textMeasurer = rememberTextMeasurer()
+                    val itemPadding = 12.dp
+                    val radioSize = 16.dp
+                    val itemSpacing = 6.dp
+                    val menuWidth = remember(labels, labelStyle, density, textMeasurer, panelWidth) {
+                        val labelWidth = labels.maxOf { (_, label) ->
+                            textMeasurer.measure(label, style = labelStyle, maxLines = 1, softWrap = false).size.width
+                        }
+                        val contentWidth = with(density) {
+                            (labelWidth + radioSize.roundToPx() + itemSpacing.roundToPx() + 2 * itemPadding.roundToPx()).toDp()
+                        }
+                        maxOf(panelWidth, contentWidth)
+                    }
+                    DropdownMenu(
+                        expanded = btsDropExpanded,
+                        onDismissRequest = { btsDropExpanded = false },
+                        modifier = Modifier.width(menuWidth),
+                    ) {
+                        for ((btsVal, label) in labels) {
                             DropdownMenuItem(
                                 text = {
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        RadioButton(selected = !propsBtsMixed && propsBts == btsVal, onClick = null, modifier = Modifier.size(16.dp))
-                                        Text("0x${btsVal.toString(16).uppercase().padStart(2, '0')} $btsOptName", fontSize = LocalEditorTheme.current.fontSize.value.body)
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(itemSpacing)) {
+                                        RadioButton(selected = !propsBtsMixed && propsBts == btsVal, onClick = null, modifier = Modifier.size(radioSize))
+                                        Text(label, style = labelStyle, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
                                 },
                                 onClick = {
@@ -420,7 +447,8 @@ internal fun TilePropertiesPanel(
                                         applyProperties(selectedBlockType!!, btsVal)
                                     }
                                 },
-                                modifier = Modifier.height(28.dp)
+                                contentPadding = PaddingValues(horizontal = itemPadding),
+                                modifier = Modifier.height(28.dp),
                             )
                         }
                     }
@@ -1015,7 +1043,7 @@ internal fun TilePropertiesPanel(
                 },
             )
 
-            val plmsHere = editorState.getPlmsAt(blockX, blockY)
+            val plmsHere = editorState.plmsForTileInspection(blockX, blockY)
             val itemPlms = plmsHere.filter { editorState.isEditorItemPlm(it.id) }
             val otherPlms = plmsHere.filter { !editorState.isEditorItemPlm(it.id) }
 

@@ -903,6 +903,21 @@ class EditorStateTest {
             state.selectMetatile(35, gridCols = 32)
             assertEquals(Pair(3, 1), state.tilesetSelStart) // 35 % 32 = 3, 35 / 32 = 1
         }
+
+        @Test
+        fun `shared metatile defaults create solid brushes`() {
+            for (id in listOf(82, 93, 94, 95, 111, 112, 113, 157, 158, 189, 190)) {
+                state.selectMetatile(id)
+                val brush = state.brush!!
+                assertEquals(0x8000 or id, brush.blockWordAt(0, 0), "Metatile $id")
+                assertEquals(0, brush.btsAt(0, 0), "Metatile $id")
+            }
+
+            state.setTileDefault(state.currentTilesetId, 82, blockType = 0xC, bts = 0x01)
+            state.selectMetatile(82)
+            assertEquals(0xC052, state.brush!!.blockWordAt(0, 0))
+            assertEquals(0x01, state.brush!!.btsAt(0, 0))
+        }
     }
 
     // ── Rotate clockwise ─────────────────────────────────────────

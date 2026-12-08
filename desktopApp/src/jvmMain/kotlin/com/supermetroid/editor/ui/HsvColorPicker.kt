@@ -81,6 +81,7 @@ fun HsvColorPicker(
             Canvas(
                 modifier = Modifier
                     .fillMaxSize()
+                    .semantics { contentDescription = "Saturation and brightness" }
                     .onPointerEvent(PointerEventType.Press) { e ->
                         sqDragging = true
                         val pos = e.changes.first().position

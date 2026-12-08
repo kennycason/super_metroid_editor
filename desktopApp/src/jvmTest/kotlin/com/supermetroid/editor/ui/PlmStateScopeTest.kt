@@ -116,6 +116,25 @@ class PlmStateScopeTest {
         assertTrue(editor.workingPlms.none { RomParser.isGatePlm(it.id) })
     }
 
+    @Test fun `tile inspection resolves shot gates on their switch and closed bars`() {
+        val (editor, _) = fixture()
+        editor.addPlm(0xC836, 7, 8, 0)
+        editor.addPlm(0xC83A, 12, 8, 0x0A)
+
+        fun gatesAt(x: Int, y: Int) = editor.plmsForTileInspection(x, y)
+            .filter { RomParser.isGatePlm(it.id) }
+
+        val down = gatesAt(7, 8)
+        val up = gatesAt(12, 8)
+        assertEquals(setOf(0xC82A, 0xC836), down.map { it.id }.toSet())
+        assertEquals(setOf(0xC832, 0xC83A), up.map { it.id }.toSet())
+        for ((x, y) in listOf(6 to 8, 7 to 9, 7 to 12)) assertEquals(down.toSet(), gatesAt(x, y).toSet())
+        for ((x, y) in listOf(13 to 8, 12 to 7, 12 to 4)) assertEquals(up.toSet(), gatesAt(x, y).toSet())
+        for ((x, y) in listOf(8 to 8, 7 to 13, 11 to 8, 12 to 3)) assertTrue(gatesAt(x, y).isEmpty())
+        assertTrue(editor.getPlmsAt(6, 8).none { RomParser.isGatePlm(it.id) })
+        assertTrue(editor.getPlmsAt(7, 9).none { RomParser.isGatePlm(it.id) })
+    }
+
     @Test fun `save last reference release and undo retain manual spawn values`() {
         val (editor, parser) = fixture()
         val helperState = editor.project.rooms.getValue("91F8").states.first { it.sourceStateIndex != editor.currentStateIndex }

@@ -1418,8 +1418,7 @@ internal class RomExporter(
                             0..EnvironmentalDamagePatch.MAX_SCALED_ENERGY_PER_SECOND,
                         )
                     } else if (key == EnvironmentalDamagePatch.TEMPERATURE_MENU_ENABLED_KEY ||
-                        key == EnvironmentalDamagePatch.TOURIAN_NO_HEAT_BABY_TO_MB_KEY ||
-                        key == EnvironmentalDamagePatch.TOURIAN_NO_HEAT_ESCAPE_KEY) {
+                        key in EnvironmentalDamagePatch.TOURIAN_HEAT_OPTION_KEYS) {
                         requireConfigRange(patch, key, value, 0..1)
                     }
                 }
@@ -1576,6 +1575,7 @@ internal class RomExporter(
                             heatedRegionIndexes = heatedRegionIndexes,
                             noHeatBabyToMotherBrain = EnvironmentalDamagePatch.tourianNoHeatBabyToMotherBrain(data),
                             noHeatDuringEscape = EnvironmentalDamagePatch.tourianNoHeatDuringEscape(data),
+                            babyMetroidHeat = EnvironmentalDamagePatch.tourianBabyMetroidHeat(data),
                             hooks = roomLoadHooks,
                             nativeFxLoaderSnes = fxLoaderSnes,
                             paletteFxSpawnerSnes = paletteFxSpawnerSnes,

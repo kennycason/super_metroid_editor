@@ -816,6 +816,41 @@ class EnvironmentalDamageEditorTest {
     }
 
     @Test
+    fun `Baby Metroid Heat leaves Mother Brain and optional escape exclusions in place`() {
+        val patch = EnvironmentalDamagePatch
+        assertFalse(patch.tourianBabyMetroidHeat(emptyMap()))
+        assertTrue(patch.tourianBabyMetroidHeat(mapOf(patch.TOURIAN_BABY_METROID_HEAT_KEY to 1)))
+
+        val rooms = 0x06..0x12
+        for (legacyExclusion in listOf(false, true)) {
+            val excluded = rooms.filter { room ->
+                patch.isTourianHeatExcluded(
+                    areaIndex = patch.TOURIAN_AREA_INDEX,
+                    roomIndex = room,
+                    noHeatBabyToMotherBrain = legacyExclusion,
+                    babyMetroidHeat = true,
+                )
+            }
+            assertEquals(listOf(0x0A), excluded)
+        }
+        val excludedDuringEscape = rooms.filter { room ->
+            patch.isTourianHeatExcluded(
+                areaIndex = patch.TOURIAN_AREA_INDEX,
+                roomIndex = room,
+                noHeatDuringEscape = true,
+                babyMetroidHeat = true,
+            )
+        }
+        assertEquals(listOf(0x0A, 0x0E, 0x0F, 0x10, 0x11), excludedDuringEscape)
+        assertFalse(patch.isTourianHeatExcluded(4, 0x0A, babyMetroidHeat = true))
+
+        val helper = patch.perAreaHeatCheckedWrites(setOf(5), babyMetroidHeat = true).last().bytes
+        assertEquals(listOf(0xAD, 0x9D, 0x07, 0xC9, 0x0A, 0x00, 0xF0), helper.subList(20, 27))
+        val branchTarget = 28 + helper[27].toByte()
+        assertEquals(listOf(0x7A, 0xFA, 0x68, 0x28, 0x6B), helper.drop(branchTarget))
+    }
+
+    @Test
     fun `editor reads all three vanilla rates from ROM`() {
         val parser = TestRomHelper.loadRomParser() ?: return
 
@@ -929,6 +964,7 @@ class EnvironmentalDamageEditorTest {
         val config = mutableMapOf(
             EnvironmentalDamagePatch.PER_AREA_RATES_KEY to 1,
             EnvironmentalDamagePatch.TEMPERATURE_MENU_ENABLED_KEY to 1,
+            EnvironmentalDamagePatch.TOURIAN_BABY_METROID_HEAT_KEY to 1,
             EnvironmentalDamagePatch.areaRateKey("crateria", EnvironmentalDamagePatch.HEAT_KEY) to 1,
             EnvironmentalDamagePatch.areaRateKey("norfair", EnvironmentalDamagePatch.HEAT_KEY) to 3,
             EnvironmentalDamagePatch.areaRateKey("lower_norfair", EnvironmentalDamagePatch.LAVA_KEY) to 60,
@@ -968,8 +1004,15 @@ class EnvironmentalDamageEditorTest {
 
         val built = kotlin.test.assertNotNull(RomExporter(reopened, RomParser(original!!)).build()).resultRom
         val installation = EnvironmentalTemperatureMenuPatch.build(config, menuLabel = "TEMP", presetSettings = presets)
+        val heatWrites = EnvironmentalDamagePatch.perAreaHeatCheckedWrites(
+            heatedRegionIndexes = EnvironmentalDamagePatch.heatedRateRegionIndexes(config),
+            temperatureRuntime = EnvironmentalDamagePatch.temperatureRuntime(
+                installation.tableSnesByHazard, installation.temperatureIndexRoutineSnes,
+            ),
+            babyMetroidHeat = true,
+        )
 
-        installation.writes.forEach { write ->
+        (installation.writes + heatWrites).forEach { write ->
             assertEquals(
                 write.bytes,
                 built.copyOfRange(write.pcOffset, write.pcOffset + write.bytes.size)

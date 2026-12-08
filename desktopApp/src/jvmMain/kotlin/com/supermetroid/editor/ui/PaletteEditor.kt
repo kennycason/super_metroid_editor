@@ -47,18 +47,18 @@ import com.supermetroid.editor.rom.TileGraphics
  *   - Save to Project / Reset to ROM / Restore All Defaults
  */
 @Composable
-fun PaletteEditor(
+internal fun PaletteEditor(
     tileGraphics: TileGraphics?,
     tilesetId: String?,
+    editorState: EditorState,
+    tilesetEditorState: TilesetEditorState,
     hasCustomPalette: Boolean,
     sampledPaletteRow: Int = -1,
     sampledPaletteCol: Int = -1,
     editingEnabled: Boolean = true,
     sourceManaged: Boolean = false,
     ownershipMessage: String? = null,
-    onPaletteSaved: () -> Unit,
     onPaletteReset: () -> Unit,
-    onRefreshNeeded: () -> Unit,
     onColorSelected: (row: Int, col: Int) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
@@ -73,8 +73,10 @@ fun PaletteEditor(
 
     var selectedRow by remember { mutableStateOf(0) }
     var selectedCol by remember { mutableStateOf(1) }
-    var editVersion by remember { mutableStateOf(0) }
     var showHsvPicker by remember { mutableStateOf(true) }
+    val draft = remember(tg) { TilesetPaletteDraft(tg) }
+    tilesetEditorState.previewPalette(draft)
+    val palettes = draft.previewPalettes(editorState.paletteVersion)
 
     // Auto-select palette row/col ONLY when sampled values change (not on every recomposition)
     var lastSampledRow by remember { mutableStateOf(-1) }
@@ -90,42 +92,34 @@ fun PaletteEditor(
 
     // Undo/redo stacks for palette edits
     data class PaletteEdit(val row: Int, val col: Int, val oldBgr555: Int, val newBgr555: Int)
-    val undoStack = remember { mutableStateListOf<PaletteEdit>() }
-    val redoStack = remember { mutableStateListOf<PaletteEdit>() }
+    val undoStack = remember(tg) { mutableStateListOf<PaletteEdit>() }
+    val redoStack = remember(tg) { mutableStateListOf<PaletteEdit>() }
 
-    fun applyColorChange(row: Int, col: Int, newBgr: Int, recordUndo: Boolean = true) {
+    fun applyColorChange(row: Int, col: Int, newBgr: Int) {
         if (!editingEnabled) return
-        if (recordUndo) {
-            val oldBgr = tg.getSnesBgr555(row, col)
-            if (oldBgr == newBgr) return
-            undoStack.add(PaletteEdit(row, col, oldBgr, newBgr))
-            redoStack.clear()
-        }
-        tg.setPaletteEntry(row, col, newBgr)
-        editVersion++
-        onRefreshNeeded()
+        val oldBgr = draft.colorAt(row, col)
+        if (oldBgr == newBgr) return
+        undoStack.add(PaletteEdit(row, col, oldBgr, newBgr))
+        redoStack.clear()
+        draft.setColor(row, col, newBgr)
     }
 
     fun undoPalette() {
         if (undoStack.isEmpty()) return
         val edit = undoStack.removeLast()
-        tg.setPaletteEntry(edit.row, edit.col, edit.oldBgr555)
+        draft.setColor(edit.row, edit.col, edit.oldBgr555)
         redoStack.add(edit)
         selectedRow = edit.row
         selectedCol = edit.col
-        editVersion++
-        onRefreshNeeded()
     }
 
     fun redoPalette() {
         if (redoStack.isEmpty()) return
         val edit = redoStack.removeLast()
-        tg.setPaletteEntry(edit.row, edit.col, edit.newBgr555)
+        draft.setColor(edit.row, edit.col, edit.newBgr555)
         undoStack.add(edit)
         selectedRow = edit.row
         selectedCol = edit.col
-        editVersion++
-        onRefreshNeeded()
     }
 
     Column(
@@ -210,13 +204,10 @@ fun PaletteEditor(
                             fontFamily = FontFamily.Monospace
                         )
                         for (col in 0..15) {
-                            @Suppress("UNUSED_VARIABLE")
-                            val v = editVersion  // force recomposition on edit
-                            val bgr555 = tg.getSnesBgr555(row, col)
                             val isSelected = row == selectedRow && col == selectedCol
                             val isTransparent = col == 0
 
-                            val cellColor = if (bgr555 >= 0) bgr555ToColor(bgr555) else Color.Black
+                            val cellColor = palettes?.get(row)?.get(col)?.let { Color(it) } ?: Color.Black
 
                             Box(
                                 modifier = Modifier
@@ -291,9 +282,7 @@ fun PaletteEditor(
                         color = Color(0xFF6A6F88)
                     )
                 } else {
-                    val bgr555 = remember(selectedRow, selectedCol, editVersion) {
-                        tg.getSnesBgr555(selectedRow, selectedCol)
-                    }
+                    val bgr555 = palettes?.let { draft.colorAt(selectedRow, selectedCol) } ?: -1
                     if (bgr555 >= 0) {
                         if (showHsvPicker) {
                             HsvColorPicker(bgr555, onColorChanged = { newBgr ->
@@ -318,7 +307,9 @@ fun PaletteEditor(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
-            OutlinedButton(onClick = { onPaletteSaved() }, enabled = editingEnabled) {
+            OutlinedButton(onClick = {
+                if (draft.apply(editorState)) tilesetEditorState.refreshGrid(tg)
+            }, enabled = editingEnabled && draft.hasChanges) {
                 Text(if (sourceManaged) "Save to ASM Data" else "Save to Project", fontSize = fs.body)
             }
             if (hasCustomPalette) {
@@ -326,23 +317,11 @@ fun PaletteEditor(
                     onPaletteReset()
                     undoStack.clear()
                     redoStack.clear()
-                    editVersion++
+                    draft.clear()
                 }) {
                     Text(if (sourceManaged) "Restore ASM Data" else "Reset to ROM", fontSize = fs.body)
                 }
             }
         }
     }
-}
-
-/** Convert BGR555 to Compose Color. */
-private fun bgr555ToColor(bgr555: Int): Color {
-    val r5 = bgr555 and 0x1F
-    val g5 = (bgr555 shr 5) and 0x1F
-    val b5 = (bgr555 shr 10) and 0x1F
-    return Color(
-        (r5 shl 3 or (r5 shr 2)) / 255f,
-        (g5 shl 3 or (g5 shr 2)) / 255f,
-        (b5 shl 3 or (b5 shr 2)) / 255f
-    )
 }

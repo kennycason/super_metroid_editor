@@ -1131,9 +1131,13 @@ fun main() = application {
                 }
             }
 
-            // Auto-switch to Palette when sampling a color from the tiles canvas.
-            val sampledRow = editorState.sampledPaletteRow
-            if (sampledRow >= 0 && leftTab == TAB_TILES) tilesetSubTab = 2
+            // A room sample can open the sidebar Palette once when the user enters Tiles.
+            LaunchedEffect(leftTab, editorState.roomPaletteSamplePending) {
+                if (leftTab == TAB_TILES && editorState.roomPaletteSamplePending) {
+                    tilesetSubTab = 2
+                    editorState.consumeRoomPaletteSample()
+                }
+            }
 
             Surface(
                 modifier = Modifier.fillMaxSize(),
@@ -1818,7 +1822,8 @@ fun main() = application {
                         // ── Right canvas + status bar ──
                         Column(modifier = Modifier.fillMaxSize()) {
                             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                                key(leftTab, tilesetSubTab, selectedSpriteIdx) {
+                                // Tilesets and Palette share the canvas and its open pixel editor.
+                                key(leftTab, leftTab == TAB_TILES && tilesetSubTab == 1, selectedSpriteIdx) {
                                 when (leftTab) {
                                     TAB_ROOMS, TAB_ITEMS -> {
                                         val snap = emulatorWorkspaceState.snapshot

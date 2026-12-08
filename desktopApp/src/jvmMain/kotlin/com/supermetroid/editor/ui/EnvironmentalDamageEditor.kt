@@ -273,6 +273,7 @@ fun EnvironmentalDamageEditor(
                     )
                     applyPerAreaRates(false)
                     applyTemperatureMenu(false)
+                    applyTourianOption(EnvironmentalDamagePatch.TOURIAN_BABY_METROID_HEAT_KEY, false)
                     applyTourianOption(
                         EnvironmentalDamagePatch.TOURIAN_NO_HEAT_BABY_TO_MB_KEY,
                         EnvironmentalDamagePatch.DEFAULT_TOURIAN_NO_HEAT_BABY_TO_MB,
@@ -576,17 +577,30 @@ fun EnvironmentalDamageEditor(
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
             ) {
                 Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                    val tourianConfig = patch.configData.orEmpty()
+                    val babyMetroidHeat = EnvironmentalDamagePatch.tourianBabyMetroidHeat(tourianConfig)
                     Text("Tourian Heat Safety", fontWeight = FontWeight.SemiBold)
                     Text(
-                        "These exclusions apply whenever the Tourian heat rate is above 0.",
+                        "These settings apply when the Tourian heat rate is above 0.",
                         fontSize = LocalEditorTheme.current.fontSize.value.body,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Spacer(Modifier.height(8.dp))
                     TourianHeatOptionRow(
+                        label = "Baby Metroid Heat",
+                        detail = "Heat the Baby Metroid room, Seaweed, Recharge, Eye Door, and Rinka Shaft. Mother Brain’s room stays cool.",
+                        checked = babyMetroidHeat,
+                        onCheckedChange = {
+                            applyTourianOption(EnvironmentalDamagePatch.TOURIAN_BABY_METROID_HEAT_KEY, it)
+                        },
+                        testTag = "environmental-tourian-baby-metroid-heat",
+                    )
+                    Divider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.18f))
+                    TourianHeatOptionRow(
                         label = "No heat from Baby to Mother Brain",
-                        detail = "Protect Big Boy/Baby Metroid, Seaweed, Recharge, Mother Brain, Eye Door, and Rinka Shaft.",
-                        checked = EnvironmentalDamagePatch.tourianNoHeatBabyToMotherBrain(patch.configData.orEmpty()),
+                        detail = "Keep this stretch cool when Baby Metroid Heat is off.",
+                        checked = EnvironmentalDamagePatch.tourianNoHeatBabyToMotherBrain(tourianConfig),
+                        enabled = !babyMetroidHeat,
                         onCheckedChange = {
                             applyTourianOption(EnvironmentalDamagePatch.TOURIAN_NO_HEAT_BABY_TO_MB_KEY, it)
                         },
@@ -596,7 +610,7 @@ fun EnvironmentalDamageEditor(
                     TourianHeatOptionRow(
                         label = "No heat during escape",
                         detail = "Disable heat in all four timed Tourian escape rooms.",
-                        checked = EnvironmentalDamagePatch.tourianNoHeatDuringEscape(patch.configData.orEmpty()),
+                        checked = EnvironmentalDamagePatch.tourianNoHeatDuringEscape(tourianConfig),
                         onCheckedChange = {
                             applyTourianOption(EnvironmentalDamagePatch.TOURIAN_NO_HEAT_ESCAPE_KEY, it)
                         },
@@ -626,6 +640,7 @@ private fun TourianHeatOptionRow(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
     testTag: String,
+    enabled: Boolean = true,
 ) {
     Row(
         modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
@@ -643,6 +658,7 @@ private fun TourianHeatOptionRow(
         Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,
+            enabled = enabled,
             modifier = Modifier.testTag(testTag),
         )
     }

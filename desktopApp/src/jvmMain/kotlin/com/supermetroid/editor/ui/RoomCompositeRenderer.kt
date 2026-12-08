@@ -7,6 +7,7 @@ import com.supermetroid.editor.rom.EnemySpritemap
 import com.supermetroid.editor.rom.RomConstants
 import com.supermetroid.editor.rom.RomParser
 import com.supermetroid.editor.rom.RoomRenderData
+import com.supermetroid.editor.rom.ShotGate
 import com.supermetroid.editor.rom.ShipSpritemap
 import com.supermetroid.editor.rom.PirateSpritemap
 import com.supermetroid.editor.rom.RoomBossPreview
@@ -761,6 +762,8 @@ internal fun buildCompositeImage(
         val gateColor = java.awt.Color(0xCC, 0x66, 0xFF)       // purple
         val itemSpriteSheet = ItemSpriteSheetCache.get()
         val itemDefs = buildItemOverlayDefs(customItems)
+        val gateSwitches = data.plmEntries.filter { ShotGate.switchOffsetX(it) != null }
+            .map { Triple(it.x, it.y, it.id) }.toSet()
         for (plm in data.plmEntries) {
             val itemDef = itemDefs[plm.id]
             val isItem = itemDef != null
@@ -768,6 +771,13 @@ internal fun buildCompositeImage(
             val isGate = RomParser.isGatePlm(plm.id)
             val isDoorCap = RomParser.doorCapColor(plm.id) != null
             if (!isItem && !isStation && !isGate && !isDoorCap) continue
+            val gateStep = ShotGate.bodyStepY(plm.id)
+            val pairedSwitchId = when (gateStep) {
+                1 -> 0xC836
+                -1 -> 0xC83A
+                else -> null
+            }
+            if (pairedSwitchId != null && Triple(plm.x, plm.y, pairedSwitchId) in gateSwitches) continue
             val name = when {
                 isItem -> itemDef?.name ?: continue
                 isStation -> RomParser.stationNameForPlm(plm.id) ?: continue
@@ -825,7 +835,12 @@ internal fun buildCompositeImage(
                 val badgeW = textWidth + 6
                 val badgeH = fm.height + 2
                 val bx = (cx - badgeW / 2).coerceIn(0, maxOf(0, data.width - badgeW))
-                val rawBadgeY = if (isItem) cy + 12 else cy - badgeH / 2
+                val rawBadgeY = when {
+                    isItem -> cy + 12
+                    gateStep == -1 || plm.id == 0xC83A -> cy + 8
+                    isGate -> cy - 8 - badgeH
+                    else -> cy - badgeH / 2
+                }
                 val by = rawBadgeY.coerceIn(0, maxOf(0, data.height - badgeH))
                 g2.color = java.awt.Color(0, 0, 0, 200)
                 g2.fillRoundRect(bx, by, badgeW, badgeH, 4, 4)

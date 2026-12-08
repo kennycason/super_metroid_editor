@@ -68,8 +68,7 @@ internal fun patchSettingsDifferFromBaseline(patch: SmPatch, parser: RomParser?)
         return data.keys.any { key ->
             key !in EnvironmentalDamagePatch.FIELDS.map { it.key } &&
                 key != EnvironmentalDamagePatch.PER_AREA_RATES_KEY &&
-                key != EnvironmentalDamagePatch.TOURIAN_NO_HEAT_BABY_TO_MB_KEY &&
-                key != EnvironmentalDamagePatch.TOURIAN_NO_HEAT_ESCAPE_KEY &&
+                key !in EnvironmentalDamagePatch.TOURIAN_HEAT_OPTION_KEYS &&
                 key != EnvironmentalDamagePatch.LEGACY_ALL_ROOMS_HEATED_KEY &&
                 key !in EnvironmentalDamagePatch.AREA_RATE_FIELDS.map { it.key }
         }

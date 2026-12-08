@@ -126,6 +126,7 @@ import com.supermetroid.editor.rom.NspcSequence
 import com.supermetroid.editor.rom.RomConstants
 import com.supermetroid.editor.rom.RomFreeSpaceAllocator
 import com.supermetroid.editor.rom.RomParser
+import com.supermetroid.editor.rom.ShotGate
 import com.supermetroid.editor.rom.SCROLL_EXTENSION_DIRECTIONS
 import com.supermetroid.editor.rom.scrollExtensionConnectsToTrigger
 import com.supermetroid.editor.rom.flattened
@@ -483,6 +484,12 @@ class EditorState(
     /** Last sampled palette row (set by sample tool). Palette editor reads this. */
     var sampledPaletteRow by mutableStateOf(-1)
     var sampledPaletteCol by mutableStateOf(-1)
+    internal var roomPaletteSamplePending by mutableStateOf(false)
+        private set
+
+    internal fun consumeRoomPaletteSample() {
+        roomPaletteSamplePending = false
+    }
 
     /** Incremented when palette colors change — triggers reactive re-read in pixel editor and tileset grid. */
     var paletteVersion by mutableStateOf(0)
@@ -3443,26 +3450,6 @@ class EditorState(
         } catch (_: Exception) { }
     }
 
-    /** Save the current palette to its ASM asset, or to project JSON outside ASM source mode. */
-    fun savePaletteOverride(tilesetId: Int): Boolean {
-        val tg = editorTileGraphics ?: return false
-        val rawBgr = tg.getRawPaletteData() ?: return false
-        if (!saveTilesetPaletteBytes(tilesetId, rawBgr)) return false
-        dirty = true
-        paletteVersion++
-        val affected = tilesetPaletteEditingStatus(tilesetId).affectedTilesetIds.ifEmpty { listOf(tilesetId) }
-        if (currentTilesetId in affected) {
-            tileGraphics?.let {
-                applyCustomPaletteToTileGraphics(it, currentTilesetId)
-                _editVersionState.value++
-            }
-        }
-        if (editorTilesetId in affected && editorTilesetId != tilesetId) {
-            editorTileGraphics?.let { applyCustomPaletteToTileGraphics(it, editorTilesetId) }
-        }
-        return true
-    }
-
     private fun saveTilesetPaletteBytes(tilesetId: Int, rawBgr: ByteArray): Boolean {
         val access = asmTilesetPaletteAccess(tilesetId)
         if (access == null) {
@@ -4803,7 +4790,7 @@ class EditorState(
         editorSelectedMetatile = index
     }
 
-    /** Get the effective default for a metatile: project override > hardcoded > learned > solid. */
+    /** Get the effective default for a metatile: project override > hardcoded > learned > air. */
     fun getEffectiveTileDefault(tilesetId: Int, metatileIndex: Int): TileDefault {
         val projectOverride = project.getTileDefault(tilesetId, metatileIndex)
         if (projectOverride != null) return TileDefault(projectOverride.blockType, projectOverride.bts)
@@ -6472,6 +6459,7 @@ class EditorState(
             val px = (bx * 16) % 16  // sub-pixel position defaults to top-left
             val py = (by * 16) % 16
             sampledPaletteCol = tg.readMetatilePixel(metatileIdx, px, py).coerceIn(0, 15)
+            roomPaletteSamplePending = sampledPaletteRow >= 0
         }
         activeTool = EditorTool.PAINT
     }
@@ -7292,6 +7280,7 @@ class EditorState(
         tilesetSelEnd = null
         sampledPaletteRow = -1
         sampledPaletteCol = -1
+        roomPaletteSamplePending = false
         workingLevelData = null
         originalLevelData = null
         workingBlocksWide = 0
@@ -8882,6 +8871,9 @@ class EditorState(
         )
     }
 
+    internal fun roomHeaderForRender(room: Room, romParser: RomParser): Room =
+        applyCurrentStateData(applyHeaderChanges(room), romParser)
+
     fun readBlockWord(bx: Int, by: Int): Int {
         val data = workingLevelData ?: return 0
         val idx = by * workingBlocksWide + bx
@@ -9495,6 +9487,17 @@ class EditorState(
             }
             false
         }
+
+    internal fun plmsForTileInspection(x: Int, y: Int): List<RomParser.PlmEntry> {
+        val local = getPlmsAt(x, y)
+        val gates = _workingPlms.filter { ShotGate.coversBeyondAnchor(it, x, y) }
+        if (gates.isEmpty()) return local
+        val partners = gates.flatMap { gate ->
+            val ids = gatePartnerIds(gate.id)
+            _workingPlms.filter { it.id in ids && it.x == gate.x && it.y == gate.y }
+        }
+        return local + (gates + partners).distinct().filterNot { it in local }
+    }
 
     /**
      * Resolve the canonical PLM anchor for a door cap selected on or near a

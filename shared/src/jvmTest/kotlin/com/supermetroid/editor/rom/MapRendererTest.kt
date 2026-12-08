@@ -173,6 +173,40 @@ class MapRendererTest {
             val result = mr.renderRoom(room)!!
             assertNotNull(result.enemyEntries)
         }
+
+        @Test
+        fun `Kronic Boost draws the switch and all four gate segments from room PLMs`() {
+            val parser = TestRomHelper.requireRomParser()
+            val room = requireNotNull(parser.readRoomHeader(0xAE74))
+            val level = parser.decompressLZ2(room.levelDataPtr)
+            val plms = parser.parsePlmSet(room.plmSetPtr)
+            val mr = MapRenderer(parser)
+            val closed = requireNotNull(mr.renderRoom(room))
+            val open = requireNotNull(mr.renderRoomFromLevelData(room, level, plms.map {
+                if (it.id == 0xC82A) it.copy(id = 0xC826) else it
+            }))
+            val withoutGate = requireNotNull(mr.renderRoomFromLevelData(room, level, plms.filterNot {
+                RomParser.isGatePlm(it.id)
+            }))
+
+            fun block(data: RoomRenderData, x: Int, y: Int) = IntArray(16 * 16) { i ->
+                data.pixels[(y * 16 + i / 16) * data.width + x * 16 + i % 16]
+            }
+
+            val graphics = TileGraphics(parser)
+            assertTrue(graphics.loadTileset(room.tileset))
+            val blueSwitch = requireNotNull(graphics.renderMetatile(0xDB))
+                .map { if (it == 0) RomConstants.ROM_BG_COLOR else it }.toIntArray()
+            assertArrayEquals(blueSwitch, block(closed, 6, 20))
+            assertArrayEquals(blueSwitch, block(open, 6, 20))
+            assertFalse(blueSwitch.contentEquals(block(withoutGate, 6, 20)))
+            for (y in 21..24) {
+                assertTrue(block(open, 7, y).all { it == RomConstants.ROM_BG_COLOR })
+                assertFalse(block(closed, 7, y).contentEquals(block(open, 7, y)), "Missing gate segment at row $y")
+            }
+            assertArrayEquals(withoutGate.blockTypes, closed.blockTypes)
+            assertArrayEquals(withoutGate.btsData, closed.btsData)
+        }
     }
 
     // ── renderRoomFromLevelData ──────────────────────────────────

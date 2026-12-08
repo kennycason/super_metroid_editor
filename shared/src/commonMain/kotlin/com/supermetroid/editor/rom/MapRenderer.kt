@@ -23,6 +23,18 @@ class MapRenderer(private val romParser: RomParser, customTileGraphics: TileGrap
     }
     
     private val tileGraphics = customTileGraphics ?: TileGraphics(romParser)
+
+    // Initially closed gate projectiles use the common OBJ tiles and palette 5.
+    private val closedGateSprites by lazy {
+        runCatching {
+            val tiles = RomVisualAssets.raw(romParser, 0x9AD200, 0x2000)
+            val palette = RomVisualAssets.palette(romParser, 0x9A81A0, 16)
+            val decoder = EnemySpritemap(romParser)
+            mapOf(0xC82A to 0x8DB512, 0xC832 to 0x8DB54C).mapValues { (_, address) ->
+                decoder.parseSpritemap(address)?.let { decoder.renderSpritemap(it, tiles, palette) }
+            }
+        }.getOrDefault(emptyMap())
+    }
     
     /**
      * Classify block types into visual categories for rendering.
@@ -101,8 +113,9 @@ class MapRenderer(private val romParser: RomParser, customTileGraphics: TileGrap
         val pixels = mode7Pixels ?: IntArray(pixelWidth * pixelHeight).also { it.fill(bgColor) }
         val btsDataStart = tileDataStart + layer1Size
         
-        // Parse PLM set for door cap coloring and item positions
+        // Use the active state's PLMs for gate graphics, door cap colors, and item positions.
         val plms = plmOverrides ?: romParser.parsePlmSet(room.plmSetPtr)
+        val gateBlocks = if (hasTileGraphics && mode7Pixels == null) gateBlockWords(plms) else emptyMap()
         // Build map: block (x,y) → door cap ARGB color
         val doorCapColors = mutableMapOf<Long, Int>()
         for (plm in plms) {
@@ -122,7 +135,10 @@ class MapRenderer(private val romParser: RomParser, customTileGraphics: TileGrap
             
             val lo = levelData[dataOffset].toInt() and 0xFF
             val hi = levelData[dataOffset + 1].toInt() and 0xFF
-            val blockWord = (hi shl 8) or lo
+            val bx = tileIdx % blocksWide
+            val by = tileIdx / blocksWide
+            val key = packXY(bx, by)
+            val blockWord = gateBlocks[key] ?: ((hi shl 8) or lo)
             
             val blockType = (blockWord shr 12) and 0x0F
             val rawMetatileIndex = blockWord and 0x03FF
@@ -130,8 +146,6 @@ class MapRenderer(private val romParser: RomParser, customTileGraphics: TileGrap
             val hFlip = (blockWord shr 10) and 1
             val vFlip = (blockWord shr 11) and 1
             
-            val bx = tileIdx % blocksWide
-            val by = tileIdx / blocksWide
             val px = bx * BLOCK_SIZE
             val py = by * BLOCK_SIZE
             
@@ -161,11 +175,12 @@ class MapRenderer(private val romParser: RomParser, customTileGraphics: TileGrap
             }
             
             // Tint door cap blocks: recolor blue pixels to the correct door color
-            val capColor = doorCapColors[packXY(bx, by)]
+            val capColor = doorCapColors[key]
             if (capColor != null && capColor != RomParser.DOOR_CAP_BLUE) {
                 tintDoorCap(pixels, pixelWidth, pixelHeight, px, py, capColor)
             }
         }
+        if (mode7Pixels == null) drawClosedGateBodies(plms, pixels, pixelWidth, pixelHeight)
         
         // Parse block types, BTS data, and H-flip flags for overlay system.
         val blockTypes = IntArray(totalBlocks)
@@ -199,6 +214,45 @@ class MapRenderer(private val romParser: RomParser, customTileGraphics: TileGrap
 
         return RoomRenderData(pixelWidth, pixelHeight, pixels, blocksWide, blocksTall, blockTypes, btsBytes,
             hFlipFlags = hFlipFlags, itemBlocks = itemBlockSet, plmEntries = plms, enemyEntries = enemies)
+    }
+
+    /** Initial gate draw instructions in bank $84 ($A517–$A675). */
+    private fun gateBlockWords(plms: List<RomParser.PlmEntry>): Map<Long, Int> = buildMap {
+        for (plm in plms) {
+            val stepY = ShotGate.bodyStepY(plm.id)
+            if (stepY != null) {
+                val anchor = packXY(plm.x, plm.y)
+                if (anchor !in this) put(anchor, 0xC0D6)
+                for (i in 1..ShotGate.BODY_LENGTH) {
+                    // The gate projectile supplies the bars. Its BG blocks use empty art.
+                    put(packXY(plm.x, plm.y + i * stepY), TileGraphics.AIR_METATILE_INDEX)
+                }
+            }
+            val switchX = ShotGate.switchOffsetX(plm) ?: continue
+            val vFlip = if (plm.id == 0xC83A) 0x0800 else 0
+            val hFlip = if (switchX > 0) 0x0400 else 0
+            // Blue, pink, green, yellow (selector order).
+            val metatile = 0xDB - plm.param / 4
+            put(packXY(plm.x, plm.y), 0x80D6 or vFlip)
+            put(packXY(plm.x + switchX, plm.y), 0xC000 or metatile or hFlip or vFlip)
+        }
+    }
+
+    private fun drawClosedGateBodies(plms: List<RomParser.PlmEntry>, pixels: IntArray, width: Int, height: Int) {
+        for (plm in plms) {
+            if (!ShotGate.isClosedBody(plm.id)) continue
+            val sprite = closedGateSprites[plm.id] ?: continue
+            val stepY = ShotGate.bodyStepY(plm.id) ?: continue
+            val left = plm.x * BLOCK_SIZE - sprite.originX
+            // Bank $86 starts the closed projectile 64px from the PLM anchor.
+            val top = (plm.y + stepY * ShotGate.BODY_LENGTH) * BLOCK_SIZE - sprite.originY
+            for (y in 0 until sprite.height) {
+                for (x in 0 until sprite.width) {
+                    val color = sprite.pixels[y * sprite.width + x]
+                    if (color != 0) setPixel(pixels, width, height, left + x, top + y, color)
+                }
+            }
+        }
     }
     
     /** Pack two ints into a Long key for map lookup. */

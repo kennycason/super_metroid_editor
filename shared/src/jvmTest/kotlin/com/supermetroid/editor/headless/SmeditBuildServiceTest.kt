@@ -453,6 +453,7 @@ class SmeditBuildServiceTest {
         val config = mapOf(
             EnvironmentalDamagePatch.PER_AREA_RATES_KEY to 1,
             EnvironmentalDamagePatch.TEMPERATURE_MENU_ENABLED_KEY to 1,
+            EnvironmentalDamagePatch.TOURIAN_BABY_METROID_HEAT_KEY to 1,
             EnvironmentalDamagePatch.areaRateKey("norfair", EnvironmentalDamagePatch.HEAT_KEY) to 3,
             EnvironmentalDamagePatch.temperatureRateKey(
                 "hottest",
@@ -481,7 +482,14 @@ class SmeditBuildServiceTest {
         val original = TestRomHelper.requireRomBytes()
         val result = SmeditBuildService().build(original, request)
         val installation = EnvironmentalTemperatureMenuPatch.build(config, menuLabel = "TEMP", presetSettings = presets)
-        installation.writes.forEach { write ->
+        val heatWrites = EnvironmentalDamagePatch.perAreaHeatCheckedWrites(
+            heatedRegionIndexes = EnvironmentalDamagePatch.heatedRateRegionIndexes(config),
+            temperatureRuntime = EnvironmentalDamagePatch.temperatureRuntime(
+                installation.tableSnesByHazard, installation.temperatureIndexRoutineSnes,
+            ),
+            babyMetroidHeat = true,
+        )
+        (installation.writes + heatWrites).forEach { write ->
             assertEquals(
                 write.bytes,
                 result.romBytes.copyOfRange(write.pcOffset, write.pcOffset + write.bytes.size)
@@ -1520,6 +1528,12 @@ class SmeditBuildServiceTest {
         assertEquals(0, noBabyRescue.defaultValue)
         assertEquals(listOf("Disabled", "Enabled"), noBabyRescue.choices.map { it.label })
         assertEquals(15, babyMetroid.fields.first { it.key == "opening_rush_agility" }.max)
+        val babyHeat = environmentalDamage.fields.first {
+            it.key == EnvironmentalDamagePatch.TOURIAN_BABY_METROID_HEAT_KEY
+        }
+        assertEquals("Baby Metroid Heat", babyHeat.label)
+        assertEquals(0, babyHeat.defaultValue)
+        assertTrue(babyHeat.description.contains("Mother Brain's room stays cool"))
         val noBabyHeat = environmentalDamage.fields.first {
             it.key == EnvironmentalDamagePatch.TOURIAN_NO_HEAT_BABY_TO_MB_KEY
         }

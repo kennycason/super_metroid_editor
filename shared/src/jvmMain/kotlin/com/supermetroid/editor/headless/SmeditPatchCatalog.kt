@@ -1027,13 +1027,26 @@ object SmeditPatchCatalog {
                     SmeditConfigChoiceSchema("Enabled", 1),
                 ),
             ) + SmeditConfigFieldSchema(
+                key = EnvironmentalDamagePatch.TOURIAN_BABY_METROID_HEAT_KEY,
+                label = "Baby Metroid Heat",
+                type = "enum",
+                min = 0,
+                max = 1,
+                defaultValue = 0,
+                description = "Use Tourian heat in Big Boy/Baby Metroid, Seaweed, Recharge, Eye Door, and Rinka Shaft. Mother Brain's room stays cool.",
+                category = "Tourian Heat Safety",
+                choices = listOf(
+                    SmeditConfigChoiceSchema("Disabled", 0),
+                    SmeditConfigChoiceSchema("Enabled", 1),
+                ),
+            ) + SmeditConfigFieldSchema(
                 key = EnvironmentalDamagePatch.TOURIAN_NO_HEAT_BABY_TO_MB_KEY,
                 label = "No Tourian Heat: Baby to Mother Brain",
                 type = "enum",
                 min = 0,
                 max = 1,
                 defaultValue = 1,
-                description = "When Tourian heat is positive, protect Big Boy/Baby Metroid, Seaweed, Recharge, Mother Brain, Eye Door, and Rinka Shaft.",
+                description = "When Baby Metroid Heat is off, protect Big Boy/Baby Metroid, Seaweed, Recharge, Mother Brain, Eye Door, and Rinka Shaft.",
                 category = "Tourian Heat Safety",
                 choices = listOf(
                     SmeditConfigChoiceSchema("Disabled", 0),

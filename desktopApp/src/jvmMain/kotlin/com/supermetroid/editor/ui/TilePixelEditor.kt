@@ -37,11 +37,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
@@ -55,6 +53,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
@@ -62,6 +61,8 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -69,7 +70,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.supermetroid.editor.asm.AsmTilesetGraphicsKind
 import com.supermetroid.editor.rom.TileGraphics
-import kotlinx.coroutines.launch
 import java.awt.image.BufferedImage
 import java.util.LinkedList
 
@@ -87,8 +87,9 @@ fun TilePixelEditor(
     val density = LocalDensity.current.density
 
     // Whole 16x16 metatile being edited
+    val tilesetId = editorState.editorTilesetId
     val metatileIdx = editorState.editorSelectedMetatile
-    val metaWords = remember(metatileIdx) { tileGraphics.getMetatileWords(metatileIdx) }
+    val metaWords = remember(tileGraphics, metatileIdx) { tileGraphics.getMetatileWords(metatileIdx) }
     val defaultPalRow = metaWords?.let { (it[0] shr 10) and 7 } ?: 0
 
     // Drawing state
@@ -106,10 +107,9 @@ fun TilePixelEditor(
     var pendingEdits by remember { mutableStateOf(mutableListOf<PixelEdit>()) }
     var isDrawing by remember { mutableStateOf(false) }
 
-    @Suppress("UNUSED_VARIABLE")
-    val palVer = editorState.paletteVersion  // observe palette changes from left-column editor
-    val palettes = tileGraphics.getPalettes()
-    val paletteStatus = editorState.tilesetPaletteEditingStatus(editorState.editorTilesetId)
+    val paletteDraft = remember(tileGraphics) { TilesetPaletteDraft(tileGraphics) }
+    val palettes = paletteDraft.previewPalettes(editorState.paletteVersion)
+    val paletteStatus = editorState.tilesetPaletteEditingStatus(tilesetId)
     val editedKinds = metaWords?.map { word ->
         if (tileGraphics.tileSource(word and 0x3FF) == TileGraphics.TileSource.CRE) {
             AsmTilesetGraphicsKind.COMMON_TILES
@@ -125,21 +125,17 @@ fun TilePixelEditor(
         .distinct()
         .joinToString("\n")
         .ifBlank { "These tiles use a custom ASM source shape." }
-    val coroutineScope = rememberCoroutineScope()
+    val canApply = graphicsEditable || (paletteStatus.editable && paletteDraft.hasChanges)
     val focusRequester = remember { FocusRequester() }
 
     // Sync selection from left-column palette editor (via editorState.sampledPaletteRow/Col)
     val extRow = editorState.sampledPaletteRow
     val extCol = editorState.sampledPaletteCol
-    var lastExtRow by remember { mutableStateOf(-1) }
-    var lastExtCol by remember { mutableStateOf(-1) }
-    if (extRow in 0..7 && (extRow != lastExtRow || extCol != lastExtCol)) {
-        selectedPalRow = extRow
-        lastExtRow = extRow
-        if (extCol in 1..15) {
-            selectedColorIdx = extCol
+    LaunchedEffect(extRow, extCol) {
+        if (extRow in 0..7) {
+            selectedPalRow = extRow
+            if (extCol in 0..15) selectedColorIdx = extCol
         }
-        lastExtCol = extCol
     }
 
     fun commitPending() {
@@ -162,6 +158,7 @@ fun TilePixelEditor(
     }
 
     fun undo() {
+        stopDrawing()
         if (undoStack.isEmpty()) return
         val batch = undoStack.removeLast()
         for (e in batch.reversed()) tileGraphics.writePixelIndex(e.tileNum, e.x, e.y, e.oldIdx)
@@ -170,6 +167,7 @@ fun TilePixelEditor(
     }
 
     fun redo() {
+        stopDrawing()
         if (redoStack.isEmpty()) return
         val batch = redoStack.removeLast()
         for (e in batch) tileGraphics.writePixelIndex(e.tileNum, e.x, e.y, e.newIdx)
@@ -221,32 +219,42 @@ fun TilePixelEditor(
 
     fun eyedrop(px: Int, py: Int) {
         if (px !in 0..15 || py !in 0..15 || metatileIdx < 0) return
-        val idx = tileGraphics.readMetatilePixel(metatileIdx, px, py)
-        selectedColorIdx = idx
+        selectedColorIdx = tileGraphics.readMetatilePixel(metatileIdx, px, py)
         selectedPalRow = tileGraphics.getMetatilePixelPaletteRow(metatileIdx, px, py)
-        // Sync to EditorState so left-column Palette Editor can follow
-        editorState.sampledPaletteRow = selectedPalRow
-        editorState.sampledPaletteCol = idx
         activeTool = PixelTool.PENCIL
     }
 
-    // Persist edits when user navigates away or closes (metatile can touch both var and CRE)
-    fun persistEdits() {
-        commitPending()
+    fun stagePaletteColor(color: Int) {
+        paletteDraft.setColor(selectedPalRow, selectedColorIdx, color)
+    }
+
+    // A metatile can reference both area and common graphics.
+    fun persistPixelEdits(): Boolean {
+        stopDrawing()
         val touchedTiles = (undoStack.flatten() + redoStack.flatten()).map(PixelEdit::tileNum).toSet()
-        val varRaw = tileGraphics.getRawVarGfx()
-        val creRaw = tileGraphics.getRawCreGfx()
-        if (varRaw != null && touchedTiles.any { tileGraphics.tileSource(it) == TileGraphics.TileSource.AREA }) {
-            editorState.saveTilesetGraphicsOverride(AsmTilesetGraphicsKind.AREA_TILES, varRaw)
+        if (touchedTiles.any { tileGraphics.tileSource(it) == TileGraphics.TileSource.AREA }) {
+            val raw = tileGraphics.getRawVarGfx()
+            if (raw != null && !editorState.saveTilesetGraphicsOverride(AsmTilesetGraphicsKind.AREA_TILES, raw, tilesetId)) {
+                return false
+            }
         }
-        if (creRaw != null && touchedTiles.any { tileGraphics.tileSource(it) == TileGraphics.TileSource.CRE }) {
-            editorState.saveTilesetGraphicsOverride(AsmTilesetGraphicsKind.COMMON_TILES, creRaw)
+        if (touchedTiles.any { tileGraphics.tileSource(it) == TileGraphics.TileSource.CRE }) {
+            val raw = tileGraphics.getRawCreGfx()
+            if (raw != null && !editorState.saveTilesetGraphicsOverride(AsmTilesetGraphicsKind.COMMON_TILES, raw, tilesetId)) {
+                return false
+            }
         }
+        return true
+    }
+
+    fun applyEdits() {
+        if (graphicsEditable && !persistPixelEdits()) return
+        if (!paletteDraft.apply(editorState)) return
+        tilesetEditorState.refreshGrid(tileGraphics)
     }
 
     Column(modifier = modifier.fillMaxSize().background(Color(0xFF1A1A2E))
         .focusRequester(focusRequester)
-        .focusable()
         .onKeyEvent { event ->
             if (event.type == androidx.compose.ui.input.key.KeyEventType.KeyDown) {
                 val ctrl = event.isCtrlPressed || event.isMetaPressed
@@ -257,14 +265,17 @@ fun TilePixelEditor(
                         if (!ctrl) { activeTool = PixelTool.FILL; true } else false
                     }
                     androidx.compose.ui.input.key.Key.I -> { activeTool = PixelTool.EYEDROPPER; true }
-                    androidx.compose.ui.input.key.Key.Z -> if (ctrl) { undo(); true } else false
+                    androidx.compose.ui.input.key.Key.Z -> if (ctrl) {
+                        if (event.isShiftPressed) redo() else undo()
+                        true
+                    } else false
                     androidx.compose.ui.input.key.Key.Y -> if (ctrl) { redo(); true } else false
                     androidx.compose.ui.input.key.Key.Equals -> { zoomLevel = (zoomLevel + 4).coerceAtMost(48); true }
                     androidx.compose.ui.input.key.Key.Minus -> { zoomLevel = (zoomLevel - 4).coerceAtLeast(8); true }
                     else -> false
                 }
             } else false
-        }
+        }.focusable()
     ) {
         // ── Toolbar (match Rooms/Tileset: MaterialTheme, FilterChip, IconButton) ──
         Surface(
@@ -301,19 +312,33 @@ fun TilePixelEditor(
                 FilterChip(
                     selected = activeTool == PixelTool.EYEDROPPER,
                     onClick = { activeTool = PixelTool.EYEDROPPER },
-                    label = { Icon(Icons.Default.Colorize, null, Modifier.size(14.dp)) },
+                    label = { Icon(Icons.Default.Colorize, "Eyedropper", Modifier.size(14.dp)) },
                     modifier = Modifier.height(28.dp)
                 )
 
                 Text("│", fontSize = 10.sp, color = MaterialTheme.colorScheme.outlineVariant)
 
                 // Undo/Redo (IconButton like Rooms)
-                IconButton(onClick = { undo() }, enabled = undoStack.isNotEmpty(), modifier = Modifier.size(28.dp)) {
+                IconButton(
+                    onClick = {
+                        focusRequester.requestFocus()
+                        undo()
+                    },
+                    enabled = undoStack.isNotEmpty(),
+                    modifier = Modifier.size(28.dp),
+                ) {
                     Icon(Icons.Default.Undo, "Undo", Modifier.size(16.dp),
                         tint = if (undoStack.isNotEmpty()) MaterialTheme.colorScheme.onSurface
                         else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f))
                 }
-                IconButton(onClick = { redo() }, enabled = redoStack.isNotEmpty(), modifier = Modifier.size(28.dp)) {
+                IconButton(
+                    onClick = {
+                        focusRequester.requestFocus()
+                        redo()
+                    },
+                    enabled = redoStack.isNotEmpty(),
+                    modifier = Modifier.size(28.dp),
+                ) {
                     Icon(Icons.Default.Redo, "Redo", Modifier.size(16.dp),
                         tint = if (redoStack.isNotEmpty()) MaterialTheme.colorScheme.onSurface
                         else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f))
@@ -339,20 +364,16 @@ fun TilePixelEditor(
 
                 Spacer(Modifier.weight(1f))
 
-                // Apply & Close (Surface like Tileset Export/Import) — 9.sp to match Grid, avoid cut-off
                 Surface(
-                    modifier = Modifier.height(28.dp).clickable(enabled = graphicsEditable) {
-                        persistEdits()
-                        coroutineScope.launch { tilesetEditorState.gridData = tileGraphics.renderTilesetGrid() }
-                    },
+                    modifier = Modifier.height(28.dp).clickable(enabled = canApply, onClick = ::applyEdits),
                     shape = MaterialTheme.shapes.small,
-                    color = if (graphicsEditable) MaterialTheme.colorScheme.primary
+                    color = if (canApply) MaterialTheme.colorScheme.primary
                         else MaterialTheme.colorScheme.surfaceVariant
                 ) {
                     Text(
                         "Apply",
                         fontSize = 9.sp,
-                        color = if (graphicsEditable) MaterialTheme.colorScheme.onPrimary
+                        color = if (canApply) MaterialTheme.colorScheme.onPrimary
                             else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 0.dp),
                     )
@@ -402,8 +423,10 @@ fun TilePixelEditor(
                 val canvasSize = 16 * zoomLevel
                 var hoverPixel by remember { mutableStateOf<Pair<Int, Int>?>(null) }
 
-                // key forces Canvas recreation when palette data or selection changes
-                key(palVer, editVersion, selectedPalRow) {
+                // Update the preview data while keeping the pointer handlers attached across a stroke.
+                val pixelIndices = remember(tileGraphics, metatileIdx, editVersion) {
+                    IntArray(16 * 16) { i -> tileGraphics.readMetatilePixel(metatileIdx, i % 16, i / 16) }
+                }
                 Box(
                     modifier = Modifier
                         .size(canvasSize.dp + if (showGrid) 1.dp else 0.dp)
@@ -412,6 +435,7 @@ fun TilePixelEditor(
                     Canvas(
                         modifier = Modifier
                             .fillMaxSize()
+                            .semantics { contentDescription = "Metatile pixel canvas" }
                             .pointerHoverIcon(PixelEditorCursors.forPixelTool(activeTool))
                             .onPointerEvent(PointerEventType.Press) { event ->
                                 if (!isPrimaryPointerPress(event.nativeEvent)) return@onPointerEvent
@@ -462,8 +486,9 @@ fun TilePixelEditor(
 
                         for (y in 0..15) {
                             for (x in 0..15) {
-                                val idx = tileGraphics.readMetatilePixel(metatileIdx, x, y)
-                                val argb = if (idx == 0) null else pal[selectedPalRow][idx]
+                                val idx = pixelIndices[y * 16 + x]
+                                val paletteRow = tileGraphics.getMetatilePixelPaletteRow(metatileIdx, x, y)
+                                val argb = if (idx == 0) null else pal[paletteRow][idx]
                                 val left = x * cellW
                                 val top = y * cellH
 
@@ -503,14 +528,13 @@ fun TilePixelEditor(
                         }
                     }
                 }
-                } // key(palVer, editVersion)
 
                 // Hover info
                 val hp = hoverPixel
                 if (hp != null && metatileIdx >= 0) {
                     val idx = tileGraphics.readMetatilePixel(metatileIdx, hp.first, hp.second)
                     val palRow = tileGraphics.getMetatilePixelPaletteRow(metatileIdx, hp.first, hp.second)
-                    val snBgr = tileGraphics.getSnesBgr555(palRow, idx)
+                    val snBgr = paletteDraft.colorAt(palRow, idx)
                     Text(
                         "Pixel (${hp.first}, ${hp.second})  |  Index: $idx  |  SNES: \$${snBgr.toString(16).uppercase().padStart(4, '0')}",
                         fontSize = 9.sp, color = Color(0xFF8890A8),
@@ -538,7 +562,7 @@ fun TilePixelEditor(
                     val ar = (activeArgb shr 16) and 0xFF
                     val ag = (activeArgb shr 8) and 0xFF
                     val ab = activeArgb and 0xFF
-                    val snVal = tileGraphics.getSnesBgr555(selectedPalRow, selectedColorIdx)
+                    val snVal = paletteDraft.colorAt(selectedPalRow, selectedColorIdx)
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -619,8 +643,6 @@ fun TilePixelEditor(
                                             focusRequester.requestFocus()
                                             selectedPalRow = palRow
                                             selectedColorIdx = colIdx
-                                            editorState.sampledPaletteRow = palRow
-                                            editorState.sampledPaletteCol = colIdx
                                         }
                                 ) {
                                     if (colIdx == 0 && isSelected) {
@@ -665,20 +687,12 @@ fun TilePixelEditor(
                 } else if (selectedColorIdx == 0) {
                     Text("Index 0 is transparent (cannot edit)", fontSize = 9.sp, color = Color(0xFF6A6F88))
                 } else if (palettes != null) {
-                    val bgr555 = tileGraphics.getSnesBgr555(selectedPalRow, selectedColorIdx)
+                    val bgr555 = paletteDraft.colorAt(selectedPalRow, selectedColorIdx)
                     if (bgr555 >= 0) {
                         if (showHsvPicker) {
-                            HsvColorPicker(bgr555, onColorChanged = { newBgr ->
-                                tileGraphics.setPaletteEntry(selectedPalRow, selectedColorIdx, newBgr)
-                                editorState.paletteVersion++
-                                editVersion++
-                            })
+                            HsvColorPicker(bgr555, onColorChanged = ::stagePaletteColor)
                         } else {
-                            SnesBgr555Editor(bgr555) { newBgr ->
-                                tileGraphics.setPaletteEntry(selectedPalRow, selectedColorIdx, newBgr)
-                                editorState.paletteVersion++
-                                editVersion++
-                            }
+                            SnesBgr555Editor(bgr555, onColorChanged = ::stagePaletteColor)
                         }
                     }
                 }
@@ -691,8 +705,9 @@ fun TilePixelEditor(
                 Spacer(Modifier.height(4.dp))
                 val shortcuts = listOf(
                     "D" to "Pencil", "E" to "Eraser", "G" to "Fill",
-                    "I" to "Eyedropper", "X" to "Swap fg/bg",
-                    "Ctrl+Z" to "Undo", "Ctrl+Y" to "Redo",
+                    "I" to "Eyedropper",
+                    "Ctrl/⌘+Z" to "Undo", "Ctrl/⌘+Y" to "Redo",
+                    "Shift+Ctrl/⌘+Z" to "Redo",
                     "+/-" to "Zoom"
                 )
                 for ((key, desc) in shortcuts) {
@@ -701,35 +716,13 @@ fun TilePixelEditor(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(key, fontSize = 8.sp, color = Color(0xFFFFD54F),
-                            fontFamily = FontFamily.Monospace, modifier = Modifier.width(50.dp),
+                            fontFamily = FontFamily.Monospace, modifier = Modifier.width(80.dp),
                             textAlign = TextAlign.End)
                         Text(desc, fontSize = 8.sp, color = Color(0xFF8890A8))
                     }
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun SnesColorEditor(
-    tileGraphics: TileGraphics,
-    palRow: Int,
-    colIdx: Int,
-    onColorChanged: () -> Unit
-) {
-    val fs = LocalEditorTheme.current.fontSize.value
-    if (colIdx == 0) {
-        Text("Index 0 is transparent (cannot edit)", fontSize = fs.detail, color = Color(0xFF6A6F88))
-        return
-    }
-
-    val bgr555 = tileGraphics.getSnesBgr555(palRow, colIdx)
-    if (bgr555 < 0) return
-
-    SnesBgr555Editor(bgr555) { newBgr ->
-        tileGraphics.setPaletteEntry(palRow, colIdx, newBgr)
-        onColorChanged()
     }
 }
 
@@ -811,6 +804,7 @@ internal fun SnesChannelSlider(
             modifier = Modifier
                 .weight(1f).height(18.dp)
                 .clip(RoundedCornerShape(3.dp))
+                .semantics { contentDescription = "$label channel" }
                 .onPointerEvent(PointerEventType.Press) { event ->
                     isDragging = true
                     val v = posToValue(event.changes.first().position.x)

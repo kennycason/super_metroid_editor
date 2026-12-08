@@ -64,8 +64,10 @@ fun TilesetPreview(
     var isDragging by remember { mutableStateOf(false) }
 
     val gfxVersion = editorState?.editVersion ?: 0
+    val paletteVersion = editorState?.paletteVersion ?: 0
+    val currentRoomTileset = editorState?.currentTilesetId?.takeIf { room?.getRoomIdAsInt() == editorState.currentRoomId }
 
-    LaunchedEffect(room?.id, romParser, gfxVersion) {
+    LaunchedEffect(room?.id, romParser, gfxVersion, paletteVersion, currentRoomTileset) {
         gridData = null; tilesetId = null; errorMessage = null
         if (room == null || romParser == null) return@LaunchedEffect
         isLoading = true
@@ -73,12 +75,13 @@ fun TilesetPreview(
             val roomId = room.getRoomIdAsInt()
             val header = withContext(Dispatchers.Default) { romParser.readRoomHeader(roomId) }
             if (header == null) { errorMessage = "Room header not found"; return@LaunchedEffect }
-            tilesetId = header.tileset
+            val id = currentRoomTileset ?: header.tileset
+            tilesetId = id
             val tg = TileGraphics(romParser)
-            if (!withContext(Dispatchers.Default) { tg.loadTileset(header.tileset) }) {
+            if (!withContext(Dispatchers.Default) { tg.loadTileset(id) }) {
                 errorMessage = "Failed to load tileset"; return@LaunchedEffect
             }
-            editorState?.applyCustomGfxToTileGraphics(tg, header.tileset)
+            editorState?.applyCustomGfxToTileGraphics(tg, id)
             gridData = withContext(Dispatchers.Default) { tg.renderTilesetGrid() }
         } catch (e: Exception) { errorMessage = e.message ?: "Error" } finally { isLoading = false }
     }

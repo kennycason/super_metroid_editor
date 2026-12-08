@@ -269,6 +269,10 @@ class TileGraphics(private val romParser: RomParser) {
 
     fun renderMetatileWords(words: IntArray): IntArray? {
         val pal = cachedPalette ?: return null
+        return renderMetatileWords(words, pal)
+    }
+
+    private fun renderMetatileWords(words: IntArray, pal: Array<IntArray>): IntArray? {
         if (rawTileData == null || words.size != 4) return null
 
         val pixels = IntArray(16 * 16)
@@ -308,8 +312,10 @@ class TileGraphics(private val romParser: RomParser) {
      * Layout: 32 columns × 32 rows of 16×16 metatiles → 512×512 pixels.
      * Returns null if tileset is not loaded.
      */
-    fun renderTilesetGrid(): TilesetGridData? {
-        if (metatiles == null || cachedTilesetId < 0) return null
+    fun renderTilesetGrid(palettePreview: Array<IntArray>? = null): TilesetGridData? {
+        val metas = metatiles ?: return null
+        val palettes = palettePreview ?: cachedPalette ?: return null
+        if (cachedTilesetId < 0) return null
         val gridCols = 32
         val gridRows = (METATILE_COUNT + gridCols - 1) / gridCols
         val tilePx = 16
@@ -318,8 +324,8 @@ class TileGraphics(private val romParser: RomParser) {
         val pixels = IntArray(width * height)
         val bg = RomConstants.ROM_BG_COLOR
         pixels.fill(bg)
-        for (i in 0 until METATILE_COUNT) {
-            val metaPixels = renderMetatile(i) ?: continue
+        for (i in metas.indices) {
+            val metaPixels = renderMetatileWords(metas[i], palettes) ?: continue
             val col = i % gridCols
             val row = i / gridCols
             val dx = col * tilePx

@@ -242,10 +242,7 @@ internal fun protectEnvironmentalDamageSource(catalog: AsmEnvironmentalDamageSou
     }) {
         "Temperature-preset environmental damage must fit 0–9999.00 energy/sec."
     }
-    listOf(
-        EnvironmentalDamagePatch.TOURIAN_NO_HEAT_BABY_TO_MB_KEY,
-        EnvironmentalDamagePatch.TOURIAN_NO_HEAT_ESCAPE_KEY,
-    ).forEach { key ->
+    EnvironmentalDamagePatch.TOURIAN_HEAT_OPTION_KEYS.forEach { key ->
         require(allConfigs[key].orEmpty().all { it.value in 0..1 }) {
             "$key must be disabled (0) or enabled (1)."
         }

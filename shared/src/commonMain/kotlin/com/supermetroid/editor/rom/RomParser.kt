@@ -1910,7 +1910,10 @@ class RomParser(
             STATION_PLMS.find { it.plmId == plmId }?.name
 
         fun gateNameForPlm(plmId: Int, param: Int): String? {
-            if (plmId == 0xC836) return GATE_PLMS.find { it.param == (param and 0xFF) }?.name
+            if (plmId == 0xC836 || plmId == 0xC83A) {
+                val name = GATE_PLMS.find { it.plmId == 0xC836 && it.param == (param and 0xFF) }?.name ?: return null
+                return if (plmId == 0xC83A) "$name · Upward" else name
+            }
             if (plmId == 0xC82A) return "Gate Body (closed)"
             if (plmId == 0xC826) return "Gate Body (open)"
             if (plmId == 0xC832) return "Gate Body (up, closed)"

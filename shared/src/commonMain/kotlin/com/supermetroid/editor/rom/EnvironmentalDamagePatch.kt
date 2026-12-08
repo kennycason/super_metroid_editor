@@ -15,12 +15,18 @@ object EnvironmentalDamagePatch {
     const val ACID_KEY = "acid_per_second"
     const val PER_AREA_RATES_KEY = "per_area_rates"
     const val TEMPERATURE_MENU_ENABLED_KEY = "temperature_menu_enabled"
+    const val TOURIAN_BABY_METROID_HEAT_KEY = "tourian_baby_metroid_heat"
     const val TOURIAN_NO_HEAT_BABY_TO_MB_KEY = "tourian_no_heat_baby_to_mb"
     const val TOURIAN_NO_HEAT_ESCAPE_KEY = "tourian_no_heat_during_escape"
     const val LEGACY_ALL_ROOMS_HEATED_KEY = "all_rooms_heated"
 
     const val DEFAULT_TOURIAN_NO_HEAT_BABY_TO_MB = true
     const val DEFAULT_TOURIAN_NO_HEAT_ESCAPE = false
+    val TOURIAN_HEAT_OPTION_KEYS = setOf(
+        TOURIAN_BABY_METROID_HEAT_KEY,
+        TOURIAN_NO_HEAT_BABY_TO_MB_KEY,
+        TOURIAN_NO_HEAT_ESCAPE_KEY,
+    )
 
     const val MIN_ENERGY_PER_SECOND = 0
     const val MAX_ENERGY_PER_SECOND = 9999
@@ -64,6 +70,7 @@ object EnvironmentalDamagePatch {
     const val LOWER_NORFAIR_MAIN_ROOM_INDEX = 0x34
     const val TOURIAN_UNSAFE_HEAT_FIRST_ROOM_INDEX = 0x07
     const val TOURIAN_UNSAFE_HEAT_END_ROOM_INDEX = 0x0D
+    const val TOURIAN_MOTHER_BRAIN_ROOM_INDEX = 0x0A
     const val TOURIAN_ESCAPE_FIRST_ROOM_INDEX = 0x0E
     const val TOURIAN_ESCAPE_END_ROOM_INDEX = 0x12
     private const val FIXED_ONE = 0x10000L
@@ -136,6 +143,7 @@ object EnvironmentalDamagePatch {
         paletteFxSpawnerSnes: Int = NATIVE_PALETTE_FX_SPAWNER_SNES,
         heatObjectId: Int = NATIVE_HEAT_OBJECT_ID,
         temperatureRuntime: TemperatureRuntime? = null,
+        babyMetroidHeat: Boolean = false,
     ): List<CheckedWrite> {
         require((temperatureRuntime != null || heatedRegionIndexes.isNotEmpty()) && heatedRegionIndexes.all { index ->
             RATE_REGIONS.any { it.index == index }
@@ -166,7 +174,7 @@ object EnvironmentalDamagePatch {
 
             val tourianIsHeated = temperatureRuntime != null || TOURIAN_AREA_INDEX in heatedRegionIndexes
             val tourianNeedsSafety = tourianIsHeated &&
-                (noHeatBabyToMotherBrain || noHeatDuringEscape)
+                (babyMetroidHeat || noHeatBabyToMotherBrain || noHeatDuringEscape)
             if (temperatureRuntime != null) {
                 if (tourianNeedsSafety) {
                     emit(0xC9, TOURIAN_AREA_INDEX, 0x00)               // CMP #Tourian
@@ -188,18 +196,21 @@ object EnvironmentalDamagePatch {
             if (tourianNeedsSafety) {
                 label("tourianSafety")
                 emit(0xAD, 0x9D, 0x07)                               // LDA $079D (RoomIndex)
-            }
-            if (tourianIsHeated && noHeatBabyToMotherBrain) {
-                emit(0xC9, TOURIAN_UNSAFE_HEAT_FIRST_ROOM_INDEX, 0x00)
-                branch(0x90, "scan")                                // Before Big Boy / Baby Metroid
-                emit(0xC9, TOURIAN_UNSAFE_HEAT_END_ROOM_INDEX, 0x00)
-                branch(0x90, "done")                                // Big Boy through Rinka Shaft
-            }
-            if (tourianIsHeated && noHeatDuringEscape) {
-                emit(0xC9, TOURIAN_ESCAPE_FIRST_ROOM_INDEX, 0x00)
-                branch(0x90, "scan")                                // Lower save / earlier rooms
-                emit(0xC9, TOURIAN_ESCAPE_END_ROOM_INDEX, 0x00)
-                branch(0x90, "done")                                // Four escape rooms
+                if (babyMetroidHeat) {
+                    emit(0xC9, TOURIAN_MOTHER_BRAIN_ROOM_INDEX, 0x00)
+                    branch(0xF0, "done")                            // Keep Mother Brain cool
+                } else if (noHeatBabyToMotherBrain) {
+                    emit(0xC9, TOURIAN_UNSAFE_HEAT_FIRST_ROOM_INDEX, 0x00)
+                    branch(0x90, "scan")                            // Before Big Boy / Baby Metroid
+                    emit(0xC9, TOURIAN_UNSAFE_HEAT_END_ROOM_INDEX, 0x00)
+                    branch(0x90, "done")                            // Big Boy through Rinka Shaft
+                }
+                if (noHeatDuringEscape) {
+                    emit(0xC9, TOURIAN_ESCAPE_FIRST_ROOM_INDEX, 0x00)
+                    branch(0x90, "scan")                            // Lower save / earlier rooms
+                    emit(0xC9, TOURIAN_ESCAPE_END_ROOM_INDEX, 0x00)
+                    branch(0x90, "done")                            // Four escape rooms
+                }
             }
 
             label("scan")
@@ -380,8 +391,7 @@ object EnvironmentalDamagePatch {
         addAll(FIELDS.map { it.key })
         add(PER_AREA_RATES_KEY)
         add(TEMPERATURE_MENU_ENABLED_KEY)
-        add(TOURIAN_NO_HEAT_BABY_TO_MB_KEY)
-        add(TOURIAN_NO_HEAT_ESCAPE_KEY)
+        addAll(TOURIAN_HEAT_OPTION_KEYS)
         addAll(AREA_RATE_FIELDS.map { it.key })
         addAll(TEMPERATURE_RATE_FIELDS.map { it.key })
     }
@@ -505,11 +515,20 @@ object EnvironmentalDamagePatch {
         roomIndex: Int,
         noHeatBabyToMotherBrain: Boolean = DEFAULT_TOURIAN_NO_HEAT_BABY_TO_MB,
         noHeatDuringEscape: Boolean = DEFAULT_TOURIAN_NO_HEAT_ESCAPE,
-    ): Boolean = areaIndex == TOURIAN_AREA_INDEX && (
-        noHeatBabyToMotherBrain &&
-            roomIndex in TOURIAN_UNSAFE_HEAT_FIRST_ROOM_INDEX until TOURIAN_UNSAFE_HEAT_END_ROOM_INDEX ||
+        babyMetroidHeat: Boolean = false,
+    ): Boolean {
+        if (areaIndex != TOURIAN_AREA_INDEX) return false
+        val excludeBabyToMotherBrain = if (babyMetroidHeat) {
+            roomIndex == TOURIAN_MOTHER_BRAIN_ROOM_INDEX
+        } else {
+            noHeatBabyToMotherBrain &&
+                roomIndex in TOURIAN_UNSAFE_HEAT_FIRST_ROOM_INDEX until TOURIAN_UNSAFE_HEAT_END_ROOM_INDEX
+        }
+        return excludeBabyToMotherBrain ||
             noHeatDuringEscape && roomIndex in TOURIAN_ESCAPE_FIRST_ROOM_INDEX until TOURIAN_ESCAPE_END_ROOM_INDEX
-        )
+    }
+
+    fun tourianBabyMetroidHeat(config: Map<String, Int>): Boolean = config[TOURIAN_BABY_METROID_HEAT_KEY] == 1
 
     fun tourianNoHeatBabyToMotherBrain(config: Map<String, Int>): Boolean =
         config[TOURIAN_NO_HEAT_BABY_TO_MB_KEY]?.let { it != 0 }

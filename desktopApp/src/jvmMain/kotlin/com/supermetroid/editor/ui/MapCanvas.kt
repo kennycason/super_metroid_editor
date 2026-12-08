@@ -620,7 +620,7 @@ fun MapCanvas(
                             // Apply any project header changes (e.g. resize) before loading/rendering
                             // Load working level data for editing
                             editorState?.loadRoomForCanvas(roomId, romParser, romHeader)
-                            val roomHeader = editorState?.applyHeaderChanges(romHeader) ?: romHeader
+                            val roomHeader = editorState?.roomHeaderForRender(romHeader, romParser) ?: romHeader
                             // Render using effective dimensions and resized level data
                             val es = editorState
                             renderData = if (es?.roomPropertiesPreviewAvailable() == false) {
@@ -655,7 +655,7 @@ fun MapCanvas(
                     // Recover the initial source-only loading/error view without loading native data.
                     if (!isLoading && sourceLayoutReady && renderData == null) {
                         val es = requireNotNull(editorState)
-                        val header = romParser.readRoomHeader(room.getRoomIdAsInt())?.let(es::applyHeaderChanges)
+                        val header = romParser.readRoomHeader(room.getRoomIdAsInt())?.let { es.roomHeaderForRender(it, romParser) }
                         if (header != null) {
                             renderData = MapRenderer(romParser, es.tileGraphics).renderRoomFromLevelData(
                                 header, requireNotNull(es.workingLevelData), es.workingPlms, es.workingEnemies)
@@ -1061,7 +1061,7 @@ fun MapCanvas(
                                                     val rd = renderData!!
                                                     val es = editorState
                                                     val romRh = room?.let { romParser.readRoomHeader(it.getRoomIdAsInt()) }
-                                                    val rh = if (romRh != null && es != null) es.applyHeaderChanges(romRh) else romRh
+                                                    val rh = romRh?.let { es?.roomHeaderForRender(it, romParser) ?: it }
                                                     val rWidthScreens = rh?.width ?: 0
                                                     val rHeightScreens = rh?.height ?: 0
                                                     val scrollDataForSave = es?.workingScrolls ?: rh?.let { romParser.parseScrollData(it.roomScrollsPtr, it.width, it.height) }
@@ -1201,8 +1201,7 @@ fun MapCanvas(
                             val roomHeader = remember(room, editVersion) {
                                 room?.let { r ->
                                     val rh = romParser.readRoomHeader(r.getRoomIdAsInt()) ?: return@let null
-                                    val headerWithEdits = editorState?.applyHeaderChanges(rh) ?: rh
-                                    editorState?.applyCurrentStateData(headerWithEdits, romParser) ?: headerWithEdits
+                                    editorState?.roomHeaderForRender(rh, romParser) ?: rh
                                 }
                             }
                             val doorDiagnostics = remember(currentRoomId, editVersion, rooms, romParser) {

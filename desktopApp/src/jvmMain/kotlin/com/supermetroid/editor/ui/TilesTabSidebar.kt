@@ -88,6 +88,7 @@ internal fun TilesTabSidebar(
             2 -> PaletteSubTab(
                 romParser = romParser,
                 editorState = editorState,
+                tilesetEditorState = tilesetEditorState,
                 onReloadPaletteBackedViews = onReloadPaletteBackedViews,
                 onRefreshTilesetGrid = onRefreshTilesetGrid,
             )
@@ -99,6 +100,7 @@ internal fun TilesTabSidebar(
 private fun PaletteSubTab(
     romParser: RomParser?,
     editorState: EditorState,
+    tilesetEditorState: TilesetEditorState,
     onReloadPaletteBackedViews: () -> Unit,
     onRefreshTilesetGrid: () -> Unit,
 ) {
@@ -131,22 +133,18 @@ private fun PaletteSubTab(
                 PaletteEditor(
                     tileGraphics = editorState.editorTileGraphics,
                     tilesetId = currentTilesetId?.toString(),
+                    editorState = editorState,
+                    tilesetEditorState = tilesetEditorState,
                     hasCustomPalette = currentTilesetId != null && editorState.hasCustomPalette(currentTilesetId),
                     sampledPaletteRow = editorState.sampledPaletteRow,
                     sampledPaletteCol = editorState.sampledPaletteCol,
                     editingEnabled = paletteStatus?.editable != false,
                     sourceManaged = paletteStatus?.sourceManaged == true,
                     ownershipMessage = paletteStatus?.message,
-                    onPaletteSaved = { currentTilesetId?.let { editorState.savePaletteOverride(it) } },
                     onPaletteReset = {
                         if (currentTilesetId != null && editorState.resetPaletteOverride(currentTilesetId)) {
                             onReloadPaletteBackedViews()
                         }
-                    },
-                    onRefreshNeeded = {
-                        onRefreshTilesetGrid()
-                        val clearedEffect = currentTilesetId?.let { editorState.clearPaletteEffect("tileset:$it") } ?: false
-                        if (!clearedEffect) editorState.paletteVersion++
                     },
                     onColorSelected = { row, col ->
                         editorState.sampledPaletteRow = row

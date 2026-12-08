@@ -439,6 +439,14 @@ class AsmEnvironmentalDamageSourceTest {
             val lowerNorfairHeat = tag("environmental-area-lower_norfair-${Rates.HEAT_KEY}")
             assertEquals("15", lowerNorfairHeat.config[SemanticsProperties.EditableText].text,
                 "Upper and Lower Norfair inputs must remain independent")
+            fun babyHeat() = tag("environmental-tourian-baby-metroid-heat").config
+            fun legacyHeat() = tag("environmental-tourian-no-heat-baby-mb").config
+            assertTrue(babyHeat()[SemanticsActions.OnClick].action!!.invoke()); render()
+            assertEquals(1, patch.configData?.get(Rates.TOURIAN_BABY_METROID_HEAT_KEY))
+            assertTrue(legacyHeat().contains(SemanticsProperties.Disabled))
+            assertTrue(babyHeat()[SemanticsActions.OnClick].action!!.invoke()); render()
+            assertEquals(0, patch.configData?.get(Rates.TOURIAN_BABY_METROID_HEAT_KEY))
+            assertFalse(legacyHeat().contains(SemanticsProperties.Disabled))
             assertTrue(tag("environmental-tourian-no-heat-baby-mb").config[SemanticsActions.OnClick].action!!.invoke()); render()
             assertEquals(0, patch.configData?.get(Rates.TOURIAN_NO_HEAT_BABY_TO_MB_KEY))
             assertTrue(tag("environmental-tourian-no-heat-escape").config[SemanticsActions.OnClick].action!!.invoke()); render()
