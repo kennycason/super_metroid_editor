@@ -4,6 +4,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.focus.FocusManager
+import androidx.compose.ui.input.pointer.PointerButton
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
@@ -309,9 +311,10 @@ class EnvironmentalDamageEditorTest {
         }) { scene, render ->
             fun descendants(node: SemanticsNode): Sequence<SemanticsNode> =
                 sequenceOf(node) + node.children.asSequence().flatMap(::descendants)
-            fun control(tag: String) = scene.roots.asSequence().flatMap {
+            fun node(tag: String) = scene.roots.asSequence().flatMap {
                 descendants(it.semanticsOwner.unmergedRootSemanticsNode)
-            }.single { it.config.getOrNull(SemanticsProperties.TestTag) == tag }.config
+            }.single { it.config.getOrNull(SemanticsProperties.TestTag) == tag }
+            fun control(tag: String) = node(tag).config
             fun nameField() = control("environmental-preset-name")
             fun name() = nameField()[SemanticsProperties.EditableText].text
             suspend fun selectPreset(tag: String) {
@@ -325,6 +328,11 @@ class EnvironmentalDamageEditorTest {
 
             assertFalse(nameField()[SemanticsProperties.Focused])
             assertEquals("HOT", name())
+            assertTrue(control("environmental-preset-default")[SemanticsProperties.Selected])
+            val defaultOrder = listOf("WARM", "WARMER", "HOT", "HOTTER", "HOTTEST", "HELL", "ZERO", "VANILLA")
+            fun tab(preset: String) = node("environmental-preset-${preset.lowercase()}")
+            fun visualOrder() = defaultOrder.sortedBy { tab(it).boundsInRoot.left }
+            assertEquals(defaultOrder, visualOrder())
             selectPreset("hell")
             assertFalse(nameField()[SemanticsProperties.Focused])
             assertEquals("HEAT", name())
@@ -347,6 +355,28 @@ class EnvironmentalDamageEditorTest {
             render()
             assertEquals("WARMER", name())
             assertEquals(null, patch.temperaturePresets["WARMER"])
+
+            val from = tab("ZERO").boundsInRoot.center
+            val to = tab("WARM").boundsInRoot.center
+            scene.sendPointerEvent(PointerEventType.Press, from, button = PointerButton.Primary)
+            scene.sendPointerEvent(PointerEventType.Move, to)
+            scene.sendPointerEvent(PointerEventType.Release, to, button = PointerButton.Primary)
+            render()
+            val reordered = listOf("ZERO") + defaultOrder.filter { it != "ZERO" }
+            assertEquals(reordered, patch.temperaturePresetOrder)
+            assertEquals(reordered, visualOrder())
+            assertEquals("WARMER", name(), "Dragging keeps the selected preset editor open")
+
+            assertTrue(control("environmental-preset-default")[SemanticsActions.OnClick].action!!.invoke())
+            render()
+            assertEquals("WARMER", patch.temperatureDefaultPreset)
+            assertTrue(control("environmental-preset-default")[SemanticsProperties.Selected])
+            assertTrue(control("environmental-preset-enabled")[SemanticsActions.OnClick].action!!.invoke())
+            render()
+            assertEquals("WARM", patch.temperatureDefaultPreset)
+            assertTrue(control("environmental-preset-default").contains(SemanticsProperties.Disabled))
+            selectPreset("warm")
+            assertTrue(control("environmental-preset-default")[SemanticsProperties.Selected])
         }
     }
 
@@ -457,6 +487,8 @@ class EnvironmentalDamageEditorTest {
             installation.tablePayloadSize,
         )
         val payload = installation.writes.last().bytes
+        val next = temperatureCycleTables(installation).second
+        assertEquals(listOf(1, 2, 3, 4, 5, 6, 7, 0), next, "The in-game order is WARM through HELL, then NO HEAT and VANILLA")
         assertTrue(payload.windowed(18).any {
             it == listOf(
                 0xA2, 0x00, 0x00,
@@ -995,15 +1027,28 @@ class EnvironmentalDamageEditorTest {
         )
         assertTrue(editor.setEnvironmentalTemperaturePreset(environmentalPatch, EnvironmentalTemperatureMenuPatch.Preset.WARMER, presets.getValue("WARMER")))
         assertTrue(editor.setEnvironmentalTemperaturePreset(environmentalPatch, EnvironmentalTemperatureMenuPatch.Preset.HOT, presets.getValue("HOT")))
+        val presetOrder = EnvironmentalTemperatureMenuPatch.menuOrder(listOf("HELL", "WARMER", "ZERO"))
+        editor.setEnvironmentalTemperaturePresetOrder(environmentalPatch, presetOrder)
+        editor.setEnvironmentalTemperatureDefaultPreset(environmentalPatch, EnvironmentalTemperatureMenuPatch.Preset.HELL)
         assertTrue(editor.dirty)
         val savedProject = SmEditProjectFormat.encode(project)
         val reopened = SmEditProjectFormat.decode(savedProject)
         val reopenedPatch = reopened.patches.single { it.id == environmentalPatch.id }
         assertEquals("TEMP", reopenedPatch.temperatureMenuLabel)
         assertEquals(presets, reopenedPatch.temperaturePresets)
+        assertEquals(presetOrder.map { it.name }, reopenedPatch.temperaturePresetOrder)
+        assertEquals("HELL", reopenedPatch.temperatureDefaultPreset)
 
         val built = kotlin.test.assertNotNull(RomExporter(reopened, RomParser(original!!)).build()).resultRom
-        val installation = EnvironmentalTemperatureMenuPatch.build(config, menuLabel = "TEMP", presetSettings = presets)
+        val installation = EnvironmentalTemperatureMenuPatch.build(
+            config, menuLabel = "TEMP", presetSettings = presets,
+            presetOrder = presetOrder.map { it.name }, defaultPreset = "HELL",
+        )
+        val (previous, next) = temperatureCycleTables(installation)
+        assertEquals(0, next[7], "HELL goes to NO HEAT when WARMER is hidden")
+        assertEquals(7, previous[0], "NO HEAT goes back to HELL")
+        val defaultsOffset = installation.newGameDefaultsSnes - EnvironmentalTemperatureMenuPatch.CODE_SNES
+        assertEquals(listOf(0xA9, 7, 0), installation.writes.last().bytes.subList(defaultsOffset + 3, defaultsOffset + 6))
         val heatWrites = EnvironmentalDamagePatch.perAreaHeatCheckedWrites(
             heatedRegionIndexes = EnvironmentalDamagePatch.heatedRateRegionIndexes(config),
             temperatureRuntime = EnvironmentalDamagePatch.temperatureRuntime(
@@ -1047,6 +1092,19 @@ class EnvironmentalDamageEditorTest {
             input.readBytes(),
             "Export must not convert or overwrite the project source ROM",
         )
+    }
+
+    private fun temperatureCycleTables(installation: EnvironmentalTemperatureMenuPatch.Installation): Pair<List<Int>, List<Int>> {
+        val code = installation.writes.last().bytes
+        val routine = installation.temperatureIndexRoutineSnes
+        val prefix = listOf(0x22, routine and 0xFF, routine ushr 8 and 0xFF, routine ushr 16, 0x0A, 0xAA, 0xBF)
+        val tables = code.windowed(prefix.size + 3).filter { it.take(prefix.size) == prefix }.map { instruction ->
+            val (lo, hi, bank) = instruction.takeLast(3)
+            val start = (lo or (hi shl 8) or (bank shl 16)) - EnvironmentalTemperatureMenuPatch.CODE_SNES
+            List(8) { index -> code[start + index * 2] }
+        }
+        assertEquals(2, tables.size)
+        return tables[0] to tables[1]
     }
 
     private fun ByteArray.readWord(offset: Int): Int =

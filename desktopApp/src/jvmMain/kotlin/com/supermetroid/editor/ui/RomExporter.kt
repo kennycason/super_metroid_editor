@@ -1451,6 +1451,8 @@ internal class RomExporter(
                     val temperatureInstallation = if (temperatureMenu) {
                         EnvironmentalTemperatureMenuPatch.build(
                             data, fallbackFixedRates, patch.temperatureMenuLabel, patch.temperaturePresets,
+                            presetOrder = patch.temperaturePresetOrder,
+                            defaultPreset = patch.temperatureDefaultPreset,
                         )
                     } else {
                         null

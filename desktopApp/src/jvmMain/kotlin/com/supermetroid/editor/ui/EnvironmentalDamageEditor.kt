@@ -5,6 +5,8 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,6 +20,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
@@ -27,6 +30,7 @@ import androidx.compose.material3.Divider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -37,12 +41,19 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -52,7 +63,9 @@ import com.supermetroid.editor.data.SmPatch
 import com.supermetroid.editor.data.TemperaturePresetSetting
 import com.supermetroid.editor.rom.EnvironmentalDamagePatch
 import com.supermetroid.editor.rom.EnvironmentalTemperatureMenuPatch
+import com.supermetroid.editor.rom.EnvironmentalTemperatureMenuPatch.Preset
 import com.supermetroid.editor.rom.RomParser
+import kotlin.math.abs
 
 private var environmentalSelection by mutableStateOf<Pair<String?, Int>>(null to 0)
 internal fun selectEnvironmentalDamage(key: String?) { environmentalSelection = key to (environmentalSelection.second + 1) }
@@ -130,8 +143,12 @@ fun EnvironmentalDamageEditor(
     @Suppress("UNUSED_VARIABLE") val patchVersion = editorState.patchVersion
     val perAreaRates = patch.configData?.get(EnvironmentalDamagePatch.PER_AREA_RATES_KEY) == 1
     val temperatureMenu = EnvironmentalDamagePatch.temperatureMenuEnabled(patch.configData.orEmpty())
-    var selectedTemperaturePreset by remember(patch.id) {
-        mutableStateOf(EnvironmentalTemperatureMenuPatch.Preset.HOT)
+    val presetOrder = EnvironmentalTemperatureMenuPatch.menuOrder(patch.temperaturePresetOrder)
+    val startingPreset = EnvironmentalTemperatureMenuPatch.startingPreset(
+        patch.temperatureDefaultPreset, presetOrder, patch.temperaturePresets,
+    )
+    var selectedTemperaturePreset by remember(editorState.project.projectId, patch.id) {
+        mutableStateOf(startingPreset)
     }
     val selectedSetting = patch.temperaturePresets[selectedTemperaturePreset.name] ?: TemperaturePresetSetting()
     val sourceViews = if (sourceMode) EnvironmentalDamagePatch.FIELDS.associate { field ->
@@ -426,40 +443,35 @@ fun EnvironmentalDamageEditor(
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
                 ) {
                     Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-                        Text("Temperature Preset Rates", fontWeight = FontWeight.SemiBold)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("Temperature Preset Rates", fontWeight = FontWeight.SemiBold)
+                            if (!sourceMode) {
+                                val startLabel = EnvironmentalTemperatureMenuPatch.presetLabel(
+                                    startingPreset, patch.temperaturePresets[startingPreset.name],
+                                )
+                                Text("Starts on $startLabel", fontSize = LocalEditorTheme.current.fontSize.value.detail)
+                            }
+                        }
                         Text(
-                            "Select a preset to view the exact rates used in game. WARM through HELL are editable; ZERO and VANILLA keep their fixed meanings.",
+                            if (sourceMode) "Select a preset to view its rates. NO HEAT and VANILLA use fixed rates."
+                            else "Drag presets to set the in-game order. Select a preset to view its rates.",
                             fontSize = LocalEditorTheme.current.fontSize.value.body,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Spacer(Modifier.height(8.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            EnvironmentalTemperatureMenuPatch.PRESETS.forEach { preset ->
-                                val select = { selectedTemperaturePreset = preset }
-                                val setting = patch.temperaturePresets[preset.name]
-                                val label = EnvironmentalTemperatureMenuPatch.presetLabel(preset, setting)
-                                val tabText = if (setting?.enabled == false) "$label (hidden)" else label
-                                if (preset == selectedTemperaturePreset) {
-                                    Button(
-                                        onClick = select,
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 3.dp),
-                                        modifier = Modifier.height(30.dp).testTag("environmental-preset-${preset.name.lowercase()}"),
-                                    ) {
-                                        Text(tabText, fontSize = LocalEditorTheme.current.fontSize.value.body)
-                                    }
-                                } else {
-                                    OutlinedButton(
-                                        onClick = select,
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 3.dp),
-                                        modifier = Modifier.height(30.dp).testTag("environmental-preset-${preset.name.lowercase()}"),
-                                    ) {
-                                        Text(tabText, fontSize = LocalEditorTheme.current.fontSize.value.body)
-                                    }
-                                }
-                            }
+                        key(editorState.project.projectId, patch.id) {
+                            TemperaturePresetTabs(
+                                order = presetOrder,
+                                selected = selectedTemperaturePreset,
+                                settings = patch.temperaturePresets,
+                                reorderEnabled = !sourceMode,
+                                onSelect = { selectedTemperaturePreset = it },
+                                onReorder = { editorState.setEnvironmentalTemperaturePresetOrder(patch, it) },
+                            )
                         }
                         if (!sourceMode) {
                             Spacer(Modifier.height(8.dp))
@@ -471,6 +483,8 @@ fun EnvironmentalDamageEditor(
                                     selectedTemperaturePreset,
                                     selectedSetting,
                                     canDisable = canDisable,
+                                    isDefault = selectedTemperaturePreset == startingPreset,
+                                    onMakeDefault = { editorState.setEnvironmentalTemperatureDefaultPreset(patch, selectedTemperaturePreset) },
                                     onChange = { editorState.setEnvironmentalTemperaturePreset(patch, selectedTemperaturePreset, it) },
                                 )
                             }
@@ -792,10 +806,86 @@ private fun TemperatureLabelField(
 }
 
 @Composable
+private fun TemperaturePresetTabs(
+    order: List<Preset>,
+    selected: Preset,
+    settings: Map<String, TemperaturePresetSetting>,
+    reorderEnabled: Boolean,
+    onSelect: (Preset) -> Unit,
+    onReorder: (List<Preset>) -> Unit,
+) {
+    val scroll = rememberScrollState()
+    val positions = remember(order) { mutableMapOf<Preset, LayoutCoordinates>() }
+    val commitOrder by rememberUpdatedState(onReorder)
+    var viewportWidth by remember { mutableStateOf(0) }
+    var dragging by remember(order) { mutableStateOf<Preset?>(null) }
+    var target by remember(order) { mutableStateOf<Preset?>(null) }
+    val targetColor = MaterialTheme.colorScheme.primary
+    val font = LocalEditorTheme.current.fontSize.value.body
+    val padding = PaddingValues(horizontal = 10.dp, vertical = 3.dp)
+
+    Row(
+        modifier = Modifier.fillMaxWidth().onSizeChanged { viewportWidth = it.width }.horizontalScroll(scroll),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        for (preset in order) key(preset) {
+            val setting = settings[preset.name]
+            val label = EnvironmentalTemperatureMenuPatch.presetLabel(preset, setting)
+            val tabText = if (setting?.enabled == false) "$label (hidden)" else label
+            val modifier = Modifier.height(30.dp).testTag("environmental-preset-${preset.name.lowercase()}")
+                .alpha(if (dragging == preset) 0.5f else 1f)
+                .then(if (target == preset && dragging != preset) Modifier.border(1.dp, targetColor, CircleShape) else Modifier)
+                .onGloballyPositioned { positions[preset] = it }
+                .pointerInput(order, reorderEnabled) {
+                    if (!reorderEnabled) return@pointerInput
+                    detectHorizontalDragGestures(
+                        onDragStart = { dragging = preset; target = preset },
+                        onDragCancel = { dragging = null; target = null },
+                        onDragEnd = {
+                            val destination = target
+                            dragging = null
+                            target = null
+                            if (destination != null && destination != preset) {
+                                commitOrder(order.toMutableList().apply {
+                                    remove(preset)
+                                    add(order.indexOf(destination), preset)
+                                })
+                            }
+                        },
+                    ) { change, _ ->
+                        change.consume()
+                        val chip = positions[preset]?.takeIf { it.isAttached } ?: return@detectHorizontalDragGestures
+                        val x = chip.positionInParent().x + change.position.x
+                        val viewportX = x - scroll.value
+                        val edge = minOf(24.dp.toPx(), viewportWidth / 2f)
+                        val delta = viewportX - viewportX.coerceIn(edge, viewportWidth - edge)
+                        val targetX = x + scroll.dispatchRawDelta(delta)
+                        target = order.filter { positions[it]?.isAttached == true }.minByOrNull {
+                            val position = positions.getValue(it)
+                            abs(position.positionInParent().x + position.size.width / 2f - targetX)
+                        }
+                    }
+                }
+            if (preset == selected) {
+                Button(onClick = { onSelect(preset) }, contentPadding = padding, modifier = modifier) {
+                    Text(tabText, fontSize = font)
+                }
+            } else {
+                OutlinedButton(onClick = { onSelect(preset) }, contentPadding = padding, modifier = modifier) {
+                    Text(tabText, fontSize = font)
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun TemperaturePresetControls(
     preset: EnvironmentalTemperatureMenuPatch.Preset,
     setting: TemperaturePresetSetting,
     canDisable: Boolean,
+    isDefault: Boolean,
+    onMakeDefault: () -> Unit,
     onChange: (TemperaturePresetSetting) -> Unit,
 ) {
     Row(
@@ -819,6 +909,15 @@ private fun TemperaturePresetControls(
                 onCheckedChange = { onChange(setting.copy(enabled = it)) },
                 enabled = !setting.enabled || canDisable,
                 modifier = Modifier.testTag("environmental-preset-enabled"),
+            )
+        }
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text("Start difficulty", fontSize = LocalEditorTheme.current.fontSize.value.detail)
+            RadioButton(
+                selected = isDefault,
+                onClick = onMakeDefault,
+                enabled = setting.enabled,
+                modifier = Modifier.testTag("environmental-preset-default"),
             )
         }
     }

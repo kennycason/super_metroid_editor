@@ -4,20 +4,22 @@ Super Norfair is a temperature-driven Super Metroid remix. In new exports, use
 the Options screen's `HEAT` selector to choose a preset for each save file. The
 game saves the selection immediately and shows it beneath that slot's play time
 on the title screen.
-For custom builds, edit **Options Menu Label** in the **Environmental Damage** patch.
+In the **Environmental Damage** patch, you can edit the options menu label, drag
+the presets to change their order, and choose the starting difficulty. New saves
+start on **HOT** by default.
 
 ## Temperature presets
 
 | Preset | Effect |
 | --- | --- |
-| ZERO | No heat, lava, or acid damage. |
-| VANILLA | Native Super Metroid rates and native heated-room scope. |
 | WARM | 50% of the authored HOT rates; all regions are heated. |
 | WARMER | 75% of HOT; all regions are heated. |
 | HOT | Authored Super Norfair rates shown below. |
 | HOTTER | Tuned late-region heat; lava and acid remain 125% of HOT. |
 | HOTTEST | Lower Norfair reaches vanilla heat; lava and acid are 150% of HOT. |
 | HELL | Lower Norfair exceeds vanilla heat; lava and acid are 200% of HOT. |
+| NO HEAT | No heat, lava, or acid damage. |
+| VANILLA | Native Super Metroid rates and native heated-room scope. |
 
 Crateria and Blue Brinstar are capped at their HOT values on hotter presets
 unless they have an explicit override. Green, Pink, and Red Brinstar are
@@ -40,7 +42,7 @@ so their displayed rates are approximate rather than one-time rounded hits.
 These are the project's current per-preset tables; SMEDIT can customize each
 WARM-through-HELL region/hazard value directly.
 
-### ZERO
+### NO HEAT
 
 | Region | Heat | Lava | Acid |
 | --- | ---: | ---: | ---: |

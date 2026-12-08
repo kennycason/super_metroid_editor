@@ -24,6 +24,8 @@ data class SmeditPatchRequest(
     val configData: Map<String, Int> = emptyMap(),
     val temperatureMenuLabel: String? = null,
     val temperaturePresets: Map<String, TemperaturePresetSetting>? = null,
+    val temperaturePresetOrder: List<String>? = null,
+    val temperatureDefaultPreset: String? = null,
 )
 
 @Serializable

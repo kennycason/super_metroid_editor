@@ -56,7 +56,7 @@ object EnvironmentalTemperatureMenuPatch {
         val denominator: Int,
         val configKey: String?,
     ) {
-        ZERO("ZERO", 0, 1, null),
+        ZERO("NO HEAT", 0, 1, null),
         VANILLA("VANILLA", 1, 1, null),
         WARM("WARM", 1, 2, "warm"),
         WARMER("WARMER", 3, 4, "warmer"),
@@ -66,7 +66,28 @@ object EnvironmentalTemperatureMenuPatch {
         HELL("HELL", 2, 1, "hell"),
     }
 
+    // Ordinals are stored in SRAM and index the runtime rate and label tables.
     val PRESETS: List<Preset> = Preset.entries
+    val DEFAULT_PRESET_ORDER = PRESETS.drop(FIRST_HEATED_PRESET_INDEX) + PRESETS.take(FIRST_HEATED_PRESET_INDEX)
+
+    fun menuOrder(configuredOrder: List<String>): List<Preset> =
+        (configuredOrder.mapNotNull { name -> PRESETS.firstOrNull { it.name == name } } + DEFAULT_PRESET_ORDER).distinct()
+
+    fun startingPreset(
+        configuredPreset: String?,
+        order: List<Preset>,
+        settings: Map<String, TemperaturePresetSetting>,
+    ): Preset = resolveEnabledPreset(PRESETS.firstOrNull { it.name == configuredPreset } ?: Preset.HOT, order, settings)
+
+    private fun resolveEnabledPreset(
+        preset: Preset,
+        order: List<Preset>,
+        settings: Map<String, TemperaturePresetSetting>,
+    ): Preset {
+        val position = order.indexOf(preset)
+        return order.withIndex().filter { settings[it.value.name]?.enabled != false }
+            .minByOrNull { abs(it.index - position) }?.value ?: preset
+    }
 
     fun validatedPresetIndex(storedMagic: Int, storedIndex: Int): Int =
         if (storedMagic == MAGIC_VALUE && storedIndex in PRESETS.indices) storedIndex else DEFAULT_PRESET_INDEX
@@ -253,6 +274,8 @@ object EnvironmentalTemperatureMenuPatch {
         fallbackFixedRates: Map<String, EnvironmentalDamagePatch.FixedRate> = emptyMap(),
         menuLabel: String? = null,
         presetSettings: Map<String, TemperaturePresetSetting> = emptyMap(),
+        presetOrder: List<String> = emptyList(),
+        defaultPreset: String? = null,
     ): Installation {
         require(EnvironmentalDamagePatch.perAreaRatesEnabled(config)) {
             "The in-game temperature menu requires per-area environmental rates."
@@ -267,15 +290,13 @@ object EnvironmentalTemperatureMenuPatch {
                 "The $name preset label must use at most $MAX_PRESET_LABEL_LENGTH letters and spaces."
             }
         }
-        val enabledPresets = PRESETS.filter { presetSettings[it.name]?.enabled != false }
+        val order = menuOrder(presetOrder)
+        val enabledPresets = order.filter { presetSettings[it.name]?.enabled != false }
         require(enabledPresets.isNotEmpty()) { "Enable at least one temperature preset." }
         val skipsPresets = enabledPresets.size < PRESETS.size
-        // Preserve preset IDs in SRAM and resolve a removed selection by its position
-        // in the native order. Ties favor the milder preset.
-        val resolvedIndices = PRESETS.map { preset ->
-            enabledPresets.minBy { abs(it.ordinal - preset.ordinal) }.ordinal
-        }
-        val defaultIndex = resolvedIndices[DEFAULT_PRESET_INDEX]
+        // Resolve disabled presets by their place in the configured order, favoring the earlier neighbor on ties.
+        val resolvedPresets = PRESETS.map { resolveEnabledPreset(it, order, presetSettings) }
+        val defaultIndex = startingPreset(defaultPreset, order, presetSettings).ordinal
         val tables = presetTables(config, fallbackFixedRates)
         val assembler = Assembler(CODE_SNES)
 
@@ -345,14 +366,8 @@ object EnvironmentalTemperatureMenuPatch {
         assembler.label("leftTemperature")
         assembler.sound(0x37)
         assembler.jsl("getTemperature")
-        if (skipsPresets) {
-            assembler.emit(0x0A, 0xAA)                                 // Preset index -> word offset
-            assembler.absolute(0xBD, "previousPreset")                 // LDA table,X
-        } else {
-            assembler.emit(0x3A)                                       // DEC A
-            assembler.branchFar(0x10, "storeTemperature")              // BPL
-            assembler.emit(0xA9, PRESETS.lastIndex, 0x00)
-        }
+        assembler.emit(0x0A, 0xAA)                                     // Preset index -> word offset
+        assembler.long(0xBF, "previousPreset")                        // LDA.l table,X
         assembler.jump("storeTemperature")
 
         assembler.label("right")
@@ -367,14 +382,8 @@ object EnvironmentalTemperatureMenuPatch {
         assembler.sound(0x37)
         assembler.label("temperatureForward")
         assembler.jsl("getTemperature")
-        if (skipsPresets) {
-            assembler.emit(0x0A, 0xAA)
-            assembler.absolute(0xBD, "nextPreset")
-        } else {
-            assembler.emit(0x1A, 0xC9, PRESETS.size, 0x00)              // INC / CMP preset count
-            assembler.branchFar(0x90, "storeTemperature")              // BCC
-            assembler.emit(0xA9, 0x00, 0x00)
-        }
+        assembler.emit(0x0A, 0xAA)
+        assembler.long(0xBF, "nextPreset")
 
         assembler.label("storeTemperature")
         assembler.emit(0x8D, 0xEC, 0x09, 0xA9, 0x4D, 0x54, 0x8D, 0xEE, 0x09)
@@ -519,16 +528,13 @@ object EnvironmentalTemperatureMenuPatch {
         }
         if (skipsPresets) {
             assembler.label("resolvedPreset")
-            resolvedIndices.forEach { assembler.emit(it, 0x00) }
-            assembler.label("previousPreset")
-            PRESETS.forEach { preset ->
-                val previous = enabledPresets.lastOrNull { it.ordinal < preset.ordinal } ?: enabledPresets.last()
-                assembler.emit(previous.ordinal, 0x00)
-            }
-            assembler.label("nextPreset")
-            PRESETS.forEach { preset ->
-                val next = enabledPresets.firstOrNull { it.ordinal > preset.ordinal } ?: enabledPresets.first()
-                assembler.emit(next.ordinal, 0x00)
+            resolvedPresets.forEach { assembler.emit(it.ordinal, 0x00) }
+        }
+        for ((table, direction) in listOf("previousPreset" to -1, "nextPreset" to 1)) {
+            assembler.label(table)
+            resolvedPresets.forEach { preset ->
+                val index = (enabledPresets.indexOf(preset) + direction + enabledPresets.size) % enabledPresets.size
+                assembler.emit(enabledPresets[index].ordinal, 0x00)
             }
         }
 

@@ -465,12 +465,15 @@ class SmeditBuildServiceTest {
             "WARMER" to TemperaturePresetSetting(enabled = false),
             "HOT" to TemperaturePresetSetting(label = "BLAZE"),
         )
+        val order = listOf("VANILLA", "HOT", "ZERO")
         val request = SmeditBuildRequest(
             patches = mapOf(
                 EnvironmentalDamagePatch.CONFIG_TYPE to SmeditPatchRequest(
                     config = config,
                     temperatureMenuLabel = "Temp",
                     temperaturePresets = presets,
+                    temperaturePresetOrder = order,
+                    temperatureDefaultPreset = "VANILLA",
                 ),
             ),
         )
@@ -481,7 +484,9 @@ class SmeditBuildServiceTest {
 
         val original = TestRomHelper.requireRomBytes()
         val result = SmeditBuildService().build(original, request)
-        val installation = EnvironmentalTemperatureMenuPatch.build(config, menuLabel = "TEMP", presetSettings = presets)
+        val installation = EnvironmentalTemperatureMenuPatch.build(
+            config, menuLabel = "TEMP", presetSettings = presets, presetOrder = order, defaultPreset = "VANILLA",
+        )
         val heatWrites = EnvironmentalDamagePatch.perAreaHeatCheckedWrites(
             heatedRegionIndexes = EnvironmentalDamagePatch.heatedRateRegionIndexes(config),
             temperatureRuntime = EnvironmentalDamagePatch.temperatureRuntime(

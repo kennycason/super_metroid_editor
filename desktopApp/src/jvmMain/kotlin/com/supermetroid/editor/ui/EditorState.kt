@@ -5381,10 +5381,34 @@ class EditorState(
             patch.temperaturePresets + (preset.name to updated)
         }
         if (settings == patch.temperaturePresets) return true
+        val order = menu.menuOrder(patch.temperaturePresetOrder)
+        val default = menu.startingPreset(patch.temperatureDefaultPreset, order, patch.temperaturePresets)
+        if (settings[default.name]?.enabled == false) {
+            val replacement = menu.startingPreset(default.name, order, settings)
+            patch.temperatureDefaultPreset = replacement.name.takeUnless { replacement == EnvironmentalTemperatureMenuPatch.Preset.HOT }
+        }
         patch.temperaturePresets = settings
         dirty = true
         patchVersion++
         return true
+    }
+
+    internal fun setEnvironmentalTemperaturePresetOrder(patch: SmPatch, order: List<EnvironmentalTemperatureMenuPatch.Preset>) {
+        val names = order.takeUnless { it == EnvironmentalTemperatureMenuPatch.DEFAULT_PRESET_ORDER }
+            .orEmpty().map { it.name }
+        if (patch.temperaturePresetOrder == names) return
+        patch.temperaturePresetOrder = names
+        dirty = true
+        patchVersion++
+    }
+
+    internal fun setEnvironmentalTemperatureDefaultPreset(patch: SmPatch, preset: EnvironmentalTemperatureMenuPatch.Preset) {
+        if (patch.temperaturePresets[preset.name]?.enabled == false) return
+        val configuredPreset = preset.name.takeUnless { preset == EnvironmentalTemperatureMenuPatch.Preset.HOT }
+        if (patch.temperatureDefaultPreset == configuredPreset) return
+        patch.temperatureDefaultPreset = configuredPreset
+        dirty = true
+        patchVersion++
     }
 
     fun clearPatchConfigData(id: String, keys: Collection<String>) {

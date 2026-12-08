@@ -670,6 +670,12 @@ data class SmPatch(
     @OptIn(ExperimentalSerializationApi::class)
     @EncodeDefault(EncodeDefault.Mode.NEVER)
     var temperaturePresets: Map<String, TemperaturePresetSetting> = emptyMap(),
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    var temperaturePresetOrder: List<String> = emptyList(),
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    var temperatureDefaultPreset: String? = null,
 )
 
 @Serializable

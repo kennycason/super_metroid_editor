@@ -147,8 +147,9 @@ CONTROLLER SETTING MODE
 SPECIAL SETTING MODE
 ```
 
-Left/right or A/Start cycles eight per-save presets: `ZERO`, `VANILLA`, `WARM`,
-`WARMER`, `HOT`, `HOTTER`, `HOTTEST`, and `HELL`. `HOT` starts from the authored
+Left/right or A/Start cycles the enabled per-save presets. The default order is
+`WARM`, `WARMER`, `HOT`, `HOTTER`, `HOTTEST`, `HELL`, `NO HEAT`, and `VANILLA`.
+Drag the presets in the editor to customize the cycle order. `HOT` starts from the authored
 per-area table. Missing non-Brinstar entries retain exact inherited 16.16 words;
 the three new Brinstar rows use the linear default described below. The initial
 derived table uses 50%, 75%, 100%, 125%, 150%, and 200% of HOT for WARM through
@@ -162,18 +163,20 @@ that default cap. When Green, Pink, or Red has no authored value, SMEDIT places 
 for that hazard and preset. This keeps the default progression linear in UI order;
 an explicit regional or preset value overrides the interpolation.
 
-`ZERO` makes heat, lava, and acid harmless. `VANILLA` uses the native 15/30/90
+`NO HEAT` makes heat, lava, and acid harmless. `VANILLA` uses the native 15/30/90
 rates and native room scope. WARM and above add the native heat object throughout
 all regions, while preserving the same Tourian safety exclusions and duplicate
 object check as ordinary per-area heat.
 
 The selection and a magic/version word occupy unused bytes `$7E:09EC-$09EF`,
-inside the native per-save `$09A2-$0A01` block. New games initialize HOT. Old saves
-or invalid indexes also migrate to HOT instead of interpreting their zero-filled
-unused byte as ZERO. Changing the preset immediately runs the native save routine
+inside the native per-save `$09A2-$0A01` block. New games and saves without a valid
+preset use the configured starting difficulty, which defaults to HOT. Disabling
+that preset selects the nearest enabled preset in the configured order, with ties
+going to the earlier option. Reordering preserves the preset IDs used by existing
+saves. Changing the preset immediately runs the native save routine
 for the selected slot, including its normal checksum update, so resetting before a
 save station cannot lose the choice. The main title-screen file selector displays
-the centered preset name (`ZERO` through `HELL`) below each populated slot's time;
+the centered preset name below each populated slot's time;
 empty slots remain unchanged. The new-game hook runs after the native language,
 Moonwalk, and icon defaults, so the bundled **Enable Moonwalk** patch remains
 composable.
@@ -260,13 +263,16 @@ hooks described above. Set `temperatureMenuLabel` on the patch request, alongsid
 }
 ```
 
-The visual editor exposes the complete table used by every preset. `ZERO` and
+The visual editor exposes the complete table used by every preset. `NO HEAT` and
 `VANILLA` are fixed definitions. `WARM`, `WARMER`, `HOT`, `HOTTER`, `HOTTEST`,
 and `HELL` can override any region/hazard cell with two decimal places. Missing
 overrides retain the normal HOT-derived scaling, so existing projects preserve
 their behavior. Crateria and Blue Brinstar default to HOT on the three hotter
 presets, but explicit overrides are supported. Green, Pink, and Red use normal
 HOT-derived scaling and can be customized independently.
+
+Headless builds accept `temperaturePresetOrder` and `temperatureDefaultPreset`.
+Both use preset IDs, including `ZERO` for `NO HEAT`.
 
 Headless overrides use
 `temperature_<preset>_<hazard>_<region>_per_second_x100`; the stored integer is

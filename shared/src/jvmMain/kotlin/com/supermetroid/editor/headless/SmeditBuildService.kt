@@ -364,6 +364,18 @@ class SmeditBuildService(
                 }
                 patch.temperaturePresets = presets.toMap()
             }
+            patchRequest.temperaturePresetOrder?.let { order ->
+                require(patch.configType == EnvironmentalDamagePatch.CONFIG_TYPE) {
+                    "Patch '$key' does not support temperaturePresetOrder."
+                }
+                patch.temperaturePresetOrder = order.toList()
+            }
+            patchRequest.temperatureDefaultPreset?.let { preset ->
+                require(patch.configType == EnvironmentalDamagePatch.CONFIG_TYPE) {
+                    "Patch '$key' does not support temperatureDefaultPreset."
+                }
+                patch.temperatureDefaultPreset = preset
+            }
             val config = patchRequest.configData + patchRequest.config
             if (patch.configType == SHORT_CHARGE_CONFIG_TYPE && (patchRequest.configValue != null || config.isNotEmpty())) {
                 val model = com.supermetroid.editor.rom.ShortChargePatch
@@ -1648,6 +1660,8 @@ class SmeditBuildService(
             val temperatureInstallation = if (temperatureMenu) {
                 EnvironmentalTemperatureMenuPatch.build(
                     normalizedData, fallbackFixedRates, patch.temperatureMenuLabel, patch.temperaturePresets,
+                    presetOrder = patch.temperaturePresetOrder,
+                    defaultPreset = patch.temperatureDefaultPreset,
                 )
             } else {
                 null
@@ -2584,4 +2598,6 @@ private fun SmPatch.deepCopy(): SmPatch =
         incompatiblePatchIds = incompatiblePatchIds.toMutableList(),
         temperatureMenuLabel = temperatureMenuLabel,
         temperaturePresets = temperaturePresets.toMap(),
+        temperaturePresetOrder = temperaturePresetOrder.toList(),
+        temperatureDefaultPreset = temperatureDefaultPreset,
     )
