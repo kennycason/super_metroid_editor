@@ -145,6 +145,18 @@ internal fun TileBrush.rotatedClockwise(
 
 enum class EditorTool { PAINT, FILL, SAMPLE, SELECT, ERASE }
 
+internal fun clampTileStampPosition(
+    x: Int,
+    y: Int,
+    gridWidth: Int,
+    gridHeight: Int,
+    stampWidth: Int,
+    stampHeight: Int,
+): FloatingMapSelection = if (gridWidth <= 0 || gridHeight <= 0) FloatingMapSelection(0, 0) else FloatingMapSelection(
+    x.coerceIn(0, (gridWidth - stampWidth).coerceAtLeast(0)),
+    y.coerceIn(0, (gridHeight - stampHeight).coerceAtLeast(0)),
+)
+
 enum class RoomEditLayer {
     LAYER1,
     LAYER2,

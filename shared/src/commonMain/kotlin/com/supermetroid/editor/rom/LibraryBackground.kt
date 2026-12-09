@@ -1,5 +1,7 @@
 package com.supermetroid.editor.rom
 
+import com.supermetroid.editor.data.LibraryBackgroundEdits
+
 /** The complete bank-$8F library-background command set dispatched by $82:E5C7. */
 enum class LibraryBackgroundCommandType(val opcode: Int, val byteCount: Int) {
     TERMINATE(0x0000, 2),
@@ -41,7 +43,53 @@ data class BackgroundTilemap(
     val words: IntArray,
     val widthTiles: Int,
     val heightTiles: Int,
+    internal val editableScreenBlocks: List<Int> = emptyList(),
 )
+
+class EditableLibraryBackground internal constructor(
+    internal val program: LibraryBackgroundProgram,
+    val tilemap: BackgroundTilemap,
+) {
+    val pointer: Int get() = program.pointer
+
+    fun applyEdits(edits: LibraryBackgroundEdits): BackgroundTilemap? {
+        if (edits.sourcePointer != pointer || edits.widthTiles != tilemap.widthTiles ||
+            edits.heightTiles != tilemap.heightTiles ||
+            edits.words.any { (index, word) -> index !in tilemap.words.indices || word !in 0..0xFFFF }
+        ) return null
+        val words = tilemap.words.copyOf()
+        edits.words.forEach { (index, word) -> words[index] = word }
+        return tilemap.copy(words = words)
+    }
+
+    /** VRAM destinations and native 32×32 screen-block data for the screens containing changes. */
+    internal fun changedScreenTransfers(edited: BackgroundTilemap): List<Pair<Int, ByteArray>> {
+        val screensPerRow = tilemap.widthTiles / 32
+        return tilemap.editableScreenBlocks.mapIndexedNotNull { screen, block ->
+            val left = (screen % screensPerRow) * 32
+            val top = (screen / screensPerRow) * 32
+            val bytes = ByteArray(0x800)
+            var changed = false
+            for (y in 0 until 32) for (x in 0 until 32) {
+                val index = (top + y) * tilemap.widthTiles + left + x
+                val word = edited.words[index]
+                changed = changed || word != tilemap.words[index]
+                val offset = (y * 32 + x) * 2
+                bytes[offset] = word.toByte()
+                bytes[offset + 1] = (word ushr 8).toByte()
+            }
+            (0x4000 + block * 0x400 to bytes).takeIf { changed }
+        }
+    }
+}
+
+/** Only expose a writable tilemap when the load program supplies one complete, door-independent layout. */
+fun RomParser.readEditableLibraryBackground(pointer: Int): EditableLibraryBackground? {
+    val program = parseLibraryBackground(pointer) ?: return null
+    if (program.commands.any { it.type == LibraryBackgroundCommandType.DOOR_DEPENDENT_TRANSFER }) return null
+    val tilemap = readBgTilemapLayout(program, incomingDoorDefPtr = null) ?: return null
+    return EditableLibraryBackground(program, tilemap).takeIf { tilemap.editableScreenBlocks.isNotEmpty() }
+}
 
 /**
  * Decode one library-background program without executing it.

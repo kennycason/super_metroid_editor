@@ -528,40 +528,29 @@ internal fun buildCompositeImage(
     showEnemyNames: Boolean = true,
     showFlatSlopeSurfaces: Boolean = true,
     roomId: Int? = null,
+    showLayer1: Boolean = true,
 ): BufferedImage {
     val img = BufferedImage(data.width, data.height, BufferedImage.TYPE_INT_ARGB)
 
-    // Layer 2 background: draw behind Layer 1 (composite L2 then L1 on top)
-    val pixels = if (activeOverlays.contains(TileOverlay.LAYER2) && layer2Pixels != null && layer2Pixels.size == data.pixels.size) {
-        // Compose: L2 as base, then L1 pixels on top (L1 pixel 0 = transparent → show L2)
-        val l1 = if (activeOverlays.contains(TileOverlay.LIGHTEN)) {
-            IntArray(data.pixels.size) { i ->
-                val argb = data.pixels[i]
-                val a = argb ushr 24
-                val r = minOf(((argb shr 16) and 0xFF) * 3, 255)
-                val g = minOf(((argb shr 8) and 0xFF) * 3, 255)
-                val b = minOf((argb and 0xFF) * 3, 255)
-                (a shl 24) or (r shl 16) or (g shl 8) or b
-            }
-        } else data.pixels
-        IntArray(data.pixels.size) { i ->
-            val l1px = l1[i]
-            val l2px = layer2Pixels[i]
-            // Show L2 where L1 is bgColor AND L2 has visible content (non-transparent)
-            if (l1px == RomConstants.ROM_BG_COLOR && l2px != 0) l2px
-            else l1px
-        }
-    } else if (activeOverlays.contains(TileOverlay.LIGHTEN)) {
-        IntArray(data.pixels.size) { i ->
-            val argb = data.pixels[i]
-            val a = argb ushr 24
-            val r = minOf(((argb shr 16) and 0xFF) * 3, 255)
-            val g = minOf(((argb shr 8) and 0xFF) * 3, 255)
-            val b = minOf((argb and 0xFF) * 3, 255)
-            (a shl 24) or (r shl 16) or (g shl 8) or b
-        }
-    } else {
+    val lightenLayer1 = showLayer1 && TileOverlay.LIGHTEN in activeOverlays
+    val background = layer2Pixels?.takeIf { TileOverlay.LAYER2 in activeOverlays && it.size == data.pixels.size }
+    val pixels = if (showLayer1 && !lightenLayer1 && background == null) {
         data.pixels
+    } else {
+        IntArray(data.pixels.size) { i ->
+            val foreground = if (showLayer1) data.pixels[i] else RomConstants.ROM_BG_COLOR
+            val layer2 = background?.get(i) ?: 0
+            when {
+                foreground == RomConstants.ROM_BG_COLOR && layer2 != 0 -> layer2
+                lightenLayer1 -> {
+                    val r = minOf(((foreground shr 16) and 0xFF) * 3, 255)
+                    val g = minOf(((foreground shr 8) and 0xFF) * 3, 255)
+                    val b = minOf((foreground and 0xFF) * 3, 255)
+                    (foreground and 0xFF000000.toInt()) or (r shl 16) or (g shl 8) or b
+                }
+                else -> foreground
+            }
+        }
     }
     img.setRGB(0, 0, data.width, data.height, pixels, 0, data.width)
 

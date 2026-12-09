@@ -1377,13 +1377,18 @@ class RomParser(
     fun readBgTilemapLayout(
         bgDataPtr: Int,
         incomingDoorDefPtr: Int? = null,
+    ): BackgroundTilemap? = parseLibraryBackground(bgDataPtr)?.let { readBgTilemapLayout(it, incomingDoorDefPtr) }
+
+    internal fun readBgTilemapLayout(
+        program: LibraryBackgroundProgram,
+        incomingDoorDefPtr: Int?,
     ): BackgroundTilemap? {
-        val program = parseLibraryBackground(bgDataPtr) ?: return null
         val wram = ByteArray(0x10000)
         val wramKnown = BooleanArray(0x10000)
         // Four 32×32 screen blocks, spanning VRAM word addresses $4000..$4FFF.
         val vram = ByteArray(0x2000)
         val vramKnown = BooleanArray(0x2000)
+        val unknownTransfers = BooleanArray(0x2000)
         val selectedDoor = incomingDoorDefPtr ?: program.commands.firstNotNullOfOrNull { command ->
             command.doorDefPtr.takeIf { command.type == LibraryBackgroundCommandType.DOOR_DEPENDENT_TRANSFER }
         }
@@ -1404,7 +1409,6 @@ class RomParser(
         }
 
         fun transfer(sourceAddress: Int, destination: Int, size: Int) {
-            val source = sourceBytes(sourceAddress, size) ?: return
             val transferStart = destination
             val transferEnd = destination + (size / 2)
             val overlapStart = maxOf(transferStart, 0x4000)
@@ -1413,6 +1417,9 @@ class RomParser(
             val sourceStart = (overlapStart - transferStart) * 2
             val destinationStart = (overlapStart - 0x4000) * 2
             val byteCount = (overlapEnd - overlapStart) * 2
+            val source = sourceBytes(sourceAddress, size)
+            unknownTransfers.fill(source == null, destinationStart, destinationStart + byteCount)
+            if (source == null) return
             source.copyInto(vram, destinationStart, sourceStart, sourceStart + byteCount)
             for (index in destinationStart until destinationStart + byteCount) vramKnown[index] = true
         }
@@ -1420,6 +1427,7 @@ class RomParser(
         fun clearBlocks(firstBlock: Int, blockCount: Int) {
             val start = firstBlock * 0x800
             val end = start + blockCount * 0x800
+            unknownTransfers.fill(false, start, end)
             for (offset in start until end step 2) {
                 vram[offset] = 0x38
                 vram[offset + 1] = 0x03
@@ -1479,9 +1487,11 @@ class RomParser(
         val words = IntArray(widthTiles * heightTiles)
         val horizontalBlocks = widthTiles / 32
         val verticalBlocks = heightTiles / 32
+        val nativeBlocks = mutableListOf<Int>()
         for (blockY in 0 until verticalBlocks) {
             for (blockX in 0 until horizontalBlocks) {
                 val block = baseBlock + blockY * 2 + blockX
+                nativeBlocks += block
                 val sourceStart = block * 0x800
                 for (localY in 0 until 32) {
                     for (localX in 0 until 32) {
@@ -1495,7 +1505,12 @@ class RomParser(
                 }
             }
         }
-        return BackgroundTilemap(words, widthTiles, heightTiles)
+        val editableBlocks = nativeBlocks.takeIf { blocks ->
+            blocks.all { block ->
+                block in knownBlocks && (block * 0x800 until (block + 1) * 0x800).none { unknownTransfers[it] }
+            }
+        }.orEmpty()
+        return BackgroundTilemap(words, widthTiles, heightTiles, editableBlocks)
     }
 
     /** Backwards-compatible word-only view; prefer [readBgTilemapLayout] for dimensions. */

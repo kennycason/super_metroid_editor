@@ -20,6 +20,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -46,6 +47,8 @@ import kotlinx.coroutines.withContext
 import java.awt.event.MouseEvent
 import java.awt.image.BufferedImage
 
+internal const val DEFAULT_TILESET_PREVIEW_ZOOM = 1.8f
+
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun TilesetPreview(
@@ -55,12 +58,13 @@ fun TilesetPreview(
     modifier: Modifier = Modifier,
     verticalScrollState: ScrollState = rememberScrollState(),
     horizontalScrollState: ScrollState = rememberScrollState(),
+    zoomState: MutableState<Float> = remember { mutableStateOf(DEFAULT_TILESET_PREVIEW_ZOOM) },
 ) {
     var gridData by remember { mutableStateOf<TilesetGridData?>(null) }
     var tilesetId by remember { mutableStateOf<Int?>(null) }
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
-    var zoomLevel by remember { mutableStateOf(1.8f) }
+    var zoomLevel by zoomState
     var isDragging by remember { mutableStateOf(false) }
 
     val gfxVersion = editorState?.editVersion ?: 0

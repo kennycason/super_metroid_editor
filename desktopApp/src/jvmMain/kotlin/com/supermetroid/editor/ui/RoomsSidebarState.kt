@@ -15,8 +15,10 @@ internal class RoomsSidebarState(
 ) {
     var selectedTab by mutableStateOf(RoomSidebarTab.entries.firstOrNull { it.name == initialTab } ?: RoomSidebarTab.TILESET)
         private set
+    var libraryBackgroundPicker by mutableStateOf<LibraryBackgroundPicker?>(null)
     private val vertical = RoomSidebarTab.entries.associateWith { ScrollState(0) }
     val tilesetHorizontalScroll = ScrollState(0)
+    val tilesetZoom = mutableStateOf(DEFAULT_TILESET_PREVIEW_ZOOM)
     fun verticalScroll(tab: RoomSidebarTab): ScrollState = vertical.getValue(tab)
 
     fun select(tab: RoomSidebarTab) {

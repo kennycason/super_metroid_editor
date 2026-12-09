@@ -117,14 +117,28 @@ internal fun RoomsTabSidebar(
                 Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
                     key(bottomPaneTab) {
                         when (bottomPaneTab) {
-                            BOTTOM_TAB_TILESET -> TilesetPreview(
-                                room = selectedRoom,
-                                romParser = romParser,
-                                editorState = editorState,
-                                modifier = Modifier.fillMaxSize(),
-                                verticalScrollState = sidebarState.verticalScroll(RoomSidebarTab.TILESET),
-                                horizontalScrollState = sidebarState.tilesetHorizontalScroll,
-                            )
+                            BOTTOM_TAB_TILESET -> {
+                                val picker = sidebarState.libraryBackgroundPicker
+                                if (picker != null) {
+                                    val graphicsVersion = editorState.paletteVersion
+                                    val graphics = remember(editorState, editorState.editVersion, graphicsVersion) {
+                                        editorState.tileGraphics
+                                    }
+                                    if (graphics != null) {
+                                        LibraryBackgroundTilePicker(graphics, graphicsVersion, picker.brush, picker.onPick)
+                                    }
+                                } else {
+                                    TilesetPreview(
+                                        room = selectedRoom,
+                                        romParser = romParser,
+                                        editorState = editorState,
+                                        modifier = Modifier.fillMaxSize(),
+                                        verticalScrollState = sidebarState.verticalScroll(RoomSidebarTab.TILESET),
+                                        horizontalScrollState = sidebarState.tilesetHorizontalScroll,
+                                        zoomState = sidebarState.tilesetZoom,
+                                    )
+                                }
+                            }
                             BOTTOM_TAB_PATTERNS -> PatternThumbnailList(
                                 editorState = editorState,
                                 modifier = Modifier.fillMaxSize(),

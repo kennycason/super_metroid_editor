@@ -1,5 +1,22 @@
 package com.supermetroid.editor.ui
 
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.PointerButton
+import androidx.compose.ui.input.pointer.PointerButtons
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerKeyboardModifiers
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.runBlocking
 import java.awt.Canvas
 import java.awt.event.InputEvent
 import java.awt.event.MouseEvent
@@ -7,8 +24,50 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import kotlin.math.roundToInt
 
+@OptIn(ExperimentalComposeUiApi::class)
 class ScrollInputTest {
+
+    @Test
+    fun `canvas navigation shares wheel pan middle drag and cursor anchored zoom`() = runBlocking {
+        val zoom = mutableStateOf(1f)
+        val horizontal = ScrollState(0)
+        val vertical = ScrollState(0)
+        val pointer = Offset(80f, 64f)
+        withHeadlessComposeScene(Constraints.fixed(192, 128), content = {
+            Box(
+                Modifier.fillMaxSize().roomCanvasNavigation(zoom, horizontal, vertical)
+                    .horizontalScroll(horizontal).verticalScroll(vertical),
+            ) {
+                Box(Modifier.size((384 * zoom.value).dp, (256 * zoom.value).dp))
+            }
+        }) { scene, render ->
+            scene.sendPointerEvent(PointerEventType.Scroll, pointer, scrollDelta = Offset(0f, 24f))
+            scene.sendPointerEvent(PointerEventType.Scroll, pointer, scrollDelta = Offset(0f, 40f),
+                keyboardModifiers = PointerKeyboardModifiers(isShiftPressed = true))
+            render()
+            assertEquals(40, horizontal.value)
+            assertEquals(24, vertical.value)
+
+            scene.sendPointerEvent(PointerEventType.Scroll, pointer, scrollDelta = Offset(0f, -1f),
+                keyboardModifiers = PointerKeyboardModifiers(isCtrlPressed = true))
+            val next = EditorColors.ZOOM_FACTOR
+            val x = ((40 + pointer.x) * next - pointer.x).roundToInt()
+            val y = ((24 + pointer.y) * next - pointer.y).roundToInt()
+            awaitComposeValue(render, "Expected the zoom anchor to stay under the cursor") {
+                Unit.takeIf { zoom.value == next && horizontal.value == x && vertical.value == y }
+            }
+
+            val middle = PointerButtons(isTertiaryPressed = true)
+            scene.sendPointerEvent(PointerEventType.Press, pointer, buttons = middle, button = PointerButton.Tertiary)
+            scene.sendPointerEvent(PointerEventType.Move, pointer - Offset(12f, 18f), buttons = middle)
+            scene.sendPointerEvent(PointerEventType.Release, pointer - Offset(12f, 18f), button = PointerButton.Tertiary)
+            render()
+            assertEquals(x + 12, horizontal.value)
+            assertEquals(y + 18, vertical.value)
+        }
+    }
 
     @Test
     fun `unmodified wheel keeps native x and y deltas`() {

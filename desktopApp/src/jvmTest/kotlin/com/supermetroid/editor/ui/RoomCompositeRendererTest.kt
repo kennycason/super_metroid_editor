@@ -1,15 +1,38 @@
 package com.supermetroid.editor.ui
 
+import com.supermetroid.editor.rom.RomConstants
 import com.supermetroid.editor.rom.RomParser
 import com.supermetroid.editor.rom.RoomRenderData
-import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.awt.image.BufferedImage
 
 class RoomCompositeRendererTest {
+    @Test
+    fun `hiding layer one exposes background tiles behind the foreground`() {
+        val clear = RomConstants.ROM_BG_COLOR
+        val foreground = 0xFF102030.toInt()
+        val brightForeground = 0xFF306090.toInt()
+        val background = 0xFF345678.toInt()
+        val data = RoomRenderData(width = 3, height = 1, pixels = intArrayOf(foreground, clear, foreground))
+
+        fun render(vararg overlays: TileOverlay, showLayer1: Boolean = true) = buildCompositeImage(
+            data, overlays.toSet(), showGrid = false, layer2Pixels = intArrayOf(background, background, 0),
+            showLayer1 = showLayer1,
+        ).pixels()
+
+        assertArrayEquals(intArrayOf(foreground, background, foreground), render(TileOverlay.LAYER2))
+        assertArrayEquals(intArrayOf(brightForeground, background, brightForeground), render(TileOverlay.LAYER2, TileOverlay.LIGHTEN))
+        val backgroundOnly = intArrayOf(background, background, clear)
+        assertArrayEquals(backgroundOnly, render(TileOverlay.LAYER2, showLayer1 = false))
+        assertArrayEquals(backgroundOnly, render(TileOverlay.LAYER2, TileOverlay.LIGHTEN, showLayer1 = false))
+        assertArrayEquals(intArrayOf(clear, clear, clear), render(showLayer1 = false))
+    }
+
     @Test
     fun `room ship components use source anchors and select entrance pad separately`() {
         val parser = com.supermetroid.editor.rom.TestRomHelper.requireRomParser()

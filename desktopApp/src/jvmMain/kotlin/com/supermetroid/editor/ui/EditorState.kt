@@ -43,6 +43,9 @@ import com.supermetroid.editor.asm.AsmIntroStoryTextBridge
 import com.supermetroid.editor.asm.AsmIntroStoryTextSnapshot
 import com.supermetroid.editor.asm.snapshot
 import com.supermetroid.editor.asm.AsmAssetRelocationRequiredException
+import com.supermetroid.editor.data.LibraryBackgroundChange
+import com.supermetroid.editor.data.LibraryBackgroundEdits
+import com.supermetroid.editor.rom.EditableLibraryBackground
 import com.supermetroid.editor.asm.publishSourceModelChanges
 import com.supermetroid.editor.rom.withFxChange
 import com.supermetroid.editor.rom.emptyDefaultFxEntry
@@ -6635,12 +6638,8 @@ class EditorState(
         return true
     }
 
-    private fun clampedFloatingPosition(x: Int, y: Int, b: TileBrush): FloatingMapSelection {
-        if (workingBlocksWide <= 0 || workingBlocksTall <= 0) return FloatingMapSelection(0, 0)
-        val maxX = (workingBlocksWide - b.cols).coerceAtLeast(0)
-        val maxY = (workingBlocksTall - b.rows).coerceAtLeast(0)
-        return FloatingMapSelection(x.coerceIn(0, maxX), y.coerceIn(0, maxY))
-    }
+    private fun clampedFloatingPosition(x: Int, y: Int, b: TileBrush): FloatingMapSelection =
+        clampTileStampPosition(x, y, workingBlocksWide, workingBlocksTall, b.cols, b.rows)
 
     private fun clampFloatingSelectionToRoom() {
         val floating = floatingSelection ?: return
@@ -8897,6 +8896,75 @@ class EditorState(
 
     internal fun roomHeaderForRender(room: Room, romParser: RomParser): Room =
         applyCurrentStateData(applyHeaderChanges(room), romParser)
+
+    internal fun libraryBackgroundContext(source: EditableLibraryBackground): LibraryBackgroundEditingContext? {
+        val parser = currentRomParser ?: return null
+        val state = currentStateEdits() ?: return null
+        val room = project.getOrCreateRoom(currentRoomId)
+        val nativeStates = parser.parseRoomStatesWithData(currentRoomId)
+        val sharingStates = room.effectiveStates.filter { candidate ->
+            candidate.baseSourceStateIndex()?.let(nativeStates::getOrNull)?.bgDataPtr == source.pointer
+        }.associate { it.id to stateDisplayName(it) }
+        if (state.id !in sharingStates) return null
+        val edits = state.libraryBackgroundEdits
+        val tilemap = if (edits == null) source.tilemap else source.applyEdits(edits) ?: return null
+        return LibraryBackgroundEditingContext(currentRoomId, state.id, sharingStates, source, tilemap)
+    }
+
+    internal fun editLibraryBackground(
+        context: LibraryBackgroundEditingContext,
+        changes: Map<Int, Int>,
+        scope: LayoutEditScope,
+    ): Boolean {
+        if (context.roomId != currentRoomId || changes.isEmpty()) return false
+        val live = libraryBackgroundContext(context.source) ?: return false
+        if (context.stateId != live.stateId || !context.tilemap.words.contentEquals(live.tilemap.words)) return false
+        val source = live.source.tilemap
+        if (changes.any { (index, word) -> index !in source.words.indices || word !in 0..0xFFFF }) return false
+        val targets = project.getOrCreateRoom(currentRoomId).effectiveStates.filter {
+            it.id == live.stateId || scope == LayoutEditScope.ALL_SHARING_STATES && it.id in live.sharingStates
+        }
+        val before = targets.associate { it.id to it.libraryBackgroundEdits }
+        val after = targets.associate { state ->
+            val previous = state.libraryBackgroundEdits
+            if (previous != null && live.source.applyEdits(previous) == null) return false
+            val words = previous?.words.orEmpty().toMutableMap()
+            changes.forEach { (index, word) ->
+                if (source.words[index] == word) words.remove(index) else words[index] = word
+            }
+            state.id to if (words.isEmpty()) null else LibraryBackgroundEdits(
+                live.source.pointer, source.widthTiles, source.heightTiles, words.toMap(),
+            )
+        }
+        if (before == after) return false
+        targets.forEach { it.libraryBackgroundEdits = after.getValue(it.id) }
+        undoStack.add(EditOperation(
+            "Edit library background",
+            libraryBackgroundChange = LibraryBackgroundChange(currentRoomId, before, after),
+        ))
+        redoStack.clear()
+        undoVersion++
+        markDirty()
+        editVersion++
+        return true
+    }
+
+    private fun restoreLibraryBackground(operation: EditOperation, undo: Boolean): Boolean {
+        val change = requireNotNull(operation.libraryBackgroundChange)
+        val edits = if (undo) change.before else change.after
+        val from = if (undo) undoStack else redoStack
+        val to = if (undo) redoStack else undoStack
+        if (change.roomId != currentRoomId) return false
+        val states = project.getOrCreateRoom(change.roomId).states.filter { it.id in edits }
+        if (states.size != edits.size) return false
+        states.forEach { it.libraryBackgroundEdits = edits.getValue(it.id) }
+        from.removeAt(from.lastIndex)
+        to.add(operation)
+        undoVersion++
+        markDirty()
+        editVersion++
+        return true
+    }
 
     fun readBlockWord(bx: Int, by: Int): Int {
         val data = workingLevelData ?: return 0
@@ -11908,6 +11976,7 @@ class EditorState(
             stateDataChange = template.stateDataChange?.copy(),
             customScrollCommands = template.customScrollCommands
                 .mapValuesTo(linkedMapOf()) { it.value.toMutableList() },
+            libraryBackgroundEdits = template.libraryBackgroundEdits,
         )
         val templateIndex = roomEdits.states.indexOf(template)
         val defaultIndex = roomEdits.states.lastIndex
@@ -13634,6 +13703,7 @@ class EditorState(
     fun undo(): Boolean {
         if (undoStack.isEmpty()) return false
         val pending = undoStack.last()
+        if (pending.libraryBackgroundChange != null) return restoreLibraryBackground(pending, undo = true)
         if (pending in nativeSpriteSourceUndo) return restoreNativeSpriteSourceHistory(pending, true)
         if (pending in introSequenceHistory) return restoreIntroSequence(pending, true)
         if (pending in creditsHistory) return restoreCredits(pending, true)
@@ -13734,6 +13804,7 @@ class EditorState(
     fun redo(): Boolean {
         if (redoStack.isEmpty()) return false
         val pending = redoStack.last()
+        if (pending.libraryBackgroundChange != null) return restoreLibraryBackground(pending, undo = false)
         if (pending in nativeSpriteSourceUndo) return restoreNativeSpriteSourceHistory(pending, false)
         if (pending in introSequenceHistory) return restoreIntroSequence(pending, false)
         if (pending in creditsHistory) return restoreCredits(pending, false)

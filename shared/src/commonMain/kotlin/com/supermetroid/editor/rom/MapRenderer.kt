@@ -24,6 +24,13 @@ class MapRenderer(private val romParser: RomParser, customTileGraphics: TileGrap
     
     private val tileGraphics = customTileGraphics ?: TileGraphics(romParser)
 
+    private fun loadTileset(tilesetId: Int): Boolean = try {
+        tileGraphics.loadTileset(tilesetId)
+    } catch (e: Exception) {
+        EditorLog.warn(e, "Failed to load tileset $tilesetId: ${e.message}")
+        false
+    }
+
     // Initially closed gate projectiles use the common OBJ tiles and palette 5.
     private val closedGateSprites by lazy {
         runCatching {
@@ -89,12 +96,7 @@ class MapRenderer(private val romParser: RomParser, customTileGraphics: TileGrap
         // Metatile offset: no longer needed — loadTileset() is data-driven
         // and handles CRE prepend vs. full variable table automatically.
         val metatileOffset = 0
-        val hasTileGraphics = try {
-            tileGraphics.loadTileset(room.tileset)
-        } catch (e: Exception) {
-            EditorLog.warn(e, "Failed to load tileset ${room.tileset}: ${e.message}")
-            false
-        }
+        val hasTileGraphics = loadTileset(room.tileset)
         
         // Ceres' special tilesets are complete interleaved Mode 7 VRAM images,
         // not ordinary 4bpp metatile graphics. The elevator displays that
@@ -354,16 +356,22 @@ class MapRenderer(private val romParser: RomParser, customTileGraphics: TileGrap
     /**
      * Render the Layer 2 background for a room.
      * A nonzero bgDataPtr selects a library-background program. Otherwise the
-     * decompressed level payload itself determines whether embedded Layer 2 exists;
-     * its X/Y motion bytes do not determine storage ownership.
+     * decompressed level payload determines whether embedded Layer 2 exists.
+     * The editor can request the embedded tiles directly while painting them.
      * Returns a pixel array the same size as the room (pixelWidth × pixelHeight), or null.
      */
-    fun renderLayer2(room: Room, levelData: ByteArray? = null): IntArray? {
+    fun renderLayer2(
+        room: Room,
+        levelData: ByteArray? = null,
+        embeddedOnly: Boolean = false,
+        libraryTilemap: BackgroundTilemap? = null,
+    ): IntArray? {
+        if (!loadTileset(room.tileset)) return null
         val pixelWidth = room.width * BLOCKS_PER_SCREEN * BLOCK_SIZE
         val pixelHeight = room.height * BLOCKS_PER_SCREEN * BLOCK_SIZE
 
-        if (room.bgDataPtr != 0) {
-            val tilemap = romParser.readBgTilemapLayout(room.bgDataPtr) ?: return null
+        if (!embeddedOnly && room.bgDataPtr != 0) {
+            val tilemap = libraryTilemap ?: romParser.readBgTilemapLayout(room.bgDataPtr) ?: return null
             val (screenPixels, sw, sh) = tileGraphics.renderBgTilemap(
                 tilemap.words,
                 columns = tilemap.widthTiles,

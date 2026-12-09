@@ -1882,7 +1882,8 @@ fun main() = application {
                                             highlightItems = highlightRoomItems,
                                             showEnemyNames = showRoomEnemyNames,
                                             showFlatSlopeSurfaces = showRoomFlatSlopeSurfaces,
-                                            modifier = Modifier.fillMaxSize()
+                                            modifier = Modifier.fillMaxSize(),
+                                            roomsSidebarState = roomsSidebarState.takeIf { leftTab == TAB_ROOMS },
                                         )
                                     }
                                     TAB_TILES -> {

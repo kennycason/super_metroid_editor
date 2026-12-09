@@ -72,6 +72,14 @@ internal class RoomTileRotationAllocator(
     fun rotateBrush(brush: TileBrush): TileBrush? =
         brush.rotatedClockwise(::rotateTile)
 
+    /** Library backgrounds use raw tileset words. Reuse their art without allocating a shared tile. */
+    fun rotateBackgroundTile(word: Int): Int? {
+        val source = TileGraphics.decodeMetatileWord(word)
+        val target = rotatePixelsClockwise(orientedTilePixels(source.tileNum, source.hFlip, source.vFlip))
+        val candidate = findSubtile(target, source.tileNum) ?: return null
+        return TileGraphics.encodeMetatileWord(candidate.tile, source.palette, source.priority, candidate.hFlip, candidate.vFlip)
+    }
+
     fun currentAreaGraphics(): ByteArray? = graphics.getRawVarGfx()
 
     fun currentAreaMetatiles(): ByteArray? = graphics.getRawVarTileTable()
@@ -139,11 +147,7 @@ internal class RoomTileRotationAllocator(
         pixels: IntArray,
         preferredTile: Int,
     ): SubtileCandidate? {
-        val candidates = subtileCandidates[pixels.contentHashCode()].orEmpty()
-        candidates.firstOrNull { it.tile == preferredTile && it.pixels.contentEquals(pixels) }
-            ?.let { return it }
-        candidates.firstOrNull { it.pixels.contentEquals(pixels) }
-            ?.let { return it }
+        findSubtile(pixels, preferredTile)?.let { return it }
 
         val free = freeSubtiles.removeFirstOrNull() ?: return null
         for (y in 0 until SUBTILE_SIZE) for (x in 0 until SUBTILE_SIZE) {
@@ -153,6 +157,12 @@ internal class RoomTileRotationAllocator(
         for ((hFlip, vFlip) in FLIP_STATES) addSubtileCandidate(free, hFlip, vFlip)
         return subtileCandidates[pixels.contentHashCode()].orEmpty()
             .firstOrNull { it.tile == free && !it.hFlip && !it.vFlip && it.pixels.contentEquals(pixels) }
+    }
+
+    private fun findSubtile(pixels: IntArray, preferredTile: Int): SubtileCandidate? {
+        val candidates = subtileCandidates[pixels.contentHashCode()].orEmpty()
+        return candidates.firstOrNull { it.tile == preferredTile && it.pixels.contentEquals(pixels) }
+            ?: candidates.firstOrNull { it.pixels.contentEquals(pixels) }
     }
 
     private fun addSubtileCandidate(tile: Int, hFlip: Boolean, vFlip: Boolean) {

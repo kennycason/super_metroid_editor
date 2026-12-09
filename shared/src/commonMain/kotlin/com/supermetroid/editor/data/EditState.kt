@@ -48,9 +48,25 @@ data class EditOperation(
     val fxBefore: FxChange? = null,
     val fxAfter: FxChange? = null,
     @Transient val doorConnectionReset: DoorConnectionReset? = null,
+    @Transient val libraryBackgroundChange: LibraryBackgroundChange? = null,
 )
 
 data class DoorConnectionReset(val roomId: Int, val doorDefPtr: Int, val previousChanges: List<DoorChange>)
+
+@Serializable
+data class LibraryBackgroundEdits(
+    val sourcePointer: Int,
+    val widthTiles: Int,
+    val heightTiles: Int,
+    /** Sparse row-major SNES tilemap words. */
+    val words: Map<Int, Int>,
+)
+
+data class LibraryBackgroundChange(
+    val roomId: Int,
+    val before: Map<String, LibraryBackgroundEdits?>,
+    val after: Map<String, LibraryBackgroundEdits?>,
+)
 
 /**
  * Authoring scope for room PLMs, including items, stations, gates and triggers.
@@ -489,6 +505,7 @@ data class RoomStateEdits(
     /** Disposable source preview; never a second persisted copy of state fields. */
     @kotlinx.serialization.Transient var asmStatePropertiesProjection: StateDataChange? = null,
     @kotlinx.serialization.Transient var asmConditionProjection: ProjectRoomStateCondition? = null,
+    var libraryBackgroundEdits: LibraryBackgroundEdits? = null,
 ) {
     val effectiveCondition: ProjectRoomStateCondition get() = asmConditionProjection ?: condition
     val effectiveStateDataChange: StateDataChange? get() = asmStatePropertiesProjection ?: stateDataChange
@@ -496,7 +513,7 @@ data class RoomStateEdits(
         conditionChanged || resourcesChanged || levelResourceChanged || operations.isNotEmpty() ||
             plmChanges.isNotEmpty() || enemyChanges.isNotEmpty() ||
             scrollChanges.isNotEmpty() || fxChange != null || doorFxChanges.isNotEmpty() ||
-            stateDataChange != null || customScrollCommands.isNotEmpty()
+            stateDataChange != null || customScrollCommands.isNotEmpty() || libraryBackgroundEdits != null
 }
 
 /**

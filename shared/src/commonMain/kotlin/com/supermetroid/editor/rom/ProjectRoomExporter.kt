@@ -2,6 +2,7 @@ package com.supermetroid.editor.rom
 
 import com.supermetroid.editor.data.Room
 import com.supermetroid.editor.data.DoorChange
+import com.supermetroid.editor.data.LibraryBackgroundEdits
 import com.supermetroid.editor.data.RoomEdits
 import com.supermetroid.editor.data.RoomRepository
 import com.supermetroid.editor.data.SmEditProject
@@ -82,6 +83,13 @@ class ProjectRoomExporter(
     private var stateExpressionInterpreterPtr: Int? = null
     private val stateExpressionPointers = mutableMapOf<Pair<Int, com.supermetroid.editor.data.ProjectRoomStateCondition>, Int>()
     private val asmPredicateAdapters = mutableMapOf<Int, Int>()
+    private val exportedBackgrounds = mutableMapOf<LibraryBackgroundEdits, Int>()
+    private val nativeStateUseCounts by lazy {
+        romParser.roomCatalog.rooms.asSequence()
+            .flatMap { room -> romParser.inspectRoomStates(room.getRoomIdAsInt()).states.asSequence() }
+            .mapNotNull { it.stateDataPcOffset }
+            .groupingBy { it }.eachCount()
+    }
 
     private val allocationSession = (
         freeSpaceAllocator ?: RomFreeSpaceAllocator(
@@ -441,7 +449,7 @@ class ProjectRoomExporter(
                 roomsPatched.add(roomKey)
             }
 
-            val rewrittenStateOffsets = if (roomEdits.stateGraphChanged) {
+            val rewrittenStateOffsets = if (roomEdits.stateGraphChanged || backgroundEditsNeedPrivateStateRecords(roomEdits)) {
                 rewriteStateGraph(roomKey, roomId, roomEdits)
             } else {
                 emptyMap()
@@ -2609,6 +2617,9 @@ class ProjectRoomExporter(
             stateEdits.effectiveStateDataChange?.let {
                 applyStateDataChangeAtOffset(roomKey, stateEdits.id, stateOffset, it)
             }
+            stateEdits.libraryBackgroundEdits?.let {
+                applyLibraryBackgroundEdits(roomKey, stateEdits.id, stateOffset, it)
+            }
             val scopedRoomEdits = RoomEdits(
                 roomId = roomId,
                 operations = stateEdits.operations,
@@ -2705,6 +2716,52 @@ class ProjectRoomExporter(
                 )
             }
         }
+    }
+
+    private fun backgroundEditsNeedPrivateStateRecords(room: RoomEdits): Boolean {
+        if (room.states.none { it.libraryBackgroundEdits != null }) return false
+        val nativeStates = romParser.inspectRoomStates(room.roomId).states
+        return room.states.any { state ->
+            val pc = state.sourceStateIndex?.let { nativeStates.getOrNull(it)?.stateDataPcOffset }
+            state.libraryBackgroundEdits != null && pc != null && (nativeStateUseCounts[pc] ?: 0) > 1
+        }
+    }
+
+    private fun applyLibraryBackgroundEdits(
+        roomKey: String,
+        stateId: String,
+        stateOffset: Int,
+        edits: LibraryBackgroundEdits,
+    ) {
+        val label = "Room 0x$roomKey state '$stateId' background"
+        val sourcePointer = readU16(romData, stateOffset + 22)
+        if (sourcePointer != edits.sourcePointer) failExport("$label source pointer changed")
+        val newPointer = exportedBackgrounds.getOrPut(edits) {
+            val source = romParser.readEditableLibraryBackground(sourcePointer)
+                ?: failExport("$label does not have a complete static library tilemap")
+            val edited = source.applyEdits(edits) ?: failExport("$label tile edits no longer fit its source tilemap")
+            val transfers = source.changedScreenTransfers(edited)
+            if (transfers.isEmpty()) return@getOrPut sourcePointer
+            val original = source.program
+            val originalPc = romParser.snesToPc(RomConstants.BANK_ROOM_DATA or sourcePointer)
+            val commandOffset = original.byteCount - LibraryBackgroundCommandType.TERMINATE.byteCount
+            val commandSize = LibraryBackgroundCommandType.TRANSFER.byteCount
+            val program = romParser.getRomData().copyOfRange(originalPc, originalPc + original.byteCount)
+                .copyOf(original.byteCount + commandSize * transfers.size)
+            transfers.forEachIndexed { index, (vramAddress, bytes) ->
+                val allocation = roomDataAllocator.allocate(bytes, levelDataRelocationBanks(0xC00000), "$label tilemap")
+                    ?: failExport("$label needs a separate ${bytes.size}-byte tilemap allocation")
+                val offset = commandOffset + index * commandSize
+                writeU16(program, offset, LibraryBackgroundCommandType.TRANSFER.opcode)
+                writeU24(program, offset + 2, allocation.snesAddress)
+                writeU16(program, offset + 5, vramAddress)
+                writeU16(program, offset + 7, bytes.size)
+            }
+            val allocation = roomDataAllocator.allocate(program, listOf(0x8F), "$label program")
+                ?: failExport("$label needs a separate ${program.size}-byte program in bank \$8F")
+            allocation.snesAddress and 0xFFFF
+        }
+        writeU16(romData, stateOffset + 22, newPointer)
     }
 
     private fun applyStateDataChangeAtOffset(

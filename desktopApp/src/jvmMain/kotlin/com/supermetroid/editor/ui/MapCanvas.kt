@@ -3,6 +3,7 @@ package com.supermetroid.editor.ui
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -63,8 +64,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.withFrameNanos
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -124,6 +127,7 @@ import com.supermetroid.editor.rom.SamusCommunityAnimationCatalog
 import com.supermetroid.editor.rom.SamusCommunityLivePoseMapper
 import com.supermetroid.editor.rom.SamusCommunitySheetDecoder
 import com.supermetroid.editor.rom.SamusSpriteDecoder
+import com.supermetroid.editor.rom.readEditableLibraryBackground
 import io.github.oshai.kotlinlogging.KotlinLogging
 import java.awt.image.BufferedImage
 import java.awt.RenderingHints
@@ -270,6 +274,26 @@ internal fun roomTileTransformShortcut(
     }
 }
 
+internal fun roomTileToolShortcut(key: Key, commandDown: Boolean): EditorTool? {
+    if (commandDown) return null
+    return when (key) {
+        Key.Q, Key.S -> EditorTool.SELECT
+        Key.P -> EditorTool.PAINT
+        Key.F, Key.G -> EditorTool.FILL
+        Key.E -> EditorTool.ERASE
+        Key.I -> EditorTool.SAMPLE
+        else -> null
+    }
+}
+
+internal fun roomTileNudge(key: Key, step: Int): IntOffset? = when (key) {
+    Key.DirectionUp -> IntOffset(0, -step)
+    Key.DirectionDown -> IntOffset(0, step)
+    Key.DirectionLeft -> IntOffset(-step, 0)
+    Key.DirectionRight -> IntOffset(step, 0)
+    else -> null
+}
+
 private fun mapCanvasLogLine(message: Any? = "") {
     val text = message?.toString() ?: ""
     when {
@@ -306,6 +330,25 @@ internal fun shouldSaveRoomZoom(
     fitZoom: Float,
 ): Boolean =
     hasSavedZoom || kotlin.math.abs(zoomLevel - fitZoom) > ROOM_ZOOM_EPSILON
+
+/** Applies the current canvas fit until the user sets a zoom for the room. */
+private class RoomCanvasZoom(private val roomId: Int?) : MutableState<Float> {
+    var fitZoom by mutableStateOf(1f)
+    private var manualZoom by mutableStateOf(roomId?.let(inMemoryRoomZooms::get))
+
+    override var value: Float
+        get() = manualZoom ?: fitZoom
+        set(zoom) {
+            val clamped = zoom.coerceIn(ROOM_MIN_ZOOM, ROOM_MAX_ZOOM)
+            if (shouldSaveRoomZoom(manualZoom != null, clamped, fitZoom)) {
+                manualZoom = clamped
+                if (roomId != null) inMemoryRoomZooms[roomId] = clamped
+            }
+        }
+
+    override fun component1(): Float = value
+    override fun component2(): (Float) -> Unit = { value = it }
+}
 
 internal fun originalScrollTriggersAt(
     originalPlms: List<RomParser.PlmEntry>,
@@ -400,7 +443,7 @@ private fun TileMetaIcon(
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalComposeUiApi::class, ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
-fun MapCanvas(
+internal fun MapCanvas(
     room: RoomInfo?,
     romParser: RomParser?,
     editorState: EditorState? = null,
@@ -423,12 +466,9 @@ fun MapCanvas(
     highlightItems: Boolean = true,
     showEnemyNames: Boolean = true,
     showFlatSlopeSurfaces: Boolean = true,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    roomsSidebarState: RoomsSidebarState? = null,
 ) {
-    val zoomState = remember { mutableStateOf(1f) }
-    val zoomLevel = zoomState.value
-    AttachMacPinchZoom(LocalSwingWindow.current, zoomState, minZoom = ROOM_MIN_ZOOM, maxZoom = ROOM_MAX_ZOOM)
-    var zoomInitializedRoomId by remember { mutableStateOf<Int?>(null) }
     var showGrid by remember { mutableStateOf(true) }
     var showShortChargeRuler by remember { mutableStateOf(false) }
     var shortChargeStutters by remember { mutableStateOf(0) }
@@ -443,7 +483,51 @@ fun MapCanvas(
     var pendingLayoutRevert by remember { mutableStateOf<LayoutEditScope?>(null) }
     val overlayPreferences = remember { TileOverlayPreferences() }
     val overlayToggles = overlayPreferences.toggles
-    val overlayCount = overlayToggles.values.count { it }
+    val selectedRoomId = room?.getRoomIdAsInt()
+    val zoomState = remember(selectedRoomId) { RoomCanvasZoom(selectedRoomId) }
+    val hScrollState = remember(selectedRoomId) { ScrollState(0) }
+    val vScrollState = remember(selectedRoomId) { ScrollState(0) }
+    val romVersion = editorState?.romVersion ?: 0
+    val editVersion = editorState?.editVersion ?: 0
+    val roomHeader = remember(selectedRoomId, romParser, editorState, romVersion, editVersion) {
+        if (selectedRoomId == null || romParser == null) null
+        else romParser.readRoomHeader(selectedRoomId)?.let { header ->
+            editorState?.takeIf { it.currentRoomId == selectedRoomId }?.roomHeaderForRender(header, romParser) ?: header
+        }
+    }
+    val canEditLayer2 = remember(selectedRoomId, romParser, editorState, romVersion, editVersion) {
+        editorState != null && editorState.currentRoomId == selectedRoomId && editorState.canEditEmbeddedLayer2()
+    }
+    val backgroundPointer = roomHeader?.bgDataPtr ?: 0
+    val hasLibraryBackground = backgroundPointer != 0
+    val librarySource = remember(romParser, backgroundPointer, romVersion) {
+        if (hasLibraryBackground) romParser?.readEditableLibraryBackground(backgroundPointer) else null
+    }
+    val libraryContext = remember(editorState, selectedRoomId, librarySource, editVersion) {
+        if (librarySource != null && editorState?.currentRoomId == selectedRoomId) {
+            editorState?.libraryBackgroundContext(librarySource)
+        } else null
+    }
+    val libraryBrush = remember(selectedRoomId, libraryContext?.stateId, librarySource) {
+        libraryContext?.let { LibraryBackgroundBrush(it.tilemap.words.first()) }
+    }
+    var libraryLayer2Selected by remember(selectedRoomId, romParser, editorState?.currentStateId, backgroundPointer) {
+        mutableStateOf(false)
+    }
+    val librarySelected = libraryLayer2Selected && hasLibraryBackground
+    val editingLibraryLayer2 = librarySelected && libraryBrush?.previewRoom == false
+    val viewingLibraryLayer2 = librarySelected && !editingLibraryLayer2
+    val libraryScroll = remember(libraryBrush) { ScrollState(0) to ScrollState(0) }
+    val zoomLevel = zoomState.value
+    AttachMacPinchZoom(LocalSwingWindow.current, zoomState, minZoom = ROOM_MIN_ZOOM, maxZoom = ROOM_MAX_ZOOM)
+    val editingLayer2 = canEditLayer2 && !librarySelected && editorState?.activeRoomLayer == RoomEditLayer.LAYER2
+    val layer2Selected = editingLayer2 || librarySelected
+    val shownOverlays = overlayToggles.filterValues { it }.keys.let {
+        if (layer2Selected) it + TileOverlay.LAYER2 else it
+    }
+    val overlayCount = shownOverlays.size
+    val showLayer1 = TileOverlay.LAYER1 in shownOverlays
+    val activeOverlays = shownOverlays - TileOverlay.LAYER1
     val customItems = remember(editorState?.patchVersion, editorState?.project?.patches) {
         editorState?.enabledCustomItems().orEmpty()
     }
@@ -451,11 +535,76 @@ fun MapCanvas(
     val customEnemyNames = remember(editorState, customEnemyRevision) {
         editorState?.customEnemyCatalog().orEmpty().toMap()
     }
-    @Suppress("UNUSED_VARIABLE") val layoutContextVersion = editorState?.editVersion
     val layoutContext = editorState?.currentLayoutEditingContext()
-        ?.takeIf { context -> context.roomId == room?.getRoomIdAsInt() }
+        ?.takeIf { context -> context.roomId == selectedRoomId && !librarySelected }
 
     val mapFocusReq = remember { FocusRequester() }
+    val libraryPicker = remember(libraryBrush, editorState, mapFocusReq) {
+        if (libraryBrush != null && editorState != null) {
+            LibraryBackgroundPicker(libraryBrush) {
+                editorState.activeTool = EditorTool.PAINT
+                mapFocusReq.requestFocus()
+            }
+        } else null
+    }
+    if (editingLibraryLayer2 && roomsSidebarState != null && libraryPicker != null) {
+        DisposableEffect(roomsSidebarState, libraryPicker) {
+            roomsSidebarState.libraryBackgroundPicker = libraryPicker
+            roomsSidebarState.select(RoomSidebarTab.TILESET)
+            onDispose {
+                if (roomsSidebarState.libraryBackgroundPicker === libraryPicker) {
+                    roomsSidebarState.libraryBackgroundPicker = null
+                }
+            }
+        }
+    }
+
+    fun selectRoomLayer(layer: RoomEditLayer, library: Boolean = layer == RoomEditLayer.LAYER2 && !canEditLayer2) {
+        val es = editorState ?: return
+        if (library && !hasLibraryBackground) return
+        if (librarySelected != library || layer2Selected != (layer == RoomEditLayer.LAYER2)) {
+            es.cancelFloatingSelection()
+            libraryBrush?.cancelFloating()
+            es.mapSelStart = null
+            es.mapSelEnd = null
+            es.hoverBlockX = -1
+            es.hoverBlockY = -1
+        }
+        libraryLayer2Selected = library
+        es.activeRoomLayer = if (library) RoomEditLayer.LAYER1 else layer
+        mapFocusReq.requestFocus()
+    }
+
+    fun selectRoomTool(tool: EditorTool, eraseSelection: Boolean = false) {
+        val es = editorState ?: return
+        if (editingLibraryLayer2 && libraryContext != null && libraryBrush != null) {
+            selectLibraryTool(tool, libraryBrush, libraryContext, es)
+        } else {
+            val hasSelection = es.mapSelStart != null && es.mapSelEnd != null
+            when {
+                tool == EditorTool.PAINT && hasSelection -> es.beginFloatingSelectionFromMapSelection()
+                tool == EditorTool.ERASE && eraseSelection && hasSelection -> es.eraseMapSelection()
+                else -> {
+                    if (tool != EditorTool.SELECT) es.cancelFloatingSelection()
+                    es.activeTool = tool
+                }
+            }
+        }
+        mapFocusReq.requestFocus()
+    }
+
+    fun transformRoomTiles(transform: RoomTileTransformShortcut) {
+        val es = editorState ?: return
+        if (editingLibraryLayer2 && libraryContext != null && libraryBrush != null) {
+            transformLibraryBrush(transform, libraryBrush, libraryContext, es)
+        } else when (transform) {
+            RoomTileTransformShortcut.FLIP_HORIZONTAL -> es.flipOrCaptureH()
+            RoomTileTransformShortcut.FLIP_VERTICAL -> es.flipOrCaptureV()
+            RoomTileTransformShortcut.ROTATE_CLOCKWISE -> es.rotateOrCapture()
+        }
+        mapFocusReq.requestFocus()
+    }
+
     Card(
         modifier = modifier,
         shape = RectangleShape,
@@ -478,17 +627,32 @@ fun MapCanvas(
                     else -> {
                         val es = editorState ?: return@onPreviewKeyEvent false
                         val commandDown = keyEvent.isCtrlPressed || keyEvent.isMetaPressed
-                        when (roomTileTransformShortcut(keyEvent.key, commandDown)) {
-                            RoomTileTransformShortcut.FLIP_HORIZONTAL -> {
-                                es.flipOrCaptureH(); true
+                        if (editingLibraryLayer2 && libraryBrush != null && libraryContext != null &&
+                            handleLibraryBackgroundKey(keyEvent.key, commandDown, libraryBrush, libraryContext, es)
+                        ) return@onPreviewKeyEvent true
+                        if (librarySelected) {
+                            when (keyEvent.key) {
+                                Key.DirectionUp, Key.DirectionDown -> Unit
+                                Key.S, Key.Z, Key.Y -> if (!commandDown) return@onPreviewKeyEvent false
+                                else -> return@onPreviewKeyEvent false
                             }
-                            RoomTileTransformShortcut.FLIP_VERTICAL -> {
-                                es.flipOrCaptureV(); true
-                            }
-                            RoomTileTransformShortcut.ROTATE_CLOCKWISE -> {
-                                es.rotateOrCapture(); true
-                            }
-                            null -> when (keyEvent.key) {
+                        }
+                        roomTileTransformShortcut(keyEvent.key, commandDown)?.let {
+                            transformRoomTiles(it)
+                            return@onPreviewKeyEvent true
+                        }
+                        roomTileToolShortcut(keyEvent.key, commandDown)?.let {
+                            selectRoomTool(it, eraseSelection = true)
+                            return@onPreviewKeyEvent true
+                        }
+                        val nudge = roomTileNudge(keyEvent.key, if (commandDown) 16 else 1)
+                        if (nudge != null && !librarySelected &&
+                            (es.floatingSelection != null || (es.mapSelStart != null && es.mapSelEnd != null))
+                        ) {
+                            es.shiftSelection(nudge.x, nudge.y)
+                            return@onPreviewKeyEvent true
+                        }
+                        when (keyEvent.key) {
                             Key.C -> {
                                 if (commandDown) {
                                     es.copyMapSelectionToBrush(); true
@@ -502,10 +666,7 @@ fun MapCanvas(
                                 } else false
                             }
                             Key.DirectionUp -> {
-                                if (es.floatingSelection != null || (es.mapSelStart != null && es.mapSelEnd != null)) {
-                                    val step = if (keyEvent.isCtrlPressed || keyEvent.isMetaPressed) 16 else 1
-                                    es.shiftSelection(0, -step); true
-                                } else if (roomKeyboardNavigationEnabled && onRoomSelected != null && rooms.isNotEmpty()) {
+                                if (roomKeyboardNavigationEnabled && onRoomSelected != null && rooms.isNotEmpty()) {
                                     val currentIdx = rooms.indexOfFirst { it.handle == room?.handle }
                                     val newIdx = if (currentIdx > 0) currentIdx - 1 else rooms.lastIndex
                                     if (newIdx in rooms.indices) onRoomSelected(rooms[newIdx])
@@ -513,26 +674,11 @@ fun MapCanvas(
                                 } else false
                             }
                             Key.DirectionDown -> {
-                                if (es.floatingSelection != null || (es.mapSelStart != null && es.mapSelEnd != null)) {
-                                    val step = if (keyEvent.isCtrlPressed || keyEvent.isMetaPressed) 16 else 1
-                                    es.shiftSelection(0, step); true
-                                } else if (roomKeyboardNavigationEnabled && onRoomSelected != null && rooms.isNotEmpty()) {
+                                if (roomKeyboardNavigationEnabled && onRoomSelected != null && rooms.isNotEmpty()) {
                                     val currentIdx = rooms.indexOfFirst { it.handle == room?.handle }
                                     val newIdx = if (currentIdx < rooms.lastIndex) currentIdx + 1 else 0
                                     if (newIdx in rooms.indices) onRoomSelected(rooms[newIdx])
                                     true
-                                } else false
-                            }
-                            Key.DirectionLeft -> {
-                                if (es.floatingSelection != null || (es.mapSelStart != null && es.mapSelEnd != null)) {
-                                    val step = if (keyEvent.isCtrlPressed || keyEvent.isMetaPressed) 16 else 1
-                                    es.shiftSelection(-step, 0); true
-                                } else false
-                            }
-                            Key.DirectionRight -> {
-                                if (es.floatingSelection != null || (es.mapSelStart != null && es.mapSelEnd != null)) {
-                                    val step = if (keyEvent.isCtrlPressed || keyEvent.isMetaPressed) 16 else 1
-                                    es.shiftSelection(step, 0); true
                                 } else false
                             }
                             Key.Z -> {
@@ -546,31 +692,7 @@ fun MapCanvas(
                                     es.redo(); true
                                 } else false
                             }
-                            Key.S -> {
-                                if (keyEvent.isCtrlPressed || keyEvent.isMetaPressed) {
-                                    es.saveProject(romParser); true
-                                } else {
-                                    es.activeTool = EditorTool.SELECT; true
-                                }
-                            }
-                            Key.P -> {
-                                if (es.mapSelStart != null && es.mapSelEnd != null) {
-                                    es.beginFloatingSelectionFromMapSelection()
-                                } else {
-                                    es.cancelFloatingSelection()
-                                    es.activeTool = EditorTool.PAINT
-                                }; true
-                            }
-                            Key.F -> { es.cancelFloatingSelection(); es.activeTool = EditorTool.FILL; true }
-                            Key.E -> {
-                                if (es.mapSelStart != null && es.mapSelEnd != null) {
-                                    es.eraseMapSelection()
-                                } else {
-                                    es.cancelFloatingSelection()
-                                    es.activeTool = EditorTool.ERASE
-                                }
-                                true
-                            }
+                            Key.S -> if (commandDown) { es.saveProject(romParser); true } else false
                             Key.Delete, Key.Backspace -> when {
                                 es.mapSelStart != null && es.mapSelEnd != null -> {
                                     es.eraseMapSelection()
@@ -579,7 +701,6 @@ fun MapCanvas(
                                 es.floatingSelection != null -> es.cancelFloatingSelection()
                                 else -> false
                             }
-                            Key.I -> { es.cancelFloatingSelection(); es.activeTool = EditorTool.SAMPLE; true }
                             Key.Enter -> {
                                 if (es.floatingSelection != null) {
                                     es.commitFloatingSelection(); true
@@ -595,14 +716,13 @@ fun MapCanvas(
                                 } else false
                             }
                             else -> false
-                            }
                         }
                     }
                 }
             }
         ) {
             if (room != null && romParser != null) {
-                val rv = editorState?.romVersion ?: 0
+                val rv = romVersion
                 var isLoading by remember(room.id, romParser, rv) { mutableStateOf(true) }
                 var errorMessage by remember(room.id, romParser, rv) { mutableStateOf<String?>(null) }
                 // Include working dimensions in keys so resize triggers a full re-render
@@ -620,7 +740,7 @@ fun MapCanvas(
                             // Apply any project header changes (e.g. resize) before loading/rendering
                             // Load working level data for editing
                             editorState?.loadRoomForCanvas(roomId, romParser, romHeader)
-                            val roomHeader = editorState?.roomHeaderForRender(romHeader, romParser) ?: romHeader
+                            val renderHeader = editorState?.roomHeaderForRender(romHeader, romParser) ?: romHeader
                             // Render using effective dimensions and resized level data
                             val es = editorState
                             renderData = if (es?.roomPropertiesPreviewAvailable() == false) {
@@ -631,9 +751,9 @@ fun MapCanvas(
                                 null
                             } else if (es?.workingLevelData != null) {
                                 MapRenderer(romParser, es.tileGraphics).renderRoomFromLevelData(
-                                    roomHeader, es.workingLevelData!!, es.workingPlms, es.workingEnemies)
+                                    renderHeader, es.workingLevelData!!, es.workingPlms, es.workingEnemies)
                             } else {
-                                MapRenderer(romParser).renderRoom(roomHeader)
+                                MapRenderer(romParser).renderRoom(renderHeader)
                             }
                             if (renderData == null && errorMessage == null) errorMessage = "Failed to render"
                         } else {
@@ -647,7 +767,6 @@ fun MapCanvas(
                     }
                 }
 
-                val editVersion = editorState?.editVersion ?: 0
                 val sourceLayoutReady = editorState != null && (editorState.hasManagedLayouts() || editorState.hasManagedRoomProperties() || editorState.hasManagedSelectors()) &&
                     editorState.workingLevelData != null && editorState.roomPropertiesPreviewAvailable()
                 LaunchedEffect(room.id, romParser, isLoading, sourceLayoutReady) {
@@ -664,6 +783,23 @@ fun MapCanvas(
                     }
                 }
 
+                val canvasViewport = remember(editingLibraryLayer2) { mutableStateOf(IntSize.Zero) }
+                val contentSize = if (editingLibraryLayer2 && libraryContext != null) {
+                    IntSize(libraryContext.tilemap.widthTiles * 8, libraryContext.tilemap.heightTiles * 8)
+                } else {
+                    renderData?.let { IntSize(it.width, it.height) }
+                }
+                if (contentSize != null) {
+                    val fitZoom = fitRoomZoomForViewport(
+                        viewportWidthPx = canvasViewport.value.width,
+                        viewportHeightPx = canvasViewport.value.height,
+                        density = LocalDensity.current.density,
+                        contentWidthPx = contentSize.width,
+                        contentHeightPx = contentSize.height,
+                    )
+                    if (fitZoom != null) SideEffect { zoomState.fitZoom = fitZoom }
+                }
+
                 // ─── Compact toolbar ─────────────────────────────
                 FlowRow(
                     modifier = Modifier
@@ -672,6 +808,42 @@ fun MapCanvas(
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
+                    if (editorState != null) {
+                        FilterChip(
+                            selected = !layer2Selected,
+                            onClick = { selectRoomLayer(RoomEditLayer.LAYER1) },
+                            label = { Text("L1", fontSize = 11.sp) },
+                            modifier = Modifier.height(28.dp)
+                        )
+                        FilterChip(
+                            selected = if (canEditLayer2) editingLayer2 else librarySelected,
+                            enabled = renderData != null && (canEditLayer2 || hasLibraryBackground),
+                            onClick = { selectRoomLayer(RoomEditLayer.LAYER2) },
+                            label = {
+                                Text(if (hasLibraryBackground && !canEditLayer2 && libraryContext == null) "L2 (View)" else "L2", fontSize = 11.sp)
+                            },
+                            modifier = Modifier.height(28.dp)
+                        )
+                        if (canEditLayer2 && hasLibraryBackground) {
+                            FilterChip(
+                                selected = librarySelected,
+                                enabled = renderData != null,
+                                onClick = { selectRoomLayer(RoomEditLayer.LAYER2, library = true) },
+                                label = { Text(if (libraryContext == null) "Library BG (View)" else "Library BG", fontSize = 11.sp) },
+                                modifier = Modifier.height(28.dp),
+                            )
+                        }
+                        if (librarySelected && libraryBrush != null) {
+                            FilterChip(
+                                selected = libraryBrush.previewRoom,
+                                onClick = { libraryBrush.previewRoom = !libraryBrush.previewRoom; mapFocusReq.requestFocus() },
+                                label = { Text("Room preview", fontSize = 11.sp) },
+                                modifier = Modifier.height(28.dp),
+                            )
+                        }
+                        Text("│", fontSize = 10.sp, color = MaterialTheme.colorScheme.outlineVariant)
+                    }
+
                     // Zoom
                     Text("${(zoomLevel * 100).toInt()}%", fontSize = 10.sp,
                         modifier = Modifier.width(32.dp).alignByBaseline())
@@ -711,7 +883,7 @@ fun MapCanvas(
                     Text("│", fontSize = 10.sp, color = MaterialTheme.colorScheme.outlineVariant)
 
                     // Tile Meta multi-select dropdown (trigger: icon like map + label, same color as map square)
-                    val firstOverlay = overlayToggles.entries.firstOrNull { it.value }?.key
+                    val firstOverlay = shownOverlays.firstOrNull()
                     val triggerBg = firstOverlay?.let { Color(it.color.toInt()) } ?: MaterialTheme.colorScheme.surfaceVariant
                     val triggerFg = if (overlayCount > 0) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
                     Box {
@@ -747,7 +919,7 @@ fun MapCanvas(
                             onDismissRequest = { tileMetaExpanded = false; mapFocusReq.requestFocus() }
                         ) {
                             TileOverlay.values().forEach { overlay ->
-                                val isOn = overlayToggles[overlay] ?: false
+                                val isOn = overlay in shownOverlays
                                 DropdownMenuItem(
                                     modifier = Modifier.height(if (overlay == TileOverlay.LAYER3) 42.dp else 32.dp),
                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
@@ -778,7 +950,12 @@ fun MapCanvas(
                                         }
                                     },
                                     onClick = {
-                                        overlayPreferences.toggle(overlay)
+                                        if (overlay == TileOverlay.LAYER2 && layer2Selected) {
+                                            selectRoomLayer(RoomEditLayer.LAYER1)
+                                            if (overlayToggles[overlay] == true) overlayPreferences.toggle(overlay)
+                                        } else {
+                                            overlayPreferences.toggle(overlay)
+                                        }
                                     }
                                 )
                             }
@@ -897,64 +1074,42 @@ fun MapCanvas(
                     if (editorState != null) {
                         Text("│", fontSize = 10.sp, color = MaterialTheme.colorScheme.outlineVariant)
 
-                        val canEditLayer2 = editorState.canEditEmbeddedLayer2()
-                        FilterChip(
-                            selected = editorState.activeRoomLayer == RoomEditLayer.LAYER1,
-                            onClick = {
-                                editorState.activeRoomLayer = RoomEditLayer.LAYER1
-                                mapFocusReq.requestFocus()
-                            },
-                            label = { Text("L1", fontSize = 11.sp) },
-                            modifier = Modifier.height(28.dp)
-                        )
-                        FilterChip(
-                            selected = editorState.activeRoomLayer == RoomEditLayer.LAYER2,
-                            enabled = canEditLayer2,
-                            onClick = {
-                                if (canEditLayer2) editorState.activeRoomLayer = RoomEditLayer.LAYER2
-                                mapFocusReq.requestFocus()
-                            },
-                            label = { Text("L2", fontSize = 11.sp) },
-                            modifier = Modifier.height(28.dp)
-                        )
-                        Text("│", fontSize = 10.sp, color = MaterialTheme.colorScheme.outlineVariant)
-
                         // Tool selection with icons
                         FilterChip(
                             selected = editorState.activeTool == EditorTool.SELECT,
-                            onClick = { editorState.activeTool = EditorTool.SELECT; mapFocusReq.requestFocus() },
+                            enabled = !viewingLibraryLayer2,
+                            onClick = { selectRoomTool(EditorTool.SELECT) },
                             label = { Icon(Icons.Default.SelectAll, contentDescription = "Select (Q)", modifier = Modifier.size(14.dp)) },
                             modifier = Modifier.height(28.dp)
                         )
                         FilterChip(
                             selected = editorState.activeTool == EditorTool.PAINT,
-                            onClick = {
-                                if (editorState.mapSelStart != null && editorState.mapSelEnd != null) {
-                                    editorState.beginFloatingSelectionFromMapSelection()
-                                } else {
-                                    editorState.cancelFloatingSelection()
-                                    editorState.activeTool = EditorTool.PAINT
-                                }
-                                mapFocusReq.requestFocus()
-                            },
+                            enabled = !viewingLibraryLayer2,
+                            onClick = { selectRoomTool(EditorTool.PAINT) },
                             label = { Icon(Icons.Default.Brush, contentDescription = "Paint (P)", modifier = Modifier.size(14.dp)) },
                             modifier = Modifier.height(28.dp)
                         )
                         FilterChip(
                             selected = editorState.activeTool == EditorTool.FILL,
-                            onClick = { editorState.cancelFloatingSelection(); editorState.activeTool = EditorTool.FILL; mapFocusReq.requestFocus() },
-                            label = { Icon(Icons.Default.FormatColorFill, contentDescription = "Fill (G)", modifier = Modifier.size(14.dp)) },
+                            enabled = !viewingLibraryLayer2,
+                            onClick = { selectRoomTool(EditorTool.FILL) },
+                            label = { Icon(Icons.Default.FormatColorFill, contentDescription = "Fill (F/G)", modifier = Modifier.size(14.dp)) },
                             modifier = Modifier.height(28.dp)
                         )
                         FilterChip(
                             selected = editorState.activeTool == EditorTool.ERASE,
-                            onClick = { editorState.cancelFloatingSelection(); editorState.activeTool = EditorTool.ERASE; mapFocusReq.requestFocus() },
-                            label = { Icon(Icons.Outlined.Delete, contentDescription = "Erase (E)", modifier = Modifier.size(14.dp)) },
+                            enabled = !viewingLibraryLayer2,
+                            onClick = { selectRoomTool(EditorTool.ERASE) },
+                            label = {
+                                Icon(Icons.Outlined.Delete, contentDescription = if (editingLibraryLayer2) "Restore tile (E)" else "Erase (E)",
+                                    modifier = Modifier.size(14.dp))
+                            },
                             modifier = Modifier.height(28.dp)
                         )
                         FilterChip(
                             selected = editorState.activeTool == EditorTool.SAMPLE,
-                            onClick = { editorState.cancelFloatingSelection(); editorState.activeTool = EditorTool.SAMPLE; mapFocusReq.requestFocus() },
+                            enabled = !viewingLibraryLayer2,
+                            onClick = { selectRoomTool(EditorTool.SAMPLE) },
                             label = { Icon(Icons.Default.Colorize, contentDescription = "Sample (I)", modifier = Modifier.size(14.dp)) },
                             modifier = Modifier.height(28.dp)
                         )
@@ -988,32 +1143,34 @@ fun MapCanvas(
                         Text("│", fontSize = 10.sp, color = MaterialTheme.colorScheme.outlineVariant)
 
                         // Flip / Rotate buttons
-                        val canTransformBrushOrSelection = editorState.brush != null ||
-                            (editorState.mapSelStart != null && editorState.mapSelEnd != null)
+                        val canTransformBrushOrSelection = editingLibraryLayer2 || (!librarySelected &&
+                            (editorState.brush != null || (editorState.mapSelStart != null && editorState.mapSelEnd != null)))
                         IconButton(
-                            onClick = { editorState.flipOrCaptureH(); mapFocusReq.requestFocus() },
+                            onClick = { transformRoomTiles(RoomTileTransformShortcut.FLIP_HORIZONTAL) },
                             enabled = canTransformBrushOrSelection,
                             modifier = Modifier.size(28.dp)
                         ) {
                             Icon(Icons.Default.Flip, contentDescription = "Horizontal flip (X)",
                                 modifier = Modifier.size(16.dp),
-                                tint = if (editorState.brush?.hFlip == true) MaterialTheme.colorScheme.primary
+                                tint = if (if (editingLibraryLayer2) libraryBrush?.word?.and(0x4000) == 0x4000 else editorState.brush?.hFlip == true)
+                                    MaterialTheme.colorScheme.primary
                                        else if (canTransformBrushOrSelection) MaterialTheme.colorScheme.onSurface
                                        else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f))
                         }
                         IconButton(
-                            onClick = { editorState.flipOrCaptureV(); mapFocusReq.requestFocus() },
+                            onClick = { transformRoomTiles(RoomTileTransformShortcut.FLIP_VERTICAL) },
                             enabled = canTransformBrushOrSelection,
                             modifier = Modifier.size(28.dp)
                         ) {
                             Icon(Icons.Default.Flip, contentDescription = "Vertical flip (Y)",
                                 modifier = Modifier.size(16.dp).graphicsLayer(rotationZ = 90f),
-                                tint = if (editorState.brush?.vFlip == true) MaterialTheme.colorScheme.primary
+                                tint = if (if (editingLibraryLayer2) libraryBrush?.word?.and(0x8000) == 0x8000 else editorState.brush?.vFlip == true)
+                                    MaterialTheme.colorScheme.primary
                                        else if (canTransformBrushOrSelection) MaterialTheme.colorScheme.onSurface
                                        else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f))
                         }
                         IconButton(
-                            onClick = { editorState.rotateOrCapture(); mapFocusReq.requestFocus() },
+                            onClick = { transformRoomTiles(RoomTileTransformShortcut.ROTATE_CLOCKWISE) },
                             enabled = canTransformBrushOrSelection,
                             modifier = Modifier.size(28.dp)
                         ) {
@@ -1049,7 +1206,7 @@ fun MapCanvas(
                                         onClick = {
                                             exportMenuExpanded = false
                                             coroutineScopeForSave.launch {
-                                                val roomName = room?.name?.replace(Regex("[^A-Za-z0-9_-]"), "_") ?: "room"
+                                                val roomName = room.name.replace(Regex("[^A-Za-z0-9_-]"), "_")
                                                 val chooser = javax.swing.JFileChooser().apply {
                                                     dialogTitle = "Save Map as PNG"
                                                     selectedFile = java.io.File("$roomName.png")
@@ -1059,26 +1216,26 @@ fun MapCanvas(
                                                     var file = chooser.selectedFile
                                                     if (!file.name.endsWith(".png", ignoreCase = true)) file = java.io.File(file.path + ".png")
                                                     val rd = renderData!!
-                                                    val es = editorState
-                                                    val romRh = room?.let { romParser.readRoomHeader(it.getRoomIdAsInt()) }
-                                                    val rh = romRh?.let { es?.roomHeaderForRender(it, romParser) ?: it }
+                                                    val roomId = room.getRoomIdAsInt()
+                                                    val rh = roomHeader
                                                     val rWidthScreens = rh?.width ?: 0
                                                     val rHeightScreens = rh?.height ?: 0
-                                                    val scrollDataForSave = es?.workingScrolls ?: rh?.let { romParser.parseScrollData(it.roomScrollsPtr, it.width, it.height) }
-                                                    val activeOvs = overlayToggles.filter { it.value }.keys
-                                                    val img = if (es != null && es.workingLevelData != null && rh != null) {
-                                                        val edited = MapRenderer(romParser, es.tileGraphics).renderRoomFromLevelData(rh, es.workingLevelData!!, es.workingPlms, es.workingEnemies)
-                                                        if (edited != null) buildCompositeImage(edited, activeOvs, showGrid, scrollDataForSave, rWidthScreens, rHeightScreens,
-                                                            customItems = customItems, customEnemyNames = customEnemyNames, showItemNames = showItemNames, showMetaNames = showMetaNames,
-                                                            highlightItems = highlightItems, showEnemyNames = showEnemyNames, showFlatSlopeSurfaces = showFlatSlopeSurfaces, roomId = room?.getRoomIdAsInt())
-                                                        else buildCompositeImage(rd, activeOvs, showGrid, scrollDataForSave, rWidthScreens, rHeightScreens,
-                                                            customItems = customItems, customEnemyNames = customEnemyNames, showItemNames = showItemNames, showMetaNames = showMetaNames,
-                                                            highlightItems = highlightItems, showEnemyNames = showEnemyNames, showFlatSlopeSurfaces = showFlatSlopeSurfaces, roomId = room?.getRoomIdAsInt())
-                                                    } else {
-                                                        buildCompositeImage(rd, activeOvs, showGrid, scrollDataForSave, rWidthScreens, rHeightScreens,
-                                                            customItems = customItems, customEnemyNames = customEnemyNames, showItemNames = showItemNames, showMetaNames = showMetaNames,
-                                                            highlightItems = highlightItems, showEnemyNames = showEnemyNames, showFlatSlopeSurfaces = showFlatSlopeSurfaces, roomId = room?.getRoomIdAsInt())
-                                                    }
+                                                    val renderer = MapRenderer(romParser, editorState.tileGraphics)
+                                                    val levelData = editorState.workingLevelData
+                                                    val edited = if (levelData != null && rh != null) {
+                                                        renderer.renderRoomFromLevelData(rh, levelData, editorState.workingPlms, editorState.workingEnemies)
+                                                    } else null
+                                                    val background = if (rh != null && TileOverlay.LAYER2 in activeOverlays) {
+                                                        renderer.renderLayer2(rh, levelData, embeddedOnly = editingLayer2,
+                                                            libraryTilemap = libraryContext?.tilemap)
+                                                    } else null
+                                                    val img = buildCompositeImage(
+                                                        edited ?: rd, activeOverlays, showGrid, editorState.workingScrolls, rWidthScreens, rHeightScreens,
+                                                        layer2Pixels = background, customItems = customItems, customEnemyNames = customEnemyNames,
+                                                        showItemNames = showItemNames, showMetaNames = showMetaNames, highlightItems = highlightItems,
+                                                        showEnemyNames = showEnemyNames, showFlatSlopeSurfaces = showFlatSlopeSurfaces,
+                                                        roomId = roomId, showLayer1 = showLayer1,
+                                                    )
                                                     ImageIO.write(img, "PNG", file)
                                                 }
                                             }
@@ -1135,6 +1292,17 @@ fun MapCanvas(
                         }
                         errorMessage != null -> {
                             Text(errorMessage!!, color = MaterialTheme.colorScheme.error)
+                        }
+                        editingLibraryLayer2 && editorState != null && libraryContext != null && libraryPicker != null -> {
+                            LibraryBackgroundEditor(
+                                libraryContext, libraryPicker.brush, editorState.tileGraphics, editorState.paletteVersion,
+                                editorState.activeTool, zoomState, libraryScroll.first, libraryScroll.second, showGrid,
+                                showTilePicker = roomsSidebarState == null,
+                                onViewportSizeChanged = { canvasViewport.value = it },
+                                onFocus = { mapFocusReq.requestFocus() },
+                                onPick = libraryPicker.onPick,
+                                onEdit = { editorState.editLibraryBackground(libraryContext, it, libraryPicker.brush.scope) },
+                            )
                         }
                         renderData != null -> {
                             val data = renderData!!
@@ -1193,17 +1361,6 @@ fun MapCanvas(
                             // Use effective dimensions from EditorState (updates immediately on resize)
                             val effectiveBlocksWide = editorState?.workingBlocksWide ?: data.blocksWide
                             val effectiveBlocksTall = editorState?.workingBlocksTall ?: data.blocksTall
-                            val activeOverlays = (
-                                overlayToggles.filter { it.value }.keys +
-                                    if (editorState?.activeRoomLayer == RoomEditLayer.LAYER2) setOf(TileOverlay.LAYER2) else emptySet()
-                                ).toSet()
-
-                            val roomHeader = remember(room, editVersion) {
-                                room?.let { r ->
-                                    val rh = romParser.readRoomHeader(r.getRoomIdAsInt()) ?: return@let null
-                                    editorState?.roomHeaderForRender(rh, romParser) ?: rh
-                                }
-                            }
                             val doorDiagnostics = remember(currentRoomId, editVersion, rooms, romParser) {
                                 val es = editorState
                                 if (es == null) emptyMap()
@@ -1279,11 +1436,12 @@ fun MapCanvas(
                                 }
                             }
                             // Layer 2 BG overlay data
-                            val layer2Data = remember(roomHeader, activeOverlays.contains(TileOverlay.LAYER2), editVersion) {
-                                if (!activeOverlays.contains(TileOverlay.LAYER2) || roomHeader == null || romParser == null) null
+                            val layer2Data = remember(roomHeader, TileOverlay.LAYER2 in activeOverlays, editingLayer2, editVersion) {
+                                if (TileOverlay.LAYER2 !in activeOverlays || roomHeader == null) null
                                 else {
                                     val renderer = MapRenderer(romParser, editorState?.tileGraphics)
-                                    renderer.renderLayer2(roomHeader, editorState?.workingLevelData)
+                                    renderer.renderLayer2(roomHeader, editorState?.workingLevelData, embeddedOnly = editingLayer2,
+                                        libraryTilemap = libraryContext?.tilemap)
                                 }
                             }
 
@@ -1338,41 +1496,8 @@ fun MapCanvas(
                                 } else data
                             }
 
-                            val hScrollState = rememberScrollState()
-                            val vScrollState = rememberScrollState()
-                            val coroutineScope = rememberCoroutineScope()
-                            var canvasViewW by remember { mutableStateOf(0) }
-                            var canvasViewH by remember { mutableStateOf(0) }
-                            val fitZoom = fitRoomZoomForViewport(
-                                viewportWidthPx = canvasViewW,
-                                viewportHeightPx = canvasViewH,
-                                density = LocalDensity.current.density,
-                                contentWidthPx = data.width,
-                                contentHeightPx = data.height,
-                            )
-                            LaunchedEffect(currentRoomId, fitZoom, data.width, data.height) {
-                                val targetFit = fitZoom ?: return@LaunchedEffect
-                                val savedZoom = inMemoryRoomZooms[currentRoomId]
-                                val switchingRooms = zoomInitializedRoomId != currentRoomId
-                                zoomState.value = (savedZoom ?: targetFit).coerceIn(ROOM_MIN_ZOOM, ROOM_MAX_ZOOM)
-                                zoomInitializedRoomId = currentRoomId
-                                if (switchingRooms || savedZoom == null) {
-                                    hScrollState.scrollTo(0)
-                                    vScrollState.scrollTo(0)
-                                }
-                            }
-                            LaunchedEffect(currentRoomId, zoomLevel, fitZoom, zoomInitializedRoomId) {
-                                val targetFit = fitZoom ?: return@LaunchedEffect
-                                if (zoomInitializedRoomId != currentRoomId) return@LaunchedEffect
-                                val hasSavedZoom = inMemoryRoomZooms.containsKey(currentRoomId)
-                                if (shouldSaveRoomZoom(hasSavedZoom, zoomLevel, targetFit)) {
-                                    inMemoryRoomZooms[currentRoomId] = zoomLevel.coerceIn(ROOM_MIN_ZOOM, ROOM_MAX_ZOOM)
-                                }
-                            }
-                            var isDragging by remember { mutableStateOf(false) }
-                            var lastDragX by remember { mutableStateOf(0f) }
-                            var lastDragY by remember { mutableStateOf(0f) }
-
+                            val canvasViewW = canvasViewport.value.width
+                            val canvasViewH = canvasViewport.value.height
                             var isPainting by remember { mutableStateOf(false) }
 
                             // Right-click properties popup state
@@ -1381,7 +1506,7 @@ fun MapCanvas(
                             var propsSelectionEndX by remember { mutableStateOf(-1) }
                             var propsSelectionEndY by remember { mutableStateOf(-1) }
                             var propsSelectionTileCount by remember { mutableStateOf(1) }
-                            var propsExpanded by remember { mutableStateOf(false) }
+                            var propsExpanded by remember(layer2Selected) { mutableStateOf(false) }
                             var propsBlockType by remember { mutableStateOf<Int?>(null) }
                             var propsBts by remember { mutableStateOf(0) }
                             var propsBtsMixed by remember { mutableStateOf(false) }
@@ -1395,7 +1520,7 @@ fun MapCanvas(
                             }
 
                             // Right-click context menu state
-                            var contextMenuExpanded by remember { mutableStateOf(false) }
+                            var contextMenuExpanded by remember(layer2Selected) { mutableStateOf(false) }
                             var contextMenuOffset by remember { mutableStateOf(DpOffset.Zero) }
                             var showSavePatternDialog by remember { mutableStateOf(false) }
                             val density = LocalDensity.current.density
@@ -1450,7 +1575,7 @@ fun MapCanvas(
                                 return true
                             }
 
-                            val compositeForEdit = remember(effectiveRenderData, activeOverlays.toSet(), showGrid, scrollDataForOverlay?.contentHashCode(), scrollVer, displayedLayer2Data, liquidBg2ShimmerPhase, customItems, customEnemyNames, showItemNames, showMetaNames, highlightItems, showEnemyNames, showFlatSlopeSurfaces) {
+                            val compositeForEdit = remember(effectiveRenderData, activeOverlays, showLayer1, showGrid, scrollDataForOverlay?.contentHashCode(), scrollVer, displayedLayer2Data, liquidBg2ShimmerPhase, customItems, customEnemyNames, showItemNames, showMetaNames, highlightItems, showEnemyNames, showFlatSlopeSurfaces) {
                                 buildCompositeImage(
                                     effectiveRenderData,
                                     activeOverlays,
@@ -1467,6 +1592,7 @@ fun MapCanvas(
                                     showEnemyNames = showEnemyNames,
                                     showFlatSlopeSurfaces = showFlatSlopeSurfaces,
                                     roomId = room?.getRoomIdAsInt(),
+                                    showLayer1 = showLayer1,
                                 )
                             }
                             val editBitmap = remember(compositeForEdit) { compositeForEdit.toComposeImageBitmap() }
@@ -1488,49 +1614,18 @@ fun MapCanvas(
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .onSizeChanged { canvasViewW = it.width; canvasViewH = it.height }
+                                    .onSizeChanged { canvasViewport.value = it }
                                     .then(
-                                        if (editorState != null)
+                                        if (editorState != null && !viewingLibraryLayer2)
                                             Modifier.pointerHoverIcon(PixelEditorCursors.forEditorTool(editorState.activeTool))
                                         else Modifier
                                     )
-                                    .onPointerEvent(PointerEventType.Scroll) { event ->
-                                        val ne = event.nativeEvent as? MouseEvent
-                                        val isZoom = isZoomModifierPressed(event.nativeEvent)
-                                        val sd = event.changes.first().scrollDelta
-                                        if (isZoom) {
-                                            val mousePos = event.changes.first().position
-                                            val contentXBefore = (hScrollState.value + mousePos.x) / zoomLevel
-                                            val contentYBefore = (vScrollState.value + mousePos.y) / zoomLevel
-                                            val newZoom = zoomAfterScroll(
-                                                zoomLevel,
-                                                sd.y,
-                                                minZoom = ROOM_MIN_ZOOM,
-                                                maxZoom = ROOM_MAX_ZOOM,
-                                            )
-                                            zoomState.value = newZoom
-                                            coroutineScope.launch {
-                                                val newScrollX = (contentXBefore * newZoom - mousePos.x).toInt().coerceAtLeast(0)
-                                                val newScrollY = (contentYBefore * newZoom - mousePos.y).toInt().coerceAtLeast(0)
-                                                hScrollState.scrollTo(newScrollX)
-                                                vScrollState.scrollTo(newScrollY)
-                                            }
-                                        } else coroutineScope.launch {
-                                            val pan = resolvePanScrollDelta(
-                                                rawX = sd.x,
-                                                rawY = sd.y,
-                                                shiftPressed = ne?.isShiftDown == true
-                                            )
-                                            hScrollState.scrollTo((hScrollState.value + pan.x).toInt().coerceIn(0, hScrollState.maxValue))
-                                            vScrollState.scrollTo((vScrollState.value + pan.y).toInt().coerceIn(0, vScrollState.maxValue))
-                                        }
-                                    }
+                                    .roomCanvasNavigation(zoomState, hScrollState, vScrollState, ROOM_MIN_ZOOM, ROOM_MAX_ZOOM)
                                     .onPointerEvent(PointerEventType.Press) { event ->
                                         mapFocusReq.requestFocus()
+                                        if (event.changes.first().isConsumed || viewingLibraryLayer2) return@onPointerEvent
                                         val ne = event.nativeEvent as? MouseEvent
-                                        if (ne != null && ne.button == MouseEvent.BUTTON2) {
-                                            isDragging = true; val p = event.changes.first().position; lastDragX = p.x; lastDragY = p.y
-                                        } else if (ne != null && ne.button == MouseEvent.BUTTON3 && editorState != null) {
+                                        if (ne != null && ne.button == MouseEvent.BUTTON3 && editorState != null) {
                                             val pos = event.changes.first().position
                                             val (bx, by) = pointerToBlock(pos.x, pos.y)
                                             val ss = editorState.mapSelStart
@@ -1596,8 +1691,7 @@ fun MapCanvas(
                                         }
                                     }
                                     .onPointerEvent(PointerEventType.Release) { event ->
-                                        val ne = event.nativeEvent as? MouseEvent
-                                        if (ne == null || ne.button == MouseEvent.BUTTON2) isDragging = false
+                                        if (event.changes.first().isConsumed) return@onPointerEvent
                                         if (isPainting && editorState?.activeTool == EditorTool.SELECT) {
                                             isPainting = false
                                             val ss = editorState?.mapSelStart
@@ -1612,26 +1706,16 @@ fun MapCanvas(
                                     }
                                     .onPointerEvent(PointerEventType.Move) { event ->
                                         mapFocusReq.requestFocus()
+                                        if (event.changes.first().isConsumed || event.isCanvasPanning()) return@onPointerEvent
                                         val pos = event.changes.first().position
-                                        if (editorState != null) {
+                                        if (editorState != null && !viewingLibraryLayer2) {
                                             val (bx, by) = pointerToBlock(pos.x, pos.y)
                                             editorState.updateHover(bx, by)
-                                            if (!isPainting && !isDragging && editorState.floatingSelection != null) {
+                                            if (!isPainting && editorState.floatingSelection != null) {
                                                 editorState.setFloatingSelectionPosition(bx, by)
                                             }
                                         }
-                                        if (isDragging) {
-                                            val ne = event.nativeEvent as? MouseEvent
-                                            if (ne != null && (ne.modifiersEx and java.awt.event.InputEvent.BUTTON2_DOWN_MASK) == 0) {
-                                                isDragging = false
-                                            }
-                                            val dx = lastDragX - pos.x; val dy = lastDragY - pos.y; lastDragX = pos.x; lastDragY = pos.y
-                                            coroutineScope.launch {
-                                                hScrollState.scrollTo((hScrollState.value + dx.toInt()).coerceIn(0, hScrollState.maxValue))
-                                                vScrollState.scrollTo((vScrollState.value + dy.toInt()).coerceIn(0, vScrollState.maxValue))
-                                            }
-                                        }
-                                        if (isPainting && editorState != null) {
+                                        if (isPainting && editorState != null && !viewingLibraryLayer2) {
                                             val (bx, by) = pointerToBlock(pos.x, pos.y)
                                             when (editorState.activeTool) {
                                                 EditorTool.SELECT -> editorState.mapSelEnd = Pair(bx, by)
@@ -1645,7 +1729,6 @@ fun MapCanvas(
                                         mapFocusReq.requestFocus()
                                     }
                                     .onPointerEvent(PointerEventType.Exit) {
-                                        isDragging = false
                                         if (editorState != null) { editorState.hoverBlockX = -1; editorState.hoverBlockY = -1 }
                                     }
                                     .horizontalScroll(hScrollState)

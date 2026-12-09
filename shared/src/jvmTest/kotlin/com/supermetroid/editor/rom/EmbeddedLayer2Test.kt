@@ -39,6 +39,20 @@ class EmbeddedLayer2Test {
     }
 
     @Test
+    fun `embedded layer preview can show editable tiles in a room with a library background`() {
+        val parser = TestRomHelper.requireRomParser()
+        val room = requireNotNull(parser.readRoomHeader(0xADAD))
+        val decoded = parser.decompressLZ2(room.levelDataPtr)
+        val renderer = MapRenderer(parser)
+        val embedded = requireNotNull(renderer.renderLayer2(room, decoded))
+        val roomWithLibrary = room.copy(bgDataPtr = 0xB87E)
+        val library = requireNotNull(renderer.renderLayer2(roomWithLibrary, decoded))
+
+        assertTrue(!library.contentEquals(embedded))
+        assertArrayEquals(embedded, renderer.renderLayer2(roomWithLibrary, decoded, embeddedOnly = true))
+    }
+
+    @Test
     fun `unused allocated BTS bytes do not count as embedded layer 2`() {
         val decoded = ByteArray(2 + 0x1800 + 3072).also {
             it[1] = 0x18
