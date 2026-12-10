@@ -62,7 +62,7 @@ internal object AsmRoomDataSnapshot {
                         appendLine("    dw ${hex(value)} ; $meaning")
                     }
                     val listPc = if (state.plmSetPtr in 0x8000..0xFFFE) parser.snesToPc(0x8F0000 or state.plmSetPtr) else null
-                    val entries = listPc?.let { runCatching { parser.parsePlmSet(state.plmSetPtr) }.getOrNull() }
+                    val entries = listPc?.let { runCatching { parser.parsePlmSet(state.plmSetPtr, decodeGreyDoors = false) }.getOrNull() }
                     val payload = entries?.let { RomParser.serializePlmSet(it).map(Int::toByte).toByteArray() }
                     val valid = listPc != null && payload != null && state.plmSetPtr + payload.size <= 0x10000 &&
                         listPc + payload.size <= rom.size && rom.copyOfRange(listPc, listPc + payload.size).contentEquals(payload)

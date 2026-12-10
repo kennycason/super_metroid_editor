@@ -134,6 +134,9 @@ import com.supermetroid.editor.rom.ShotGate
 import com.supermetroid.editor.rom.SCROLL_EXTENSION_DIRECTIONS
 import com.supermetroid.editor.rom.scrollExtensionConnectsToTrigger
 import com.supermetroid.editor.rom.flattened
+import com.supermetroid.editor.rom.SmEditGreyDoors
+import com.supermetroid.editor.rom.toRomPlmEntry
+import com.supermetroid.editor.data.GreyDoorUnlock
 import com.supermetroid.editor.rom.RomRoomCatalog
 import com.supermetroid.editor.rom.RomValidator
 import com.supermetroid.editor.rom.ProjectNewRoomMaterializer
@@ -2207,14 +2210,14 @@ class EditorState(
 
         for (change in roomEdits.plmChanges) {
             when (change.action) {
-                "add" -> plms.add(RomParser.PlmEntry(change.plmId, change.x, change.y, change.param))
+                "add" -> plms.add(change.toRomPlmEntry())
                 "remove" -> plms.removeAll { it.id == change.plmId && it.x == change.x && it.y == change.y }
             }
         }
         for (state in roomEdits.states) {
             for (change in state.plmChanges) {
                 when (change.action) {
-                    "add" -> plms.add(RomParser.PlmEntry(change.plmId, change.x, change.y, change.param))
+                    "add" -> plms.add(change.toRomPlmEntry())
                     "remove" -> plms.removeAll {
                         it.id == change.plmId && it.x == change.x && it.y == change.y && it.param == change.param
                     }
@@ -6971,6 +6974,9 @@ class EditorState(
             else romParser.parseScrollData(sourceRoom.roomScrollsPtr, width, height).toList()
         } else List(width * height) { 1 }
         val clonedPlms = if (sourceRoom == null) emptyList() else _workingPlms.filterNot { it.id == 0xB76F }
+        require(clonedPlms.none { it.greyDoorUnlock?.asmPredicate != null }) {
+            "Replace executable grey door conditions with guided conditions before using this state as a room seed."
+        }
         val seedScrollCommands = clonedPlms.mapIndexedNotNull { index, plm ->
             if (plm.id != 0xB703) null else {
                 val key = "cmd_${plm.param and 255}"
@@ -6986,7 +6992,14 @@ class EditorState(
                 index to commands
             }
         }.toMap()
-        val plms = clonedPlms.mapIndexed { index, plm -> ProjectPlmEntry(plm.id, plm.x, plm.y, if (index in seedScrollCommands) 0 else plm.param) }
+        val plms = clonedPlms.mapIndexed { index, plm ->
+            val param = when {
+                index in seedScrollCommands -> 0
+                plm.greyDoorUnlock != null -> plm.param or 0x8000
+                else -> plm.param
+            }
+            ProjectPlmEntry(plm.id, plm.x, plm.y, param, plm.greyDoorUnlock)
+        }
         val enemies = if (sourceRoom != null) {
             _workingEnemies.map {
                 ProjectEnemyEntry(it.id, it.x, it.y, it.initParam, it.properties, it.extra1, it.extra2, it.extra3)
@@ -8282,7 +8295,7 @@ class EditorState(
         val result = source.toMutableList()
         for (change in changes) {
             when (change.action) {
-                "add" -> result.add(RomParser.PlmEntry(change.plmId, change.x, change.y, change.param))
+                "add" -> result.add(change.toRomPlmEntry())
                 "remove" -> result.removeAll {
                     it.id == change.plmId && it.x == change.x && it.y == change.y
                 }
@@ -8423,7 +8436,8 @@ class EditorState(
 
     /** Never let the placement preference erase another branch's distinct object or behavior. */
     private fun validatePlmPlacement(plmId: Int, x: Int, y: Int, param: Int, scope: ItemStateScope,
-                                     commands: List<ScrollCommand>? = null, geometryReference: ByteArray? = null): Boolean = runCatching {
+                                     commands: List<ScrollCommand>? = null, geometryReference: ByteArray? = null,
+                                     greyDoorUnlock: GreyDoorUnlock? = null): Boolean = runCatching {
         require(x in 0 until workingBlocksWide && y in 0 until workingBlocksTall && x <= 255 && y <= 255) {
             "PLM placement must be inside the room and fit byte coordinates."
         }
@@ -8481,7 +8495,8 @@ class EditorState(
                         isEditorItemPlm(plmId) || RomParser.isStationPlm(plmId) || RomParser.isDoorCapPlm(plmId))
                 require(!unrelated) { "${RomParser.plmDisplayName(old.id, old.param)} occupies this position in ${state.first}. Use This state or resolve the conflict first." }
                 if (!samePlmFamily(old.id, plmId)) continue
-                require(isEditorItemPlm(plmId) || old in selected || (old.id == plmId && old.param == param) ||
+                require(isEditorItemPlm(plmId) || old in selected ||
+                    (old.id == plmId && old.param == param && old.greyDoorUnlock == greyDoorUnlock) ||
                     (plmId == 0xB703 && commands != null && scrollCommandsFor(old, room?.states?.getOrNull(index)?.id) == commands)) {
                     "A different ${RomParser.plmDisplayName(old.id, old.param)} exists in ${state.first}. Use This state; it was not overwritten."
                 }
@@ -8586,7 +8601,7 @@ class EditorState(
      * overrides for the same object family are removed so no current branch can
      * mask it, while the room-wide remove/add pair also governs future states.
      */
-    private fun addItemToAllStates(plmId: Int, x: Int, y: Int, param: Int): List<PlmChange> {
+    private fun addItemToAllStates(plmId: Int, x: Int, y: Int, param: Int, unlock: GreyDoorUnlock? = null): List<PlmChange> {
         val roomEdits = project.getOrCreateRoom(currentRoomId)
         val familyEntries = effectiveAuthoredStatePlms().flatMap { it.second }
             .filter { it.x == x && it.y == y && samePlmFamily(it.id, plmId) }
@@ -8599,9 +8614,9 @@ class EditorState(
 
         val removals = ids.map { PlmChange("remove", it, x, y, param) }
         roomEdits.plmChanges.addAll(removals)
-        roomEdits.plmChanges.add(PlmChange("add", plmId, x, y, param))
+        roomEdits.plmChanges.add(PlmChange("add", plmId, x, y, param, unlock))
         _workingPlms.removeAll { it.x == x && it.y == y && samePlmFamily(it.id, plmId) }
-        _workingPlms.add(RomParser.PlmEntry(plmId, x, y, param))
+        _workingPlms.add(RomParser.PlmEntry(plmId, x, y, param, unlock))
         return familyEntries.distinct().map { PlmChange("remove", it.id, it.x, it.y, it.param) }
     }
 
@@ -8649,7 +8664,7 @@ class EditorState(
         // Replay saved PLM changes
         for (change in savedRoom.plmChanges) {
             when (change.action) {
-                "add" -> _workingPlms.add(RomParser.PlmEntry(change.plmId, change.x, change.y, change.param))
+                "add" -> _workingPlms.add(change.toRomPlmEntry())
                 "remove" -> _workingPlms.removeAll { it.id == change.plmId && it.x == change.x && it.y == change.y }
             }
         }
@@ -8734,7 +8749,7 @@ class EditorState(
         if (stateEdits.operations.isNotEmpty()) undoVersion++
         for (change in stateEdits.plmChanges) {
             when (change.action) {
-                "add" -> _workingPlms.add(RomParser.PlmEntry(change.plmId, change.x, change.y, change.param))
+                "add" -> _workingPlms.add(change.toRomPlmEntry())
                 "remove" -> _workingPlms.removeAll {
                     it.id == change.plmId && it.x == change.x && it.y == change.y
                 }
@@ -10086,6 +10101,7 @@ class EditorState(
         y: Int,
         param: Int,
         itemScopeOverride: ItemStateScope? = null,
+        greyDoorUnlock: GreyDoorUnlock? = null,
     ) {
         val isItem = isEditorItemPlm(plmId)
         val isDoorCap = RomParser.isDoorCapPlm(plmId)
@@ -10134,10 +10150,11 @@ class EditorState(
                 ?: error("No free ordinary save slot in this area (maximum eight).")
             }.getOrElse { postStatus(it.message ?: "Save slot allocation failed"); null } ?: return
         } else retainedSaveParam ?: retainedItemParam ?: autoAssignParam(plmId, param) ?: return
+        val placement = RomParser.PlmEntry(plmId, targetX, targetY, actualParam, greyDoorUnlock)
         val proposedCommands = if (plmId == 0xB703 && param != 0) {
             scrollCommandsFor(RomParser.PlmEntry(plmId, targetX, targetY, actualParam))
         } else null
-        if (!validatePlmPlacement(plmId, targetX, targetY, actualParam, scope, proposedCommands)) return
+        if (!validatePlmPlacement(plmId, targetX, targetY, actualParam, scope, proposedCommands, greyDoorUnlock = greyDoorUnlock)) return
         if (plmId == 0xB703 && proposedCommands == null) { postStatus("Scroll commands are unavailable; create or review the command list first."); return }
         val bodyIds = gateBodyIds(plmId)
         val companions = if (bodyIds.isNotEmpty()) {
@@ -10165,7 +10182,7 @@ class EditorState(
                 bridge.editManaged(currentRoomId, stateId, scope == ItemStateScope.ALL_STATES, { old ->
                     old in existing || (old.x == targetX && old.y == targetY &&
                         (samePlmFamily(old.id, plmId) || old.id in bodyIds))
-                }, RomParser.PlmEntry(plmId, targetX, targetY, actualParam), companions)
+                }, placement, companions)
             }
             return
         }
@@ -10173,8 +10190,8 @@ class EditorState(
         if (scope == ItemStateScope.ALL_STATES) {
             existing.filter { it.x != targetX || it.y != targetY }.forEach(::removeItemFromAllStates)
             val removedChanges = companions.flatMap { addItemToAllStates(it.id, it.x, it.y, it.param) } +
-                addItemToAllStates(plmId, targetX, targetY, actualParam)
-            val addChange = PlmChange("add", plmId, targetX, targetY, actualParam)
+                addItemToAllStates(plmId, targetX, targetY, actualParam, greyDoorUnlock)
+            val addChange = placement.change("add")
             if (plmId == 0xB76F && retainedSaveParam == null) ensureAutoSaveStationSpawn(targetX, targetY, actualParam and 255)
             val name = customItemNameForPlm(plmId) ?: RomParser.plmDisplayName(plmId)
             val operation = EditOperation(
@@ -10204,8 +10221,8 @@ class EditorState(
 
         _workingPlms.addAll(companions)
         companions.forEach { plmChanges.add(PlmChange("add", it.id, it.x, it.y, it.param)) }
-        _workingPlms.add(RomParser.PlmEntry(plmId, targetX, targetY, actualParam))
-        val addChange = PlmChange("add", plmId, targetX, targetY, actualParam)
+        _workingPlms.add(placement)
+        val addChange = placement.change("add")
         plmChanges.add(addChange)
         if (plmId == 0xB76F && retainedSaveParam == null) {
             ensureAutoSaveStationSpawn(targetX, targetY, actualParam and 0xFF)
@@ -10255,10 +10272,10 @@ class EditorState(
         require(!isEditorItemPlm(entry.id) || entry.param in 0..0x1FF) { "Item pickup flag IDs must fit 0x000–0x1FF." }
         val before = itemScopeSnapshot()
         val removed = PlmChange("remove", original.id, original.x, original.y, original.param)
-        val added = PlmChange("add", entry.id, entry.x, entry.y, entry.param)
+        val added = entry.change("add")
         if (scope == ItemStateScope.ALL_STATES) {
             removeItemFromAllStates(original)
-            addItemToAllStates(entry.id, entry.x, entry.y, entry.param)
+            addItemToAllStates(entry.id, entry.x, entry.y, entry.param, entry.greyDoorUnlock)
         } else {
             currentPlmChanges().addAll(listOf(removed, added))
             _workingPlms[index] = entry
@@ -10268,6 +10285,64 @@ class EditorState(
         itemScopeSnapshots[operation] = ItemScopeUndo(before, itemScopeSnapshot())
         redoStack.clear(); undoVersion++
         dirty = true; editVersion++
+    }
+
+    internal fun updateGreyDoorUnlock(cap: RomParser.PlmEntry, unlock: GreyDoorUnlock?): Boolean {
+        fun atCap(entry: RomParser.PlmEntry) =
+            entry.x == cap.x && entry.y == cap.y && RomParser.isDoorCapPlm(entry.id)
+        if (!SmEditGreyDoors.isGreyCap(cap.id) || _workingPlms.singleOrNull(::atCap) != cap) {
+            postStatus("Select a single current grey door cap.")
+            return false
+        }
+        if (cap.greyDoorUnlock == unlock) return true
+        val scope = plmEditScope(cap)
+        val problem = runCatching {
+            unlock?.condition?.let(SmEditGreyDoors::validateCondition)
+            if (scope == ItemStateScope.ALL_STATES) {
+                val placements = effectiveAuthoredStatePlms().map { (stateName, entries) ->
+                    val caps = entries.filter(::atCap)
+                    require(caps.isEmpty() || caps == listOf(cap)) {
+                        "A different door cap exists in $stateName. Edit this state to keep the other cap's behavior."
+                    }
+                    caps
+                }
+                if (placements.any { it.isEmpty() }) validatePlmSharedGeometry(cap.id, cap.x, cap.y, true, null)
+            }
+        }.exceptionOrNull()
+        if (problem != null) {
+            postStatus(problem.message ?: "Review the grey door condition.")
+            return false
+        }
+        val updated = cap.copy(greyDoorUnlock = unlock)
+        if (hasManagedPlms() || usesRoomAsmAuthoring && project.newRoomForPreviewId(currentRoomId) != null) {
+            if (!ensureProjectObjectEdit()) return false
+            return editManagedPlms("Edit grey door unlock logic · ASM") { bridge, stateId ->
+                bridge.editManaged(currentRoomId, stateId, scope == ItemStateScope.ALL_STATES, { it == cap }, updated)
+            }
+        }
+        if (blockLinkedPlmMutation(scope == ItemStateScope.ALL_STATES)) return false
+        val before = itemScopeSnapshot()
+        val removed = if (scope == ItemStateScope.ALL_STATES) {
+            addItemToAllStates(cap.id, cap.x, cap.y, cap.param, unlock)
+        } else {
+            val old = cap.change("remove")
+            currentPlmChanges().addAll(listOf(old, updated.change("add")))
+            _workingPlms[_workingPlms.indexOf(cap)] = updated
+            listOf(old)
+        }
+        val operation = EditOperation(
+            "Edit grey door unlock logic",
+            plmAdds = listOf(updated.change("add")),
+            plmRemoves = removed,
+            itemScope = scope,
+        )
+        undoStack.add(operation)
+        itemScopeSnapshots[operation] = ItemScopeUndo(before, itemScopeSnapshot())
+        redoStack.clear()
+        undoVersion++
+        dirty = true
+        editVersion++
+        return true
     }
 
     // ─── Custom scroll command management ─────────────────────
@@ -10381,7 +10456,7 @@ class EditorState(
             addScrollTriggerWithCommands(plm.x, plm.y, commands, ItemStateScope.ALL_STATES)
             return
         }
-        addPlm(plm.id, plm.x, plm.y, plm.param, ItemStateScope.ALL_STATES)
+        addPlm(plm.id, plm.x, plm.y, plm.param, ItemStateScope.ALL_STATES, plm.greyDoorUnlock)
     }
 
     fun removePlm(
@@ -11262,7 +11337,7 @@ class EditorState(
             val effective = romParser.parsePlmSet(runtime[requireNotNull(state.baseSourceStateIndex())].plmSetPtr).toMutableList()
             for (change in snapshot.plmChanges + state.plmChanges) {
                 when (change.action) {
-                    "add" -> effective.add(RomParser.PlmEntry(change.plmId, change.x, change.y, change.param))
+                    "add" -> effective.add(change.toRomPlmEntry())
                     "remove" -> effective.removeAll { it.id == change.plmId && it.x == change.x && it.y == change.y }
                 }
             }
@@ -12977,7 +13052,7 @@ class EditorState(
         val roomEdits = project.rooms[project.roomKey(roomId)] ?: return plms
         for (change in roomEdits.plmChanges) {
             when (change.action) {
-                "add" -> plms.add(RomParser.PlmEntry(change.plmId, change.x, change.y, change.param))
+                "add" -> plms.add(change.toRomPlmEntry())
                 "remove" -> plms.removeAll { it.id == change.plmId && it.x == change.x && it.y == change.y && it.param == change.param }
             }
         }
@@ -13779,8 +13854,8 @@ class EditorState(
             }
             // Undo PLM removes (reverse = re-add them)
             for (plm in op.plmRemoves) {
-                _workingPlms.add(RomParser.PlmEntry(plm.plmId, plm.x, plm.y, plm.param))
-                plmChanges.add(PlmChange("add", plm.plmId, plm.x, plm.y, plm.param))
+                _workingPlms.add(plm.toRomPlmEntry())
+                plmChanges.add(plm.copy(action = "add"))
                 if (plm.plmId == 0xB76F) ensureAutoSaveStationSpawn(plm.x, plm.y, plm.param and 0xFF)
             }
         }
@@ -13873,8 +13948,8 @@ class EditorState(
         } else {
             // Redo PLM adds
             for (plm in op.plmAdds) {
-                _workingPlms.add(RomParser.PlmEntry(plm.plmId, plm.x, plm.y, plm.param))
-                plmChanges.add(PlmChange("add", plm.plmId, plm.x, plm.y, plm.param))
+                _workingPlms.add(plm.toRomPlmEntry())
+                plmChanges.add(plm.copy(action = "add"))
                 if (plm.plmId == 0xB76F) ensureAutoSaveStationSpawn(plm.x, plm.y, plm.param and 0xFF)
             }
             // Redo PLM removes

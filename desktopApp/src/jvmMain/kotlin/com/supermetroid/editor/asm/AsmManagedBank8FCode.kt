@@ -13,8 +13,8 @@ internal interface AsmManagedBank8FRoutine {
 }
 
 internal fun managedBank8FMacroName(token: String): String? =
-    Regex("(SmeditArrival_(?:[0-9A-F]{4}|Project_[0-9A-F]+)_Door_[0-9]+)_Entry(?:_End)?|(SmeditSelectors_(?:[0-9A-F]{4}|Project_[0-9A-F]+)_Condition_[0-9a-f]+)_Predicate(?:_End)?")
-        .matchEntire(token)?.let { it.groupValues[1].ifEmpty { it.groupValues[2] } }
+    Regex("(SmeditArrival_(?:[0-9A-F]{4}|Project_[0-9A-F]+)_Door_[0-9]+)_Entry(?:_End)?|(SmeditSelectors_(?:[0-9A-F]{4}|Project_[0-9A-F]+)_Condition_[0-9a-f]+)_Predicate(?:_End)?|(SmeditGreyDoorPredicate_[A-Za-z0-9_]+)_Unlock(?:_End)?")
+        .matchEntire(token)?.groupValues?.drop(1)?.firstOrNull { it.isNotEmpty() }
 
 internal fun validateManagedBank8FBody(macroName: String, body: String, marker: String, forbiddenMarkers: Set<String>, allowAssert: Boolean = false) {
     val lines = body.lineSequence().toList()
@@ -124,7 +124,7 @@ internal object AsmManagedBank8FCode {
             id = "asm-managed-code:room-bank8f",
             owner = "asm-managed-code:room-bank8f",
             kind = RomSegmentKind.MANAGED_CODE,
-            label = "Managed room predicates and door arrivals",
+            label = "Managed room predicates, grey door predicates, and door arrivals",
             size = requiredSize,
             allowedBanks = listOf(0x8F),
             constraint = "Native room-state and door pointers are 16-bit bank-\$8F addresses",

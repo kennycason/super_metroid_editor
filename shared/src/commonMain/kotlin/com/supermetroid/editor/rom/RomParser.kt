@@ -12,6 +12,9 @@ import com.supermetroid.editor.rom.RomConstants.SMC_HEADER_SIZE
 import com.supermetroid.editor.rom.RomConstants.STATE_DATA_SIZE
 import com.supermetroid.editor.util.EditorLog
 
+fun com.supermetroid.editor.data.PlmChange.toRomPlmEntry(): RomParser.PlmEntry =
+    RomParser.PlmEntry(plmId, x, y, param, greyDoorUnlock)
+
 /**
  * Parser for Super Metroid ROM files (.smc format)
  * 
@@ -771,7 +774,15 @@ class RomParser(
 
     // ─── PLM (Post Load Modification) parsing ───────────────────────
     
-    data class PlmEntry(val id: Int, val x: Int, val y: Int, val param: Int)
+    data class PlmEntry(
+        val id: Int,
+        val x: Int,
+        val y: Int,
+        val param: Int,
+        val greyDoorUnlock: com.supermetroid.editor.data.GreyDoorUnlock? = null,
+    ) {
+        fun change(action: String) = com.supermetroid.editor.data.PlmChange(action, id, x, y, param, greyDoorUnlock)
+    }
     data class RoomItemInfo(val roomId: Int, val area: Int, val plm: PlmEntry)
 
     /**
@@ -797,7 +808,7 @@ class RomParser(
      * Each PLM entry is 6 bytes: 2-byte ID, 1-byte X, 1-byte Y, 2-byte param.
      * Terminated by ID == 0x0000.
      */
-    fun parsePlmSet(plmSetPtr: Int): List<PlmEntry> {
+    fun parsePlmSet(plmSetPtr: Int, decodeGreyDoors: Boolean = true): List<PlmEntry> {
         if (plmSetPtr == 0 || plmSetPtr == 0xFFFF) return emptyList()
         val snesAddr = BANK_ROOM_DATA or plmSetPtr
         var pc = snesToPc(snesAddr)
@@ -809,7 +820,8 @@ class RomParser(
             val x = romData[pc + 2].toInt() and 0xFF
             val y = romData[pc + 3].toInt() and 0xFF
             val param = readUInt16At(pc + 4)
-            entries.add(PlmEntry(id, x, y, param))
+            val raw = PlmEntry(id, x, y, param)
+            entries.add(if (decodeGreyDoors) SmEditGreyDoors.decode(this, raw) else raw)
             pc += 6
             safety++
         }
@@ -1971,7 +1983,9 @@ class RomParser(
             DoorCapDef("Grey Down",    "Grey",   "Down",  0xC854),
         )
 
-        fun doorCapDefFor(plmId: Int): DoorCapDef? = DOOR_CAP_PLMS.find { it.plmId == plmId }
+        fun doorCapDefFor(plmId: Int): DoorCapDef? =
+            if (plmId == SmEditGreyDoors.BOMB_TORIZO_CAP) DoorCapDef("Bomb Torizo Grey", "Grey", "Right", plmId)
+            else DOOR_CAP_PLMS.find { it.plmId == plmId }
 
         fun doorCapNameForPlm(plmId: Int): String? = doorCapDefFor(plmId)?.let { "Door Cap: ${it.name}" }
 
@@ -2041,14 +2055,14 @@ class RomParser(
          */
         // Only the 4 actual PLM IDs per color (left/right/up/down at stride 6) are door caps.
         // Previous broad ranges incorrectly matched unrelated PLMs in between.
-        private val GREY_CAP_IDS   = setOf(0xC842, 0xC848, 0xC84E, 0xC854)
         private val YELLOW_CAP_IDS = setOf(0xC85A, 0xC860, 0xC866, 0xC86C)
         private val GREEN_CAP_IDS  = setOf(0xC872, 0xC878, 0xC87E, 0xC884)
         private val RED_CAP_IDS    = setOf(0xC88A, 0xC890, 0xC896, 0xC89C)
         private val BLUE_CAP_IDS   = setOf(0xC8A2, 0xC8A8, 0xC8AE, 0xC8B4)
 
         fun doorCapColor(plmId: Int): Int? = when (plmId) {
-            in GREY_CAP_IDS   -> DOOR_CAP_GREY
+            in 0xC842..0xC854, SmEditGreyDoors.BOMB_TORIZO_CAP ->
+                DOOR_CAP_GREY.takeIf { SmEditGreyDoors.isGreyCap(plmId) }
             in YELLOW_CAP_IDS -> DOOR_CAP_YELLOW
             in GREEN_CAP_IDS  -> DOOR_CAP_GREEN
             in RED_CAP_IDS    -> DOOR_CAP_RED
@@ -2063,6 +2077,7 @@ class RomParser(
          * left (+0), right (+6), down (+12), up (+18).
          */
         fun doorCapDirection(plmId: Int): DoorCapDir? {
+            if (plmId == SmEditGreyDoors.BOMB_TORIZO_CAP) return DoorCapDir.RIGHT
             val bases = intArrayOf(0xC842, 0xC85A, 0xC872, 0xC88A, 0xC8A2)
             for (base in bases) {
                 val off = plmId - base
@@ -2084,7 +2099,7 @@ class RomParser(
 
         fun doorCapDisplayName(plmId: Int): String? {
             val color = when {
-                plmId in 0xC842..0xC859 -> "Grey"
+                plmId in 0xC842..0xC859 || plmId == SmEditGreyDoors.BOMB_TORIZO_CAP -> "Grey"
                 plmId in 0xC85A..0xC871 -> "Yellow"
                 plmId in 0xC872..0xC889 -> "Green"
                 plmId in 0xC88A..0xC8A1 -> "Red"

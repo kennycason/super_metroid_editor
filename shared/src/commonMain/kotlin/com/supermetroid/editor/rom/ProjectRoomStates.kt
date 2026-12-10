@@ -139,6 +139,7 @@ fun ProjectRoomStateCondition.requiresCompiledExpression(): Boolean =
         ProjectRoomStateConditionKind.DOOR_BIT_SET,
         ProjectRoomStateConditionKind.CHOZO_BLOCK_DESTROYED,
         ProjectRoomStateConditionKind.ESCAPE_ACTIVE,
+        ProjectRoomStateConditionKind.ROOM_ENEMY_QUOTA_MET,
     ) || (negated && !kind.isSmEditGeneratedPredicate()) || children.isNotEmpty()
 
 fun ProjectRoomStateCondition.usesSmEditRuntime(): Boolean =
@@ -235,7 +236,8 @@ fun projectRoomStateCondition(
     ProjectRoomStateConditionKind.CHOZO_BLOCK_DESTROYED -> ProjectRoomStateCondition(
         kind, ProjectRoomStateConditionArgumentKind.CHOZO_BLOCK_BIT_INDEX, argument ?: 0, 0,
     )
-    ProjectRoomStateConditionKind.ESCAPE_ACTIVE -> ProjectRoomStateCondition(
+    ProjectRoomStateConditionKind.ESCAPE_ACTIVE,
+    ProjectRoomStateConditionKind.ROOM_ENEMY_QUOTA_MET -> ProjectRoomStateCondition(
         kind, ProjectRoomStateConditionArgumentKind.NONE, null, 0,
     )
     ProjectRoomStateConditionKind.ALL_OF,
@@ -256,6 +258,7 @@ fun projectRoomStateCondition(
         ProjectRoomStateConditionKind.DOOR_BIT_SET,
         ProjectRoomStateConditionKind.CHOZO_BLOCK_DESTROYED,
         ProjectRoomStateConditionKind.ESCAPE_ACTIVE,
+        ProjectRoomStateConditionKind.ROOM_ENEMY_QUOTA_MET,
     ) || children.isNotEmpty() || (negated && !kind.isSmEditGeneratedPredicate())
     return base.copy(
         routineCode = if (compiled) 0 else base.routineCode,

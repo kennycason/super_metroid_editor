@@ -64,6 +64,7 @@ import com.supermetroid.editor.data.RoomInfo
 import com.supermetroid.editor.data.ItemStateScope
 import com.supermetroid.editor.rom.RomConstants
 import com.supermetroid.editor.rom.RomParser
+import com.supermetroid.editor.rom.SmEditGreyDoors
 
 @Composable
 internal fun tilePropertiesLabelWidth() = when (LocalEditorTheme.current.fontSize.value) {
@@ -1474,6 +1475,11 @@ internal fun TilePropertiesPanel(
                 blockY % 16 == 15 -> "Up"     // bottom edge → opens up
                 else -> null
             }
+            fun placeDoorCap(plmId: Int) {
+                val sameGrey = existingDoorCap?.takeIf { it.id == plmId && SmEditGreyDoors.isGreyCap(it.id) }
+                val defaultParam = if (SmEditGreyDoors.isGreyCap(plmId)) SmEditGreyDoors.NEW_CAP_PARAMETER else 0
+                editorState.addPlm(plmId, blockX, blockY, sameGrey?.param ?: defaultParam, greyDoorUnlock = sameGrey?.greyDoorUnlock)
+            }
             Spacer(modifier = Modifier.height(4.dp))
             var addDoorCapExpanded by remember { mutableStateOf(false) }
             Box {
@@ -1532,7 +1538,7 @@ internal fun TilePropertiesPanel(
                                 text = { DoorCapLabel(cap) },
                                 onClick = {
                                     addDoorCapExpanded = false
-                                    editorState.addPlm(cap.plmId, blockX, blockY, 0x0000)
+                                    placeDoorCap(cap.plmId)
                                 },
                                 modifier = Modifier.height(28.dp)
                             )
@@ -1550,7 +1556,7 @@ internal fun TilePropertiesPanel(
                                 text = { DoorCapLabel(cap) },
                                 onClick = {
                                     addDoorCapExpanded = false
-                                    editorState.addPlm(cap.plmId, blockX, blockY, 0x0000)
+                                    placeDoorCap(cap.plmId)
                                 },
                                 modifier = Modifier.height(28.dp)
                             )
@@ -1566,6 +1572,9 @@ internal fun TilePropertiesPanel(
                     color = Color(0xFF00CC66),
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                 )
+            }
+            if (existingDoorCap != null && SmEditGreyDoors.isGreyCap(existingDoorCap.id)) {
+                GreyDoorUnlockControls(existingDoorCap, editorState, romParser, plmPlacementLink)
             }
 
             // Add scroll trigger button + dropdown

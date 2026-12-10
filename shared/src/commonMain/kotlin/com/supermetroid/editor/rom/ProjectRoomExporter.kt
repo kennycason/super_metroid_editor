@@ -61,6 +61,7 @@ class ProjectRoomExporter(
     private val sourceSelectors: Map<Int, SourceRoomSelectors> = emptyMap(),
     private val sourceDoors: Map<Int, SourceRoomDoors> = emptyMap(),
     private val projectArrivalSymbols: Map<String, Int> = emptyMap(),
+    private val greyDoorAsmSymbols: Map<String, Int> = emptyMap(),
 ) {
     companion object {
         fun hasRoomEdits(project: SmEditProject): Boolean =
@@ -111,6 +112,8 @@ class ProjectRoomExporter(
     // These names document each pointer's bank constraints. They deliberately
     // share one allocation session so no exporter owns an independent cursor.
     private val roomDataAllocator = allocationSession
+    private val outputPlmParser by lazy { if (romParser.romData === romData) romParser else RomParser(romData) }
+    private val greyDoors by lazy { SmEditGreyDoors.Compiler(outputPlmParser, roomDataAllocator, greyDoorAsmSymbols) }
     private val levelDataAllocator = allocationSession
     private val enemyAllocator = allocationSession
     private val enemyGfxAllocator = allocationSession
@@ -619,7 +622,7 @@ class ProjectRoomExporter(
                 require(existing.second == entries) { "Shared object source ${resource.identity} has inconsistent values." }
                 existing.first
             } else {
-                val bytes = RomParser.serializePlmSet(entries).map(Int::toByte).toByteArray()
+                val bytes = RomParser.serializePlmSet(entries.map(greyDoors::materialize)).map(Int::toByte).toByteArray()
                 val allocation = roomDataAllocator.allocate(bytes, listOf(0x8F), "Room $roomKey source PLMs ${resource.identity}")
                     ?: failExport("Room $roomKey object source does not fit in bank \$8F")
                 (romParser.pcToSnes(allocation.pcOffset) and 0xFFFF).also { pointers[resource.identity] = it to entries }
@@ -1030,11 +1033,11 @@ class ProjectRoomExporter(
 
         val plmSets = mutableListOf<PlmSetData>()
         for (plmSetPtr in distinctPlmPtrs) {
-            val originalPlms = romParser.parsePlmSet(plmSetPtr)
+            val originalPlms = outputPlmParser.parsePlmSet(plmSetPtr)
             val modifiedPlms = originalPlms.toMutableList()
             for (change in roomEdits.plmChanges) {
                 when (change.action) {
-                    "add" -> modifiedPlms.add(RomParser.PlmEntry(change.plmId, change.x, change.y, change.param))
+                    "add" -> modifiedPlms.add(change.toRomPlmEntry())
                     "remove" -> modifiedPlms.removeAll {
                         it.id == change.plmId && it.x == change.x && it.y == change.y
                     }
@@ -1063,7 +1066,7 @@ class ProjectRoomExporter(
                     )
                 }
             }
-            val serialized = RomParser.serializePlmSet(plmSet.plms)
+            val serialized = RomParser.serializePlmSet(plmSet.plms.map(greyDoors::materialize))
             val plmPc = romParser.snesToPc(RomConstants.BANK_ROOM_DATA or plmSet.plmSetPtr)
             val writePc: Int
 

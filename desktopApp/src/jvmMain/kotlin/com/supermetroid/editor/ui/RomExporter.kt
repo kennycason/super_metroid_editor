@@ -663,6 +663,7 @@ internal class RomExporter(
                             projectArrivalSymbols = compiledAsmBase?.let {
                                 com.supermetroid.editor.asm.resolveProjectDoorArrivals(project, it)
                             }.orEmpty(),
+                            greyDoorAsmSymbols = com.supermetroid.editor.asm.resolveGreyDoorPredicates(sourcePlmSets, compiledAsmBase),
                         ).exportRooms()
                         writePlan.addPlannedImage(
                             before = beforeRooms,

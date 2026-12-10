@@ -1,6 +1,7 @@
 package com.supermetroid.editor.asm
 
 import com.supermetroid.editor.data.PlmChange
+import com.supermetroid.editor.data.GreyDoorUnlock
 import com.supermetroid.editor.data.RoomEdits
 import com.supermetroid.editor.data.RoomStateEdits
 import com.supermetroid.editor.data.ScrollCommand
@@ -12,6 +13,7 @@ import com.supermetroid.editor.rom.words
 import com.supermetroid.editor.rom.baseSourceStateIndex
 import com.supermetroid.editor.rom.displaySummary
 import com.supermetroid.editor.rom.ensureStateManifest
+import com.supermetroid.editor.rom.toRomPlmEntry
 
 /** Authored, relocatable PLM macros. The planner owns addresses; these tokens own object values.
  * State wrappers preserve whole-list sharing; every object is readable directly in its list.
@@ -23,6 +25,7 @@ internal class AsmRoomObjectSource(val text: String, private val symbols: Map<St
     data class Macro(val name: String, val start: Int, val bodyStart: Int, val end: Int, val bodyEnd: Int)
     data class ObjectRecord(val record: AsmPlmDocument.Record, val lineRange: IntRange, val commonMacro: String?)
     data class Table(val root: Macro, val resource: Macro, val objects: List<ObjectRecord>, val document: AsmPlmDocument)
+    private val greyDoorPredicates = AsmGreyDoorPredicates(text)
 
     private val macros = Regex("(?m)^macro (SmeditObjects_[A-Za-z0-9_]+)\\(\\)[ \\t]*(?:;[^\\r\\n]*)?\\r?\\n")
         .findAll(text).map { match ->
@@ -212,7 +215,7 @@ internal class AsmRoomObjectSource(val text: String, private val symbols: Map<St
     private fun parseEntry(line: IntRange, code: String): AsmPlmDocument.Record {
         val match = ENTRY.matchEntire(code) ?: error(
             "$PLM_SOURCE_FILE:${text.take(line.first).count { it == '\n' } + 1}: " +
-                "Expected %PLMPopEntry(ID, X, Y, Param); unsupported object source: $code"
+                "Expected %PLMPopEntry or %SmeditGreyDoor; unsupported object source: $code"
         )
         val start = line.first + text.substring(line).indexOf(code)
         val fields = (1..4).map { n ->
@@ -227,7 +230,17 @@ internal class AsmRoomObjectSource(val text: String, private val symbols: Map<St
             if (index == 3 && scrollReference != null) 0
             else AsmPlmDocument.literal(token) ?: symbols[token] ?: error("Unsupported or unknown PLM field '$token'.")
         }
-        val entry = RomParser.PlmEntry(values[0], values[1], values[2], values[3])
+        val greyDoor = code.startsWith("%SmeditGreyDoor(")
+        require(greyDoor == (match.groups[5] != null)) { "Grey door rows require a mode and a condition." }
+        val unlock = if (greyDoor) {
+            val expression = match.groupValues[6].trim()
+            val automatic = match.groupValues[5] == "auto"
+            if (expression.startsWith("ASM:")) {
+                val routine = greyDoorPredicates.routine(expression.removePrefix("ASM:"))
+                GreyDoorUnlock(condition = null, openAutomatically = automatic, asmPredicate = routine.label)
+            } else GreyDoorUnlock(AsmGreyDoorCondition.parse(expression), automatic)
+        } else null
+        val entry = RomParser.PlmEntry(values[0], values[1], values[2], values[3], unlock)
         AsmPlmDocument.validateEntry(entry)
         require(scrollReference == null || entry.id == 0xB703) { "Named scroll commands require a \$B703 trigger." }
         return AsmPlmDocument.Record(entry, fields, scrollReference)
@@ -449,8 +462,11 @@ internal class AsmRoomObjectSource(val text: String, private val symbols: Map<St
             val replacements = table.objects.filter { remove(it.record.entry) }.map { it.lineRange to "" }.toMutableList()
             if (add != null) {
                 val terminator = source.lines(table.resource).last().first.first
+                val guide = if (add.greyDoorUnlock != null && !result.contains(GREY_DOOR_GUIDE.first())) {
+                    GREY_DOOR_GUIDE.joinToString("\n", postfix = "\n") { "    $it" }
+                } else ""
                 replacements += (terminator until terminator) to
-                    (companions.map { "    ${renderEntry(it)}\n" }.joinToString("") + "    ${renderEntry(add, addScrollReference)}\n")
+                    (companions.map { "    ${renderEntry(it)}\n" }.joinToString("") + guide + "    ${renderEntry(add, addScrollReference)}\n")
             }
             for ((range, replacement) in replacements.sortedByDescending { it.first.first }) result = result.replaceRange(range, replacement)
         }
@@ -473,12 +489,17 @@ internal class AsmRoomObjectSource(val text: String, private val symbols: Map<St
             "; Values live here. State wrappers share lists; Common macros are All states items.",
         )
         private const val NAME_COMMENT = "; PLM: "
+        private val GREY_DOOR_GUIDE = listOf(
+            "; Grey doors accept a condition expression or ASM:SmeditGreyDoorPredicate_Name_Unlock.",
+            "; Define macro SmeditGreyDoorPredicate_Name() with '; SMEDIT managed grey door predicate v1'.",
+            "; The routine sees 16-bit A/X/Y, X = PLM slot, DB = \$84. Return via RTL with carry set to unlock.",
+        )
         private val HELPER_REFERENCE = Regex("\\bSmeditObjects_[A-Za-z0-9_]+\\b")
         // Deliberately conservative: mentions inside strings/comments also protect custom references.
         fun referencedHelpers(text: String): Set<String> = if ("SmeditObjects_" !in text) emptySet()
             else HELPER_REFERENCE.findAll(text).map { it.value }.toSet()
         fun defaultDescription(entry: RomParser.PlmEntry): String = RomParser.plmDisplayName(entry.id, entry.param)
-        private val ENTRY = Regex("%PLMPopEntry\\(\\s*([^,()]+),\\s*([^,()]+),\\s*([^,()]+),\\s*([^,()]+)\\s*\\)")
+        private val ENTRY = Regex("%(?:PLMPopEntry|SmeditGreyDoor)\\(\\s*([^,()]+),\\s*([^,()]+),\\s*([^,()]+),\\s*([^,()]+)(?:,\\s*(shoot|auto)\\s*,\\s*([^,()]+))?\\s*\\)")
         private val CALL = Regex("%(SmeditObjects_[A-Za-z0-9_]+)\\(\\)")
         private val TERMINATOR = Regex("dw\\s+(\\$0+|0+|%0+)", RegexOption.IGNORE_CASE)
         fun prefix(roomId: Int, projectId: String? = null): String = AsmRoomSourceContext.prefix("SmeditObjects", roomId, projectId)
@@ -501,12 +522,17 @@ internal class AsmRoomObjectSource(val text: String, private val symbols: Map<St
             }
             return null
         }
-        fun renderEntry(entry: RomParser.PlmEntry, scrollReference: String? = null): String = "%PLMPopEntry(" +
-            listOf(entry.id to 4, entry.x to 2, entry.y to 2, entry.param to 4)
+        fun renderEntry(entry: RomParser.PlmEntry, scrollReference: String? = null): String {
+            val fields = listOf(entry.id to 4, entry.x to 2, entry.y to 2, entry.param to 4)
                 .mapIndexed { index, (value, width) ->
                     if (index == 3 && scrollReference != null) "$scrollReference&\$FFFF"
                     else "$" + value.toString(16).uppercase().padStart(width, '0')
-                }.joinToString(", ") + ")"
+                }.joinToString(", ")
+            val unlock = entry.greyDoorUnlock ?: return "%PLMPopEntry($fields)"
+            val mode = if (unlock.openAutomatically) "auto" else "shoot"
+            val condition = unlock.condition?.let(AsmGreyDoorCondition::render) ?: "ASM:${unlock.asmPredicate}"
+            return "%SmeditGreyDoor($fields, $mode, $condition)"
+        }
         private fun renderMacro(name: String, lines: List<String>): String =
             "macro $name()\n" + lines.joinToString("\n", postfix = "\n") { "    $it" } + "endmacro\n"
 
@@ -525,7 +551,7 @@ internal class AsmRoomObjectSource(val text: String, private val symbols: Map<St
                 if (changes.isEmpty()) return base
                 val result = base.toMutableList()
                 changes.forEach { change -> when (change.action) {
-                    "add" -> result += RomParser.PlmEntry(change.plmId, change.x, change.y, change.param)
+                    "add" -> result += change.toRomPlmEntry()
                     "remove" -> result.removeAll { it.id == change.plmId && it.x == change.x && it.y == change.y }
                     else -> error("Unsupported PLM edit '${change.action}'.")
                 } }

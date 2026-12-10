@@ -144,41 +144,7 @@ internal fun RoomPropertiesPanel(
     val roomInfos = remember(romParser, editorState.editVersion) {
         (romParser.roomCatalog.rooms + editorState.projectRoomInfos()).distinctBy { it.getRoomIdAsInt() }
     }
-    val roomNames = remember(roomInfos) { roomInfos.associate { it.getRoomIdAsInt() to it.name } }
-    val romItemPickupOptions = remember(romParser) {
-        romParser.scanAllItemPlms(roomInfos.map { it.getRoomIdAsInt() }).map { item ->
-            val itemName = RomParser.itemNameForPlm(item.plm.id) ?: "Item"
-            ItemPickupConditionOption(
-                id = item.plm.param,
-                label = "$itemName — ${roomNames[item.roomId] ?: "Room ${item.roomId.toString(16)}"} " +
-                    "(${item.plm.x}, ${item.plm.y}) — ID \$${item.plm.param.toString(16).uppercase().padStart(3, '0')}",
-            )
-        }
-    }
-    val projectItemPickupOptions = remember(editorState.editVersion) {
-        editorState.project.rooms.flatMap { (roomKey, edits) ->
-            val changes = edits.plmChanges + edits.states.flatMap { it.plmChanges }
-            changes.asSequence()
-                .filter { it.action == "add" && RomParser.isItemPlm(it.plmId) }
-                .map { change ->
-                    val roomId = roomKey.toIntOrNull(16)
-                    val itemName = RomParser.itemNameForPlm(change.plmId) ?: "Item"
-                    ItemPickupConditionOption(
-                        id = change.param,
-                        label = "$itemName — ${roomId?.let(roomNames::get) ?: "Room $roomKey"} " +
-                            "(${change.x}, ${change.y}) — ID \$${change.param.toString(16).uppercase().padStart(3, '0')}",
-                    )
-                }.toList()
-        }
-    }
-    val itemPickupOptions = remember(romItemPickupOptions, projectItemPickupOptions) {
-        (romItemPickupOptions + projectItemPickupOptions)
-            .filter { it.id in 0..0x1FF }
-            .distinctBy { it.id }
-            // Missile tanks are the most common exact-pickup condition; keep
-            // them together at the top while still exposing every item ID.
-            .sortedWith(compareBy<ItemPickupConditionOption>({ !it.label.startsWith("Missile ") }, { it.id }))
-    }
+    val itemPickupOptions = rememberItemPickupConditionOptions(editorState, romParser)
     val states = if (roomEdits?.states?.isNotEmpty() == true) {
         roomEdits.effectiveStates.map { state ->
             RoomStateUiItem(

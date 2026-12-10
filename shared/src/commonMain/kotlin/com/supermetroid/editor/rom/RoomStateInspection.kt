@@ -56,6 +56,7 @@ enum class RoomStateConditionKind {
     ALL_OF,
     ANY_OF,
     ASM_ONLY,
+    ROOM_ENEMY_QUOTA_MET,
 }
 
 enum class RoomStateConditionArgumentKind {
@@ -156,6 +157,8 @@ data class RoomStateCondition(
         RoomStateConditionKind.CHOZO_BLOCK_DESTROYED ->
             collectionSummary("Chozo block bit \$${hex(argument, 3)}", "destroyed")
         RoomStateConditionKind.ESCAPE_ACTIVE -> if (negated) "Escape not active" else "Escape active"
+        RoomStateConditionKind.ROOM_ENEMY_QUOTA_MET ->
+            if (negated) "Room enemy quota incomplete" else "Room enemy quota met"
         RoomStateConditionKind.ALL_OF -> groupSummary("AND", area)
         RoomStateConditionKind.ANY_OF -> groupSummary("OR", area)
     }
@@ -206,6 +209,7 @@ data class RoomStateCondition(
         RoomStateConditionKind.DOOR_BIT_SET,
         RoomStateConditionKind.CHOZO_BLOCK_DESTROYED,
         RoomStateConditionKind.ESCAPE_ACTIVE,
+        RoomStateConditionKind.ROOM_ENEMY_QUOTA_MET,
         RoomStateConditionKind.ALL_OF,
         RoomStateConditionKind.ANY_OF -> shortSummary(area)
     }

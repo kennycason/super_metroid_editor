@@ -1721,7 +1721,7 @@ internal class DesktopSmeditMutationController(
                 "contains an unsupported field"
             }
             val kindName = (objectValue["kind"] as? JsonPrimitive)?.contentOrNull ?: error("kind is required")
-            val kind = ProjectRoomStateConditionKind.entries.singleOrNull { it.name == kindName }
+            val kind = ProjectRoomStateConditionKind.entries.singleOrNull { it.isRoomSelectorKind && it.name == kindName }
                 ?: error("unknown kind '$kindName'")
             val argument = if ("argument" in objectValue) {
                 (objectValue["argument"] as? JsonPrimitive)?.intOrNull ?: error("argument must be a 16-bit integer")
@@ -2006,6 +2006,9 @@ internal class DesktopSmeditMutationController(
         )
 
         val objects = sourceRuntime.objects.sortedBy(SmeditRoomObject::index).filterNot { it.plmId == 0xB76F }
+        require(objects.none { it.greyDoorUnlock?.asmPredicate != null }) {
+            "Replace executable grey door conditions with guided conditions before using this state as a room seed."
+        }
         val scrollCommands = linkedMapOf<Int, List<ScrollCommand>>()
         val plms = objects.mapIndexed { index, objectEntry ->
             if (objectEntry.plmId == 0xB703) {
@@ -2019,7 +2022,12 @@ internal class DesktopSmeditMutationController(
                 id = objectEntry.plmId,
                 x = objectEntry.x,
                 y = objectEntry.y,
-                param = if (index in scrollCommands) 0 else objectEntry.parameter,
+                param = when {
+                    index in scrollCommands -> 0
+                    objectEntry.greyDoorUnlock != null -> objectEntry.parameter or 0x8000
+                    else -> objectEntry.parameter
+                },
+                greyDoorUnlock = objectEntry.greyDoorUnlock,
             )
         }
         val enemies = sourceRuntime.enemies.sortedBy(SmeditPlacedEnemy::index).map { enemy ->
@@ -3328,7 +3336,7 @@ internal class DesktopSmeditMutationController(
                 } != 1) {
                 return failure("ambiguous_room_object", "This state contains exact duplicate objects. Resolve them in the room/ASM editor before AI mutation.")
             }
-            oldEntry = RomParser.PlmEntry(current.plmId, current.x, current.y, current.parameter)
+            oldEntry = RomParser.PlmEntry(current.plmId, current.x, current.y, current.parameter, current.greyDoorUnlock)
             replacement = if (operation == "update") {
                 val mutationFields = setOf("plm_id", "x", "y", "parameter")
                 if (arguments.keys.none { it in mutationFields }) {
@@ -3346,7 +3354,8 @@ internal class DesktopSmeditMutationController(
                 if (x !in 0 until objects.widthBlocks || y !in 0 until objects.heightBlocks) {
                     return failure("invalid_coordinates", "Object coordinate ($x,$y) is outside ${objects.widthBlocks}x${objects.heightBlocks} room blocks.")
                 }
-                val entry = RomParser.PlmEntry(plmId, x, y, parameter)
+                val unlock = current.greyDoorUnlock.takeIf { com.supermetroid.editor.rom.SmEditGreyDoors.isGreyCap(plmId) }
+                val entry = RomParser.PlmEntry(plmId, x, y, parameter, unlock)
                 if (entry == oldEntry) return failure("no_changes", "The object already has every requested value.")
                 if (state.objects.withIndex().any { (index, other) ->
                         index != objectIndex && other.plmId == plmId && other.x == x && other.y == y
@@ -3406,8 +3415,8 @@ internal class DesktopSmeditMutationController(
             if (staged.states.isEmpty()) staged.ensureStateManifest(currentParser)
             val target = staged.states.singleOrNull { it.id == stateId }
                 ?: return failure("state_not_found", "The target state changed while planning.")
-            oldEntry?.let { target.plmChanges += PlmChange("remove", it.id, it.x, it.y, it.param) }
-            replacement?.let { target.plmChanges += PlmChange("add", it.id, it.x, it.y, it.param) }
+            oldEntry?.let { target.plmChanges += it.change("remove") }
+            replacement?.let { target.plmChanges += it.change("add") }
             before = RoomModelSnapshot(roomId, project.rooms[key]?.let(::snapshotRoomForResize))
             after = RoomModelSnapshot(roomId, staged)
             sourceBefore = null
@@ -3625,6 +3634,7 @@ internal class DesktopSmeditMutationController(
             parameter = entry.param,
             parameterHex = formatWord(entry.param),
             genericEditable = !item && !saveStation && !scrollTrigger,
+            greyDoorUnlock = entry.greyDoorUnlock,
             mutationTool = when {
                 item -> EDIT_ROOM_ITEM
                 saveStation -> "room_editor_save_station"

@@ -56,6 +56,7 @@ HOOKS = {
         0x86EEB1: 3, 0x86EEB6: 3, 0x86EEC0: 3,
         0x86EF42: 3, 0x86EF47: 3, 0x86EF51: 3,
         0x86F027: 3, 0x86F08E: 3,
+        0x8DB281: 0x65, 0x9AD900: 0xA0, 0x9AD9E0: 0x20, 0x9ADAE0: 0x20,
         0x858251: 2, 0x858255: 2, 0x8582F2: 2, 0x8582F7: 2,
         0x85848C: 4,
         0x859C00: 192,
@@ -82,13 +83,6 @@ ORB = (
     "0DDDDDD0",
     "00DDDD00",
     "000DD000",
-)
-
-DROP_FRAMES = (
-    ("00000000", "00000000", "000FF000", "00F1FF00", "00FFFF00", "000FF000", "00000000", "00000000"),
-    ("00000000", "000FF000", "00FFFF00", "00F11F00", "00FFFF00", "000FF000", "00000000", "00000000"),
-    ("00000000", "00FFFF00", "0FFFFFF0", "0FF1FFF0", "0F11FFF0", "0FFFFFF0", "00FFFF00", "00000000"),
-    ("00000000", "00FFFF00", "0F11FFF0", "0FFFFFF0", "0FFFFFF0", "0FFFF1F0", "00FFFF00", "00000000"),
 )
 
 HUD_ORB = (
@@ -176,6 +170,33 @@ def write_station_art(tiles: bytes, metatiles: bytes, work: Path) -> None:
     (work / "station_metatiles.bin").write_bytes(entries)
 
 
+def write_drop_art(base: bytes, work: Path) -> None:
+    # Recolor the native energy tiles using existing colors in shared OBJ palette 5.
+    # $38-$3C, $3F, and $47 are unused in the standard gameplay sprite sheet.
+    tile_ids = {0x3E: 0x38, 0x3D: 0x39, 0x41: 0x3A, 0x42: 0x3B, 0x44: 0x3C, 0x45: 0x3F, 0x46: 0x47}
+    colors = {0: 0, 1: 1, 5: 1, 6: 0xF, 7: 0xE}
+    tiles = {}
+    for source, target in tile_ids.items():
+        tile = decode_tile(read_bank(base, 0x9A, 0xD200 + source * 32, 32))
+        tiles[target] = encode_4bpp_tile([[colors[color] for color in row] for row in tile])
+    (work / "drop_tiles_38_3c.4bpp").write_bytes(b"".join(tiles[index] for index in range(0x38, 0x3D)))
+    (work / "drop_tile_3f.4bpp").write_bytes(tiles[0x3F])
+    (work / "drop_tile_47.4bpp").write_bytes(tiles[0x47])
+
+    # Use the unused dust-cloud copies of the eight energy frames. Keep the
+    # native quadrant offsets, flips, and palette, replacing only tile indices.
+    maps = bytearray(read_bank(base, 0x8D, 0xC064, 0xC0C9 - 0xC064))
+    offset = 0
+    while offset < len(maps):
+        count = struct.unpack_from("<H", maps, offset)[0]
+        offset += 2
+        for _ in range(count):
+            attributes = struct.unpack_from("<H", maps, offset + 3)[0]
+            struct.pack_into("<H", maps, offset + 3, (attributes & 0xFE00) | tile_ids[attributes & 0x01FF])
+            offset += 5
+    (work / "drop_spritemaps.bin").write_bytes(maps)
+
+
 def write_graphics(base: bytes, work: Path) -> list[list[int]]:
     labels = []
     offset = 0xF518
@@ -197,7 +218,7 @@ def write_graphics(base: bytes, work: Path) -> list[list[int]]:
     table = decode_lz5(base, pc(0xB9A09D)).data
     expansion, bright_frame = expansion_frames(cre, table)
     (work / "expansion.4bpp").write_bytes(split_frame_into_tiles(expansion) + split_frame_into_tiles(bright_frame))
-    (work / "drops.4bpp").write_bytes(b"".join(encode_4bpp_tile(pixels(frame)) for frame in DROP_FRAMES))
+    write_drop_art(base, work)
     hud_center = [[1] * 8, *([[2] * 8] * 3), *pixels(HUD_ORB), *([[2] * 8] * 3), [1] * 8]
     (work / "beam_hud.2bpp").write_bytes(
         encode_4bpp_tile(hud_center[:8])[:16] + encode_4bpp_tile(hud_center[8:])[:16]

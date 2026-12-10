@@ -11,7 +11,8 @@ Normal, charged, and Hyper Beam shots cost one round each. Mother Brain's script
 ## Editor settings
 
 - **Patches → Beam Ammo** sets starting ammo and how much each expansion grants. Capacity tops out at 999.
-- **Enemy Drop Rates** has blue **BA +1** and **BA +2** columns while Beam Ammo is enabled. Each species gets a separate 255-point roll for beam pickups when Samus is below capacity and outside the critical-energy drop state. Seven common enemies have starter weights of 96 and 48.
+- **Patches → Bombs Don't Open Doors** makes blue and unlocked grey doors ignore regular Morph Ball bombs. Power bombs still open yellow doors, and regular bombs still break bombable blocks.
+- **Enemy Drop Rates** has **Sm Ammo (+1)** and **Big Ammo (+2)** columns while Beam Ammo is enabled. Their blue pickups use the small and big energy drop animations. Each species gets a separate 255-point roll for beam pickups when Samus is below capacity and outside the critical-energy drop state. Seven common enemies have starter weights of 96 and 48.
 - **Tile Properties → Add Item** offers visible, Chozo, and hidden Beam Ammo Expansions. Each uses the missile canister with a glowing blue orb and plays the item fanfare on pickup.
 - **Add Station / Gate** stamps the refill station's 3×3 footprint around the selected tile. Select the center two tile rows above flat ground with space on both sides. The game draws and animates the two center tiles.
 - **Beam Ammo HUD & Reserve Removal** is a separate patch. It removes reserve pickups and reserve controls and adds the beam counter left of missiles when Beam Ammo is enabled. Placed beam expansions and stations require the gameplay patch to build.

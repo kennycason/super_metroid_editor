@@ -1,6 +1,7 @@
 package com.supermetroid.editor.asm
 
 import com.supermetroid.editor.rom.RomParser
+import com.supermetroid.editor.rom.SmEditGreyDoors
 
 /** A lossless, deliberately bounded lens over an authored PLM declaration, not generated ASM. */
 internal data class AsmPlmDocument(
@@ -51,6 +52,10 @@ internal data class AsmPlmDocument(
         fun validateEntry(entry: RomParser.PlmEntry) {
             require(entry.id in 1..0xFFFF && entry.x in 0..255 && entry.y in 0..255 && entry.param in 0..0xFFFF) {
                 "PLMs require a nonzero word ID, byte X/Y coordinates, and a word parameter."
+            }
+            entry.greyDoorUnlock?.let {
+                require(SmEditGreyDoors.isGreyCap(entry.id)) { "Unlock logic requires a grey door cap." }
+                it.condition?.let(SmEditGreyDoors::validateCondition)
             }
         }
 

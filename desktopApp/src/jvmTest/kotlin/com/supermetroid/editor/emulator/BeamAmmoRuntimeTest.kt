@@ -78,6 +78,12 @@ class BeamAmmoRuntimeTest {
             assertEquals(3, word(core, AMMO))
             assertEquals(3, word(core, CAPACITY))
             frames(core, 410)
+            val bombTileOffset = parser.snesToPc(0x9ADB80)
+            assertContentEquals(
+                parser.getRomData().copyOfRange(bombTileOffset, bombTileOffset + 0x80),
+                core.readVram(0x64C0 * 2, 0x80),
+                "Ammo drops preserve all four native bomb tiles",
+            )
             val onShip = core.serializeState()
 
             frames(core, 40, RIGHT)
@@ -237,7 +243,18 @@ class BeamAmmoRuntimeTest {
         ).forEach { (address, value) -> writeWord(core, address + slot, value) }
         frames(core, 3)
         val type = word(core, 0x1AFF + slot) / 2
-        if (expected > 0) assertEquals(6 + expected, type) else assertTrue(type in 0..5)
+        if (expected > 0) {
+            assertEquals(6 + expected, type)
+            val spriteCounts = List(4) {
+                val spritemap = word(core, 0x1B6B + slot)
+                val count = core.readBus(0x8D0000 or spritemap, 1).single().toInt()
+                frames(core, 8)
+                count
+            }
+            assertEquals(if (expected == 1) listOf(1, 1, 1, 1) else listOf(4, 4, 4, 1), spriteCounts)
+        } else {
+            assertTrue(type in 0..5)
+        }
         writeWord(core, 0x1A4B + slot, word(core, SAMUS_X))
         writeWord(core, 0x1A93 + slot, word(core, SAMUS_Y))
         frames(core, 3)

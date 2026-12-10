@@ -37,7 +37,7 @@ object SmEditCompiledRoomStateConditionFormat {
     private const val OP_DOOR_BIT = 0x1A
     private const val OP_CHOZO_BLOCK = 0x1B
     private const val OP_ESCAPE_ACTIVE = 0x1C
-    private const val LAST_LEAF_OPCODE = OP_ESCAPE_ACTIVE
+    private const val OP_ROOM_ENEMY_QUOTA = 0x1D
 
     private const val OP_ALL = 0xF0
     private const val OP_ANY = 0xF1
@@ -51,7 +51,7 @@ object SmEditCompiledRoomStateConditionFormat {
         val totalSizeBytes: Int,
     )
 
-    fun expressionBytes(condition: ProjectRoomStateCondition, area: Int): ByteArray {
+    fun expressionBytes(condition: ProjectRoomStateCondition, area: Int, forGreyDoor: Boolean = false): ByteArray {
         val bytecode = mutableListOf<Int>()
         var nodeCount = 0
 
@@ -83,6 +83,9 @@ object SmEditCompiledRoomStateConditionFormat {
                 ProjectRoomStateConditionKind.DEFAULT ->
                     error("The mandatory default branch cannot be nested in a condition")
                 else -> {
+                    require(forGreyDoor || node.kind != ProjectRoomStateConditionKind.ROOM_ENEMY_QUOTA_MET) {
+                        "The room enemy quota is only available for grey doors."
+                    }
                     val (opcode, value) = encodedLeaf(node, area)
                     emitLeaf(opcode, value)
                 }
@@ -100,7 +103,7 @@ object SmEditCompiledRoomStateConditionFormat {
         }
     }
 
-    fun decodeExpression(romData: ByteArray, pcOffset: Int, area: Int): DecodedExpression? {
+    fun decodeExpression(romData: ByteArray, pcOffset: Int, area: Int, forGreyDoor: Boolean = false): DecodedExpression? {
         if (pcOffset < 0 || pcOffset + expressionTag.size + 1 > romData.size) return null
         if (expressionTag.indices.any { romData[pcOffset + it] != expressionTag[it] }) return null
         val length = romData[pcOffset + expressionTag.size].toInt() and 0xFF
@@ -112,7 +115,7 @@ object SmEditCompiledRoomStateConditionFormat {
         while (cursor < end) {
             val opcode = romData[cursor++].toInt() and 0xFF
             when {
-                opcode in 1..LAST_LEAF_OPCODE -> {
+                opcode in 1..(if (forGreyDoor) OP_ROOM_ENEMY_QUOTA else OP_ESCAPE_ACTIVE) -> {
                     if (cursor + 2 > end) return null
                     val value = (romData[cursor].toInt() and 0xFF) or
                         ((romData[cursor + 1].toInt() and 0xFF) shl 8)
@@ -142,10 +145,12 @@ object SmEditCompiledRoomStateConditionFormat {
                 opcode == OP_END -> {
                     if (cursor != end || stack.size != 1) return null
                     val condition = stack.single()
-                    if (!conditionTreeIsValid(condition)) return null
-                    val canonical = expressionBytes(condition, area)
-                    val actual = romData.copyOfRange(pcOffset, end)
-                    if (!canonical.contentEquals(actual)) return null
+                    if (!conditionTreeIsValid(condition, forGreyDoor)) return null
+                    if (!forGreyDoor) {
+                        val canonical = expressionBytes(condition, area)
+                        val actual = romData.copyOfRange(pcOffset, end)
+                        if (!canonical.contentEquals(actual)) return null
+                    }
                     return DecodedExpression(condition, end - pcOffset)
                 }
                 else -> return null
@@ -154,13 +159,14 @@ object SmEditCompiledRoomStateConditionFormat {
         return null
     }
 
-    fun conditionTreeIsValid(condition: ProjectRoomStateCondition): Boolean {
+    fun conditionTreeIsValid(condition: ProjectRoomStateCondition, forGreyDoor: Boolean = false): Boolean {
         var nodes = 0
         fun visit(node: ProjectRoomStateCondition, depth: Int): Boolean {
             nodes++
             if (nodes > MAX_NODES || depth > MAX_DEPTH) return false
             return when (node.kind) {
                 ProjectRoomStateConditionKind.DEFAULT -> false
+                ProjectRoomStateConditionKind.ROOM_ENEMY_QUOTA_MET -> forGreyDoor && node.children.isEmpty()
                 ProjectRoomStateConditionKind.ALL_OF,
                 ProjectRoomStateConditionKind.ANY_OF ->
                     node.argument == null && node.children.size >= 2 && node.children.all { visit(it, depth + 1) }
@@ -200,6 +206,7 @@ object SmEditCompiledRoomStateConditionFormat {
         ProjectRoomStateConditionKind.DOOR_BIT_SET -> OP_DOOR_BIT to (condition.argument ?: 0)
         ProjectRoomStateConditionKind.CHOZO_BLOCK_DESTROYED -> OP_CHOZO_BLOCK to (condition.argument ?: 0)
         ProjectRoomStateConditionKind.ESCAPE_ACTIVE -> OP_ESCAPE_ACTIVE to 0x000E
+        ProjectRoomStateConditionKind.ROOM_ENEMY_QUOTA_MET -> OP_ROOM_ENEMY_QUOTA to 0
         ProjectRoomStateConditionKind.DEFAULT,
         ProjectRoomStateConditionKind.ALL_OF,
         ProjectRoomStateConditionKind.ANY_OF -> error("${condition.kind} is not a condition leaf")
@@ -234,6 +241,7 @@ object SmEditCompiledRoomStateConditionFormat {
         OP_DOOR_BIT -> projectRoomStateCondition(ProjectRoomStateConditionKind.DOOR_BIT_SET, value)
         OP_CHOZO_BLOCK -> projectRoomStateCondition(ProjectRoomStateConditionKind.CHOZO_BLOCK_DESTROYED, value)
         OP_ESCAPE_ACTIVE -> projectRoomStateCondition(ProjectRoomStateConditionKind.ESCAPE_ACTIVE)
+        OP_ROOM_ENEMY_QUOTA -> projectRoomStateCondition(ProjectRoomStateConditionKind.ROOM_ENEMY_QUOTA_MET)
         else -> null
     }
 
@@ -262,14 +270,20 @@ object SmEditCompiledRoomStateConditionFormat {
         }
     }
 
-    /** Shared 65816 postfix interpreter. `$0012` is the engine's documented DP scratch word. */
-    val interpreterBytes: ByteArray = RoutineBuilder().run {
-        emit(0xDA) // PHX: preserve selector payload pointer below the boolean stack
-        emit(0xBD, 0x00, 0x00) // LDA expression pointer
-        emit(0xAA) // TAX
+    val interpreterBytes: ByteArray = buildInterpreter(forGreyDoor = false)
+    internal val greyDoorInterpreterBytes: ByteArray = buildInterpreter(forGreyDoor = true)
+
+    /** Grey caps enter with X already pointing at the expression and return a boolean in A. */
+    private fun buildInterpreter(forGreyDoor: Boolean): ByteArray = RoutineBuilder().run {
+        val expressionBank = if (forGreyDoor) 0x84 else 0x8F
+        if (!forGreyDoor) {
+            emit(0xDA) // PHX: preserve selector payload pointer below the boolean stack
+            emit(0xBD, 0x00, 0x00) // LDA expression pointer
+            emit(0xAA) // TAX
+        }
         repeat(expressionTag.size + 1) { emit(0xE8) } // skip SMEX/version/length header
         label("loop")
-        emit(0xBF, 0x00, 0x00, 0x8F) // LDA.l $8F0000,X
+        emit(0xBF, 0x00, 0x00, expressionBank)
         emit(0x29, 0xFF, 0x00)
         emit(0xE8) // INX
 
@@ -315,6 +329,7 @@ object SmEditCompiledRoomStateConditionFormat {
             OP_CHOZO_BLOCK to "chozoBlock",
             OP_ESCAPE_ACTIVE to "event",
         )
+        if (forGreyDoor) handlers[OP_ROOM_ENEMY_QUOTA] = "roomEnemyQuota"
         for ((opcode, handler) in handlers) {
             emit(0xC9, opcode, 0x00)
             val next = "leafNext$opcode"
@@ -325,7 +340,7 @@ object SmEditCompiledRoomStateConditionFormat {
         branch16("invalid")
 
         fun readArgument() {
-            emit(0xBF, 0x00, 0x00, 0x8F)
+            emit(0xBF, 0x00, 0x00, expressionBank)
             emit(0xE8, 0xE8)
         }
         fun testMask(label: String, address: Int) {
@@ -378,6 +393,16 @@ object SmEditCompiledRoomStateConditionFormat {
         label("never")
         emit(0xE8, 0xE8)
         branch16("rawFalse")
+
+        if (forGreyDoor) {
+            label("roomEnemyQuota")
+            emit(0xE8, 0xE8) // Skip the unused argument.
+            emit(0xAD, 0x50, 0x0E, 0xCD, 0x52, 0x0E) // Killed vs. required.
+            branch8(0xB0, "roomEnemyQuotaMet")
+            branch16("rawFalse")
+            label("roomEnemyQuotaMet")
+            branch16("rawTrue")
+        }
 
         label("event")
         readArgument()
@@ -451,13 +476,15 @@ object SmEditCompiledRoomStateConditionFormat {
 
         label("end")
         emit(0x68) // PLA boolean; test it before PLX changes the status flags
-        branch8(0xF0, "endFalse")
-        emit(0xFA) // selector payload pointer
-        emit(0xBD, 0x02, 0x00, 0xAA, 0x4C, 0xE6, 0xE5)
-        label("endFalse")
-        emit(0xFA)
-        label("failure")
-        emit(0xE8, 0xE8, 0xE8, 0xE8, 0x60)
+        if (forGreyDoor) {
+            emit(0x60)
+        } else {
+            branch8(0xF0, "endFalse")
+            emit(0xFA) // selector payload pointer
+            emit(0xBD, 0x02, 0x00, 0xAA, 0x4C, 0xE6, 0xE5)
+            label("endFalse")
+            emit(0xFA, 0xE8, 0xE8, 0xE8, 0xE8, 0x60)
+        }
         label("invalid")
         emit(0x00, 0x00) // validated data can never reach this BRK
 

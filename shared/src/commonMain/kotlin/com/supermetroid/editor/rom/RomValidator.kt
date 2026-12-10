@@ -35,7 +35,7 @@ object RomValidator {
         val effectivePlms = parser.getAllPlmEntriesForRoom(roomId).toMutableList()
         for (change in edits.plmChanges) {
             when (change.action) {
-                "add" -> effectivePlms.add(RomParser.PlmEntry(change.plmId, change.x, change.y, change.param))
+                "add" -> effectivePlms.add(change.toRomPlmEntry())
                 "remove" -> effectivePlms.removeAll {
                     it.id == change.plmId && it.x == change.x && it.y == change.y
                 }
@@ -44,7 +44,7 @@ object RomValidator {
         for (state in edits.states) {
             for (change in state.plmChanges) {
                 when (change.action) {
-                    "add" -> effectivePlms.add(RomParser.PlmEntry(change.plmId, change.x, change.y, change.param))
+                    "add" -> effectivePlms.add(change.toRomPlmEntry())
                     "remove" -> effectivePlms.removeAll {
                         it.id == change.plmId && it.x == change.x && it.y == change.y && it.param == change.param
                     }

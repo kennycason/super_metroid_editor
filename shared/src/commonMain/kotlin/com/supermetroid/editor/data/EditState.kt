@@ -97,8 +97,20 @@ data class PlmChange(
     val plmId: Int,
     val x: Int,
     val y: Int,
-    val param: Int = 0
+    val param: Int = 0,
+    val greyDoorUnlock: GreyDoorUnlock? = null,
 )
+
+@Serializable
+data class GreyDoorUnlock(
+    val condition: ProjectRoomStateCondition?,
+    val openAutomatically: Boolean = false,
+    val asmPredicate: String? = null,
+) {
+    init {
+        require((condition == null) != (asmPredicate == null)) { "A grey door needs one typed or ASM condition." }
+    }
+}
 
 /**
  * A custom scroll command: sets a screen's scroll value when a scroll trigger PLM fires.
@@ -208,6 +220,7 @@ data class ProjectPlmEntry(
     val x: Int,
     val y: Int,
     val param: Int = 0,
+    val greyDoorUnlock: GreyDoorUnlock? = null,
 )
 
 /** Complete initial state payload for a project-owned room. */
@@ -430,6 +443,9 @@ enum class ProjectRoomStateConditionKind {
     ESCAPE_ACTIVE,
     ALL_OF,
     ANY_OF,
+    ROOM_ENEMY_QUOTA_MET;
+
+    val isRoomSelectorKind: Boolean get() = this != ROOM_ENEMY_QUOTA_MET
 }
 
 @Serializable

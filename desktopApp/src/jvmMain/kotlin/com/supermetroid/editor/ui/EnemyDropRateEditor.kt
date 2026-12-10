@@ -65,9 +65,10 @@ val DROP_SLOTS = listOf(
 )
 
 private val BEAM_DROP_SLOTS = listOf(
-    DropSlot(1, "Beam Ammo +1", "BA +1", Color(0xFF64B5F6)),
-    DropSlot(2, "Beam Ammo +2", "BA +2", Color(0xFF42A5F5)),
+    DropSlot(1, "Small Beam Ammo (+1)", "Sm Ammo", Color(0xFF64B5F6)),
+    DropSlot(2, "Big Beam Ammo (+2)", "Big Ammo", Color(0xFF42A5F5)),
 )
+private val BEAM_DROP_COLUMN_WIDTH = 60.dp
 
 // ─── ROM access: read drop table pointer and data ──────────────────
 
@@ -132,7 +133,7 @@ fun EnemyDropRateEditor(
             .fillMaxSize()
             .horizontalScroll(rememberScrollState())
             .verticalScroll(rememberScrollState())
-            .widthIn(min = if (beamAmmo != null) 670.dp else 540.dp)
+            .widthIn(min = if (beamAmmo != null) 710.dp else 540.dp)
             .padding(20.dp)
     ) {
         Text("Enemy Drop Rate Editor", fontSize = LocalEditorTheme.current.fontSize.value.heading, fontWeight = FontWeight.Bold)
@@ -143,7 +144,7 @@ fun EnemyDropRateEditor(
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         if (beamAmmo != null) Text(
-            "BA +1 and BA +2 share a separate 255-point roll when beam ammo is below capacity. Low-energy protection takes priority.",
+            "Sm Ammo (+1) and Big Ammo (+2) share a separate 255-point roll when beam ammo is below capacity. Low-energy protection takes priority.",
             fontSize = LocalEditorTheme.current.fontSize.value.detail,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -228,7 +229,7 @@ private fun DropCategorySection(
                     modifier = Modifier.width(36.dp), textAlign = TextAlign.Center)
                 if (beamAmmo != null) for (slot in BEAM_DROP_SLOTS) {
                     Text(slot.shortLabel, fontSize = LocalEditorTheme.current.fontSize.value.statusBar, fontWeight = FontWeight.Medium,
-                        color = slot.color, modifier = Modifier.width(42.dp), textAlign = TextAlign.Center)
+                        color = slot.color, modifier = Modifier.width(BEAM_DROP_COLUMN_WIDTH), textAlign = TextAlign.Center)
                 }
             }
             Divider(modifier = Modifier.padding(vertical = 4.dp))
@@ -297,7 +298,7 @@ private fun DropRow(
             DropInput(
                 beamAmmo.configData?.get(key) ?: 0,
                 { editorState.setPatchConfigData(beamAmmo.id, key, it) },
-                Modifier.width(42.dp),
+                Modifier.width(BEAM_DROP_COLUMN_WIDTH),
                 maximum = (255 - (beamAmmo.configData?.get(otherKey) ?: 0)).coerceIn(0, 255),
             )
         }

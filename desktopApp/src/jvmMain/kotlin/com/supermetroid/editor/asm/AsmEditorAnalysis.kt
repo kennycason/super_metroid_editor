@@ -189,7 +189,7 @@ internal object AsmEditorAnalyzer {
         var outputCursor: Long? = null
         var accumulator8: Boolean? = null
         var index8: Boolean? = null
-        var insideMacro = false
+        var macroName: String? = null
         var namespaceActive = false
 
         fun problem(lineIndex: Int, severity: AsmDiagnosticSeverity, message: String) {
@@ -197,7 +197,9 @@ internal object AsmEditorAnalyzer {
         }
 
         text.lineSequence().forEachIndexed { lineIndex, sourceLine ->
-            parseAsmMacroDefinition(fileId, lineIndex, sourceLine)?.let { insideMacro = true }
+            parseAsmMacroDefinition(fileId, lineIndex, sourceLine)?.let { macroName = it.name }
+            val insideMacro = macroName != null
+            val managedObjects = fileId == PLM_SOURCE_FILE && macroName?.startsWith("SmeditObjects_") == true
             val code = asmExecutableCode(sourceLine)
             val hasDeclaration = referencesAreCurrent && referenceIndex?.labelsAt(fileId, lineIndex).orEmpty().isNotEmpty()
             if (hasDeclaration) {
@@ -285,7 +287,7 @@ internal object AsmEditorAnalyzer {
                 }
 
                 if (statement.startsWith('%')) {
-                    if (macrosByName != null) inspectMacroCalls(statement, macrosByName, fileId, lineIndex, ::problem)
+                    if (macrosByName != null) inspectMacroCalls(statement, macrosByName, managedObjects, lineIndex, ::problem)
                     outputCursor = null
                     return@statementLoop
                 }
@@ -352,8 +354,8 @@ internal object AsmEditorAnalyzer {
                     index8 = null
                 }
             }
-            if (macrosByName != null) inspectMacroCalls(code, macrosByName, fileId, lineIndex, ::problem)
-            if (sourceLine.trimStart().startsWith("endmacro", ignoreCase = true)) insideMacro = false
+            if (macrosByName != null) inspectMacroCalls(code, macrosByName, managedObjects, lineIndex, ::problem)
+            if (sourceLine.trimStart().startsWith("endmacro", ignoreCase = true)) macroName = null
         }
     }.distinct()
 
@@ -402,11 +404,19 @@ internal object AsmEditorAnalyzer {
     private fun inspectMacroCalls(
         code: String,
         macros: Map<String, AsmMacro>,
-        fileId: String,
+        managedObjects: Boolean,
         lineIndex: Int,
         problem: (Int, AsmDiagnosticSeverity, String) -> Unit,
     ) {
         parseCompleteMacroCalls(code).forEach { call ->
+            // Managed object rows are lowered by the room planner before Asar emits their bytes.
+            if (managedObjects && call.name == "SmeditGreyDoor") {
+                if (call.argumentCount != 6) {
+                    problem(lineIndex, AsmDiagnosticSeverity.ERROR,
+                        "%SmeditGreyDoor expects a cap ID, X/Y, a parameter, an opening mode, and a condition.")
+                }
+                return@forEach
+            }
             val macro = macros[call.name.lowercase()]
             if (macro == null) {
                 problem(lineIndex, AsmDiagnosticSeverity.ERROR, "Unknown macro %${call.name}(...).")

@@ -23,6 +23,7 @@ data class SourceRoomSelectors(val order: List<String>, val conditions: Map<Stri
         var nodes = 0
         fun validate(c: ProjectRoomStateCondition, depth: Int) {
             require(depth <= 8 && ++nodes <= 64) { "Condition tree exceeds 8 levels or 64 nodes." }
+            require(c.kind.isRoomSelectorKind) { "The room enemy quota is only available for grey doors." }
             require(c == projectRoomStateCondition(c.kind, c.argument, c.negated, c.children, c.sourceDoor)) { "Inconsistent typed selector." }
             val argument = c.argument
             val valid = when (c.argumentKind) {

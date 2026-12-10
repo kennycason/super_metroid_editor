@@ -654,7 +654,10 @@ internal class AsmProjectCompiler(
             }.toMap()
             val hasManagedHooks = managedHookContractsByFile.isNotEmpty()
             val sourceText = File(workspace.workingDirectory, "src/$PLM_SOURCE_FILE").takeIf(File::isFile)?.readText().orEmpty()
-            val predicates = try { (AsmRoomSelectorsSource(sourceText).managedPredicates() + AsmDoorArrivalsSource(sourceText).routines()).sortedBy { it.label } }
+            val predicates = try {
+                (AsmRoomSelectorsSource(sourceText).managedPredicates() + AsmDoorArrivalsSource(sourceText).routines() +
+                    AsmGreyDoorPredicates(sourceText).routines()).sortedBy { it.label }
+            }
             catch (error: Exception) {
                 throw AsmCompilationException("$PLM_SOURCE_FILE: ${error.message}")
             }

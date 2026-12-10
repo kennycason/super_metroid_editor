@@ -38,6 +38,7 @@ import com.supermetroid.editor.data.ProjectRoomStateCondition
 import com.supermetroid.editor.data.ProjectRoomStateConditionArgumentKind
 import com.supermetroid.editor.data.ProjectRoomStateConditionKind
 import com.supermetroid.editor.rom.RoomStateCondition
+import com.supermetroid.editor.rom.RomParser
 import com.supermetroid.editor.rom.RoomStateSimulationContext
 
 import com.supermetroid.editor.rom.displaySummary
@@ -76,6 +77,55 @@ internal data class ItemPickupConditionOption(
     val id: Int,
     val label: String,
 )
+
+@Composable
+internal fun rememberItemPickupConditionOptions(editorState: EditorState, romParser: RomParser): List<ItemPickupConditionOption> {
+    val rooms = remember(romParser, editorState.editVersion) {
+        (romParser.roomCatalog.rooms + editorState.projectRoomInfos()).distinctBy { it.getRoomIdAsInt() }
+    }
+    val roomNames = remember(rooms) { rooms.associate { it.getRoomIdAsInt() to it.name } }
+    val romItemPickupOptions = remember(romParser) {
+        romParser.scanAllItemPlms(rooms.map { it.getRoomIdAsInt() }).map { item ->
+            val itemName = RomParser.itemNameForPlm(item.plm.id) ?: "Item"
+            ItemPickupConditionOption(
+                id = item.plm.param,
+                label = "$itemName — ${roomNames[item.roomId] ?: "Room ${item.roomId.toString(16)}"} " +
+                    "(${item.plm.x}, ${item.plm.y}) — ID \$${item.plm.param.toString(16).uppercase().padStart(3, '0')}",
+            )
+        }
+    }
+    val projectItemPickupOptions = remember(editorState.editVersion) {
+        editorState.project.rooms.flatMap { (roomKey, edits) ->
+            if (edits.asmPlmSourceVersion != 0) {
+                return@flatMap editorState.effectivePlmsForRoom(edits.roomId, romParser)
+                    .filter { RomParser.isItemPlm(it.id) }.map { item ->
+                        val name = RomParser.itemNameForPlm(item.id) ?: "Item"
+                        ItemPickupConditionOption(item.param, "$name — ${roomNames[edits.roomId] ?: "Room $roomKey"} (${item.x}, ${item.y})")
+                    }
+            }
+            val changes = edits.plmChanges + edits.states.flatMap { it.plmChanges }
+            changes.asSequence()
+                .filter { it.action == "add" && RomParser.isItemPlm(it.plmId) }
+                .map { change ->
+                    val roomId = roomKey.toIntOrNull(16)
+                    val itemName = RomParser.itemNameForPlm(change.plmId) ?: "Item"
+                    ItemPickupConditionOption(
+                        id = change.param,
+                        label = "$itemName — ${roomId?.let(roomNames::get) ?: "Room $roomKey"} " +
+                            "(${change.x}, ${change.y}) — ID \$${change.param.toString(16).uppercase().padStart(3, '0')}",
+                    )
+                }.toList()
+        }
+    }
+    return remember(romItemPickupOptions, projectItemPickupOptions) {
+        (projectItemPickupOptions + romItemPickupOptions)
+            .filter { it.id in 0..0x1FF }
+            .distinctBy { it.id }
+            // Missile tanks are the most common exact-pickup condition; keep
+            // them together at the top while still exposing every item ID.
+            .sortedWith(compareBy<ItemPickupConditionOption>({ !it.label.startsWith("Missile ") }, { it.id }))
+    }
+}
 
 internal data class IncomingDoorConditionOption(
     val pointer: Int? = null,
@@ -194,6 +244,7 @@ internal fun stateConditionKindPickerLabel(kind: ProjectRoomStateConditionKind):
     ProjectRoomStateConditionKind.DOOR_BIT_SET -> "Persistent door flag set"
     ProjectRoomStateConditionKind.CHOZO_BLOCK_DESTROYED -> "Chozo block destroyed"
     ProjectRoomStateConditionKind.ESCAPE_ACTIVE -> "Escape active"
+    ProjectRoomStateConditionKind.ROOM_ENEMY_QUOTA_MET -> "Room enemy quota met"
     ProjectRoomStateConditionKind.ALL_OF -> "All conditions (AND)"
     ProjectRoomStateConditionKind.ANY_OF -> "Any condition (OR)"
 }
@@ -515,6 +566,7 @@ internal fun StateConditionEditor(
     itemPickupOptions: List<ItemPickupConditionOption>,
     onChange: (ProjectRoomStateCondition) -> Unit,
     onOpenBuilder: (() -> Unit)? = null,
+    forGreyDoor: Boolean = false,
 ) {
     if (condition.kind == ProjectRoomStateConditionKind.ALL_OF ||
         condition.kind == ProjectRoomStateConditionKind.ANY_OF
@@ -537,10 +589,14 @@ internal fun StateConditionEditor(
         }
         return
     }
-    val availableGroups = STATE_CONDITION_KIND_PICKER_GROUPS.mapNotNull { group ->
+    val groups = if (forGreyDoor) {
+        listOf(StateConditionKindPickerGroup("Room", listOf(ProjectRoomStateConditionKind.ROOM_ENEMY_QUOTA_MET))) +
+            STATE_CONDITION_KIND_PICKER_GROUPS
+    } else STATE_CONDITION_KIND_PICKER_GROUPS
+    val availableGroups = groups.mapNotNull { group ->
         val kinds = group.kinds.filter { kind ->
-            kind != ProjectRoomStateConditionKind.INCOMING_DOOR ||
-                incomingDoors.isNotEmpty() || condition.kind == kind
+            if (forGreyDoor) kind in com.supermetroid.editor.rom.SmEditGreyDoors.conditionKinds
+            else kind != ProjectRoomStateConditionKind.INCOMING_DOOR || incomingDoors.isNotEmpty() || condition.kind == kind
         }
         group.copy(kinds = kinds).takeIf { kinds.isNotEmpty() }
     }
@@ -644,9 +700,10 @@ internal fun StateConditionEditor(
             RoomStateCondition.BEAM_NAMES.map { it.key to it.value }
         ProjectRoomStateConditionKind.ITEM_PICKUP_COLLECTED -> itemPickupOptions.map { it.id to it.label }
         ProjectRoomStateConditionKind.BOSS_DEFEATED -> ROOM_AREA_NAMES.indices.flatMap { bossArea ->
-            RoomStateCondition.BOSS_FLAG_MASKS.map { mask ->
+            RoomStateCondition.BOSS_FLAG_MASKS.mapNotNull { mask ->
                 val name = RoomStateCondition.BOSS_NAMES[bossArea to mask]
-                    ?: "Custom boss flag \$${mask.toString(16).uppercase().padStart(2, '0')}"
+                    ?: if (forGreyDoor) return@mapNotNull null
+                    else "Custom boss flag \$${mask.toString(16).uppercase().padStart(2, '0')}"
                 packedBossConditionArgument(bossArea, mask) to "${ROOM_AREA_NAMES[bossArea]} — $name"
             }
         }
@@ -707,12 +764,12 @@ internal fun StateConditionEditor(
                         } else {
                             label
                         }
+                        val bossArea = value ushr 8
                         if (condition.kind == ProjectRoomStateConditionKind.BOSS_DEFEATED &&
-                            index % RoomStateCondition.BOSS_FLAG_MASKS.size == 0
-                        ) {
+                            arguments.getOrNull(index - 1)?.first?.ushr(8) != bossArea) {
                             if (index > 0) Divider()
                             Text(
-                                ROOM_AREA_NAMES[index / RoomStateCondition.BOSS_FLAG_MASKS.size],
+                                ROOM_AREA_NAMES[bossArea],
                                 fontSize = ROOM_INFO_CAPTION_FONT_SIZE,
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.primary,
@@ -788,7 +845,7 @@ internal fun StateConditionEditor(
     }
 
     if (condition.kind == ProjectRoomStateConditionKind.AREA_BOSS_BIT_SET ||
-        condition.kind == ProjectRoomStateConditionKind.BOSS_DEFEATED
+        condition.kind == ProjectRoomStateConditionKind.BOSS_DEFEATED && !forGreyDoor
     ) {
         Text(
             "Named bosses are verified vanilla flags; custom flags are available for ASM hacks.",
@@ -815,6 +872,7 @@ internal fun StateConditionEditor(
             ProjectRoomStateConditionKind.DOOR_BIT_SET -> "Door bit is not set"
             ProjectRoomStateConditionKind.CHOZO_BLOCK_DESTROYED -> "Block is still intact"
             ProjectRoomStateConditionKind.ESCAPE_ACTIVE -> "Escape is not active"
+            ProjectRoomStateConditionKind.ROOM_ENEMY_QUOTA_MET -> "Room enemy quota is incomplete"
             else -> if (condition.argumentKind == ProjectRoomStateConditionArgumentKind.CAPACITY) {
                 "Below this value instead"
             } else {
@@ -854,21 +912,25 @@ internal fun ConditionBuilderDialog(
     incomingDoors: List<IncomingDoorConditionOption>,
     itemPickupOptions: List<ItemPickupConditionOption>,
     onDismiss: () -> Unit,
+    forGreyDoor: Boolean = false,
+    extraControls: @Composable () -> Unit = {},
     onApply: (ProjectRoomStateCondition) -> Unit,
 ) {
     var condition by remember(initialCondition) { mutableStateOf(initialCondition) }
-    val valid = com.supermetroid.editor.rom.SmEditCompiledRoomStateConditionFormat
-        .conditionTreeIsValid(condition)
+    val valid = if (forGreyDoor) runCatching {
+        com.supermetroid.editor.rom.SmEditGreyDoors.validateCondition(condition)
+    }.isSuccess else com.supermetroid.editor.rom.SmEditCompiledRoomStateConditionFormat.conditionTreeIsValid(condition)
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Condition logic") },
+        title = { Text(if (forGreyDoor) "Grey door unlock logic" else "Condition logic") },
         text = {
             Column(
                 modifier = Modifier.requiredSizeIn(maxHeight = 620.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
-                    "Build the load-time test as nested AND / OR groups. This entire expression " +
+                    if (forGreyDoor) "The cap checks this rule while the room is active."
+                    else "Build the load-time test as nested AND / OR groups. This entire expression " +
                         "is evaluated before the room graph moves to the next ELSE IF.",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -902,6 +964,7 @@ internal fun ConditionBuilderDialog(
                     incomingDoors = incomingDoors,
                     itemPickupOptions = itemPickupOptions,
                     depth = 0,
+                    forGreyDoor = forGreyDoor,
                     onChange = { condition = it },
                 )
                 Text(
@@ -909,6 +972,7 @@ internal fun ConditionBuilderDialog(
                     fontSize = ROOM_INFO_COMPACT_FONT_SIZE,
                     color = if (valid) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
                 )
+                extraControls()
             }
         },
         confirmButton = {
@@ -925,6 +989,7 @@ private fun ConditionExpressionNodeEditor(
     incomingDoors: List<IncomingDoorConditionOption>,
     itemPickupOptions: List<ItemPickupConditionOption>,
     depth: Int,
+    forGreyDoor: Boolean,
     onChange: (ProjectRoomStateCondition) -> Unit,
 ) {
     val isGroup = condition.kind == ProjectRoomStateConditionKind.ALL_OF ||
@@ -936,6 +1001,7 @@ private fun ConditionExpressionNodeEditor(
             incomingDoors = incomingDoors,
             itemPickupOptions = itemPickupOptions,
             onChange = onChange,
+            forGreyDoor = forGreyDoor,
         )
         return
     }
@@ -1010,6 +1076,7 @@ private fun ConditionExpressionNodeEditor(
                             incomingDoors = incomingDoors,
                             itemPickupOptions = itemPickupOptions,
                             depth = depth + 1,
+                            forGreyDoor = forGreyDoor,
                             onChange = { updated ->
                                 onChange(
                                     condition.copy(

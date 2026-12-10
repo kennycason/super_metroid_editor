@@ -708,7 +708,7 @@ class AsmRoomSelectorsSourceTest {
 
     @Test fun `every writable vanilla selector graph round trips with stable kind IDs and literal validation`() {
         val parser = TestRomHelper.requireRomParser()
-        assertEquals(ProjectRoomStateConditionKind.entries.toSet(), AsmRoomSelectorsSource.KINDS.toSet())
+        assertEquals(ProjectRoomStateConditionKind.entries.filter { it.isRoomSelectorKind }.toSet(), AsmRoomSelectorsSource.KINDS.toSet())
         for (info in parser.roomCatalog.rooms) {
             val id = info.getRoomIdAsInt()
             if (parser.readRoomHeader(id)!!.area !in 0..6) continue

@@ -215,7 +215,7 @@ fun ProjectRoomStateCondition.toSmeditRoomStateCondition(): SmeditRoomStateCondi
     )
 
 fun SmeditRoomStateCondition.toProjectRoomStateCondition(): ProjectRoomStateCondition {
-    val conditionKind = ProjectRoomStateConditionKind.entries.singleOrNull { it.name == kind }
+    val conditionKind = ProjectRoomStateConditionKind.entries.singleOrNull { it.isRoomSelectorKind && it.name == kind }
         ?: error("Unknown room-state condition kind '$kind'.")
     val door = sourceDoor?.let { reference ->
         val nativeRoomId = reference.roomId?.let(::parseToolRoomId)
@@ -628,6 +628,7 @@ data class SmeditRoomObject(
     val mutationTool: String,
     /** Present only for B703 scroll triggers; null means the stream could not be decoded safely. */
     val scrollCommands: List<SmeditScrollTriggerCommand>? = null,
+    val greyDoorUnlock: com.supermetroid.editor.data.GreyDoorUnlock? = null,
 )
 
 @Serializable
@@ -2695,7 +2696,7 @@ class SmeditToolRegistry(private val access: SmeditWorkspaceAccess) {
             put("type", "object")
             put("description", description)
             put("properties", buildJsonObject {
-                put("kind", enumSchema("Typed condition kind.", ProjectRoomStateConditionKind.entries.map { it.name }))
+                put("kind", enumSchema("Typed condition kind.", ProjectRoomStateConditionKind.entries.filter { it.isRoomSelectorKind }.map { it.name }))
                 put("argument", integerSchema("Optional native/semantic argument word.", 0, 0xFFFF))
                 put("negated", booleanSchema("Whether to invert this condition. Defaults to false."))
                 put("source_door", buildJsonObject {

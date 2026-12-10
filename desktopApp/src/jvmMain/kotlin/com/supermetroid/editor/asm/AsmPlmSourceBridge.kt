@@ -473,6 +473,10 @@ internal class AsmPlmSourceBridge(
     fun managedPlacement(roomId: Int, stateId: String, entry: RomParser.PlmEntry): AsmPlmPlacementTarget {
         val view = managedView(roomId, stateId)
         return if (view.problem != null) AsmPlmPlacementTarget.Unavailable(view.problem)
+        else if (entry.greyDoorUnlock?.asmPredicate != null && entry in view.document?.entries.orEmpty()) {
+            val line = AsmGreyDoorPredicates(sourceText()).line(requireNotNull(entry.greyDoorUnlock?.asmPredicate))
+            AsmPlmPlacementTarget.Source(line)
+        }
         else view.document?.placementTarget(entry) ?: AsmPlmPlacementTarget.Unavailable("No current object source.")
     }
 

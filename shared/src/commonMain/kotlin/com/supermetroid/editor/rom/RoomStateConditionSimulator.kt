@@ -28,6 +28,7 @@ data class RoomStateSimulationContext(
     val openedDoorIds: Set<Int> = emptySet(),
     val destroyedChozoBlockIds: Set<Int> = emptySet(),
     val incomingSourceDoor: com.supermetroid.editor.data.ProjectSourceDoorReference? = null,
+    val roomEnemyQuotaMet: Boolean = false,
 )
 
 data class RoomStateSimulationBranch(
@@ -79,6 +80,7 @@ fun ProjectRoomStateCondition.matches(context: RoomStateSimulationContext): Bool
         ProjectRoomStateConditionKind.DOOR_BIT_SET -> argumentValue in context.openedDoorIds
         ProjectRoomStateConditionKind.CHOZO_BLOCK_DESTROYED -> argumentValue in context.destroyedChozoBlockIds
         ProjectRoomStateConditionKind.ESCAPE_ACTIVE -> 0x0E in context.events
+        ProjectRoomStateConditionKind.ROOM_ENEMY_QUOTA_MET -> context.roomEnemyQuotaMet
         ProjectRoomStateConditionKind.ALL_OF -> children.isNotEmpty() && children.all { it.matches(context) }
         ProjectRoomStateConditionKind.ANY_OF -> children.any { it.matches(context) }
     }

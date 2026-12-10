@@ -612,19 +612,19 @@ SelectPickup:
     rts
 
 DropLists:
-    dw $0000,$ED8D,$EDA3,$EDEB,$EDB9,$EDDD,$0000,BeamDropOne,BeamDropTwo
+    dw $0000,$ED8D,$EDA3,$EDEB,$EDB9,$EDDD,$0000,SmallAmmoDrop,BigAmmoDrop
 CollectPickup:
-    dw $0000,$F0BB,$F0CA,$F0D9,$F0E8,$F0F7,$0000,CollectBeamOne,CollectBeamTwo
+    dw $0000,$F0BB,$F0CA,$F0D9,$F0E8,$F0F7,$0000,CollectSmallAmmo,CollectBigAmmo
 
-BeamDropOne:
-    dw $0006,$C0C9,$0006,$C0D0,$81AB,BeamDropOne
-BeamDropTwo:
-    dw $0006,$C0D7,$0006,$C0DE,$81AB,BeamDropTwo
+SmallAmmoDrop:
+    dw $0008,$B281,$0008,$B288,$0008,$B28F,$0008,$B296,$81AB,SmallAmmoDrop
+BigAmmoDrop:
+    dw $0008,$B29D,$0008,$B2B3,$0008,$B2C9,$0008,$B2DF,$81AB,BigAmmoDrop
 
-CollectBeamOne:
+CollectSmallAmmo:
     lda.w #$0001
     bra CollectBeamDrop
-CollectBeamTwo:
+CollectBigAmmo:
     lda.w #$0002
 CollectBeamDrop:
     jsl BeamAmmoRestore
@@ -632,5 +632,15 @@ CollectBeamDrop:
     jsl $8090C1
     rts
 
-org $9ADB80
-incbin "drops.4bpp"
+; Unused dust-cloud duplicates of the energy pickup spritemaps.
+org $8DB281
+incbin "drop_spritemaps.bin"
+warnpc $8DB2E6
+
+; Unused beam-trail and pickup tiles in the standard gameplay sheet.
+org $9AD900
+incbin "drop_tiles_38_3c.4bpp"
+org $9AD9E0
+incbin "drop_tile_3f.4bpp"
+org $9ADAE0
+incbin "drop_tile_47.4bpp"

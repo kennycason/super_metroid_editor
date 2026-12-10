@@ -12,7 +12,8 @@ class RoomStateConditionPickerTest {
         val expected = ProjectRoomStateConditionKind.entries.filter {
             it != ProjectRoomStateConditionKind.DEFAULT &&
                 it != ProjectRoomStateConditionKind.ALL_OF &&
-                it != ProjectRoomStateConditionKind.ANY_OF
+                it != ProjectRoomStateConditionKind.ANY_OF &&
+                it.isRoomSelectorKind
         }
 
         assertEquals(expected.toSet(), actual.toSet())

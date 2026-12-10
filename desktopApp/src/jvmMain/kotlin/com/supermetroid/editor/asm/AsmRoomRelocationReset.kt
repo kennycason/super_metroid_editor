@@ -174,7 +174,7 @@ internal class AsmRoomRelocationReset(
                 edits.states.flatMap { state ->
                     val list = parser.parsePlmSet(runtime[requireNotNull(state.baseSourceStateIndex())].plmSetPtr).toMutableList()
                     for (change in edits.plmChanges + state.plmChanges) when (change.action) {
-                        "add" -> list.add(RomParser.PlmEntry(change.plmId, change.x, change.y, change.param))
+                        "add" -> list.add(change.toRomPlmEntry())
                         "remove" -> list.removeAll { it.id == change.plmId && it.x == change.x && it.y == change.y }
                     }
                     list

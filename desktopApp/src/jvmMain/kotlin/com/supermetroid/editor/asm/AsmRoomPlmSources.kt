@@ -3,6 +3,7 @@ package com.supermetroid.editor.asm
 import com.supermetroid.editor.data.SmEditProject
 import com.supermetroid.editor.rom.RomParser
 import com.supermetroid.editor.rom.RomWritePlanReport
+import com.supermetroid.editor.rom.SmEditGreyDoors
 
 /** One engine-format PLM resource, independent of where the allocator placed it. */
 internal data class AsmRoomPlmTable(
@@ -11,6 +12,7 @@ internal data class AsmRoomPlmTable(
     val entries: List<RomParser.PlmEntry>,
     val pointerPcOffsets: List<Int>,
     val authoredMacro: String? = null,
+    val emitLiteralRows: Boolean = false,
 ) {
     val bytes: ByteArray get() = RomParser.serializePlmSet(entries).map(Int::toByte).toByteArray()
 
@@ -38,7 +40,7 @@ internal data class AsmRoomPlmTable(
         appendLine("; PLM list: word ID, byte X/Y, word parameter; word zero terminator.")
         appendLine("org ${snesLiteral(pcOffset)}")
         appendLine("$label:")
-        if (authoredMacro != null) {
+        if (authoredMacro != null && !emitLiteralRows) {
             require(authoredMacro.matches(Regex("SmeditObjects_[A-Za-z0-9_]+"))) { "Invalid authored PLM macro name." }
             appendLine("    %$authoredMacro()")
         } else {
@@ -101,7 +103,13 @@ internal fun discoverAsmRoomPlmTables(
             val label = if (authored != null) "${authored}_Plms"
                 else "SmeditRoom_${roomId.toString(16).uppercase()}_State${stateIdentity}_Plms"
             tables[pc] = if (existing == null) {
-                AsmRoomPlmTable(label, pc, parser.parsePlmSet(pointer), listOf(statePc + 20 - header), authored)
+                val rawEntries = parser.parsePlmSet(pointer, decodeGreyDoors = false)
+                // Grey door authoring rows become allocated PLM header IDs in the checked room plan.
+                val containsCompiledGreyDoors = rawEntries.any { SmEditGreyDoors.isCompiledCap(parser, it.id) }
+                AsmRoomPlmTable(
+                    label, pc, rawEntries, listOf(statePc + 20 - header), authored,
+                    emitLiteralRows = containsCompiledGreyDoors,
+                )
             } else {
                 existing.copy(pointerPcOffsets = (existing.pointerPcOffsets + (statePc + 20 - header)).distinct())
             }

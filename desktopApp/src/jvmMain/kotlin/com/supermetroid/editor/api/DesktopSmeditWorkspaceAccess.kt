@@ -23,6 +23,7 @@ import com.supermetroid.editor.rom.DraygonSpritemap
 import com.supermetroid.editor.rom.SpritePalettes
 import com.supermetroid.editor.rom.TileGraphics
 import com.supermetroid.editor.rom.baseSourceStateIndex
+import com.supermetroid.editor.rom.toRomPlmEntry
 import com.supermetroid.editor.rom.displaySummary
 import com.supermetroid.editor.rom.embeddedLayer2StartOffset
 import com.supermetroid.editor.rom.emptyDefaultFxEntry
@@ -1107,6 +1108,7 @@ internal class DesktopSmeditWorkspaceAccess(
                                 valueName = SCROLL_VALUE_NAMES.getOrElse(command.scrollValue) { "Unknown" },
                             )
                         } else null,
+                        greyDoorUnlock = entry.greyDoorUnlock,
                     )
                 },
             )
@@ -2119,7 +2121,7 @@ internal class DesktopSmeditWorkspaceAccess(
     ): List<RomParser.PlmEntry> = source.toMutableList().also { result ->
         changes.forEach { change ->
             when (change.action) {
-                "add" -> result += RomParser.PlmEntry(change.plmId, change.x, change.y, change.param)
+                "add" -> result += change.toRomPlmEntry()
                 "remove" -> result.removeAll { it.id == change.plmId && it.x == change.x && it.y == change.y }
             }
         }

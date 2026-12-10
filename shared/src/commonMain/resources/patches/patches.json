@@ -574,6 +574,11 @@
     ]
   },
   {
+    "file": "bombs_dont_open_doors.ips",
+    "name": "Bombs Don't Open Doors",
+    "description": "Blue and unlocked grey doors ignore regular Morph Ball bombs. Power bombs follow their usual door rules, and regular bombs still break bombable blocks."
+  },
+  {
     "file": "energy_free_shinesparks.ips",
     "name": "Energy-Free Shinesparks",
     "description": "Shinesparks no longer cost energy or require 30+ HP to activate."

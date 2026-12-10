@@ -45,6 +45,7 @@ class ProjectNewRoomMaterializer(
             constraint = "Each native room pointer retains its bank-specific width and bank",
         )
         ).observing(allocations::add)
+    private val greyDoors by lazy { SmEditGreyDoors.Compiler(parser, allocator) }
 
     private data class PendingRoom(
         val definition: ProjectNewRoom,
@@ -292,7 +293,8 @@ class ProjectNewRoomMaterializer(
                 fail("Project room '${room.name}' has an invalid PLM entry")
             }
             val offset = index * 6
-            writeU16(out, offset, plm.id)
+            val compiled = greyDoors.materialize(RomParser.PlmEntry(plm.id, plm.x, plm.y, plm.param, plm.greyDoorUnlock))
+            writeU16(out, offset, compiled.id)
             out[offset + 2] = plm.x.toByte()
             out[offset + 3] = plm.y.toByte()
             val pointer = room.initialState.scrollCommands[index]?.let { commands ->
