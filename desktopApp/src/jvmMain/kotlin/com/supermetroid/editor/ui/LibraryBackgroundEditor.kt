@@ -8,17 +8,15 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -29,7 +27,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -42,16 +39,20 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.isCtrlPressed
+import androidx.compose.ui.input.pointer.isMetaPressed
 import androidx.compose.ui.input.pointer.onPointerEvent
-import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -74,7 +75,11 @@ internal data class LibraryBackgroundEditingContext(
 internal class LibraryBackgroundPicker(
     val brush: LibraryBackgroundBrush,
     val onPick: () -> Unit,
-)
+) {
+    val zoom = mutableStateOf(1f)
+    val horizontal = ScrollState(0)
+    val vertical = ScrollState(0)
+}
 
 internal class LibraryBackgroundBrush(initialWord: Int) {
     var cells by mutableStateOf(listOf(listOf(initialWord)))
@@ -306,34 +311,33 @@ private fun TileGraphics.libraryBitmap(words: IntArray, columns: Int): ImageBitm
 
 @OptIn(ExperimentalComposeUiApi::class, ExperimentalFoundationApi::class)
 @Composable
-internal fun LibraryBackgroundEditor(
+internal fun LibraryBackgroundLayer(
     context: LibraryBackgroundEditingContext,
     brush: LibraryBackgroundBrush,
     graphics: TileGraphics?,
     graphicsVersion: Int,
     tool: EditorTool,
-    zoom: MutableState<Float>,
-    horizontal: ScrollState,
-    vertical: ScrollState,
+    canvasSize: IntSize,
     showGrid: Boolean,
-    showTilePicker: Boolean,
-    onViewportSizeChanged: (IntSize) -> Unit,
-    onFocus: () -> Unit,
     onPick: () -> Unit,
     onEdit: (Map<Int, Int>) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val map = context.tilemap
     val original = context.source.tilemap
     val bitmap = remember(map, graphics, graphicsVersion) { graphics?.libraryBitmap(map.words, map.widthTiles) }
     if (graphics == null || bitmap == null) {
-        Text("Background graphics unavailable", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Box(modifier) {
+            Text("Background graphics unavailable", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         return
     }
-    val tileSize = (8 * zoom.value).dp
+    val columns = canvasSize.width / 8
+    val rows = canvasSize.height / 8
     val cursorColor = MaterialTheme.colorScheme.primary
     val draftImages = remember(graphics, graphicsVersion) { mutableMapOf<Int, ImageBitmap?>() }
-    var pressed by remember { mutableStateOf(false) }
-    var lastCell by remember { mutableStateOf<IntOffset?>(null) }
+    var lastCell by remember(brush) { mutableStateOf<IntOffset?>(null) }
+    var selectionOrigin by remember(brush) { mutableStateOf(IntOffset.Zero) }
     DisposableEffect(brush) {
         onDispose {
             brush.stroke.clear()
@@ -341,180 +345,164 @@ internal fun LibraryBackgroundEditor(
         }
     }
 
-    fun cell(x: Float, y: Float, width: Int, height: Int): IntOffset? {
-        if (width <= 0 || height <= 0) return null
-        val tileX = floor(x / width * map.widthTiles).toInt()
-        val tileY = floor(y / height * map.heightTiles).toInt()
-        return IntOffset(tileX, tileY).takeIf { it.x in 0 until map.widthTiles && it.y in 0 until map.heightTiles }
+    fun canvasCell(position: Offset, size: IntSize): IntOffset? {
+        if (size.width <= 0 || size.height <= 0) return null
+        val x = floor(position.x / size.width * columns).toInt()
+        val y = floor(position.y / size.height * rows).toInt()
+        return IntOffset(x, y).takeIf { x in 0 until columns && y in 0 until rows }
     }
+    fun sourceCell(position: IntOffset) = IntOffset(position.x % map.widthTiles, position.y % map.heightTiles)
+
     fun applyAt(position: IntOffset) {
+        val cell = sourceCell(position)
         when (tool) {
-            EditorTool.SELECT -> brush.end = position
-            EditorTool.PAINT -> brush.stroke.putAll(brush.stamp(map, position))
+            EditorTool.SELECT -> {
+                val relative = position - selectionOrigin
+                brush.end = IntOffset(relative.x.coerceIn(0, map.widthTiles - 1), relative.y.coerceIn(0, map.heightTiles - 1))
+            }
+            EditorTool.PAINT -> brush.stroke.putAll(brush.stamp(map, cell))
             EditorTool.ERASE -> {
-                val index = position.y * map.widthTiles + position.x
+                val index = cell.y * map.widthTiles + cell.x
                 brush.stroke[index] = original.words[index]
             }
             else -> Unit
         }
     }
-    fun finishStroke() {
-        if (!pressed) return
-        pressed = false
-        lastCell = null
-        if (brush.stroke.isNotEmpty()) {
-            val changes = brush.stroke.toMap()
-            brush.stroke.clear()
-            onEdit(changes)
-        }
-    }
 
-    Row(
-        modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    Canvas(
+        modifier.semantics { contentDescription = "Library background tilemap" }
+            .onPointerEvent(PointerEventType.Press) { event ->
+                val change = event.changes.first()
+                if (event.button != PointerButton.Primary || change.isConsumed ||
+                    event.keyboardModifiers.isCtrlPressed || event.keyboardModifiers.isMetaPressed
+                ) return@onPointerEvent
+                val position = canvasCell(change.position, size) ?: return@onPointerEvent
+                val cell = sourceCell(position)
+                if (brush.floating != null) {
+                    brush.positionFloating(map, cell)
+                    onEdit(brush.takeFloatingStamp(map))
+                    return@onPointerEvent
+                }
+                val index = cell.y * map.widthTiles + cell.x
+                when (tool) {
+                    EditorTool.SAMPLE -> { brush.pick(map.words[index]); onPick() }
+                    EditorTool.FILL -> onEdit(brush.flood(map, cell))
+                    else -> {
+                        lastCell = position
+                        if (tool == EditorTool.SELECT) {
+                            brush.start = cell
+                            selectionOrigin = position - cell
+                        }
+                        applyAt(position)
+                    }
+                }
+            }
+            .onPointerEvent(PointerEventType.Move) { event ->
+                if (event.changes.first().isConsumed || event.isCanvasPanning()) return@onPointerEvent
+                val position = canvasCell(event.changes.first().position, size)
+                brush.hover = position?.let(::sourceCell)
+                val previous = lastCell
+                if (position != null && previous != null && position != previous) {
+                    // Interpolate in room coordinates so a stroke can cross the repeat boundary.
+                    val dx = position.x - previous.x
+                    val dy = position.y - previous.y
+                    val steps = maxOf(kotlin.math.abs(dx), kotlin.math.abs(dy))
+                    for (step in 1..steps) applyAt(IntOffset(
+                        previous.x + (dx * step.toFloat() / steps).roundToInt(),
+                        previous.y + (dy * step.toFloat() / steps).roundToInt(),
+                    ))
+                    lastCell = position
+                } else if (position != null && previous == null && brush.floating != null) {
+                    brush.positionFloating(map, sourceCell(position))
+                }
+            }
+            .onPointerEvent(PointerEventType.Release) { event ->
+                if (event.button != PointerButton.Primary || lastCell == null) return@onPointerEvent
+                lastCell = null
+                val changes = brush.stroke.toMap()
+                brush.stroke.clear()
+                if (changes.isNotEmpty()) onEdit(changes)
+            }
+            .onPointerEvent(PointerEventType.Exit) { brush.hover = null },
     ) {
-        Column(Modifier.weight(1f).fillMaxHeight().padding(8.dp)) {
-            Text("Library background", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-            LibraryBackgroundScope(context, brush)
-            Text(
-                when {
-                    brush.floating != null -> "Arrow keys to move · Enter to place · Esc to cancel"
-                    tool == EditorTool.ERASE -> "Restore tiles from the original background"
-                    else -> "${map.widthTiles} × ${map.heightTiles} tiles · 8 × 8 px"
-                },
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontSize = 11.sp,
+        val w = size.width / columns
+        val h = size.height / rows
+        val floating = brush.floating
+        val floatingTiles = floating?.let { brush.stamp(map, it) }.orEmpty()
+        val start = brush.start
+        val end = brush.end
+        fun DrawScope.drawTile(index: Int, word: Int, alpha: Float) {
+            val x = index % map.widthTiles * w
+            val y = index / map.widthTiles * h
+            if (alpha == 1f) drawRect(EditorColors.romBackground, Offset(x, y), Size(w, h))
+            val image = draftImages.getOrPut(word) { graphics.libraryBitmap(intArrayOf(word), 1) } ?: return
+            drawImage(
+                image,
+                dstOffset = IntOffset(x.roundToInt(), y.roundToInt()),
+                dstSize = IntSize((x + w).roundToInt() - x.roundToInt(), (y + h).roundToInt() - y.roundToInt()),
+                alpha = alpha,
+                filterQuality = FilterQuality.None,
             )
-            Box(
-                Modifier.fillMaxSize()
-                    .onSizeChanged(onViewportSizeChanged)
-                    .pointerHoverIcon(PixelEditorCursors.forEditorTool(tool))
-                    .roomCanvasNavigation(zoom, horizontal, vertical)
-                    .onPointerEvent(PointerEventType.Enter) { onFocus() }
-                    .horizontalScroll(horizontal)
-                    .verticalScroll(vertical),
-            ) {
-                Box(
-                    Modifier.width(tileSize * map.widthTiles).height(tileSize * map.heightTiles)
-                        .background(EditorColors.romBackground)
-                        .onPointerEvent(PointerEventType.Press) { event ->
-                            if (event.button != PointerButton.Primary || event.changes.first().isConsumed) return@onPointerEvent
-                            onFocus()
-                            val pointer = event.changes.first().position
-                            val position = cell(pointer.x, pointer.y, size.width, size.height) ?: return@onPointerEvent
-                            if (brush.floating != null) {
-                                brush.positionFloating(map, position)
-                                onEdit(brush.takeFloatingStamp(map))
-                                return@onPointerEvent
-                            }
-                            val index = position.y * map.widthTiles + position.x
-                            when (tool) {
-                                EditorTool.SAMPLE -> { brush.pick(map.words[index]); onPick() }
-                                EditorTool.FILL -> onEdit(brush.flood(map, position))
-                                else -> {
-                                    pressed = true
-                                    lastCell = position
-                                    if (tool == EditorTool.SELECT) brush.start = position
-                                    applyAt(position)
-                                }
-                            }
-                        }
-                        .onPointerEvent(PointerEventType.Move) { event ->
-                            if (event.changes.first().isConsumed || event.isCanvasPanning()) return@onPointerEvent
-                            val pointer = event.changes.first().position
-                            val position = cell(pointer.x, pointer.y, size.width, size.height)
-                            brush.hover = position
-                            if (!pressed && position != null && brush.floating != null) brush.positionFloating(map, position)
-                            if (pressed && position != null && position != lastCell) {
-                                val previous = lastCell ?: position
-                                val steps = maxOf(kotlin.math.abs(position.x - previous.x), kotlin.math.abs(position.y - previous.y))
-                                for (step in 1..steps) applyAt(IntOffset(
-                                    previous.x + ((position.x - previous.x) * step.toFloat() / steps).roundToInt(),
-                                    previous.y + ((position.y - previous.y) * step.toFloat() / steps).roundToInt(),
-                                ))
-                                lastCell = position
-                            }
-                        }
-                        .onPointerEvent(PointerEventType.Release) { event ->
-                            if (event.button == PointerButton.Primary) finishStroke()
-                        }
-                        .onPointerEvent(PointerEventType.Exit) { brush.hover = null },
-                ) {
-                    Image(bitmap, "Library background tilemap", Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds,
-                        filterQuality = FilterQuality.None)
-                    Canvas(Modifier.matchParentSize()) {
-                        val w = size.width / map.widthTiles
-                        val h = size.height / map.heightTiles
-                        fun drawTile(index: Int, word: Int, alpha: Float) {
-                            val x = index % map.widthTiles * w
-                            val y = index / map.widthTiles * h
-                            if (alpha == 1f) drawRect(EditorColors.romBackground, Offset(x, y), Size(w, h))
-                            val image = draftImages.getOrPut(word) { graphics.libraryBitmap(intArrayOf(word), 1) }
-                            if (image != null) drawImage(
-                                image,
-                                dstOffset = IntOffset(x.roundToInt(), y.roundToInt()),
-                                dstSize = IntSize((x + w).roundToInt() - x.roundToInt(), (y + h).roundToInt() - y.roundToInt()),
-                                alpha = alpha,
-                                filterQuality = FilterQuality.None,
-                            )
-                        }
-                        brush.stroke.forEach { (index, word) -> drawTile(index, word, 1f) }
-                        brush.floating?.let { position ->
-                            brush.stamp(map, position).forEach { (index, word) -> drawTile(index, word, 0.65f) }
-                            val width = minOf(brush.cells.first().size, map.widthTiles - position.x)
-                            val height = minOf(brush.cells.size, map.heightTiles - position.y)
-                            drawRect(cursorColor, Offset(position.x * w, position.y * h), Size(width * w, height * h), style = Stroke(2f))
-                        }
-                        if (showGrid) {
-                            val gridColor = Color.White.copy(alpha = 0.18f)
-                            for (x in 1 until map.widthTiles) drawLine(gridColor, Offset(x * w, 0f), Offset(x * w, size.height))
-                            for (y in 1 until map.heightTiles) drawLine(gridColor, Offset(0f, y * h), Offset(size.width, y * h))
-                        }
-                        val start = brush.start
-                        val end = brush.end
-                        if (start != null && end != null) {
-                            drawRect(cursorColor, Offset(minOf(start.x, end.x) * w, minOf(start.y, end.y) * h),
-                                Size((kotlin.math.abs(start.x - end.x) + 1) * w, (kotlin.math.abs(start.y - end.y) + 1) * h),
-                                style = Stroke(2f))
-                        }
-                        brush.hover?.takeIf { brush.floating == null }?.let { (x, y) ->
-                            val across = if (tool == EditorTool.PAINT) minOf(brush.cells.first().size, map.widthTiles - x) else 1
-                            val down = if (tool == EditorTool.PAINT) minOf(brush.cells.size, map.heightTiles - y) else 1
-                            drawRect(Color.White, Offset(x * w, y * h), Size(w * across, h * down), style = Stroke(1f))
-                        }
+        }
+        clipRect {
+            // Library backgrounds repeat from the room origin, as they do in the room renderer.
+            for (row in 0 until rows step map.heightTiles) for (column in 0 until columns step map.widthTiles) {
+                val left = (column * w).roundToInt()
+                val top = (row * h).roundToInt()
+                val width = ((column + map.widthTiles) * w).roundToInt() - left
+                val height = ((row + map.heightTiles) * h).roundToInt() - top
+                translate(left.toFloat(), top.toFloat()) {
+                    drawImage(bitmap, dstSize = IntSize(width, height), filterQuality = FilterQuality.None)
+                    brush.stroke.forEach { (index, word) -> drawTile(index, word, 1f) }
+                    floatingTiles.forEach { (index, word) -> drawTile(index, word, 0.65f) }
+                    if (showGrid) {
+                        val gridColor = Color.White.copy(alpha = 0.18f)
+                        for (x in 0 until map.widthTiles) drawLine(gridColor, Offset(x * w, 0f), Offset(x * w, height.toFloat()))
+                        for (y in 0 until map.heightTiles) drawLine(gridColor, Offset(0f, y * h), Offset(width.toFloat(), y * h))
+                    }
+                    if (start != null && end != null) {
+                        drawRect(cursorColor, Offset(minOf(start.x, end.x) * w, minOf(start.y, end.y) * h),
+                            Size((kotlin.math.abs(start.x - end.x) + 1) * w, (kotlin.math.abs(start.y - end.y) + 1) * h),
+                            style = Stroke(2f))
+                    }
+                    val cursor = floating ?: brush.hover
+                    if (cursor != null) {
+                        val stamp = floating != null || tool == EditorTool.PAINT
+                        val across = if (stamp) minOf(brush.cells.first().size, map.widthTiles - cursor.x) else 1
+                        val down = if (stamp) minOf(brush.cells.size, map.heightTiles - cursor.y) else 1
+                        drawRect(if (floating != null) cursorColor else Color.White, Offset(cursor.x * w, cursor.y * h),
+                            Size(w * across, h * down), style = Stroke(if (floating != null) 2f else 1f))
                     }
                 }
             }
         }
-        if (showTilePicker) {
-            LibraryBackgroundTilePicker(graphics, graphicsVersion, brush, onPick, Modifier.width(192.dp))
-        }
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun LibraryBackgroundScope(context: LibraryBackgroundEditingContext, brush: LibraryBackgroundBrush) {
-    var open by remember { mutableStateOf(false) }
+internal fun LibraryBackgroundScope(context: LibraryBackgroundEditingContext, brush: LibraryBackgroundBrush, enabled: Boolean) {
+    var open by remember(context.stateId) { mutableStateOf(false) }
     val name = context.sharingStates.getValue(context.stateId)
     val shared = brush.scope == LayoutEditScope.ALL_SHARING_STATES
-    if (context.sharingStates.size > 1) {
-        Box {
-            TextButton(onClick = { open = true }) {
-                Text(if (shared) "Shared background · ${context.sharingStates.size} states ▾" else "This state · $name ▾")
-            }
-            DropdownMenu(open, { open = false }) {
-                DropdownMenuItem(
-                    text = { Text("This state · $name") },
-                    onClick = { brush.scope = LayoutEditScope.THIS_STATE; open = false },
-                )
-                DropdownMenuItem(
-                    text = { Text("States using this background in this room\n${context.sharingStates.values.joinToString()}") },
-                    onClick = { brush.scope = LayoutEditScope.ALL_SHARING_STATES; open = false },
-                )
-            }
+    Box {
+        FilterChip(
+            selected = shared,
+            enabled = enabled,
+            onClick = { open = true },
+            label = { Text(if (shared) "BG · Shared ▾" else "BG · This state ▾", fontSize = 10.sp) },
+            modifier = Modifier.height(28.dp),
+        )
+        DropdownMenu(open && enabled, { open = false }) {
+            DropdownMenuItem(
+                text = { Text("This state · $name") },
+                onClick = { brush.scope = LayoutEditScope.THIS_STATE; open = false },
+            )
+            DropdownMenuItem(
+                text = { Text("States using this background in this room\n${context.sharingStates.values.joinToString()}") },
+                onClick = { brush.scope = LayoutEditScope.ALL_SHARING_STATES; open = false },
+            )
         }
-    } else {
-        Text("This state · $name", fontSize = 12.sp)
     }
 }
 
@@ -523,64 +511,68 @@ private fun LibraryBackgroundScope(context: LibraryBackgroundEditingContext, bru
 internal fun LibraryBackgroundTilePicker(
     graphics: TileGraphics,
     graphicsVersion: Int,
-    brush: LibraryBackgroundBrush,
-    onPick: () -> Unit,
+    picker: LibraryBackgroundPicker,
     modifier: Modifier = Modifier,
+    onPick: () -> Unit = picker.onPick,
 ) {
     val columns = 16
     val rows = TileGraphics.TOTAL_TILES / columns
+    val brush = picker.brush
     val palette = brush.palette
-    val zoom = remember(brush) { mutableStateOf(1f) }
-    val horizontal = rememberScrollState()
-    val vertical = rememberScrollState()
-    val tileSize = (11 * zoom.value).dp
     val atlas = remember(graphics, graphicsVersion, palette) {
         graphics.libraryBitmap(IntArray(TileGraphics.TOTAL_TILES) { it or (palette shl 10) }, columns)
     } ?: return
     var choosingPalette by remember { mutableStateOf(false) }
     val highlight = MaterialTheme.colorScheme.primary
-    Column(modifier.fillMaxSize().padding(8.dp)) {
-        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            Box {
-                TextButton(onClick = { choosingPalette = true }) { Text("Palette $palette ▾", fontSize = 11.sp) }
-                DropdownMenu(choosingPalette, { choosingPalette = false }) {
-                    for (bank in 0..7) DropdownMenuItem(
-                        text = { Text("Palette $bank") },
-                        onClick = { brush.changePalette(bank); choosingPalette = false },
-                    )
+    BoxWithConstraints(modifier.fillMaxSize().padding(8.dp)) {
+        val sheetWidth = maxWidth * picker.zoom.value
+        val sheetHeight = sheetWidth * (rows.toFloat() / columns)
+        Column(Modifier.fillMaxSize()) {
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Box {
+                    TextButton(onClick = { choosingPalette = true }) { Text("Palette $palette ▾", fontSize = 11.sp) }
+                    DropdownMenu(choosingPalette, { choosingPalette = false }) {
+                        for (bank in 0..7) DropdownMenuItem(
+                            text = { Text("Palette $bank") },
+                            onClick = { brush.changePalette(bank); choosingPalette = false },
+                        )
+                    }
                 }
+                FilterChip(selected = brush.word and 0x2000 != 0, onClick = brush::togglePriority,
+                    label = { Text("Priority", fontSize = 10.sp) })
             }
-            FilterChip(selected = brush.word and 0x2000 != 0, onClick = brush::togglePriority,
-                label = { Text("Priority", fontSize = 10.sp) })
-        }
-        Text("Tile ${(brush.word and 0x03FF).toString(16).uppercase().padStart(3, '0')}", fontSize = 11.sp)
-        Box(
-            Modifier.weight(1f).fillMaxWidth()
-                .roomCanvasNavigation(zoom, horizontal, vertical, minZoom = 0.5f)
-                .horizontalScroll(horizontal)
-                .verticalScroll(vertical),
-        ) {
+            if (brush.floating != null) {
+                Text("Arrow keys to move · Enter to place · Esc to cancel", fontSize = 11.sp)
+            }
+            Text("8×8 tile ${(brush.word and 0x03FF).toString(16).uppercase().padStart(3, '0')}", fontSize = 11.sp)
             Box(
-                Modifier.width(tileSize * columns).height(tileSize * rows)
-                    .background(EditorColors.romBackground)
-                    .onPointerEvent(PointerEventType.Press) { event ->
-                        if (event.button != PointerButton.Primary || event.changes.first().isConsumed) return@onPointerEvent
-                        val pos = event.changes.first().position
-                        val x = floor(pos.x / size.width * columns).toInt()
-                        val y = floor(pos.y / size.height * rows).toInt()
-                        if (x in 0 until columns && y in 0 until rows) {
-                            brush.pick((brush.word and 0xFC00) or (y * columns + x))
-                            onPick()
-                        }
-                    },
+                Modifier.weight(1f).fillMaxWidth()
+                    .roomCanvasNavigation(picker.zoom, picker.horizontal, picker.vertical, minZoom = 0.5f)
+                    .horizontalScroll(picker.horizontal)
+                    .verticalScroll(picker.vertical),
             ) {
-                Image(atlas, "Background tiles", Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds,
-                    filterQuality = FilterQuality.None)
-                Canvas(Modifier.matchParentSize()) {
-                    val index = brush.word and 0x03FF
-                    val w = size.width / columns
-                    val h = size.height / rows
-                    drawRect(highlight, Offset(index % columns * w, index / columns * h), Size(w, h), style = Stroke(2f))
+                Box(
+                    Modifier.width(sheetWidth).height(sheetHeight)
+                        .background(EditorColors.romBackground)
+                        .onPointerEvent(PointerEventType.Press) { event ->
+                            if (event.button != PointerButton.Primary || event.changes.first().isConsumed) return@onPointerEvent
+                            val pos = event.changes.first().position
+                            val x = floor(pos.x / size.width * columns).toInt()
+                            val y = floor(pos.y / size.height * rows).toInt()
+                            if (x in 0 until columns && y in 0 until rows) {
+                                brush.pick((brush.word and 0xFC00) or (y * columns + x))
+                                onPick()
+                            }
+                        },
+                ) {
+                    Image(atlas, "Background tiles", Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds,
+                        filterQuality = FilterQuality.None)
+                    Canvas(Modifier.matchParentSize()) {
+                        val index = brush.word and 0x03FF
+                        val w = size.width / columns
+                        val h = size.height / rows
+                        drawRect(highlight, Offset(index % columns * w, index / columns * h), Size(w, h), style = Stroke(2f))
+                    }
                 }
             }
         }

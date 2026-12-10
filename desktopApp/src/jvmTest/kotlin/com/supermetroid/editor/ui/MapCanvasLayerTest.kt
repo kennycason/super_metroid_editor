@@ -12,6 +12,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.pointer.PointerButton
+import androidx.compose.ui.input.pointer.PointerButtons
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerKeyboardModifiers
 import androidx.compose.ui.semantics.SemanticsActions
@@ -76,25 +77,50 @@ class MapCanvasLayerTest {
                 scene.chip("L2")?.takeUnless { it.config.contains(SemanticsProperties.Disabled) }
             }
             assertTrue(library.config[SemanticsActions.OnClick].action!!.invoke())
+            val pickerChip = awaitComposeValue(render, "Expected a picker control without the Rooms sidebar") {
+                scene.chip("BG tiles ▾")?.takeUnless { it.config.contains(SemanticsProperties.Disabled) }
+            }
+            assertTrue(pickerChip.config[SemanticsActions.OnClick].action!!.invoke())
             val picker = awaitComposeValue(render, "Expected the background tilesheet") { scene.image("Background tiles") }
+            val pickerWidth = picker.size.width
+            scene.sendPointerEvent(
+                PointerEventType.Scroll, picker.boundsInWindow.topLeft + Offset(1f, 1f), scrollDelta = Offset(0f, -1f),
+                keyboardModifiers = PointerKeyboardModifiers(isMetaPressed = true),
+            )
+            val zoomedPicker = awaitComposeValue(render, "Expected wheel zoom in the background tilesheet") {
+                scene.image("Background tiles")?.takeIf { it.size.width > pickerWidth }
+            }
             assertEquals(true, scene.chip("L2")?.config?.getOrNull(SemanticsProperties.Selected))
             assertEquals(RoomEditLayer.LAYER1, editor.activeRoomLayer)
             val background = requireNotNull(parser.readEditableLibraryBackground(0xB899))
             val originalWord = background.tilemap.words.first()
-            val tileIndex = if (originalWord and 0x03FF == 0) 1 else 0
-            val pickerBounds = picker.boundsInRoot
-            scene.clickAt(Offset(pickerBounds.left + (tileIndex + 0.5f) * pickerBounds.width / 16f,
+            val lastColumn = background.tilemap.widthTiles - 1
+            val edgeWord = background.tilemap.words[lastColumn]
+            val tileIndex = (0..2).first { it != (originalWord and 0x03FF) && it != (edgeWord and 0x03FF) }
+            val pickerBounds = zoomedPicker.boundsInWindow
+            scene.clickAt(Offset(pickerBounds.left + (tileIndex + 0.5f) * zoomedPicker.size.width / 16f,
                 pickerBounds.top + 5f))
-            render()
-            assertEquals(EditorTool.PAINT, editor.activeTool)
-            val canvasBounds = requireNotNull(scene.image("Library background tilemap")).boundsInRoot
-            scene.clickAt(Offset(canvasBounds.left + 1f, canvasBounds.top + 1f))
-            awaitComposeValue(render, "Painting should record a background operation") {
-                editor.libraryBackgroundContext(background)?.takeIf { it.tilemap.words[0] != originalWord }
+            awaitComposeValue(render, "Expected picking a tile to close the popup and focus the room") {
+                Unit.takeIf { scene.image("Background tiles") == null }
             }
+            assertEquals(EditorTool.PAINT, editor.activeTool)
+            val canvas = requireNotNull(scene.image("Library background tilemap"))
+            val roomWidth = requireNotNull(parser.readRoomHeader(0x92B3)).width * 256
+            val tilePixels = 8f * canvas.size.width / roomWidth
+            val secondCopy = canvas.positionInRoot + Offset((background.tilemap.widthTiles + 0.5f) * tilePixels, tilePixels / 2)
+            assertTrue(canvas.boundsInRoot.contains(secondCopy))
+            val firstCopyEdge = secondCopy - Offset(tilePixels, 0f)
+            scene.sendPointerEvent(PointerEventType.Press, firstCopyEdge, button = PointerButton.Primary)
+            scene.sendPointerEvent(PointerEventType.Move, secondCopy, buttons = PointerButtons(isPrimaryPressed = true))
+            scene.sendPointerEvent(PointerEventType.Release, secondCopy, button = PointerButton.Primary)
+            val edited = awaitComposeValue(render, "A stroke across the repeat boundary should edit both source tiles") {
+                editor.libraryBackgroundContext(background)?.takeIf { it.tilemap.words[0] != originalWord && it.tilemap.words[lastColumn] != edgeWord }
+            }
+            val changedIndices = edited.tilemap.words.indices.filter { edited.tilemap.words[it] != background.tilemap.words[it] }
+            assertEquals(listOf(0, lastColumn), changedIndices)
             assertTrue(editor.dirty)
             assertTrue(editor.undo())
-            assertEquals(originalWord, editor.libraryBackgroundContext(background)?.tilemap?.words?.first())
+            assertTrue(background.tilemap.words.contentEquals(editor.libraryBackgroundContext(background)?.tilemap?.words))
             assertTrue(editor.redo())
 
             render()
@@ -115,16 +141,14 @@ class MapCanvasLayerTest {
             assertTrue(editor.undo())
             assertTrue(beforePlacement.contentEquals(editor.libraryBackgroundContext(background)?.tilemap?.words))
 
-            for (label in listOf("Library background tilemap", "Background tiles")) {
-                val image = requireNotNull(scene.image(label))
-                val width = image.size.width
-                scene.sendPointerEvent(
-                    PointerEventType.Scroll, image.boundsInRoot.center, scrollDelta = Offset(0f, -1f),
-                    keyboardModifiers = PointerKeyboardModifiers(isMetaPressed = true),
-                )
-                awaitComposeValue(render, "Expected wheel zoom in $label") {
-                    scene.image(label)?.takeIf { it.size.width > width }
-                }
+            val image = requireNotNull(scene.image("Library background tilemap"))
+            val width = image.size.width
+            scene.sendPointerEvent(
+                PointerEventType.Scroll, image.boundsInRoot.center, scrollDelta = Offset(0f, -1f),
+                keyboardModifiers = PointerKeyboardModifiers(isMetaPressed = true),
+            )
+            awaitComposeValue(render, "Expected wheel zoom on the library background") {
+                scene.image("Library background tilemap")?.takeIf { it.size.width > width }
             }
 
             val preview = requireNotNull(scene.chip("Room preview"))
@@ -151,7 +175,7 @@ class MapCanvasLayerTest {
     }
 
     @Test
-    fun `library Layer 2 uses the Rooms tileset and fits until the user sets a shared zoom`() = runBlocking {
+    fun `library Layer 2 uses the Rooms tileset and preserves the room viewport`() = runBlocking {
         val parser = TestRomHelper.requireRomParser()
         val room = RoomInfo("0xDC65", "dustTorizo", "Dust Torizo Room")
         val header = requireNotNull(parser.readRoomHeader(room.getRoomIdAsInt()))
@@ -162,8 +186,9 @@ class MapCanvasLayerTest {
         }
         val asm = AsmWorkspaceState()
         val sidebarWidth = 224
+        var currentSidebarWidth by mutableStateOf(sidebarWidth)
         val windowWidth = 1000
-        val viewportWidth = windowWidth - sidebarWidth - 16 // Canvas padding on both sides.
+        val viewportWidth = windowWidth - sidebarWidth
         val tilemapLabel = "Library background tilemap"
 
         withHeadlessComposeScene(Constraints.fixed(windowWidth, 720), content = {
@@ -174,7 +199,7 @@ class MapCanvasLayerTest {
                         editorState = editor, asmWorkspaceState = asm, sidebarState = sidebar,
                         onCreateRoom = { null }, onDeleteRoom = { null }, onWorkspaceChanged = {},
                         tilesetHeightDp = 350f, onTilesetHeightChange = {}, onSeedPatterns = {}, onNavigateToMap = {},
-                        modifier = Modifier.width(sidebarWidth.dp),
+                        modifier = Modifier.width(currentSidebarWidth.dp),
                     )
                     MapCanvas(room, parser, editorState = editor, roomsSidebarState = sidebar, modifier = Modifier.weight(1f))
                 }
@@ -185,6 +210,9 @@ class MapCanvasLayerTest {
             }
             val tilesetWidth = awaitComposeValue(render, "Expected the room metatile sheet") {
                 scene.image("Tileset grid")?.size?.width
+            }
+            val initialPosition = awaitComposeValue(render, "Expected the room to fit the viewport") {
+                scene.image(room.name)?.takeIf { it.size.width == viewportWidth }?.positionInRoot
             }
             val l1Position = requireNotNull(scene.chip("L1")).boundsInRoot.topLeft
             val l2Position = layer2.boundsInRoot.topLeft
@@ -197,6 +225,7 @@ class MapCanvasLayerTest {
                 scene.image(tilemapLabel)?.takeIf { it.size.width == viewportWidth }
             }
             assertEquals(viewportWidth / 2, firstFit.size.height)
+            assertEquals(initialPosition, firstFit.positionInRoot)
             assertEquals(l1Position, scene.chip("L1")?.boundsInRoot?.topLeft)
             assertEquals(l2Position, scene.chip("L2")?.boundsInRoot?.topLeft)
 
@@ -204,14 +233,24 @@ class MapCanvasLayerTest {
             scene.constraints = Constraints.fixed(windowWidth, shortHeight)
             awaitComposeValue(render, "Expected the tilemap to fill the canvas height after resizing") {
                 scene.image(tilemapLabel)?.takeIf {
-                    it.size.width < viewportWidth && it.boundsInRoot.bottom == shortHeight - 8f
+                    it.size.width < viewportWidth && it.boundsInRoot.bottom == shortHeight.toFloat()
                 }
             }
             scene.constraints = Constraints.fixed(windowWidth, 720)
+            val wideSidebarWidth = 480
+            currentSidebarWidth = wideSidebarWidth
+            val widePicker = awaitComposeValue(render, "Expected the 8×8 tilesheet to fill the widened sidebar") {
+                scene.image("Background tiles")?.takeIf { it.size.width == wideSidebarWidth - 16 }
+            }
+            assertEquals(widePicker.size.width * 4, widePicker.size.height)
+
+            currentSidebarWidth = sidebarWidth
             val fitted = awaitComposeValue(render, "Expected the tilemap to fit the restored viewport") {
                 scene.image(tilemapLabel)?.takeIf { it.size.width == viewportWidth }
             }
-            val picker = requireNotNull(scene.image("Background tiles"))
+            val picker = awaitComposeValue(render, "Expected the 8×8 tilesheet to fit the restored sidebar") {
+                scene.image("Background tiles")?.takeIf { it.size.width == sidebarWidth - 16 }
+            }
             assertEquals(RoomSidebarTab.TILESET, sidebar.selectedTab)
             val pickerCount = scene.nodes().count {
                 it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains("Background tiles") == true
@@ -227,6 +266,14 @@ class MapCanvasLayerTest {
             assertEquals(EditorTool.PAINT, editor.activeTool)
             scene.clickAt(fitted.boundsInRoot.topLeft + Offset(1f, 1f))
             assertEquals((originalWord and 0xFC00) or tileIndex, editor.libraryBackgroundContext(background)?.tilemap?.words?.first())
+            scene.sendPointerEvent(
+                PointerEventType.Scroll, picker.boundsInRoot.center, scrollDelta = Offset(0f, -1f),
+                keyboardModifiers = PointerKeyboardModifiers(isMetaPressed = true),
+            )
+            val zoomedPickerWidth = awaitComposeValue(render, "Expected independent zoom on the tilesheet") {
+                scene.image("Background tiles")?.size?.width?.takeIf { it > sidebarWidth - 16 }
+            }
+            assertEquals(viewportWidth, scene.image(tilemapLabel)?.size?.width)
 
             assertTrue(requireNotNull(scene.chip("L1")).config[SemanticsActions.OnClick].action!!.invoke())
             awaitComposeValue(render, "Expected the left pane to restore the metatile sheet and its zoom") {
@@ -234,23 +281,38 @@ class MapCanvasLayerTest {
             }
             assertNull(scene.image("Background tiles"))
             val slider = scene.nodes().first { it.config.contains(SemanticsActions.SetProgress) }
-            val manualZoom = 2.5f
+            val manualZoom = 3.25f
             assertTrue(slider.config[SemanticsActions.SetProgress].action!!.invoke(manualZoom))
             val roomWidth = (header.width * 256 * manualZoom).toInt()
-            awaitComposeValue(render, "Expected the room to use the manual zoom") {
+            val zoomedRoom = awaitComposeValue(render, "Expected the room to use the manual zoom") {
                 scene.image(room.name)?.takeIf { it.size.width == roomWidth }
+            }
+            val pan = Offset(120f, 90f)
+            val expectedPosition = zoomedRoom.positionInRoot - pan
+            scene.sendPointerEvent(PointerEventType.Scroll, zoomedRoom.boundsInRoot.center, scrollDelta = pan)
+            awaitComposeValue(render, "Expected to pan both axes of the room") {
+                scene.image(room.name)?.takeIf { it.positionInRoot == expectedPosition }
             }
             assertTrue(requireNotNull(scene.chip("L2")).config[SemanticsActions.OnClick].action!!.invoke())
-            awaitComposeValue(render, "Expected Layer 2 to preserve the room's manual zoom") {
-                scene.image(tilemapLabel)?.takeIf { it.size.width == (background.tilemap.widthTiles * 8 * manualZoom).toInt() }
+            awaitComposeValue(render, "Expected Layer 2 to preserve the room's zoom and pan") {
+                scene.image(tilemapLabel)?.takeIf { it.size.width == roomWidth && it.positionInRoot == expectedPosition }
+            }
+            awaitComposeValue(render, "Expected Layer 2 to restore the tilesheet's manual zoom") {
+                scene.image("Background tiles")?.takeIf { it.size.width == zoomedPickerWidth }
             }
             assertTrue(requireNotNull(scene.chip("Room preview")).config[SemanticsActions.OnClick].action!!.invoke())
-            awaitComposeValue(render, "Expected Room preview to preserve the manual zoom") {
-                scene.image(room.name)?.takeIf { it.size.width == roomWidth }
+            awaitComposeValue(render, "Expected Room preview to preserve zoom and pan") {
+                scene.image(room.name)?.takeIf { it.size.width == roomWidth && it.positionInRoot == expectedPosition }
             }
             assertEquals(l1Position, scene.chip("L1")?.boundsInRoot?.topLeft)
             assertEquals(l2Position, scene.chip("L2")?.boundsInRoot?.topLeft)
             assertNull(scene.image("Background tiles"))
+
+            assertTrue(requireNotNull(scene.chip("L2")).config[SemanticsActions.OnClick].action!!.invoke())
+            awaitComposeValue(render, "Expected L2 to resume editing at the same position after Room preview") {
+                scene.image(tilemapLabel)?.takeIf { it.size.width == roomWidth && it.positionInRoot == expectedPosition }
+            }
+            assertEquals(false, scene.chip("Room preview")?.config?.getOrNull(SemanticsProperties.Selected))
         }
     }
 

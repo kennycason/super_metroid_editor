@@ -125,7 +125,7 @@ internal fun RoomsTabSidebar(
                                         editorState.tileGraphics
                                     }
                                     if (graphics != null) {
-                                        LibraryBackgroundTilePicker(graphics, graphicsVersion, picker.brush, picker.onPick)
+                                        LibraryBackgroundTilePicker(graphics, graphicsVersion, picker)
                                     }
                                 } else {
                                     TilesetPreview(
