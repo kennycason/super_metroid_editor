@@ -64,6 +64,7 @@ import com.supermetroid.editor.data.PatchSortOrder
 import com.supermetroid.editor.data.PatchWrite
 import com.supermetroid.editor.data.RoomRepository
 import com.supermetroid.editor.data.SmPatch
+import com.supermetroid.editor.rom.BeamAmmoPatch
 import com.supermetroid.editor.rom.EnvironmentalDamagePatch
 import com.supermetroid.editor.rom.RomParser
 import com.supermetroid.editor.rom.RoomNamePauseMapPatch
@@ -471,6 +472,7 @@ fun PatchEditorCanvas(
             "samus_physics" -> SamusPhysicsEditor(patch, editorState, romParser, Modifier.weight(1f).fillMaxWidth(), onNavigateToAsm)
             in com.supermetroid.editor.asm.DATA_PATCH_TYPES -> NativeDataPatchEditor(patch, editorState, romParser, Modifier.weight(1f).fillMaxWidth(), onNavigateToAsm)
             "beam_damage" -> BeamDamageEditor(patch, editorState, romParser, Modifier.weight(1f).fillMaxWidth(), onNavigateToAsm)
+            BeamAmmoPatch.CONFIG_TYPE -> BeamAmmoConfig(patch, editorState, Modifier.weight(1f).fillMaxWidth())
             "boss_stats" -> BossStatsEditor(patch, editorState, romParser, Modifier.weight(1f).fillMaxWidth(), onNavigateToAsm)
             "phantoon" -> PhantoonEditor(patch, editorState, romParser, Modifier.weight(1f).fillMaxWidth())
             KRAID_CONFIG_TYPE -> KraidEditor(patch, editorState, romParser, Modifier.weight(1f).fillMaxWidth())
@@ -496,6 +498,37 @@ fun PatchEditorCanvas(
             else -> PatchHexEditor(patch, editorState, Modifier.weight(1f).fillMaxWidth())
         }
     }
+}
+
+@Composable
+private fun BeamAmmoConfig(patch: SmPatch, editor: EditorState, modifier: Modifier) {
+    Column(modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("Beam Ammo", fontSize = LocalEditorTheme.current.fontSize.value.heading, fontWeight = FontWeight.Bold)
+        Text("Beam shots use one round from a shared pool. The scripted Hyper Beam sequence has unlimited ammo.")
+        val startingAmmo = patch.configData?.get(BeamAmmoPatch.STARTING_AMMO) ?: BeamAmmoPatch.DEFAULT_STARTING_AMMO
+        val expansion = patch.configData?.get(BeamAmmoPatch.EXPANSION_AMMO) ?: BeamAmmoPatch.DEFAULT_EXPANSION_AMMO
+        BeamAmmoAmount("Starting ammo", startingAmmo, 0) { editor.setPatchConfigData(patch.id, BeamAmmoPatch.STARTING_AMMO, it) }
+        BeamAmmoAmount("Ammo per expansion", expansion, 1) { editor.setPatchConfigData(patch.id, BeamAmmoPatch.EXPANSION_AMMO, it) }
+        TextButton(onClick = { editor.selectPatch("config_enemy_drops") }) { Text("Edit enemy drop rates") }
+    }
+}
+
+@Composable
+private fun BeamAmmoAmount(label: String, value: Int, minimum: Int, onChange: (Int) -> Unit) {
+    var text by remember(value) { mutableStateOf(value.toString()) }
+    AppOutlinedTextField(
+        value = text,
+        onValueChange = { input ->
+            val amount = input.toIntOrNull()
+            if (input.isEmpty() || input.all { it in '0'..'9' } && amount != null && amount in minimum..BeamAmmoPatch.MAX_AMMO) {
+                text = input
+                amount?.let(onChange)
+            }
+        },
+        label = "$label ($minimum–${BeamAmmoPatch.MAX_AMMO})",
+        modifier = Modifier.width(224.dp),
+        singleLine = true,
+    )
 }
 
 @Composable

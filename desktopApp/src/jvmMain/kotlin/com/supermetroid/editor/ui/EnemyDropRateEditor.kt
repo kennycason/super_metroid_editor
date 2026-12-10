@@ -39,6 +39,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.supermetroid.editor.data.SmPatch
+import com.supermetroid.editor.rom.BeamAmmoPatch
 import com.supermetroid.editor.rom.RomConstants
 import com.supermetroid.editor.rom.RomParser
 
@@ -61,6 +62,11 @@ val DROP_SLOTS = listOf(
     DropSlot(3, "Nothing", "None", Color(0xFF9E9E9E)),
     DropSlot(4, "Super Missile", "Supr", Color(0xFF4CAF50)),
     DropSlot(5, "Power Bomb", "PB", Color(0xFFF44336)),
+)
+
+private val BEAM_DROP_SLOTS = listOf(
+    DropSlot(1, "Beam Ammo +1", "BA +1", Color(0xFF64B5F6)),
+    DropSlot(2, "Beam Ammo +2", "BA +2", Color(0xFF42A5F5)),
 )
 
 // ─── ROM access: read drop table pointer and data ──────────────────
@@ -103,6 +109,7 @@ fun EnemyDropRateEditor(
     onNavigateToAsm: ((Int) -> Unit)? = null,
 ) {
     val tuning = editorState.enemyTuningBridge.takeIf { editorState.asmNavigationEnabled }
+    val beamAmmo = BeamAmmoPatch.enabled(editorState.project.patches)
     val values = remember(editorState.project.projectId, patch.id, editorState.patchVersion, tuning, tuning?.revision) {
         val map = mutableStateMapOf<String, Int>()
         val stored = patch.configData
@@ -125,7 +132,7 @@ fun EnemyDropRateEditor(
             .fillMaxSize()
             .horizontalScroll(rememberScrollState())
             .verticalScroll(rememberScrollState())
-            .widthIn(min = 540.dp)
+            .widthIn(min = if (beamAmmo != null) 670.dp else 540.dp)
             .padding(20.dp)
     ) {
         Text("Enemy Drop Rate Editor", fontSize = LocalEditorTheme.current.fontSize.value.heading, fontWeight = FontWeight.Bold)
@@ -135,6 +142,11 @@ fun EnemyDropRateEditor(
             fontSize = LocalEditorTheme.current.fontSize.value.body,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+        if (beamAmmo != null) Text(
+            "BA +1 and BA +2 share a separate 255-point roll when beam ammo is below capacity. Low-energy protection takes priority.",
+            fontSize = LocalEditorTheme.current.fontSize.value.detail,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
         Spacer(Modifier.height(16.dp))
         if (editorState.asmNavigationEnabled) Text("Weights edit the actual ASM table. Shared-table edits affect every listed species; source Undo restores them. Patch toggles do not undo source edits.",
             fontSize = LocalEditorTheme.current.fontSize.value.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -142,7 +154,7 @@ fun EnemyDropRateEditor(
         val grouped = ENEMY_DEFS.groupBy { it.category }
         for (cat in listOf("Crawler", "Hopper", "Flyer", "Spawner", "Aquatic", "Pirate", "Special")) {
             val enemies = grouped[cat] ?: continue
-            DropCategorySection(cat, enemies, values, ::apply, editorState, onNavigateToAsm)
+            DropCategorySection(cat, enemies, values, ::apply, editorState, onNavigateToAsm, beamAmmo)
             Spacer(Modifier.height(12.dp))
         }
 
@@ -153,6 +165,10 @@ fun EnemyDropRateEditor(
                     val romDrops = readDropTable(romParser, e.speciesId)
                     for (slot in DROP_SLOTS) {
                         apply("${e.key}_drop${slot.index}", romDrops?.get(slot.index) ?: 0)
+                    }
+                    if (beamAmmo != null) for (slot in BEAM_DROP_SLOTS) {
+                        val key = BeamAmmoPatch.dropKey(e.speciesId, slot.index)
+                        if ((beamAmmo.configData?.get(key) ?: 0) > 0) editorState.setPatchConfigData(beamAmmo.id, key, 0)
                     }
                 }
             },
@@ -171,6 +187,7 @@ private fun DropCategorySection(
     onApply: (String, Int) -> Unit,
     editorState: EditorState,
     onNavigateToAsm: ((Int) -> Unit)?,
+    beamAmmo: SmPatch?,
 ) {
     val catColor = when (category) {
         "Crawler" -> Color(0xFF8BC34A)
@@ -209,11 +226,15 @@ private fun DropCategorySection(
                 Text("Sum", fontSize = LocalEditorTheme.current.fontSize.value.statusBar, fontWeight = FontWeight.Medium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.width(36.dp), textAlign = TextAlign.Center)
+                if (beamAmmo != null) for (slot in BEAM_DROP_SLOTS) {
+                    Text(slot.shortLabel, fontSize = LocalEditorTheme.current.fontSize.value.statusBar, fontWeight = FontWeight.Medium,
+                        color = slot.color, modifier = Modifier.width(42.dp), textAlign = TextAlign.Center)
+                }
             }
             Divider(modifier = Modifier.padding(vertical = 4.dp))
 
             for (e in enemies) {
-                DropRow(e, values, onApply, editorState, onNavigateToAsm)
+                DropRow(e, values, onApply, editorState, onNavigateToAsm, beamAmmo)
             }
         }
     }
@@ -226,6 +247,7 @@ private fun DropRow(
     onApply: (String, Int) -> Unit,
     editorState: EditorState,
     onNavigateToAsm: ((Int) -> Unit)?,
+    beamAmmo: SmPatch?,
 ) {
     val tuning = editorState.enemyTuningBridge.takeIf { editorState.asmNavigationEnabled }
     val problems = DROP_SLOTS.mapNotNull { tuning?.view("${enemy.key}_drop${it.index}")?.problem }.distinct()
@@ -269,6 +291,16 @@ private fun DropRow(
             modifier = Modifier.width(36.dp),
             textAlign = TextAlign.Center
         )
+        if (beamAmmo != null) for (slot in BEAM_DROP_SLOTS) {
+            val key = BeamAmmoPatch.dropKey(enemy.speciesId, slot.index)
+            val otherKey = BeamAmmoPatch.dropKey(enemy.speciesId, 3 - slot.index)
+            DropInput(
+                beamAmmo.configData?.get(key) ?: 0,
+                { editorState.setPatchConfigData(beamAmmo.id, key, it) },
+                Modifier.width(42.dp),
+                maximum = (255 - (beamAmmo.configData?.get(otherKey) ?: 0)).coerceIn(0, 255),
+            )
+        }
     }
 }
 
@@ -278,6 +310,7 @@ private fun DropInput(
     onChange: (Int) -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    maximum: Int = 255,
 ) {
     var text by remember(value) { mutableStateOf(value.toString()) }
     var lastExternal by remember { mutableStateOf(value) }
@@ -287,8 +320,12 @@ private fun DropInput(
         value = text,
         onValueChange = { raw ->
             val filtered = raw.filter { it.isDigit() }.take(3)
-            text = filtered
-            filtered.toIntOrNull()?.let { lastExternal = it.coerceIn(0, 255); onChange(lastExternal) }
+            val amount = filtered.toIntOrNull()?.coerceAtMost(maximum)
+            text = amount?.toString() ?: ""
+            if (amount != null && amount != value) {
+                lastExternal = amount
+                onChange(amount)
+            }
         },
         singleLine = true,
         textStyle = TextStyle(

@@ -187,7 +187,7 @@ def build_hyper_item_gfx() -> bytes:
     return data
 
 
-def encode_small_message_tilemap(text: str) -> bytes:
+def encode_small_message_tilemap(text: str, palette_bits: int = 0x2800) -> bytes:
     if any(ch != " " and not ("a" <= ch <= "z") for ch in text):
         raise ValueError("small message text supports lowercase a-z and spaces")
     text_width = 19
@@ -198,7 +198,8 @@ def encode_small_message_tilemap(text: str) -> bytes:
     left_spaces = (text_width - len(text)) // 2
     right_spaces = text_width - len(text) - left_spaces
     for ch in (" " * left_spaces) + text + (" " * right_spaces):
-        words.append(0x284E if ch == " " else 0x28E0 + ord(ch) - ord("a"))
+        tile = 0x4E if ch == " " else 0xE0 + ord(ch) - ord("a")
+        words.append(palette_bits | tile)
     words.extend([0x000E] * (32 - len(words)))
     if len(words) != 32:
         raise ValueError(f"small message produced {len(words)} tiles")
@@ -226,7 +227,13 @@ def build_message_box_table(base: bytes) -> bytes:
     )
 
 
-def relocate_morph_plm_list(data: bytes, old_start: int, new_start: int) -> bytes:
+def relocate_morph_plm_list(
+    data: bytes,
+    old_start: int,
+    new_start: int,
+    pickup_instruction: int = HYPER_PICKUP_INSTRUCTION,
+    item_gfx_addr: int = HYPER_ITEM_GFX_ADDR,
+) -> bytes:
     out = bytearray(data)
     old_end = old_start + len(out)
     for i in range(len(out) - 1):
@@ -242,7 +249,7 @@ def relocate_morph_plm_list(data: bytes, old_start: int, new_start: int) -> byte
     if len(pickup_offsets) != 1:
         raise ValueError(f"expected one Morph Ball pickup instruction, found {len(pickup_offsets)}")
     pickup_offset = pickup_offsets[0]
-    out[pickup_offset : pickup_offset + 2] = u16(HYPER_PICKUP_INSTRUCTION)
+    out[pickup_offset : pickup_offset + 2] = u16(pickup_instruction)
     # Preserve the original three-byte instruction footprint. The custom
     # instruction ignores these arguments and advances Y by three bytes.
     out[pickup_offset + 2 : pickup_offset + 5] = b"\x00\x00\x00"
@@ -255,7 +262,7 @@ def relocate_morph_plm_list(data: bytes, old_start: int, new_start: int) -> byte
     if len(gfx_offsets) != 1:
         raise ValueError(f"expected one Morph Ball item graphics instruction, found {len(gfx_offsets)}")
     gfx_offset = gfx_offsets[0]
-    out[gfx_offset + 2 : gfx_offset + 4] = u16(HYPER_ITEM_GFX_ADDR)
+    out[gfx_offset + 2 : gfx_offset + 4] = u16(item_gfx_addr)
     return bytes(out)
 
 

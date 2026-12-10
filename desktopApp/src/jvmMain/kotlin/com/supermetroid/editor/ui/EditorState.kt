@@ -129,6 +129,7 @@ import com.supermetroid.editor.rom.NspcSequence
 import com.supermetroid.editor.rom.RomConstants
 import com.supermetroid.editor.rom.RomFreeSpaceAllocator
 import com.supermetroid.editor.rom.RomParser
+import com.supermetroid.editor.rom.BeamAmmoPatch
 import com.supermetroid.editor.rom.ShotGate
 import com.supermetroid.editor.rom.SCROLL_EXTENSION_DIRECTIONS
 import com.supermetroid.editor.rom.scrollExtensionConnectsToTrigger
@@ -5264,6 +5265,50 @@ class EditorState(
             .map { it.copy() }
             .toList()
 
+    fun stationPlacementCatalog(): List<RomParser.Companion.StationPlmDef> {
+        @Suppress("UNUSED_VARIABLE") val version = patchVersion
+        return if (BeamAmmoPatch.enabled(project.patches) != null) RomParser.STATION_PLMS + RomParser.BEAM_REFILL_STATION
+        else RomParser.STATION_PLMS
+    }
+
+    private fun refillStationPattern(plmId: Int): TilePattern? {
+        val (id, upper, center) = when (plmId) {
+            0xB6DF -> Triple("builtin_energy_refill", 0x0A4, 0x0C4)
+            0xB6EB -> Triple("builtin_missile_refill", 0x0A7, 0x0C7)
+            BeamAmmoPatch.STATION_PLM -> Triple("builtin_beam_refill", 0x0A4, 0x0C4)
+            else -> return null
+        }
+        return TilePattern(
+            id, requireNotNull(RomParser.stationNameForPlm(plmId)), 3, 3,
+            cells = mutableListOf(
+                PatternCell(0x0A3, blockType = 0x0),
+                PatternCell(upper, blockType = 0x0),
+                PatternCell(0x0A3, blockType = 0x0, hFlip = true),
+                PatternCell(0x0C3),
+                PatternCell(center, plmId = plmId),
+                PatternCell(0x0C3, hFlip = true),
+                null, PatternCell(0x0C2), null,
+            ),
+            builtIn = true,
+        )
+    }
+
+    fun placeStation(station: RomParser.Companion.StationPlmDef, x: Int, y: Int) {
+        val pattern = refillStationPattern(station.plmId)
+        if (pattern == null) {
+            addPlm(station.plmId, x, y, station.defaultParam)
+            return
+        }
+        if (x !in 1 until workingBlocksWide - 1 || y !in 1 until workingBlocksTall - 1) {
+            postStatus("Place the refill station where its three-by-three footprint fits inside the room.")
+            return
+        }
+        if (activeRoomLayer != RoomEditLayer.LAYER1 || !allowOrQueueLayoutEdit { placeStation(station, x, y) }) return
+        beginStroke()
+        paintAt(x - 1, y - 1, patternToBrush(pattern))
+        endStroke("Place ${station.name} ($x,$y)")
+    }
+
     internal fun customEnemyCatalog(): List<Pair<Int, String>> =
         asmSourceWorkspace?.takeIf(AsmWorkspaceState::hasProjectWorkspace)
             ?.enabledCustomEnemies()
@@ -6008,39 +6053,10 @@ class EditorState(
                 PatternCell(89, blockType = 0x8, bts = 4, hFlip = true, vFlip = true),
             ))
 
-            // ── Energy Refill: 3x3, CRE tiles matching vanilla station layout ──
-            // Bottom corners are null: the PLM draws its own CRE tiles at runtime,
-            // and null cells let the room's background show through.
-            // Station PLM placement rules (from snesrev/sm decompilation):
-            //  - PLM center block gets type 0x8, left/right get type 0xB + BTS at runtime
-            //  - Activation requires: Samus NOT at full health, facing station, ran-into-wall pose
-            //  - Pixel-exact Y check: samus_y_pos == plm_block_y * 16 + 11
-            //    → floor must be EXACTLY 2 blocks below the PLM center
-            //  - Middle + bottom rows use blockType 0x8 (solid) to match vanilla layout
-            addBuiltIn("builtin_energy_refill", "Energy Refill", 3, 3, listOf(
-                PatternCell(0x0A3, blockType = 0x0),
-                PatternCell(0x0A4, blockType = 0x0),
-                PatternCell(0x0A3, blockType = 0x0, hFlip = true),
-                PatternCell(0x0C3, blockType = 0x8),
-                PatternCell(0x0C4, blockType = 0x8, plmId = 0xB6DF, plmParam = 0x0000),
-                PatternCell(0x0C3, blockType = 0x8, hFlip = true),
-                null,
-                PatternCell(0x0C2, blockType = 0x8),
-                null,
-            ))
-
-            // ── Missile Refill: 3x3, CRE tiles matching vanilla station layout ──
-            addBuiltIn("builtin_missile_refill", "Missile Refill", 3, 3, listOf(
-                PatternCell(0x0A3, blockType = 0x0),
-                PatternCell(0x0A7, blockType = 0x0),
-                PatternCell(0x0A3, blockType = 0x0, hFlip = true),
-                PatternCell(0x0C3, blockType = 0x8),
-                PatternCell(0x0C7, blockType = 0x8, plmId = 0xB6EB, plmParam = 0x0000),
-                PatternCell(0x0C3, blockType = 0x8, hFlip = true),
-                null,
-                PatternCell(0x0C2, blockType = 0x8),
-                null,
-            ))
+            for (plmId in listOf(0xB6DF, 0xB6EB)) {
+                val pattern = requireNotNull(refillStationPattern(plmId))
+                addBuiltIn(pattern.id, pattern.name, pattern.cols, pattern.rows, pattern.cells)
+            }
 
             // ── Chozo Statue: 3x3, CRE chozo statue tiles ──
             addBuiltIn("builtin_chozo_statue", "Chozo Statue", 3, 3, listOf(
@@ -6170,6 +6186,10 @@ class EditorState(
                     project.patches.find { it.id == patch.id }?.let {
                         it.name = patch.name
                         it.description = patch.description
+                        if (it.configType != patch.configType) {
+                            it.configType = patch.configType
+                            refreshed++
+                        }
                         if (it.exclusiveGroup != patch.exclusiveGroup) {
                             it.exclusiveGroup = patch.exclusiveGroup
                             refreshed++
@@ -8317,7 +8337,11 @@ class EditorState(
     fun configuredItemScope(plm: RomParser.PlmEntry): ItemStateScope? =
         if (isEditorItemPlm(plm.id)) plmStateMembership(plm).editScope else null
 
+    private fun isRefillStationPlm(plmId: Int): Boolean =
+        plmId == 0xB6DF || plmId == 0xB6EB || plmId == BeamAmmoPatch.STATION_PLM
+
     private fun samePlmFamily(first: Int, second: Int): Boolean = first == second ||
+        (isRefillStationPlm(first) && isRefillStationPlm(second)) ||
         (itemFamilyName(first)?.let { it == itemFamilyName(second) } == true) ||
         (RomParser.isDoorCapPlm(first) && RomParser.isDoorCapPlm(second)) ||
         (first in setOf(0xC826, 0xC82A) && second in setOf(0xC826, 0xC82A)) ||
@@ -9107,15 +9131,17 @@ class EditorState(
     }.getOrElse { postStatus("Pattern blocked: ${it.message}"); false }
 
     /** Paint the full brush at map position (bx, by). Returns true if anything changed. */
-    fun paintAt(bx: Int, by: Int): Boolean {
+    fun paintAt(bx: Int, by: Int): Boolean = paintAt(bx, by, brush)
+
+    private fun paintAt(bx: Int, by: Int, stamp: TileBrush?): Boolean {
         if (!allowOrQueueLayoutEdit {
                 beginStroke()
-                paintAt(bx, by)
+                paintAt(bx, by, stamp)
                 endStroke()
             }
         ) return false
         if (activeRoomLayer == RoomEditLayer.LAYER2) return paintLayer2At(bx, by)
-        val b = brush ?: return false
+        val b = stamp ?: return false
         if (pendingPlmGeometry == null) pendingPlmGeometry = workingLevelData?.copyOf()
         val functional = (0 until b.rows).any { r -> (0 until b.cols).any { c -> b.plmAt(r, c)?.first?.let { it != 0 } == true } }
         if (functional) {
@@ -9187,7 +9213,9 @@ class EditorState(
                 val newBts = b.btsAt(r, c)
                 val tileChanged = oldWord != newWord || oldBts != newBts
                 val plm = b.plmAt(r, c)
-                if (!tileChanged && (pendingSourcePattern == null || plm?.first?.let { it != 0 } != true)) continue
+                val placePlm = plm != null && plm.first != 0 && (pendingSourcePattern != null ||
+                    _workingPlms.none { it.x == tx && it.y == ty && it.id == plm.first })
+                if (!tileChanged && !placePlm) continue
                 if (tileChanged) {
                     writeBlockWord(tx, ty, newWord)
                     writeBts(tx, ty, newBts)
@@ -9208,7 +9236,8 @@ class EditorState(
                     val family = itemFamilyName(plmId)
                     val existing = _workingPlms.filter {
                         it.x == tx && it.y == ty &&
-                            (it.id == plmId || (family != null && itemFamilyName(it.id) == family))
+                            (it.id == plmId || (family != null && itemFamilyName(it.id) == family) ||
+                                (isRefillStationPlm(it.id) && isRefillStationPlm(plmId)))
                     }
                     // Repainting an existing save-station pattern must retain its
                     // AreaSave index. Older builds treated the pattern's 0x8000

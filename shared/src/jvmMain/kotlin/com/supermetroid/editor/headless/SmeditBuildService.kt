@@ -1,5 +1,7 @@
 package com.supermetroid.editor.headless
 
+import com.supermetroid.editor.rom.BeamAmmoPatch
+
 import com.supermetroid.editor.data.PatchWrite
 import com.supermetroid.editor.data.PlmChange
 import com.supermetroid.editor.data.RoomInfo
@@ -182,6 +184,8 @@ class SmeditBuildService(
 
         val applied = mutableListOf<SmeditAppliedPatchReport>()
         val patchEntries = resolvedPatchEntries(project, request, context.warnings)
+        require(project == null || patchEntries.any { it.patch.id == BeamAmmoPatch.PATCH_ID && it.patch.enabled } ||
+            !BeamAmmoPatch.hasPlacements(project)) { BeamAmmoPatch.PLACEMENT_DEPENDENCY }
         val requestedKeys = request.patches.keys
         val roomNamePatchEntry = patchEntries.firstOrNull {
             it.patch.enabled && it.patch.configType == ROOM_NAME_PAUSE_MAP_CONFIG_TYPE
@@ -422,6 +426,13 @@ class SmeditBuildService(
     }
 
     private fun hydrateSafetyMetadata(target: SmPatch, catalogPatch: SmPatch) {
+        if (target.id == BeamAmmoPatch.PATCH_ID || target.id == BeamAmmoPatch.HUD_PATCH_ID) {
+            target.configType = catalogPatch.configType
+            target.writes.clear()
+            target.writes.addAll(catalogPatch.writes)
+            target.resources.clear()
+            target.resources.addAll(catalogPatch.resources.map { it.copy() })
+        }
         SuitPatches.upgradeLegacyWrites(target, catalogPatch)
         if (target.compatibleRomHashes.isEmpty()) {
             target.compatibleRomHashes.addAll(catalogPatch.compatibleRomHashes)
@@ -1341,6 +1352,7 @@ class SmeditBuildService(
     ): String? =
         if (patch.configType in setOf(CERES_ESCAPE_CONFIG_TYPE, ZEBES_ESCAPE_CONFIG_TYPE, BOMB_CONFIG_TYPE, FANFARE_CONFIG_TYPE, CONTROLLER_CONFIG_TYPE) &&
             patch.configValue == null && patch.configData.isNullOrEmpty()) patch.configType else when (patch.configType) {
+            BeamAmmoPatch.CONFIG_TYPE -> BeamAmmoPatch.CONFIG_TYPE // Encoded with the bundled writes.
             CERES_ESCAPE_CONFIG_TYPE -> {
                 val data = patch.configData
                 val totalSecs = (
@@ -1468,6 +1480,7 @@ class SmeditBuildService(
         context: ApplyContext,
     ) {
         val configType = patch.configType ?: return
+        if (configType == BeamAmmoPatch.CONFIG_TYPE) return // BeamAmmoPatch validates the complete table.
         val data = patch.configData ?: return
         if (data.isEmpty()) return
 
@@ -2143,7 +2156,8 @@ class SmeditBuildService(
     ): Int {
         if (patch.id == INFINITE_BLUE_SUIT_PATCH_ID) return 0
         var writes = 0
-        for (write in patch.writes) {
+        val effectiveWrites = if (patch.id == BeamAmmoPatch.PATCH_ID) BeamAmmoPatch.writes(patch) else patch.writes
+        for (write in effectiveWrites) {
             val offset = write.offset.toInt()
             if (writeBytes(
                     context = context,

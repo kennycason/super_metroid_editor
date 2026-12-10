@@ -3,6 +3,7 @@ package com.supermetroid.editor.ui
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.verticalScroll
@@ -20,6 +21,7 @@ import kotlinx.coroutines.runBlocking
 import java.awt.Canvas
 import java.awt.event.InputEvent
 import java.awt.event.MouseEvent
+import java.awt.event.MouseWheelEvent
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -66,6 +68,50 @@ class ScrollInputTest {
             render()
             assertEquals(x + 12, horizontal.value)
             assertEquals(y + 18, vertical.value)
+        }
+    }
+
+    @Test
+    fun `fractional desktop wheel matches the platform pan speed on both axes`() = runBlocking {
+        val zoom = mutableStateOf(1f)
+        val horizontal = ScrollState(0)
+        val vertical = ScrollState(0)
+        val nativeHorizontal = ScrollState(0)
+        val nativeVertical = ScrollState(0)
+        val component = Canvas()
+        withHeadlessComposeScene(Constraints.fixed(384, 128), content = {
+            Row {
+                Box(
+                    Modifier.size(192.dp, 128.dp).roomCanvasNavigation(zoom, horizontal, vertical)
+                        .horizontalScroll(horizontal).verticalScroll(vertical),
+                ) { Box(Modifier.size(512.dp, 384.dp)) }
+                Box(Modifier.size(192.dp, 128.dp).horizontalScroll(nativeHorizontal).verticalScroll(nativeVertical)) {
+                    Box(Modifier.size(512.dp, 384.dp))
+                }
+            }
+        }) { scene, render ->
+            for (shift in listOf(false, true)) {
+                repeat(4) {
+                    for (x in listOf(80, 272)) {
+                        val event = MouseWheelEvent(
+                            component, MouseEvent.MOUSE_WHEEL, System.currentTimeMillis(),
+                            if (shift) InputEvent.SHIFT_DOWN_MASK else 0, x, 64, x, 64, 0, false,
+                            MouseWheelEvent.WHEEL_UNIT_SCROLL, 3, 0, 0.25,
+                        )
+                        scene.sendPointerEvent(
+                            PointerEventType.Scroll, Offset(x.toFloat(), 64f),
+                            scrollDelta = if (shift) Offset(0.25f, 0f) else Offset(0f, 0.25f),
+                            nativeEvent = event,
+                        )
+                    }
+                }
+                render()
+            }
+            assertTrue(nativeHorizontal.value > 1)
+            assertTrue(nativeVertical.value > 1)
+            assertEquals(nativeHorizontal.value, horizontal.value)
+            assertEquals(nativeVertical.value, vertical.value)
+            assertEquals(1f, zoom.value)
         }
     }
 

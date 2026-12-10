@@ -463,6 +463,117 @@
     ]
   },
   {
+    "file": "beam_ammo.ips",
+    "name": "Beam Ammo",
+    "description": "Adds a shared, saved beam ammo pool, placeable expansions, blue refill stations, and beam ammo enemy drops.",
+    "configType": "beam_ammo",
+    "resources": [
+      {
+        "namespace": "wram",
+        "start": 2540,
+        "endInclusive": 2545,
+        "label": "Saved beam ammo, capacity and initialization marker"
+      },
+      {
+        "namespace": "plm_id",
+        "start": 62720,
+        "endInclusive": 62740,
+        "label": "Beam ammo expansion and station PLMs"
+      },
+      {
+        "namespace": "bts",
+        "start": 78,
+        "endInclusive": 79,
+        "label": "Beam ammo station collision triggers"
+      },
+      {
+        "namespace": "message_id",
+        "start": 32,
+        "label": "Beam Ammo Expansion acquisition message"
+      },
+      {
+        "namespace": "message_id",
+        "start": 33,
+        "label": "Beam ammo refill completion message"
+      },
+      {
+        "namespace": "rom_hook",
+        "start": 164433,
+        "endInclusive": 164434,
+        "label": "Shared custom-item message initial-draw table pointer",
+        "access": "shared",
+        "sharedGroup": "smedit_custom_item_messages_v1"
+      },
+      {
+        "namespace": "rom_hook",
+        "start": 164437,
+        "endInclusive": 164438,
+        "label": "Shared custom-item message setup table pointer",
+        "access": "shared",
+        "sharedGroup": "smedit_custom_item_messages_v1"
+      },
+      {
+        "namespace": "rom_hook",
+        "start": 164594,
+        "endInclusive": 164595,
+        "label": "Shared custom-item message tilemap pointer",
+        "access": "shared",
+        "sharedGroup": "smedit_custom_item_messages_v1"
+      },
+      {
+        "namespace": "rom_hook",
+        "start": 164599,
+        "endInclusive": 164600,
+        "label": "Shared custom-item message length pointer",
+        "access": "shared",
+        "sharedGroup": "smedit_custom_item_messages_v1"
+      },
+      {
+        "namespace": "rom_region",
+        "start": 171008,
+        "endInclusive": 171199,
+        "label": "Shared custom-item message definition table",
+        "access": "shared",
+        "sharedGroup": "smedit_custom_item_messages_v1"
+      }
+    ],
+    "customItems": [
+      {
+        "id": "beam_ammo_expansion",
+        "name": "Beam Ammo Expansion",
+        "shortLabel": "BA",
+        "description": "Increases beam ammo capacity and grants ammo.",
+        "inventoryTracked": false,
+        "itemWordAddress": 0,
+        "iconX": 96,
+        "iconY": 80,
+        "category": "Expansion",
+        "visiblePlmId": 62720,
+        "chozoPlmId": 62724,
+        "hiddenPlmId": 62728
+      }
+    ]
+  },
+  {
+    "file": "beam_ammo_hud.ips",
+    "name": "Beam Ammo HUD & Reserve Removal",
+    "description": "Removes reserve pickups and reserve controls. Displays beam ammo directly left of missiles when Beam Ammo is enabled.",
+    "resources": [
+      {
+        "namespace": "wram",
+        "start": 2516,
+        "endInclusive": 2519,
+        "label": "Removed reserve energy counters"
+      },
+      {
+        "namespace": "wram",
+        "start": 2496,
+        "endInclusive": 2497,
+        "label": "Removed reserve mode"
+      }
+    ]
+  },
+  {
     "file": "energy_free_shinesparks.ips",
     "name": "Energy-Free Shinesparks",
     "description": "Shinesparks no longer cost energy or require 30+ HP to activate."

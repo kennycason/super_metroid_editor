@@ -1886,6 +1886,7 @@ class RomParser(
             StationPlmDef("Mapping Station",        "Mp", 0xB6D3, 0x0000),
             StationPlmDef("Elevator Base",          "El", 0xB70B, 0x0000),
         )
+        val BEAM_REFILL_STATION = StationPlmDef("Beam Ammo Refill", "BR", BeamAmmoPatch.STATION_PLM, 0)
 
         // ─── Save station spawn data ──────────────────────────────────
         // Load-station table (often called AreaSave by tools): pointer table at PC $44B5,
@@ -1922,7 +1923,8 @@ class RomParser(
         )
 
         fun stationNameForPlm(plmId: Int): String? =
-            STATION_PLMS.find { it.plmId == plmId }?.name
+            if (plmId == BEAM_REFILL_STATION.plmId) BEAM_REFILL_STATION.name
+            else STATION_PLMS.find { it.plmId == plmId }?.name
 
         fun gateNameForPlm(plmId: Int, param: Int): String? {
             if (plmId == 0xC836 || plmId == 0xC83A) {
@@ -1936,7 +1938,7 @@ class RomParser(
             return null
         }
 
-        fun isStationPlm(plmId: Int): Boolean = STATION_PLMS.any { it.plmId == plmId }
+        fun isStationPlm(plmId: Int): Boolean = stationNameForPlm(plmId) != null
         fun isGatePlm(plmId: Int): Boolean = plmId in listOf(0xC826, 0xC82A, 0xC82E, 0xC832, 0xC836, 0xC83A)
         fun isDoorCapPlm(plmId: Int): Boolean = doorCapColor(plmId) != null
         fun isScrollPlm(plmId: Int): Boolean =

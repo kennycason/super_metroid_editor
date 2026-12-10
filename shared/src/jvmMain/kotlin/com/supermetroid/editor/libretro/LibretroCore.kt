@@ -409,6 +409,15 @@ class LibretroCore(private val corePath: String) {
         return ptr.getByteArray(address.toLong(), size)
     }
 
+    /** Read bytes from the PPU's VRAM at the given byte offset. */
+    fun readVram(offset: Int, size: Int): ByteArray {
+        val region = LibretroConstants.RETRO_MEMORY_VIDEO_RAM
+        val capacity = lib.retro_get_memory_size(region)
+        require(offset >= 0 && size >= 0 && offset.toLong() + size <= capacity) { "VRAM range is out of bounds" }
+        val pointer = lib.retro_get_memory_data(region) ?: error("VRAM not available")
+        return pointer.getByteArray(offset.toLong(), size)
+    }
+
     /** Write bytes to WRAM at the given offset. */
     fun writeWram(address: Int, data: ByteArray) {
         require(address >= 0) { "Address must be non-negative" }

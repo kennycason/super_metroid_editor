@@ -6,6 +6,7 @@ import com.supermetroid.editor.data.SmPatch
 import com.supermetroid.editor.data.withVanillaHexPatchPreconditions
 import com.supermetroid.editor.rom.EnvironmentalDamagePatch
 import com.supermetroid.editor.rom.BabyMetroidPatch
+import com.supermetroid.editor.rom.BeamAmmoPatch
 import com.supermetroid.editor.rom.RoomNamePauseMapPatch
 import com.supermetroid.editor.rom.SaveLoadHeatProtectionPatch
 import com.supermetroid.editor.rom.SuitPatches
@@ -125,6 +126,7 @@ object SmeditPatchCatalog {
             SAMUS_PHYSICS_CONFIG_TYPE,
             CONTROLLER_CONFIG_TYPE,
             BabyMetroidPatch.CONFIG_TYPE,
+            BeamAmmoPatch.CONFIG_TYPE,
             EnvironmentalDamagePatch.CONFIG_TYPE,
         ) + HEADLESS_BOSS_BEHAVIOR_CONFIG_TYPES
 
@@ -138,6 +140,7 @@ object SmeditPatchCatalog {
             beamDamageSchema(),
             enemyStatsSchema(),
             enemyDropsSchema(),
+            beamAmmoSchema(),
             enemyVulnerabilitySchema(),
             bossStatsSchema(),
             hyperBeamSchema(),
@@ -751,6 +754,25 @@ object SmeditPatchCatalog {
                         category = enemy.category,
                         requiresRom = true,
                     )
+                }
+            },
+        )
+
+    private fun beamAmmoSchema(): SmeditConfigSchema =
+        SmeditConfigSchema(
+            configType = BeamAmmoPatch.CONFIG_TYPE,
+            patchId = BeamAmmoPatch.PATCH_ID,
+            name = "Beam Ammo",
+            description = "Sets starting capacity, expansion size, and independent +1/+2 pickup weights. The weights for each enemy must total at most 255.",
+            headlessSupported = true,
+            supportsPatchOnly = true,
+            requiresRom = false,
+            fields = listOf(
+                intField(BeamAmmoPatch.STARTING_AMMO, "Starting Beam Ammo", 0, BeamAmmoPatch.MAX_AMMO, BeamAmmoPatch.DEFAULT_STARTING_AMMO),
+                intField(BeamAmmoPatch.EXPANSION_AMMO, "Ammo per Expansion", 1, BeamAmmoPatch.MAX_AMMO, BeamAmmoPatch.DEFAULT_EXPANSION_AMMO),
+            ) + HEADLESS_ENEMY_DEFS.distinctBy { it.speciesId }.flatMap { enemy ->
+                (1..2).map { rounds ->
+                    intField(BeamAmmoPatch.dropKey(enemy.speciesId, rounds), "${enemy.label} Beam +$rounds", 0, 255, 0, enemy.category)
                 }
             },
         )

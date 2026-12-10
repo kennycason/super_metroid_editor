@@ -995,7 +995,7 @@ fun PatternEditorCanvas(
                                 Text("Stations", fontSize = 9.sp,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                                     color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
-                                for (station in RomParser.STATION_PLMS) {
+                                for (station in editorState.stationPlacementCatalog()) {
                                     DropdownMenuItem(
                                         text = {
                                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp),

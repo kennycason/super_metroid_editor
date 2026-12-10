@@ -27,6 +27,7 @@ import com.supermetroid.editor.rom.RomFreeSpaceSnapshot
 import com.supermetroid.editor.rom.RomSegmentKind
 import com.supermetroid.editor.rom.RomSegmentAllocationRegistry
 import com.supermetroid.editor.rom.RomParser
+import com.supermetroid.editor.rom.BeamAmmoPatch
 import com.supermetroid.editor.rom.RomOverlapPolicy
 import com.supermetroid.editor.rom.RomWriteKind
 import com.supermetroid.editor.rom.RomWritePlan
@@ -258,6 +259,15 @@ internal class RomExporter(
 ) {
 
     fun build(): RomBuildResult? {
+        if (BeamAmmoPatch.enabled(project.patches) == null &&
+            (BeamAmmoPatch.hasPlacements(project) || sourcePlmSets.values.any { room ->
+                room.values.any { set -> set.entries.any { BeamAmmoPatch.ownsPlacement(it.id) } }
+            })
+        ) {
+            onStatus(BeamAmmoPatch.PLACEMENT_DEPENDENCY)
+            onLog("ERROR: ${BeamAmmoPatch.PLACEMENT_DEPENDENCY}")
+            return null
+        }
         if ((project.asmWorkspace.enemyTuningSourceKeys.isNotEmpty() || project.asmWorkspace.beamDamageSourceKeys.isNotEmpty() ||
                 project.asmWorkspace.bossStatsSourceKeys.isNotEmpty() || project.asmWorkspace.patchSourceKeys.isNotEmpty() ||
                 project.asmWorkspace.disabledPatchValues.isNotEmpty()) && compiledAsmBase == null) {
@@ -1013,7 +1023,7 @@ internal class RomExporter(
                 patchesApplied++
                 continue
             }
-            if (patch.configType == null) {
+            if (patch.configType == null || patch.id == BeamAmmoPatch.PATCH_ID) {
                 if (patch.id == "bundled_infinite_blue_suit") {
                     onLog("[EXPORT]   (deferred to combined per-frame hook; legacy standalone hook suppressed)")
                     patchesApplied++
@@ -1027,9 +1037,9 @@ internal class RomExporter(
                             "supported hashes: ${patch.compatibleRomHashes.joinToString()}"
                     )
                 }
-                val writesToApply = if (
-                    communitySamusActive && patch.id.startsWith("bundled_spider_ball")
-                ) {
+                val writesToApply = if (patch.id == BeamAmmoPatch.PATCH_ID) {
+                    BeamAmmoPatch.writes(patch)
+                } else if (communitySamusActive && patch.id.startsWith("bundled_spider_ball")) {
                     patch.writes
                         .filterNot { it.offset in SPIDER_BALL_COMMUNITY_OMITTED_WRITE_OFFSETS }
                         .plus(communitySpiderPoseCompatibilityWrites())

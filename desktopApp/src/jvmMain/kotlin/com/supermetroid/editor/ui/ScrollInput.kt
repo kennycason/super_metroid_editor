@@ -21,10 +21,14 @@ import androidx.compose.ui.input.pointer.isMetaPressed
 import androidx.compose.ui.input.pointer.isShiftPressed
 import androidx.compose.ui.input.pointer.isTertiaryPressed
 import androidx.compose.ui.input.pointer.onPointerEvent
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import java.awt.event.MouseEvent
+import java.awt.event.MouseWheelEvent
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 /**
  * Normalizes wheel input for panning. On Linux, standard mice commonly expose
@@ -65,6 +69,21 @@ internal fun PointerEvent.isCanvasPanning(): Boolean =
 
 private fun MouseEvent.isMiddleButtonDown(): Boolean =
     modifiersEx and MouseEvent.BUTTON2_DOWN_MASK != 0
+
+private val desktopOsName = System.getProperty("os.name", "")
+
+/** Match Compose Desktop's wheel distance when the room intercepts AWT rotation to pan both axes. */
+private fun PanScrollDelta.toPixels(wheel: MouseWheelEvent?, viewport: IntSize, macUnitPx: Float): Offset {
+    if (wheel == null) return Offset(x, y)
+
+    val pixelsPerUnit = when {
+        wheel.scrollType == MouseWheelEvent.WHEEL_BLOCK_SCROLL -> Offset(viewport.width.toFloat(), viewport.height.toFloat())
+        desktopOsName.startsWith("Mac") -> Offset(macUnitPx, macUnitPx)
+        desktopOsName.startsWith("Linux") -> Offset(sqrt(viewport.width.toFloat()), sqrt(viewport.height.toFloat()))
+        else -> Offset(viewport.width / 20f, viewport.height / 20f)
+    }
+    return Offset(x * pixelsPerUnit.x, y * pixelsPerUnit.y) * wheel.scrollAmount.toFloat()
+}
 
 /** Handles gestures on the fixed viewport, before the scroll modifiers see the wheel or drag. */
 @OptIn(ExperimentalComposeUiApi::class)
@@ -116,7 +135,7 @@ internal fun Modifier.roomCanvasNavigation(
             } else {
                 val shift = modifiers.isShiftPressed || (event.nativeEvent as? MouseEvent)?.isShiftDown == true
                 val deltaToPan = resolvePanScrollDelta(delta.x, delta.y, shift)
-                pan(Offset(deltaToPan.x, deltaToPan.y))
+                pan(deltaToPan.toPixels(event.nativeEvent as? MouseWheelEvent, size, 10.dp.toPx()))
             }
             change.consume()
         }

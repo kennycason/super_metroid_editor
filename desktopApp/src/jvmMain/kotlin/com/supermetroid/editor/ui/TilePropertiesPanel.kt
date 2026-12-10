@@ -1420,7 +1420,7 @@ internal fun TilePropertiesPanel(
                     Text("Stations", fontSize = LocalEditorTheme.current.fontSize.value.detail, modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                         color = MaterialTheme.colorScheme.primary,
                         fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
-                    for (station in RomParser.STATION_PLMS) {
+                    for (station in editorState.stationPlacementCatalog()) {
                         DropdownMenuItem(
                             text = {
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1433,7 +1433,7 @@ internal fun TilePropertiesPanel(
                             },
                             onClick = {
                                 addStationExpanded = false
-                                editorState.addPlm(station.plmId, blockX, blockY, station.defaultParam)
+                                editorState.placeStation(station, blockX, blockY)
                             },
                             modifier = Modifier.height(28.dp)
                         )
