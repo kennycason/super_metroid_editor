@@ -2229,9 +2229,9 @@ internal class AsmToolchain(
     }
 }
 
-private data class ProcessResult(val exitCode: Int, val output: List<String>)
+internal data class ProcessResult(val exitCode: Int, val output: List<String>)
 
-private fun runProcess(command: List<String>, workingDirectory: File, timeoutMinutes: Long): ProcessResult {
+internal fun runProcess(command: List<String>, workingDirectory: File, timeoutMinutes: Long): ProcessResult {
     val log = Files.createTempFile("smedit-process-", ".log").toFile()
     try {
         val process = ProcessBuilder(command)

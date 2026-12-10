@@ -220,7 +220,7 @@ internal object AsmCompletionEngine {
         prefix: String,
         excludedFileIds: Set<String>,
     ): List<AsmCompletionItem> =
-        index.macros.asSequence()
+        index.availableMacros.asSequence()
             .filterNot { it.fileId in excludedFileIds }
             .filter { macro -> "%${macro.name}".startsWith(prefix, ignoreCase = true) }
             .map { macro ->
@@ -245,7 +245,7 @@ internal object AsmCompletionEngine {
         if (index.file(fileId) == null) return emptyList()
         val localDepth = asmLocalLabelDepth(prefix)
         val scope = index.localScopeAt(fileId, lineIndex, localDepth)
-        return index.labels.asSequence()
+        return index.availableLabels.asSequence()
             .filterNot { it.fileId in excludedFileIds }
             .filter { label ->
                 when {

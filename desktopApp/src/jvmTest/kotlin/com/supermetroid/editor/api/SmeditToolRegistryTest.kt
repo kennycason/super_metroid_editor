@@ -25,6 +25,7 @@ class SmeditToolRegistryTest {
                 "get_workspace_summary", "list_rooms", "get_room", "inspect_room_runtime", "get_room_state_graph", "list_patches", "get_patch",
                 "list_room_fx", "get_editor_settings", "search_docs", "read_doc", "search_asm",
                 "list_project_files", "search_project_files", "read_project_file", "list_asm_files", "read_asm_file",
+                "list_asm_modules", "read_asm_module", "write_asm_module", "copy_asm_module",
                 "get_project_changes", "validate_project", "find_resource_usages",
                 "list_palettes", "get_palette", "list_item_types", "list_room_items", "list_room_objects", "list_room_enemies", "list_room_scrolls", "list_room_doors",
                 "inspect_room_tiles", "find_room_tiles", "get_tileset_metatile",
@@ -63,6 +64,8 @@ class SmeditToolRegistryTest {
         assertEquals(SmeditToolEffect.MUTATION, registry.definition("rename_music_track")?.effect)
         assertEquals(SmeditToolEffect.MUTATION, registry.definition("replace_music_track")?.effect)
         assertEquals(SmeditToolEffect.MUTATION, registry.definition("edit_music_track")?.effect)
+        assertEquals(SmeditToolEffect.MUTATION, registry.definition("write_asm_module")?.effect)
+        assertEquals(SmeditToolEffect.MUTATION, registry.definition("copy_asm_module")?.effect)
         val masterVolume = registry.definition("edit_music_track")!!.inputSchema
             .getValue("properties").jsonObject.getValue("master_volume").jsonObject
         assertEquals(JsonPrimitive(0), masterVolume.getValue("minimum"))
@@ -110,7 +113,7 @@ class SmeditToolRegistryTest {
                     "configure_patch", "set_room_fx", "set_palette_colors",
                     "place_item", "edit_room_item", "add_room_object", "edit_room_object", "set_room_scroll_trigger_commands",
                     "add_room_enemy", "edit_room_enemy", "set_room_scrolls", "edit_room_door", "set_room_tiles", "clone_music_track", "rename_music_track", "replace_music_track", "edit_music_track",
-                    "edit_music_instruments",
+                    "edit_music_instruments", "write_asm_module", "copy_asm_module",
                 )
             }
                 .all { it.effect == SmeditToolEffect.READ_ONLY },

@@ -185,6 +185,7 @@ internal data class AsmReferenceIndex(
     val assets: List<AsmAsset>,
     val addressAtlas: AsmAddressAtlas,
     val macros: List<AsmMacro> = emptyList(),
+    val context: AsmReferenceIndex? = null,
 ) {
     private val filesById = files.associateBy { it.id }
     private val globalLabels = labels.filter { it.localScope == null }.groupBy { it.name }
@@ -199,14 +200,24 @@ internal data class AsmReferenceIndex(
     private val macrosById = macros.associateBy(AsmMacro::id)
     private val macroUsagesById = buildMacroUsages()
 
-    fun file(id: String?): AsmSourceFile? = id?.let(filesById::get)
+    val availableLabels: List<AsmLabel> by lazy { context?.let { labels + it.availableLabels } ?: labels }
+    val availableMacros: List<AsmMacro> by lazy { context?.let { (macros + it.availableMacros).distinctBy(AsmMacro::name) } ?: macros }
 
-    fun asset(path: String?): AsmAsset? = path?.let(assetsByPath::get)
+    fun resolveAddress(query: AsmAddressQuery): AsmAddressResolution {
+        val local = addressAtlas.resolve(query)
+        return if (local.exactSourceAnchors.isNotEmpty()) local
+        else context?.resolveAddress(query)?.takeIf { it.sourceAnchor != null || it.containingAsset != null } ?: local
+    }
+
+    fun file(id: String?): AsmSourceFile? = id?.let(filesById::get) ?: context?.file(id)
+
+    fun asset(path: String?): AsmAsset? = path?.let(assetsByPath::get) ?: context?.asset(path)
 
     fun labelsAt(fileId: String, lineIndex: Int): List<AsmLabel> =
-        labelsByLocation[fileId to lineIndex].orEmpty()
+        if (fileId in filesById) labelsByLocation[fileId to lineIndex].orEmpty()
+        else context?.labelsAt(fileId, lineIndex).orEmpty()
 
-    fun label(symbolId: AsmSymbolId?): AsmLabel? = symbolId?.let(labelsBySymbol::get)
+    fun label(symbolId: AsmSymbolId?): AsmLabel? = symbolId?.let(labelsBySymbol::get) ?: context?.label(symbolId)
 
     fun definition(fileId: String, lineIndex: Int, token: String): AsmLabel? =
         labelsAt(fileId, lineIndex).firstOrNull { label ->
@@ -215,25 +226,28 @@ internal data class AsmReferenceIndex(
         }
 
     fun usagesFor(label: AsmLabel): List<AsmLabelUsage> =
-        labelsAt(label.fileId, label.lineIndex)
-            .flatMap { declaration -> usagesBySymbol[declaration.symbolId].orEmpty() }
+        (labelsAt(label.fileId, label.lineIndex).flatMap { declaration -> usagesBySymbol[declaration.symbolId].orEmpty() } +
+            context?.usagesFor(label).orEmpty())
             .distinctBy { usage -> Triple(usage.fileId, usage.lineIndex, usage.column) }
             .sortedWith(compareBy(AsmLabelUsage::fileId, AsmLabelUsage::lineIndex, AsmLabelUsage::column))
 
     fun macrosAt(fileId: String, lineIndex: Int): List<AsmMacro> =
-        macrosByLocation[fileId to lineIndex].orEmpty()
+        if (fileId in filesById) macrosByLocation[fileId to lineIndex].orEmpty()
+        else context?.macrosAt(fileId, lineIndex).orEmpty()
 
-    fun macro(id: AsmMacroId?): AsmMacro? = id?.let(macrosById::get)
+    fun macro(id: AsmMacroId?): AsmMacro? = id?.let(macrosById::get) ?: context?.macro(id)
 
-    fun usagesFor(macro: AsmMacro): List<AsmMacroUsage> = macroUsagesById[macro.id].orEmpty()
+    fun usagesFor(macro: AsmMacro): List<AsmMacroUsage> =
+        macroUsagesById[macro.id].orEmpty() + context?.usagesFor(macro).orEmpty()
 
     fun resolveLabel(fileId: String, lineIndex: Int, token: String): AsmLabel? {
+        if (fileId !in filesById && context != null) return context.resolveLabel(fileId, lineIndex, token)
         val canonical = asmCanonicalSymbolToken(token)
         return if (canonical.startsWith('.')) {
             val scope = localScopeAt(fileId, lineIndex, asmLocalLabelDepth(canonical)) ?: return null
             localLabels[Triple(fileId, scope, canonical)]?.lastOrNull()
         } else {
-            globalLabels[canonical]?.singleOrNull() ?: globalLabels[canonical]?.firstOrNull()
+            globalLabels[canonical]?.firstOrNull() ?: context?.resolveLabel(fileId, lineIndex, token)
         }
     }
 
@@ -246,11 +260,15 @@ internal data class AsmReferenceIndex(
 
     /** Editing must never inherit navigation's best-effort choice among ambiguous declarations. */
     fun resolveUniqueLabel(fileId: String, lineIndex: Int, token: String): AsmLabel? {
+        if (fileId !in filesById && context != null) return context.resolveUniqueLabel(fileId, lineIndex, token)
         val canonical = asmCanonicalSymbolToken(token)
         return if (canonical.startsWith('.')) {
             val scope = localScopeAt(fileId, lineIndex, asmLocalLabelDepth(canonical)) ?: return null
             localLabels[Triple(fileId, scope, canonical)]?.singleOrNull()
-        } else globalLabels[canonical]?.singleOrNull()
+        } else {
+            val local = globalLabels[canonical]
+            if (local != null) local.singleOrNull() else context?.resolveUniqueLabel(fileId, lineIndex, token)
+        }
     }
 
     fun resolveAsset(reference: String): AsmAsset? {
@@ -258,12 +276,13 @@ internal data class AsmReferenceIndex(
             .removePrefix("data/")
             .removePrefix("../data/")
             .removePrefix("./data/")
-        return assetsByPath[normalized]
+        return asset(normalized)
     }
 
     fun resolveMacro(token: String): AsmMacro? {
         val name = token.removePrefix("%").substringBefore('(')
         return macrosByName[name] ?: macros.firstOrNull { it.name.equals(name, ignoreCase = true) }
+            ?: context?.resolveMacro(token)
     }
 
     private fun buildLabelUsages(): Map<AsmSymbolId, List<AsmLabelUsage>> {
@@ -505,113 +524,136 @@ internal class AsmSourceParser {
         val files = sourceNames.mapNotNull { relativeName ->
             val source = relativeNames[relativeName] ?: return@mapNotNull null
             val lines = lines(relativeName, source)
-            val sections = mutableListOf<AsmSection>()
-            val scopePaths = MutableList<List<String>>(lines.size) { emptyList() }
-            val scopePath = mutableListOf<String>()
-            var structScope: String? = null
-            var insideMacro = false
-            lines.forEachIndexed { lineIndex, line ->
-                val macro = parseAsmMacroDefinition(relativeName, lineIndex, line)
-                macro?.let(macros::add)
-                if (macro != null) insideMacro = true
-                structRegex.find(line)?.groupValues?.get(1)?.takeUnless { insideMacro }?.let { name ->
-                    structScope = name
-                    scopePath.clear()
-                    scopePath += name
-                    labels += AsmLabel(name, relativeName, lineIndex)
-                }
-                val labelName = if (insideMacro) {
-                    null
-                } else {
-                    labelRegex.find(line)?.groupValues?.get(1)
-                        ?: bareLocalLabelRegex.matchEntire(line)?.groupValues?.get(1)
-                        ?: structScope?.let { structMemberRegex.find(line)?.groupValues?.get(1) }
-                }
-                if (labelName != null) {
-                    if (!labelName.startsWith('.')) {
-                        scopePath.clear()
-                        scopePath += labelName
-                        labels += AsmLabel(labelName, relativeName, lineIndex)
-                    } else {
-                        val depth = asmLocalLabelDepth(labelName)
-                        val parent = scopePath.take(depth)
-                        val localScope = parent.takeIf { it.size == depth }?.joinToString("_")
-                        labels += AsmLabel(labelName, relativeName, lineIndex, localScope)
-                        val leaf = labelName.drop(depth)
-                        if (localScope != null) {
-                            val exportedName = if (structScope != null && depth == 1) {
-                                "$structScope.$leaf"
-                            } else {
-                                (parent + leaf).joinToString("_")
-                            }
-                            labels += AsmLabel(exportedName, relativeName, lineIndex)
-                            if (structScope == null && depth > 1) {
-                                // Asar also accepts a nested descendant flattened
-                                // relative to any ancestor: `.Table_row` names the
-                                // same declaration as `.Table:` / `..row:`.
-                                for (aliasDepth in 1 until depth) {
-                                    labels += AsmLabel(
-                                        name = ".".repeat(aliasDepth) +
-                                            (parent.drop(aliasDepth) + leaf).joinToString("_"),
-                                        fileId = relativeName,
-                                        lineIndex = lineIndex,
-                                        localScope = parent.take(aliasDepth).joinToString("_"),
-                                    )
-                                }
-                            }
-                            scopePath.clear()
-                            scopePath += parent
-                            scopePath += leaf
-                        }
-                    }
-                }
-                defineRegex.find(line)?.groupValues?.get(1)?.let { name ->
-                    labels += AsmLabel(name, relativeName, lineIndex)
-                }
-                scopePaths[lineIndex] = scopePath.toList()
-                sectionRegex.matchEntire(line)?.groupValues?.get(1)?.trim()?.let { heading ->
-                    val addressed = sectionAddressRegex.matchEntire(heading)
-                    val title = addressed?.groupValues?.get(2)?.trim().orEmpty().ifEmpty { heading }
-                    sections += AsmSection(
-                        title = title,
-                        lineIndex = lineIndex,
-                        address = addressed?.groupValues?.get(1)?.uppercase()?.let { "\$$it" },
-                    )
-                }
-                if (endStructRegex.containsMatchIn(line)) {
-                    structScope = null
-                    scopePath.clear()
-                }
-                if (line.trimStart().startsWith("endmacro", ignoreCase = true)) insideMacro = false
-            }
-            if (sections.firstOrNull()?.lineIndex != 0) {
-                sections.add(0, AsmSection("Overview", 0))
-            }
-            val inferredDescription = lines.asSequence()
-                .map(String::trim)
-                .firstOrNull { it.startsWith(";") && !it.startsWith(";;;") }
-                ?.removePrefix(";")?.trim()
-                .orEmpty()
-            val moduleDescription = if (relativeName.startsWith(ASM_PROJECT_MODULE_PREFIX)) {
-                projectModuleDescription(lines.joinToString("\n"))
-            } else null
-            val fallbackDescription = inferredDescription.takeUnless {
-                relativeName.startsWith(ASM_PROJECT_MODULE_PREFIX) &&
-                    it.startsWith("Project module:", ignoreCase = true)
-            }.orEmpty()
-            AsmSourceFile(
-                id = relativeName,
-                file = source,
-                displayName = sourceDisplayName(relativeName),
-                description = descriptions[relativeName] ?: moduleDescription ?: fallbackDescription,
-                isBank = relativeName.substringAfterLast('/').startsWith("bank_", ignoreCase = true),
-                lines = lines,
-                sections = sections,
-                scopePathByLine = scopePaths,
-            )
+            parseFile(relativeName, source, lines, labels, macros, description = descriptions[relativeName])
         }
         val assets = ranges.map { range -> AsmAsset(range, File(dataDirectory, range.path)) }
         return AsmReferenceIndex(files, labels, assets, AsmAddressAtlas.build(files, labels, assets), macros)
+    }
+
+    fun parseModule(module: AsmModuleSource, file: File, context: AsmReferenceIndex? = null): AsmReferenceIndex {
+        val labels = mutableListOf<AsmLabel>()
+        val macros = mutableListOf<AsmMacro>()
+        val source = parseFile(
+            module.id, file, module.text.reader().readLines(), labels, macros,
+            displayName = module.title, description = module.description.orEmpty(),
+        )
+        val files = listOf(source)
+        return AsmReferenceIndex(files, labels, emptyList(), AsmAddressAtlas.build(files, labels, emptyList()), macros, context)
+    }
+
+    private fun parseFile(
+        relativeName: String,
+        source: File,
+        lines: List<String>,
+        labels: MutableList<AsmLabel>,
+        macros: MutableList<AsmMacro>,
+        displayName: String? = null,
+        description: String? = null,
+    ): AsmSourceFile {
+        val sections = mutableListOf<AsmSection>()
+        val scopePaths = MutableList<List<String>>(lines.size) { emptyList() }
+        val scopePath = mutableListOf<String>()
+        var structScope: String? = null
+        var insideMacro = false
+        lines.forEachIndexed { lineIndex, line ->
+            val macro = parseAsmMacroDefinition(relativeName, lineIndex, line)
+            macro?.let(macros::add)
+            if (macro != null) insideMacro = true
+            structRegex.find(line)?.groupValues?.get(1)?.takeUnless { insideMacro }?.let { name ->
+                structScope = name
+                scopePath.clear()
+                scopePath += name
+                labels += AsmLabel(name, relativeName, lineIndex)
+            }
+            val labelName = if (insideMacro) {
+                null
+            } else {
+                labelRegex.find(line)?.groupValues?.get(1)
+                    ?: bareLocalLabelRegex.matchEntire(line)?.groupValues?.get(1)
+                    ?: structScope?.let { structMemberRegex.find(line)?.groupValues?.get(1) }
+            }
+            if (labelName != null) {
+                if (!labelName.startsWith('.')) {
+                    scopePath.clear()
+                    scopePath += labelName
+                    labels += AsmLabel(labelName, relativeName, lineIndex)
+                } else {
+                    val depth = asmLocalLabelDepth(labelName)
+                    val parent = scopePath.take(depth)
+                    val localScope = parent.takeIf { it.size == depth }?.joinToString("_")
+                    labels += AsmLabel(labelName, relativeName, lineIndex, localScope)
+                    val leaf = labelName.drop(depth)
+                    if (localScope != null) {
+                        val exportedName = if (structScope != null && depth == 1) {
+                            "$structScope.$leaf"
+                        } else {
+                            (parent + leaf).joinToString("_")
+                        }
+                        labels += AsmLabel(exportedName, relativeName, lineIndex)
+                        if (structScope == null && depth > 1) {
+                            // Asar also accepts a nested descendant flattened
+                            // relative to any ancestor: `.Table_row` names the
+                            // same declaration as `.Table:` / `..row:`.
+                            for (aliasDepth in 1 until depth) {
+                                labels += AsmLabel(
+                                    name = ".".repeat(aliasDepth) +
+                                        (parent.drop(aliasDepth) + leaf).joinToString("_"),
+                                    fileId = relativeName,
+                                    lineIndex = lineIndex,
+                                    localScope = parent.take(aliasDepth).joinToString("_"),
+                                )
+                            }
+                        }
+                        scopePath.clear()
+                        scopePath += parent
+                        scopePath += leaf
+                    }
+                }
+            }
+            defineRegex.find(line)?.groupValues?.get(1)?.let { name ->
+                labels += AsmLabel(name, relativeName, lineIndex)
+            }
+            scopePaths[lineIndex] = scopePath.toList()
+            sectionRegex.matchEntire(line)?.groupValues?.get(1)?.trim()?.let { heading ->
+                val addressed = sectionAddressRegex.matchEntire(heading)
+                val title = addressed?.groupValues?.get(2)?.trim().orEmpty().ifEmpty { heading }
+                sections += AsmSection(
+                    title = title,
+                    lineIndex = lineIndex,
+                    address = addressed?.groupValues?.get(1)?.uppercase()?.let { "\$$it" },
+                )
+            }
+            if (endStructRegex.containsMatchIn(line)) {
+                structScope = null
+                scopePath.clear()
+            }
+            if (line.trimStart().startsWith("endmacro", ignoreCase = true)) insideMacro = false
+        }
+        if (sections.firstOrNull()?.lineIndex != 0) {
+            sections.add(0, AsmSection("Overview", 0))
+        }
+        val inferredDescription = lines.asSequence()
+            .map(String::trim)
+            .firstOrNull { it.startsWith(";") && !it.startsWith(";;;") }
+            ?.removePrefix(";")?.trim()
+            .orEmpty()
+        val moduleDescription = if (relativeName.startsWith(ASM_PROJECT_MODULE_PREFIX)) {
+            projectModuleDescription(lines.joinToString("\n"))
+        } else null
+        val fallbackDescription = inferredDescription.takeUnless {
+            relativeName.startsWith(ASM_PROJECT_MODULE_PREFIX) &&
+                it.startsWith("Project module:", ignoreCase = true)
+        }.orEmpty()
+        return AsmSourceFile(
+            id = relativeName,
+            file = source,
+            displayName = displayName ?: sourceDisplayName(relativeName),
+            description = description ?: moduleDescription ?: fallbackDescription,
+            isBank = displayName == null && relativeName.substringAfterLast('/').startsWith("bank_", ignoreCase = true),
+            lines = lines,
+            sections = sections,
+            scopePathByLine = scopePaths,
+        )
     }
 }
 

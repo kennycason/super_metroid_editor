@@ -71,15 +71,62 @@ internal fun customEnemyGfxSizeWords(declarations: Iterable<AsmCustomEnemyDeclar
         }
     }
 
-internal fun enabledProjectModuleCustomEnemies(workspace: AsmProjectBuildWorkspace): List<AsmCustomEnemyDeclaration> {
+internal fun enabledProjectModuleSources(workspace: AsmProjectBuildWorkspace): Sequence<AsmModuleSource> {
     val directory = File(workspace.workingDirectory, "src/project")
     val order = File(directory, ASM_PROJECT_MODULE_ORDER_FILE).takeIf(File::isFile)?.readLines()
         ?.map(String::trim)?.filter(String::isNotEmpty).orEmpty()
     return order.asSequence()
         .filterNot { ASM_PROJECT_MODULE_PREFIX + it in workspace.disabledProjectModuleFileIds }
-        .flatMap { projectModuleCustomEnemies(File(directory, it).readText()).asSequence() }
-        .toList()
+        .map { AsmModuleSource(ASM_PROJECT_MODULE_PREFIX + it, File(directory, it).readText()) }
 }
+
+internal fun enabledProjectModuleCustomEnemies(workspace: AsmProjectBuildWorkspace): List<AsmCustomEnemyDeclaration> =
+    enabledProjectModuleSources(workspace).flatMap { projectModuleCustomEnemies(it.text) }.toList()
+
+internal fun normalizeProjectModuleName(requestedName: String): String {
+    val requested = requestedName.trim()
+    val stem = (if (requested.endsWith(".asm", ignoreCase = true)) requested.dropLast(4) else requested).trim()
+        .replace(Regex("[^A-Za-z0-9_-]+"), "_")
+        .trim('_', '-')
+    require(stem.isNotBlank()) { "Enter a module name using letters, numbers, spaces, _ or -" }
+    require(stem.length <= 80) { "Project ASM module names must be 80 characters or fewer" }
+    return "$stem.asm"
+}
+
+internal fun normalizeProjectModuleDescription(requestedDescription: String): String {
+    val description = requestedDescription.lineSequence()
+        .joinToString(" ") { it.trim() }
+        .replace(Regex("\\s+"), " ")
+        .trim()
+    require(description.length <= 240) { "Project ASM module descriptions must be 240 characters or fewer" }
+    return description
+}
+
+internal fun updateProjectModuleMetadata(text: String, displayName: String, description: String): String {
+    val newline = if ("\r\n" in text) "\r\n" else "\n"
+    val lines = text.split(Regex("\\r?\\n")).toMutableList()
+    val title = "; Project module: $displayName"
+    val titleIndex = lines.indexOfFirst { ASM_PROJECT_MODULE_TITLE_REGEX.matches(it.trimEnd()) }
+        .also { index ->
+            if (index >= 0) lines[index] = title else lines.add(0, title)
+        }
+        .let { if (it >= 0) it else 0 }
+    val descriptionLine = "; SMEDIT description: $description"
+    val descriptionIndex = lines.indexOfFirst {
+        ASM_PROJECT_MODULE_DESCRIPTION_REGEX.matches(it.trimEnd())
+    }
+    if (descriptionIndex >= 0) lines[descriptionIndex] = descriptionLine
+    else lines.add(titleIndex + 1, descriptionLine)
+    return lines.joinToString(newline)
+}
+
+internal fun projectModuleTemplate(displayName: String, description: String): String = """
+    ; Project module: $displayName
+    ; SMEDIT description: $description
+    ; Included by SMEDIT after the vanilla source banks and before generated patch modules.
+    ; Add an org/free-space target, labels, and code here. Build errors link back to this file.
+
+""".trimIndent()
 
 internal data class AsmStarterModule(
     val fileName: String,
@@ -845,6 +892,7 @@ internal class AsmProjectWorkspaceRepository(
         requestedName: String,
         description: String = "",
         initialSource: String? = null,
+        enabled: Boolean = true,
     ): Pair<AsmProjectWorkspace, String> = withSourceLock(projectFilePath) {
         val current = requireNotNull(loadForBuild(projectFilePath)) { "Project ASM workspace is unavailable" }
         val modulesDirectory = File(current.root, MODULES_DIRECTORY)
@@ -852,16 +900,33 @@ internal class AsmProjectWorkspaceRepository(
         val fileName = normalizeProjectModuleName(requestedName)
         val target = resolveProjectModule(modulesDirectory, ASM_PROJECT_MODULE_PREFIX + fileName)
         require(!target.exists()) { "A project module named $fileName already exists" }
-        val order = readModuleOrder(modulesDirectory).toMutableList()
+        val order = readModuleOrder(modulesDirectory)
+        val disabled = readDisabledModules(modulesDirectory, order)
         val displayName = fileName.removeSuffix(".asm").replace('_', ' ')
-        writeTextAtomically(target, initialSource ?: projectModuleTemplate(displayName, normalizeProjectModuleDescription(description)))
-        order.add(fileName)
-        writeModuleOrder(modulesDirectory, order)
-        syncProjectModules(modulesDirectory, File(current.workingDirectory, "src"))
+        val workingSource = File(current.workingDirectory, "src")
         val fileId = ASM_PROJECT_MODULE_PREFIX + fileName
-        checkNotNull(load(projectFilePath)) {
-            "Project ASM workspace did not validate after creating $fileName"
-        } to fileId
+        try {
+            writeTextAtomically(target, initialSource ?: projectModuleTemplate(displayName, normalizeProjectModuleDescription(description)))
+            writeModuleOrder(modulesDirectory, order + fileName)
+            if (!enabled) writeDisabledModules(modulesDirectory, disabled + fileName)
+            syncProjectModules(modulesDirectory, workingSource)
+            checkNotNull(load(projectFilePath)) {
+                "Project ASM workspace did not validate after creating $fileName"
+            } to fileId
+        } catch (problem: Exception) {
+            runCatching {
+                Files.deleteIfExists(target.toPath())
+                writeModuleOrder(modulesDirectory, order)
+                writeDisabledModules(modulesDirectory, disabled)
+                syncProjectModules(modulesDirectory, workingSource)
+            }.exceptionOrNull()?.let(problem::addSuppressed)
+            throw problem
+        }
+    }
+
+    fun readModuleText(projectFilePath: String, fileId: String): String? = withSourceLock(projectFilePath) {
+        val root = projectRoot(projectFilePath) ?: return@withSourceLock null
+        resolveProjectModule(File(root, MODULES_DIRECTORY), fileId).takeIf(File::isFile)?.readText()
     }
 
     fun renameModule(
@@ -1347,43 +1412,6 @@ internal class AsmProjectWorkspaceRepository(
         }
     }
 
-    private fun normalizeProjectModuleName(requestedName: String): String {
-        val requested = requestedName.trim()
-        val stem = (if (requested.endsWith(".asm", ignoreCase = true)) requested.dropLast(4) else requested).trim()
-            .replace(Regex("[^A-Za-z0-9_-]+"), "_")
-            .trim('_', '-')
-        require(stem.isNotBlank()) { "Enter a module name using letters, numbers, spaces, _ or -" }
-        require(stem.length <= 80) { "Project ASM module names must be 80 characters or fewer" }
-        return "$stem.asm"
-    }
-
-    private fun normalizeProjectModuleDescription(requestedDescription: String): String {
-        val description = requestedDescription.lineSequence()
-            .joinToString(" ") { it.trim() }
-            .replace(Regex("\\s+"), " ")
-            .trim()
-        require(description.length <= 240) { "Project ASM module descriptions must be 240 characters or fewer" }
-        return description
-    }
-
-    private fun updateProjectModuleMetadata(text: String, displayName: String, description: String): String {
-        val newline = if ("\r\n" in text) "\r\n" else "\n"
-        val lines = text.split(Regex("\\r?\\n")).toMutableList()
-        val title = "; Project module: $displayName"
-        val titleIndex = lines.indexOfFirst { ASM_PROJECT_MODULE_TITLE_REGEX.matches(it.trimEnd()) }
-            .also { index ->
-                if (index >= 0) lines[index] = title else lines.add(0, title)
-            }
-            .let { if (it >= 0) it else 0 }
-        val descriptionLine = "; SMEDIT description: $description"
-        val descriptionIndex = lines.indexOfFirst {
-            ASM_PROJECT_MODULE_DESCRIPTION_REGEX.matches(it.trimEnd())
-        }
-        if (descriptionIndex >= 0) lines[descriptionIndex] = descriptionLine
-        else lines.add(titleIndex + 1, descriptionLine)
-        return lines.joinToString(newline)
-    }
-
     private fun resolveProjectModule(modulesDirectory: File, fileId: String): File {
         require(isProjectModuleFileId(fileId)) { "Invalid project ASM module path: $fileId" }
         val relativeName = fileId.removePrefix(ASM_PROJECT_MODULE_PREFIX)
@@ -1397,14 +1425,6 @@ internal class AsmProjectWorkspaceRepository(
 
     private fun isProjectModuleFileId(fileId: String): Boolean =
         fileId.startsWith(ASM_PROJECT_MODULE_PREFIX) && fileId.endsWith(".asm", ignoreCase = true)
-
-    private fun projectModuleTemplate(displayName: String, description: String): String = """
-        ; Project module: $displayName
-        ; SMEDIT description: $description
-        ; Included by SMEDIT after the vanilla source banks and before generated patch modules.
-        ; Add an org/free-space target, labels, and code here. Build errors link back to this file.
-
-    """.trimIndent()
 
     private fun projectRoot(projectFilePath: String): File? {
         if (projectFilePath.isBlank()) return null

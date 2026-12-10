@@ -1,14 +1,13 @@
 # SMEDIT ASM module examples
 
-These standalone modules are small, readable examples of extending Super Metroid through
-SMEDIT's Project ASM workflow. They are source code—not prebuilt ROM patches—and are intended
-to be copied into a project's **ASM > Modules** collection, enabled, and built from SMEDIT.
+These examples are Super Metroid source modules in SMEDIT's **ASM > Library > ASM Modules**.
 
 | Example | What it demonstrates |
 | --- | --- |
 | [`simple_hud_mod.asm`](simple_hud_mod.asm) | A minimal fixed-location `org` override that draws a missile watermark in unused HUD tiles. |
 | [`high_jump_without_boots.asm`](high_jump_without_boots.asm) | A symbolic data-table override that gives ordinary jumps the vanilla Hi-Jump velocities. |
 | [`objectives_pause_screen.asm`](objectives_pause_screen.asm) | A complete third pause page with hooks, an extended state machine, runtime tilemap/DMA work, live boss-state reads, and Super Metroid's native pause font. |
+| [`metroid_queen_render_probe.asm`](metroid_queen_render_probe.asm) | The placeable Metroid Queen enemy and its two sound programs. |
 
 New Project ASM workspaces include `objectives_pause_screen.asm` in their Modules
 list as a disabled starter reference. It changes no bytes until explicitly enabled;
@@ -17,13 +16,26 @@ the source remains available for reading, copying, and modification.
 ## Trying an example
 
 1. Open a ROM-backed SMEDIT project and enable **Project ASM**.
-2. Under **ASM > Modules**, create a module and paste in one example. For the Objectives
-   screen, enable the disabled starter module already included in new workspaces. The
-   checked-in Super Metroid Sandbox project also contains runnable copies.
-3. Keep the module enabled, then choose **Build** or launch **EMU**.
-4. Use the module's sidebar **ON/OFF** toggle to test the same project without it;
-   its source, description, and ordering are preserved. The editor-bar cog owns
-   its name and description.
+2. Open an example under **Library > ASM Modules** and select **Add to Project**. New project
+   copies start disabled. **Added to Project** indicates that the project already has the module.
+   You can also choose an example from **Source > Custom ASM > + Module**.
+3. Find the copy under **Source > Custom ASM**, enable it, and choose **Build** or launch **EMU**.
+4. Use the module's sidebar **ON/OFF** toggle to test the same project without it.
+   Use the editor gear to change its filename or description.
+
+Choose **+ Module** or **Import .asm** under **Library > ASM Modules** to add local source.
+Edit modules in the ASM editor and click **Save**. Saving a bundled example creates a local
+version for that entry. **Assemble** checks the current module and its includes with available
+ROM symbols, macros, and RAM labels on a temporary ROM image. Problems and Build Output
+show Asar's results for the module. The project build checks the enabled modules together.
+
+The module gear has **Clone** to copy the current source into Project ASM or the library
+and **Export .asm** to share the source. Include any files referenced by `incsrc` or `incbin`
+in the paths the module expects.
+
+The in-app AI can inspect bundled, saved, and project modules. Its module copies and edits
+use the same approval and undo controls as other AI mutations. Project-source edits appear
+in the ASM draft for review and saving.
 
 The examples target the pinned
 [InsaneFirebat Super Metroid disassembly](https://github.com/InsaneFirebat/sm_disassembly)
@@ -39,6 +51,7 @@ authority, module ordering, and the compile-then-patch build pipeline.
   code/tables. Its placement intentionally follows SMEDIT's bundled Spider Ball range at
   `$82:F7C0..F835`. Text uses Super Metroid's existing pause-menu A-Z tiles `$30..$49`, so the
   module adds no font graphics and does not replace shared Equipment-screen tiles.
-- The copies in this directory are the repository-facing references. Runnable copies also live
-  in `projects/Super Metroid ASM Sandbox/asm/modules/` so the ASM Sandbox can
-  demonstrate all three without setup.
+- The Queen claims enemy ID `$F7D3` and sound slots `2:80` and `3:30`. The library file stores
+  both sound programs in its `SMEDIT sound effect` comments. They are assembled only when
+  the module is enabled. A project using either slot for a different program gets a build error.
+- Runnable copies also live in `projects/Super Metroid ASM Sandbox/asm/modules/`.

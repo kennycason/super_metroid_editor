@@ -1,6 +1,7 @@
 package com.supermetroid.editor.ai
 
 import com.supermetroid.editor.api.SmeditPlacedEnemy
+import com.supermetroid.editor.api.SmeditAsmModuleMutationPreview
 import com.supermetroid.editor.api.SmeditRoomDoor
 import com.supermetroid.editor.api.SmeditRoomObject
 import com.supermetroid.editor.data.ProjectRoomStateCondition
@@ -275,6 +276,7 @@ data class StoredAiMutationPlan(
     val door: StoredAiDoorMutationPlan? = null,
     val roomTiles: StoredAiRoomTilesMutationPlan? = null,
     val music: StoredAiMusicMutationPlan? = null,
+    val asmModule: SmeditAsmModuleMutationPreview? = null,
 )
 
 @Serializable

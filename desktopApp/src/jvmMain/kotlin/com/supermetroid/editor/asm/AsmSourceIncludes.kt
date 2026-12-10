@@ -32,5 +32,5 @@ internal fun AsmReferenceIndex.resolveSourceInclude(fileId: String, path: String
         ".." -> if (parts.isEmpty()) return null else parts.removeLast()
         else -> parts.addLast(part)
     }
-    return file(parts.joinToString("/"))
+    return file(parts.joinToString("/")) ?: context?.file(normalized)
 }

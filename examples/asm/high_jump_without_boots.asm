@@ -1,3 +1,5 @@
+; Project module: Hi-Jump Without Boots
+; SMEDIT description: Gives ordinary jumps the vanilla Hi-Jump velocities.
 ;;; Hi-Jump Without Boots (Demo)
 ;;; Makes ordinary jumps use vanilla Hi-Jump velocities.
 

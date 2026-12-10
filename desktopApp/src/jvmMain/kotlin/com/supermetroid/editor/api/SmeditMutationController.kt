@@ -67,6 +67,11 @@ import com.supermetroid.editor.rom.flattened
 import com.supermetroid.editor.rom.projectRoomStateCondition
 import com.supermetroid.editor.asm.snapshotRoomForResize
 import com.supermetroid.editor.asm.AsmRoomStatePlan
+import com.supermetroid.editor.asm.ASM_PROJECT_MODULE_PREFIX
+import com.supermetroid.editor.asm.SAVED_ASM_MODULE_PREFIX
+import com.supermetroid.editor.asm.AsmModuleSource
+import com.supermetroid.editor.asm.AsmWorkspaceState
+import com.supermetroid.editor.asm.normalizeProjectModuleName
 import com.supermetroid.editor.ui.EditorState
 import com.supermetroid.editor.ui.NewRoomCreationRequest
 import com.supermetroid.editor.ui.AiPaletteMutation
@@ -102,7 +107,16 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.put
 
-enum class SmeditMutationPlanKind { ROOM_MUSIC, ROOM_STATE_FIELDS, STATE_GRAPH, ROOM_CREATION, PATCH, ROOM_FX, PALETTE, ITEM, OBJECT, ENEMY, ROOM_SCROLLS, DOOR, ROOM_TILES, MUSIC }
+enum class SmeditMutationPlanKind { ROOM_MUSIC, ROOM_STATE_FIELDS, STATE_GRAPH, ROOM_CREATION, PATCH, ROOM_FX, PALETTE, ITEM, OBJECT, ENEMY, ROOM_SCROLLS, DOOR, ROOM_TILES, MUSIC, ASM_MODULE }
+
+@kotlinx.serialization.Serializable
+data class SmeditAsmModuleMutationPreview(
+    val targetId: String,
+    val sourceId: String? = null,
+    val sourceRevision: String? = null,
+    val beforeText: String? = null,
+    val afterText: String? = null,
+)
 
 data class SmeditRoomStateFieldChange(
     val field: String,
@@ -346,6 +360,7 @@ data class SmeditMutationPlan(
     val door: SmeditDoorMutationPlan? = null,
     val roomTiles: SmeditRoomTilesMutationPlan? = null,
     val music: SmeditMusicMutationPlan? = null,
+    val asmModule: SmeditAsmModuleMutationPreview? = null,
 )
 
 data class SmeditMutationPlanningResult(
@@ -377,6 +392,7 @@ internal class DesktopSmeditMutationController(
     private val workspace: SmeditWorkspaceAccess,
     private val musicProjectValidator: ((RomParser, SmEditProject) -> Unit)? = null,
     private val workspaceRebuilt: (RomParser) -> Unit = {},
+    private val asmWorkspaceState: AsmWorkspaceState? = null,
     private val parser: () -> RomParser? = { editorState.roomSourceParser },
 ) : SmeditMutationController {
     private sealed interface PendingPlan {
@@ -387,6 +403,20 @@ internal class DesktopSmeditMutationController(
     private sealed interface AppliedAction {
         val presentation: SmeditMutationPlan
         val projectId: String
+    }
+
+    private data class ModulePlan(
+        override val presentation: SmeditMutationPlan,
+        override val projectId: String,
+        val targetId: String,
+        val before: String?,
+        val after: String,
+        val donor: AsmModuleSource?,
+    ) : PendingPlan
+
+    private data class AppliedModuleAction(val plan: ModulePlan) : AppliedAction {
+        override val presentation: SmeditMutationPlan get() = plan.presentation
+        override val projectId: String get() = plan.projectId
     }
 
     private data class MusicFields(val data: Int?, val track: Int?)
@@ -677,8 +707,95 @@ internal class DesktopSmeditMutationController(
             REPLACE_MUSIC_TRACK -> planReplaceMusicTrack(arguments)
             EDIT_MUSIC_TRACK -> planEditMusicTrack(arguments)
             EDIT_MUSIC_INSTRUMENTS -> planEditMusicInstruments(arguments)
+            "write_asm_module", "copy_asm_module" -> planAsmModule(toolName, arguments)
             else -> failure("unknown_mutation", "SMEDIT does not expose a mutation named '$toolName'.")
         }
+    }
+
+    private fun planAsmModule(toolName: String, arguments: JsonObject): SmeditMutationPlanningResult = try {
+        val asm = requireNotNull(asmWorkspaceState) { "The ASM Module Library is unavailable." }
+        val target = requireNotNull(arguments.string("module_id")) { "module_id is required." }
+        val projectTarget = target.startsWith(ASM_PROJECT_MODULE_PREFIX)
+        require(projectTarget || target.startsWith(SAVED_ASM_MODULE_PREFIX)) { "Choose a library/ or project/ module id." }
+        val name = target.substringAfter('/')
+        require(normalizeProjectModuleName(name) == name) { "Use a valid .asm filename in module_id." }
+        if (projectTarget) {
+            require(asm.hasProjectWorkspace && !workspace.workspaceSummary().readOnly) { "Open an editable Project ASM workspace first." }
+        } else {
+            check(!asm.hasUnsavedSourceChanges(target)) { "Save or discard the open library draft for $target before editing it." }
+        }
+        val before = asm.moduleSource(target)
+        val revision = arguments.string("expected_revision")
+        val donor = if (toolName == "copy_asm_module") {
+            check(before == null) { "$target already exists." }
+            val id = requireNotNull(arguments.string("source_id")) { "source_id is required." }
+            requireNotNull(asm.moduleSource(id)) { "No ASM module exists at $id." }.also {
+                check(it.revision == revision) { "Read $id again before copying its current revision." }
+            }
+        } else null
+
+        val preview: SmeditAsmModuleMutationPreview
+        val after: String
+        when {
+            donor != null -> {
+                after = donor.text
+                preview = SmeditAsmModuleMutationPreview(target, donor.id, donor.revision)
+            }
+            before == null -> {
+                require(revision == null && "find" !in arguments && "replacement" !in arguments) {
+                    "$target does not exist. Supply source to create a module."
+                }
+                after = requireNotNull(arguments.string("source")) { "source is required for a new module." }
+                preview = SmeditAsmModuleMutationPreview(target, afterText = after)
+            }
+            else -> {
+                check(before.revision == revision) { "Read $target again before editing its current revision." }
+                require("source" !in arguments) { "Use find and replacement to edit an existing module." }
+                fun nativeNewlines(value: String) = if ("\r\n" in before.text) {
+                    value.replace("\r\n", "\n").replace("\n", "\r\n")
+                } else value
+                val find = requireNotNull(arguments.string("find")?.takeIf(String::isNotEmpty)) { "find must not be empty." }
+                val replacement = requireNotNull(arguments.string("replacement")) { "replacement is required." }
+                val needle = nativeNewlines(find)
+                val first = before.text.indexOf(needle)
+                require(first >= 0 && before.text.indexOf(needle, first + 1) < 0) {
+                    "find must match exactly once in $target."
+                }
+                after = before.text.replaceRange(first, first + needle.length, nativeNewlines(replacement))
+                preview = SmeditAsmModuleMutationPreview(target, beforeText = find, afterText = replacement)
+            }
+        }
+        require(after.isNotBlank() && after != before?.text) { "Supply a non-empty module change." }
+        AsmModuleSource(target, after).soundEffects()
+        val status = when {
+            projectTarget && before == null -> "The module will be added disabled."
+            projectTarget -> "The edit will be an unsaved Project ASM draft. Save it before building."
+            else -> "The source will be saved in the local Module Library."
+        }
+        val presentation = SmeditMutationPlan(
+            id = UUID.randomUUID().toString(), toolName = toolName,
+            title = when {
+                donor != null -> "Copy ${donor.title} to $target"
+                before == null -> "Create $target"
+                else -> "Edit $target"
+            },
+            musicData = 0, musicTrack = 0, affectedRoomCount = 0, affectedStateCount = 0,
+            affectedRoomPreview = emptyList(), excludedRoomIds = emptyList(), excludedAreas = emptyList(),
+            warnings = listOf(status), kind = SmeditMutationPlanKind.ASM_MODULE, asmModule = preview,
+        )
+        pending = ModulePlan(presentation, editorState.project.projectId, target, before?.text, after, donor)
+        SmeditMutationPlanningResult(
+            result = SmeditToolResult(buildJsonObject {
+                put("ok", true)
+                put("status", "approval_required")
+                put("plan_id", presentation.id)
+                put("module_id", target)
+                put("message", status)
+            }, isError = false),
+            plan = presentation,
+        )
+    } catch (problem: Exception) {
+        failure("asm_module_plan_failed", problem.message ?: "Could not plan the ASM module change.")
     }
 
     private fun planRoomMusic(arguments: JsonObject): SmeditMutationPlanningResult {
@@ -5310,6 +5427,16 @@ internal class DesktopSmeditMutationController(
         val plan = pending?.takeIf { it.presentation.id == planId }
             ?: error("The pending AI plan is no longer available.")
         return when (plan) {
+            is ModulePlan -> {
+                requireProject(plan.projectId)
+                val asm = checkNotNull(asmWorkspaceState)
+                plan.donor?.let { check(asm.moduleSource(it.id) == it) { "${it.id} changed after review." } }
+                asm.writeModule(plan.targetId, plan.before, plan.after)
+                undoStack += AppliedModuleAction(plan)
+                redoStack.clear()
+                pending = null
+                transition(plan.presentation, "Applied")
+            }
             is RoomMusicPlan -> {
                 requireProject(plan.projectId)
                 requireSnapshots(plan.before, "approval")
@@ -5576,6 +5703,11 @@ internal class DesktopSmeditMutationController(
     override fun undo(): SmeditMutationTransition {
         val action = undoStack.lastOrNull() ?: error("There is no applied AI action to undo.")
         when (action) {
+            is AppliedModuleAction -> {
+                requireProject(action.projectId)
+                val plan = action.plan
+                checkNotNull(asmWorkspaceState).writeModule(plan.targetId, plan.after, plan.before)
+            }
             is AppliedRoomMusicAction -> {
                 requireProject(action.plan.projectId)
                 requireSnapshots(action.after, "undo")
@@ -5779,6 +5911,11 @@ internal class DesktopSmeditMutationController(
     override fun redo(): SmeditMutationTransition {
         val action = redoStack.lastOrNull() ?: error("There is no AI action to redo.")
         when (action) {
+            is AppliedModuleAction -> {
+                requireProject(action.projectId)
+                val plan = action.plan
+                checkNotNull(asmWorkspaceState).writeModule(plan.targetId, plan.before, plan.after)
+            }
             is AppliedRoomMusicAction -> {
                 requireProject(action.plan.projectId)
                 requireSnapshots(action.plan.before, "redo")
@@ -6160,6 +6297,7 @@ internal class DesktopSmeditMutationController(
             SmeditMutationPlanKind.ROOM_TILES ->
                 "$verb room tile edits for ${plan.affectedStateCount} state(s)."
             SmeditMutationPlanKind.MUSIC -> "$verb ${plan.title.lowercase()}."
+            SmeditMutationPlanKind.ASM_MODULE -> "$verb module change to ${plan.asmModule?.targetId}."
         },
     )
 

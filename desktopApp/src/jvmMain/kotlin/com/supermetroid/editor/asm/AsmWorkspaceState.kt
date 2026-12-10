@@ -10,6 +10,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
@@ -195,6 +196,7 @@ internal class AsmWorkspaceState(
         }
         java.awt.Desktop.getDesktop().open(folder)
     },
+    internal val moduleLibrary: AsmModuleLibrary = AsmModuleLibrary.local,
 ) {
     var workspace by mutableStateOf<AsmReferenceWorkspace?>(null)
         private set
@@ -237,39 +239,39 @@ internal class AsmWorkspaceState(
     var query by mutableStateOf("")
     private var selectedFileIdValue by mutableStateOf<String?>(null)
     var selectedFileId: String?
-        get() = selectedFileIdValue
+        get() = if (isLibrarySourceSelected) librarySourcePane.fileId else selectedFileIdValue
         private set(value) {
-            selectedFileIdValue = value
+            if (!isLibrarySourceSelected) selectedFileIdValue = value
             updateActiveSourcePane { it.copy(fileId = value) }
         }
     var expandedSourceFileId by mutableStateOf<String?>(null)
         private set
     private var selectedLineIndexValue by mutableStateOf(0)
     var selectedLineIndex: Int
-        get() = selectedLineIndexValue
+        get() = if (isLibrarySourceSelected) librarySourcePane.lineIndex else selectedLineIndexValue
         private set(value) {
-            selectedLineIndexValue = value
+            if (!isLibrarySourceSelected) selectedLineIndexValue = value
             updateActiveSourcePane { it.copy(lineIndex = value) }
         }
     private var selectedColumnIndexValue by mutableStateOf(0)
     var selectedColumnIndex: Int
-        get() = selectedColumnIndexValue
+        get() = if (isLibrarySourceSelected) librarySourcePane.columnIndex else selectedColumnIndexValue
         private set(value) {
-            selectedColumnIndexValue = value
+            if (!isLibrarySourceSelected) selectedColumnIndexValue = value
             updateActiveSourcePane { it.copy(columnIndex = value) }
         }
     private var activeReferenceSymbolValue by mutableStateOf<AsmSymbolId?>(null)
     var activeReferenceSymbol: AsmSymbolId?
-        get() = activeReferenceSymbolValue
+        get() = if (isLibrarySourceSelected) librarySourcePane.referenceSymbol else activeReferenceSymbolValue
         private set(value) {
-            activeReferenceSymbolValue = value
+            if (!isLibrarySourceSelected) activeReferenceSymbolValue = value
             updateActiveSourcePane { it.copy(referenceSymbol = value) }
         }
     private var activeReferenceMacroValue by mutableStateOf<AsmMacroId?>(null)
     var activeReferenceMacro: AsmMacroId?
-        get() = activeReferenceMacroValue
+        get() = if (isLibrarySourceSelected) librarySourcePane.referenceMacro else activeReferenceMacroValue
         private set(value) {
-            activeReferenceMacroValue = value
+            if (!isLibrarySourceSelected) activeReferenceMacroValue = value
             updateActiveSourcePane { it.copy(referenceMacro = value) }
         }
     var referenceExpansionTarget by mutableStateOf<AsmReferenceExpansionTarget?>(null)
@@ -317,6 +319,11 @@ internal class AsmWorkspaceState(
         private set
     var sourceBufferRevision by mutableStateOf(0L)
         private set
+    private var libraryBufferRevision by mutableStateOf(0L)
+
+    fun sourceRevision(fileId: String?): Long =
+        if (isLibraryModule(fileId)) libraryBufferRevision else sourceBufferRevision
+
     var buildReport by mutableStateOf<AsmBuildReport?>(null)
         private set
     var buildProblemsRequestSerial by mutableStateOf(0L)
@@ -359,12 +366,24 @@ internal class AsmWorkspaceState(
             val built = buildReport?.diagnostics.orEmpty().filterNot { diagnostic ->
                 liveTextSupersedesBuiltText && diagnostic.fileId == liveFile
             }
-            return (built + liveDiagnostics).distinct()
+            return (built + liveDiagnostics.takeUnless { isLibraryModule(liveFile) }.orEmpty()).distinct()
         }
 
     var sourcePanes by mutableStateOf(listOf(AsmSourcePaneState(PRIMARY_SOURCE_PANE_ID)))
         private set
     var activeSourcePaneId by mutableStateOf(PRIMARY_SOURCE_PANE_ID)
+        private set
+    var librarySourcePane by mutableStateOf(AsmSourcePaneState(LIBRARY_SOURCE_PANE_ID))
+        private set
+    private var libraryModulePageSelected by mutableStateOf(false)
+    private data class LibraryBuild(
+        val source: String,
+        val workspaceRoot: File?,
+        val sourceRevision: Long,
+        val report: AsmBuildReport,
+    )
+    private val libraryBuilds = mutableStateMapOf<String, LibraryBuild>()
+    var assemblingLibraryFileId by mutableStateOf<String?>(null)
         private set
     private val backStacks = mutableMapOf<Long, MutableList<AsmWorkspaceLocation>>()
     private val forwardStacks = mutableMapOf<Long, MutableList<AsmWorkspaceLocation>>()
@@ -385,6 +404,7 @@ internal class AsmWorkspaceState(
     private var projectBindingGeneration = 0L
     private val sourceBuffers = mutableStateMapOf<String, String>()
     private val savedSourceTexts = mutableMapOf<String, String>()
+    private val libraryTemplateDrafts = mutableSetOf<String>()
     private val dirtySourceFileIds = mutableStateMapOf<String, Unit>()
     private val sourceUndoStacks = mutableMapOf<String, MutableList<AsmSourceTextChange>>()
     private val sourceRedoStacks = mutableMapOf<String, MutableList<AsmSourceTextChange>>()
@@ -441,9 +461,9 @@ internal class AsmWorkspaceState(
     }
     fun enabledCustomEnemyGfxSizeWords(): Map<Int, Int> = customEnemyGfxSizeWords(enabledCustomEnemies())
     val unsavedSourceFileIds: Set<String>
-        get() = dirtySourceFileIds.keys.toSet()
+        get() = dirtySourceFileIds.keys.filterNotTo(linkedSetOf(), ::isLibraryModule)
     private val activeUnsavedSourceFileIds: Set<String>
-        get() = dirtySourceFileIds.keys.filterNotTo(linkedSetOf()) {
+        get() = unsavedSourceFileIds.filterNotTo(linkedSetOf()) {
             it in disabledProjectModuleFileIds
         }
     val projectModifiedAssetPaths: Set<String>
@@ -459,7 +479,9 @@ internal class AsmWorkspaceState(
         get() = workspaceKind == AsmWorkspaceKind.PROJECT &&
             (roomSourceInspection == null || roomSourceInspection?.automaticEdit != null) &&
             browserMode == AsmBrowserMode.SOURCE &&
-            selectedFileId != null
+            selectedFileId != null && !isLibraryModule(selectedFileId)
+    val isLibrarySourceSelected: Boolean
+        get() = browserMode == AsmBrowserMode.LIBRARY && libraryModulePageSelected && librarySourcePane.fileId != null
     val sourceBuildRequired: Boolean
         get() = workspaceKind == AsmWorkspaceKind.PROJECT &&
             (activeUnsavedSourceFileIds.isNotEmpty() || buildReport?.succeeded != true)
@@ -472,9 +494,10 @@ internal class AsmWorkspaceState(
             if (browserMode == AsmBrowserMode.GENERATED_ROOMS) {
                 return if (showRoomBuildWrites) "Room Data · build writes · last compilation" else "Room Data · last successful build"
             }
+            val fileId = selectedFileId ?: return ""
+            if (isLibrarySourceSelected) return "${sourceEditText(fileId).lineSequence().count()} lines"
             if (browserMode != AsmBrowserMode.SOURCE) return ""
             val index = workspace?.index ?: return ""
-            val fileId = selectedFileId ?: return ""
             val source = index.file(fileId) ?: return ""
             val compiledAddress = if (workspaceKind == AsmWorkspaceKind.PROJECT) {
                 buildReport?.takeIf { it.succeeded }?.symbols?.addressAt(fileId, selectedLineIndex)
@@ -695,7 +718,8 @@ internal class AsmWorkspaceState(
                 navigable = generatedId == "__smedit_generated_rooms.asm" && generatedRoomInput != null,
             )
         }
-        val authored = workspace?.index?.file(fileId) != null
+        val authored = if (isLibraryModule(fileId)) moduleLibrary.editorSource(fileId) != null
+        else workspace?.index?.file(fileId) != null
         return AsmDiagnosticPresentation(
             location = "$fileId:${lineIndex + 1}",
             sourceLine = if (authored) sourceEditorText(fileId).lineSequence().drop(lineIndex).firstOrNull() else null,
@@ -709,7 +733,8 @@ internal class AsmWorkspaceState(
         val fileId = diagnostic.fileId ?: return false
         val lineIndex = diagnostic.lineIndex ?: return false
         return when {
-            workspace?.index?.file(fileId) != null -> {
+            isLibraryModule(fileId) && moduleLibrary.editorSource(fileId) != null ||
+                workspace?.index?.file(fileId) != null -> {
                 openSource(fileId, lineIndex)
                 true
             }
@@ -721,11 +746,13 @@ internal class AsmWorkspaceState(
         }
     }
 
-    val hasSourceSplit: Boolean get() = sourcePanes.size > 1
+    val hasSourceSplit: Boolean get() = !isLibrarySourceSelected && sourcePanes.size > 1
 
-    fun sourcePane(id: Long): AsmSourcePaneState? = sourcePanes.firstOrNull { it.id == id }
+    fun sourcePane(id: Long): AsmSourcePaneState? =
+        if (id == LIBRARY_SOURCE_PANE_ID) librarySourcePane else sourcePanes.firstOrNull { it.id == id }
 
     fun activateSourcePane(id: Long) {
+        if (id == LIBRARY_SOURCE_PANE_ID) return
         val pane = sourcePane(id) ?: return
         if (activeSourcePaneId == id) return
         activeSourcePaneId = id
@@ -777,6 +804,10 @@ internal class AsmWorkspaceState(
         (sourcePanes.maxOfOrNull(AsmSourcePaneState::id) ?: PRIMARY_SOURCE_PANE_ID) + 1L
 
     private fun updateActiveSourcePane(transform: (AsmSourcePaneState) -> AsmSourcePaneState) {
+        if (isLibrarySourceSelected) {
+            librarySourcePane = transform(librarySourcePane)
+            return
+        }
         val index = sourcePanes.indexOfFirst { it.id == activeSourcePaneId }
         if (index < 0) return
         val updated = transform(sourcePanes[index])
@@ -785,6 +816,210 @@ internal class AsmWorkspaceState(
     }
 
     fun isProjectModule(fileId: String?): Boolean = fileId != null && fileId in projectModuleFileIds
+    fun isLibraryModule(fileId: String?): Boolean = fileId?.startsWith(SAVED_ASM_MODULE_PREFIX) == true
+
+    fun sourceIndex(fileId: String?, text: String? = null): AsmReferenceIndex? =
+        if (fileId != null && isLibraryModule(fileId)) {
+            moduleLibrary.editorSource(fileId)?.let { module ->
+                moduleLibrary.sourceIndex(module.copy(text = text ?: sourceEditText(fileId)), workspace?.index)
+            }
+        } else workspace?.index
+
+    fun moduleSource(id: String): AsmModuleSource? {
+        if (!id.startsWith(ASM_PROJECT_MODULE_PREFIX)) {
+            return sourceBuffers[id]?.takeIf { hasUnsavedSourceChanges(id) }?.let { AsmModuleSource(id, it) }
+                ?: moduleLibrary.read(id)
+        }
+        val project = projectWorkspace ?: return null
+        if (id !in project.projectModuleFileIds) return null
+        val text = sourceBuffers[id]?.takeIf { hasUnsavedSourceChanges(id) }
+            ?: projectRepository.readModuleText(boundProjectFilePath, id) ?: return null
+        return AsmModuleSource(id, text)
+    }
+
+    /** AI uses the same draft buffer for edits and the same module order for imports as the ASM editor. */
+    fun writeModule(id: String, expected: String?, source: String?) {
+        if (!id.startsWith(ASM_PROJECT_MODULE_PREFIX)) {
+            check(!hasUnsavedSourceChanges(id)) { "Save or discard the open library draft for $id before applying this edit." }
+            moduleLibrary.write(id, expected, source)
+            resetLibraryBuffer(id)
+            if (source == null) ensureLibrarySelection()
+            return
+        }
+        check(!busy && projectWorkspace != null && boundProjectFilePath.isNotBlank()) { "Wait for Project ASM to finish loading." }
+        check(moduleSource(id)?.text == expected) { "$id changed after review." }
+        when {
+            expected == null -> {
+                val (result, fileId) = projectRepository.createModule(
+                    boundProjectFilePath, id.removePrefix(ASM_PROJECT_MODULE_PREFIX), initialSource = requireNotNull(source), enabled = false,
+                )
+                adoptProjectWorkspace(result)
+                openSource(fileId, addToHistory = false)
+            }
+            source == null -> {
+                check(!hasUnsavedSourceChanges(id) && id in disabledProjectModuleFileIds) {
+                    "Undo is available while $id is still disabled and has no unsaved changes."
+                }
+                val result = projectRepository.deleteModule(
+                    boundProjectFilePath, id, expectedText = expected,
+                    expectedDisabledModules = disabledProjectModuleFileIds.mapTo(linkedSetOf()) { it.removePrefix(ASM_PROJECT_MODULE_PREFIX) },
+                )
+                sourceBuffers.remove(id)
+                savedSourceTexts.remove(id)
+                sourceUndoStacks.remove(id)
+                sourceRedoStacks.remove(id)
+                adoptProjectWorkspace(result)
+                ensureSelection()
+            }
+            else -> replaceProjectSource(id, expected, source)
+        }
+    }
+
+    fun installedProjectModule(id: String): String? =
+        projectModuleFileIds.firstOrNull { it.substringAfter('/').equals(id.substringAfter('/'), true) }
+
+    suspend fun addModuleToProject(id: String, openSource: Boolean = false): Boolean {
+        if (!hasProjectWorkspace || busy) return false
+        val module = editableModuleSource(id) ?: return false
+        if (installedProjectModule(id) != null) return false
+        return withContext(NonCancellable) {
+            createProjectModule(
+                module.fileName, initialSource = module.text, enabled = false,
+                addToHistory = true, openCreatedSource = openSource,
+            )
+        }
+    }
+
+    fun editableModuleSource(id: String): AsmModuleSource? =
+        moduleSource(id) ?: if (isLibraryModule(id)) moduleLibrary.editorSource(id) else null
+
+    fun libraryBuildReport(id: String): AsmBuildReport? = libraryBuilds[id]
+        ?.takeIf {
+            it.workspaceRoot == workspace?.root && it.sourceRevision == sourceBufferRevision && it.source == sourceEditText(id)
+        }?.report
+
+    suspend fun assembleLibraryModule(romParser: RomParser?) {
+        val id = librarySourcePane.fileId ?: return
+        if (!isLibrarySourceSelected || busy) return
+        val module = editableModuleSource(id) ?: return
+        val context = workspace
+        val revision = sourceBufferRevision
+        val symbols = buildReport?.takeIf { report ->
+            workspaceKind == AsmWorkspaceKind.PROJECT && !sourceBuildRequired && report.succeeded && !report.validationOnly
+        }?.symbols
+        val rom = romParser?.getRomData()
+        val header = romParser?.snesToPc(0x808000) ?: 0
+        busy = true
+        error = null
+        progress = "Assembling ${module.fileName}…"
+        assemblingLibraryFileId = id
+        libraryBuilds.remove(id)
+        try {
+            val report = withContext(Dispatchers.IO) {
+                val body = rom?.copyOfRange(header, rom.size)
+                AsmModuleAssembler().assemble(module, moduleLibrary, context, symbols, body) { progress = it }
+            }
+            libraryBuilds[id] = LibraryBuild(module.text, context?.root, revision, report)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (problem: Exception) {
+            val message = problem.message ?: "Could not assemble ${module.fileName}."
+            val output = (problem as? AsmCompilationException)?.compilerOutput.orEmpty().ifEmpty { listOf(message) }
+            val report = AsmBuildReport(
+                false, Instant.now().toString(), "Asar", output,
+                listOf(AsmBuildDiagnostic(AsmDiagnosticSeverity.ERROR, message)), AsmCompiledSymbols.EMPTY,
+            )
+            libraryBuilds[id] = LibraryBuild(module.text, context?.root, revision, report)
+        } finally {
+            assemblingLibraryFileId = null
+            busy = false
+            progress = null
+        }
+    }
+
+    fun createLibraryModule(name: String, description: String): Boolean = libraryAction {
+        val fileName = normalizeProjectModuleName(name)
+        val id = SAVED_ASM_MODULE_PREFIX + fileName
+        val title = fileName.removeSuffix(".asm").replace('_', ' ')
+        moduleLibrary.write(id, null, projectModuleTemplate(title, normalizeProjectModuleDescription(description)))
+        openSource(id)
+    }
+
+    fun importLibraryModule(file: File): Boolean = libraryAction {
+        openSource(moduleLibrary.import(file).id)
+    }
+
+    suspend fun cloneModule(fileId: String, name: String, description: String, toLibrary: Boolean): Boolean {
+        val module = editableModuleSource(fileId) ?: return false
+        val fileName: String
+        val text: String
+        try {
+            fileName = normalizeProjectModuleName(name)
+            val normalizedDescription = normalizeProjectModuleDescription(description)
+            text = if (fileName == module.fileName && normalizedDescription == module.description.orEmpty()) module.text
+            else updateProjectModuleMetadata(module.text, fileName.removeSuffix(".asm").replace('_', ' '), normalizedDescription)
+        } catch (problem: IllegalArgumentException) {
+            error = problem.message
+            return false
+        }
+        return if (toLibrary) libraryAction {
+            val id = SAVED_ASM_MODULE_PREFIX + fileName
+            moduleLibrary.write(id, null, text)
+            openSource(id)
+        } else {
+            if (!hasProjectWorkspace || busy) return false
+            showProjectWorkspace()
+            createProjectModule(fileName, initialSource = text, enabled = false, addToHistory = true)
+        }
+    }
+
+    fun updateLibraryModuleSettings(id: String, name: String, description: String): Boolean = libraryAction {
+        check(!hasUnsavedSourceChanges(id)) { "Save or discard the draft before applying module settings." }
+        val saved = checkNotNull(moduleLibrary.read(id)) { "Save a library copy before editing its settings." }
+        val expected = savedSourceTexts[id] ?: saved.text
+        val newId = moduleLibrary.updateSettings(id, expected, name, description)
+        resetLibraryBuffer(id)
+        openSource(newId, addToHistory = false)
+    }
+
+    fun deleteLibraryModule(id: String): Boolean = libraryAction {
+        val saved = checkNotNull(moduleLibrary.read(id)) { "This module comes with SMEDIT." }
+        moduleLibrary.write(id, savedSourceTexts[id] ?: saved.text, null)
+        resetLibraryBuffer(id)
+        ensureLibrarySelection()
+    }
+
+    private inline fun libraryAction(action: () -> Unit): Boolean {
+        if (busy) return false
+        error = null
+        return try {
+            action()
+            true
+        } catch (problem: Exception) {
+            error = problem.message ?: "Could not update the Module Library."
+            false
+        }
+    }
+
+    private fun resetLibraryBuffer(id: String) {
+        sourceBuffers.remove(id)
+        savedSourceTexts.remove(id)
+        dirtySourceFileIds.remove(id)
+        libraryTemplateDrafts.remove(id)
+        sourceUndoStacks.remove(id)
+        sourceRedoStacks.remove(id)
+        libraryBuilds.remove(id)
+        libraryBufferRevision++
+        editSessionSerial++
+    }
+
+    private fun ensureLibrarySelection() {
+        val id = librarySourcePane.fileId ?: return
+        if (moduleLibrary.editorSource(id) == null) {
+            librarySourcePane = AsmSourcePaneState(LIBRARY_SOURCE_PANE_ID)
+            libraryModulePageSelected = false
+        }
+    }
 
     fun isProjectModuleEnabled(fileId: String?): Boolean =
         isProjectModule(fileId) && fileId !in disabledProjectModuleFileIds &&
@@ -1417,24 +1652,42 @@ internal class AsmWorkspaceState(
         preserveReferences: Boolean = false,
         columnIndex: Int = 0,
     ) {
-        val source = workspace?.index?.file(fileId) ?: return
-        if (selectedFileId != source.id) {
+        val libraryDocument = isLibraryModule(fileId)
+        val savedLibrarySource = if (libraryDocument) moduleLibrary.read(fileId) else null
+        val librarySource = if (libraryDocument) savedLibrarySource ?: moduleLibrary.editorSource(fileId) ?: return else null
+        val source = workspace?.index?.file(fileId)
+        if (librarySource == null && source == null) return
+        if (librarySource != null && !hasUnsavedSourceChanges(fileId) && savedSourceTexts[fileId] != librarySource.text) {
+            resetLibraryBuffer(fileId)
+            sourceBuffers[fileId] = librarySource.text
+            savedSourceTexts[fileId] = librarySource.text
+        }
+        if (libraryDocument && !hasUnsavedSourceChanges(fileId)) {
+            if (savedLibrarySource == null) libraryTemplateDrafts.add(fileId) else libraryTemplateDrafts.remove(fileId)
+        }
+        if (selectedFileId != fileId || isLibrarySourceSelected != libraryDocument) {
             liveDiagnosticFileId = null
             liveDiagnostics = emptyList()
         }
         if (addToHistory) rememberCurrentLocation()
+        val referenceSymbol = activeReferenceSymbol.takeIf { preserveReferences }
+        val referenceMacro = activeReferenceMacro.takeIf { preserveReferences }
         roomSourceInspection = null
+        if (libraryDocument) {
+            librarySourcePane = librarySourcePane.copy(fileId = fileId)
+            libraryModulePageSelected = true
+        }
+        browserMode = if (libraryDocument) AsmBrowserMode.LIBRARY else AsmBrowserMode.SOURCE
+        activeReferenceSymbol = referenceSymbol
+        activeReferenceMacro = referenceMacro
         if (!preserveReferences) {
-            activeReferenceSymbol = null
-            activeReferenceMacro = null
             referenceExpansionTarget = null
         }
-        browserMode = AsmBrowserMode.SOURCE
-        selectedFileId = source.id
-        expandedSourceFileId = source.id
-        val currentLines = if (workspaceKind == AsmWorkspaceKind.PROJECT) {
-            sourceEditText(source.id).lineSequence().toList()
-        } else source.lines
+        selectedFileId = fileId
+        if (librarySource == null) expandedSourceFileId = fileId
+        val currentLines = if (librarySource != null || workspaceKind == AsmWorkspaceKind.PROJECT) {
+            sourceEditText(fileId).lineSequence().toList()
+        } else checkNotNull(source).lines
         selectedLineIndex = lineIndex.coerceIn(0, (currentLines.size - 1).coerceAtLeast(0))
         val selectedLine = currentLines.getOrNull(selectedLineIndex).orEmpty()
         selectedColumnIndex = columnIndex.coerceIn(0, selectedLine.length)
@@ -1482,8 +1735,11 @@ internal class AsmWorkspaceState(
         }
     }
 
-    fun sourceEditText(fileId: String): String = sourceBuffers[fileId]
-        ?: workspace?.index?.file(fileId)?.file?.readText().orEmpty()
+    private fun persistedSourceText(fileId: String): String? =
+        if (isLibraryModule(fileId)) moduleLibrary.editorSource(fileId)?.text
+        else workspace?.index?.file(fileId)?.file?.readText()
+
+    fun sourceEditText(fileId: String): String = sourceBuffers[fileId] ?: persistedSourceText(fileId).orEmpty()
 
     /** Captures Project ASM changes without adopting files into the live editor.
      * Project modules have no immutable-bank counterpart and therefore compare
@@ -1885,6 +2141,12 @@ internal class AsmWorkspaceState(
     ): AsmSymbolRenamePlan? {
         error = null
         return try {
+            if (isLibraryModule(fileId)) {
+                val module = checkNotNull(editableModuleSource(fileId))
+                return AsmSymbolRefactor.planRename(
+                    moduleLibrary.sourceIndex(module), mapOf(fileId to module.text), fileId, lineIndex, token, requestedName,
+                )
+            }
             check(workspaceKind == AsmWorkspaceKind.PROJECT && projectWorkspace?.indexComplete == true) {
                 "Rename Symbol is available after the complete Project ASM index finishes loading."
             }
@@ -1911,7 +2173,10 @@ internal class AsmWorkspaceState(
             return false
         }
         return try {
-            replaceProjectSources(plan.replacements)
+            if (isLibraryModule(plan.targetFileId)) {
+                check(updateSourceEditText(plan.targetFileId, plan.replacements.getValue(plan.targetFileId).second))
+                editSessionSerial++
+            } else replaceProjectSources(plan.replacements)
             openSource(plan.targetFileId, plan.targetLineIndex, addToHistory = false)
             true
         } catch (problem: Exception) {
@@ -1928,13 +2193,15 @@ internal class AsmWorkspaceState(
                 return automatic.apply(text)
             }
         }
-        if (workspaceKind != AsmWorkspaceKind.PROJECT || workspace?.index?.file(fileId) == null) return false
+        val libraryModule = isLibraryModule(fileId)
+        if (!libraryModule && (workspaceKind != AsmWorkspaceKind.PROJECT || workspace?.index?.file(fileId) == null)) return false
         val previous = sourceEditText(fileId)
         if (previous == text) return true
-        sourceEditorInterceptor?.invoke(fileId, previous, text)?.let { return it }
+        if (!libraryModule) sourceEditorInterceptor?.invoke(fileId, previous, text)?.let { return it }
         if (sourceBuffers[fileId] == null) {
-            val diskText = workspace?.index?.file(fileId)?.file?.readText() ?: return false
+            val diskText = persistedSourceText(fileId) ?: return false
             savedSourceTexts[fileId] = diskText
+            if (libraryModule && moduleLibrary.read(fileId) == null) libraryTemplateDrafts.add(fileId)
         }
         recordSourceUndo(fileId, previous, text, undoChange)
         applySourceEditText(fileId, text)
@@ -1965,6 +2232,7 @@ internal class AsmWorkspaceState(
         // is only in memory; sourceBuildRequired adds the star via dirty buffers.
         // Failed diagnostics, however, may point at text the user just fixed.
         if (
+            !isLibraryModule(fileId) &&
             sourceBuffers[fileId] != text &&
             fileId !in disabledProjectModuleFileIds &&
             buildReport?.succeeded != true
@@ -1975,8 +2243,10 @@ internal class AsmWorkspaceState(
         val saved = savedSourceTexts[fileId]
         if (saved != null && text != saved) dirtySourceFileIds[fileId] = Unit
         else dirtySourceFileIds.remove(fileId)
-        sourceBufferRevision++
-        sourceTextObserver?.invoke(fileId, text)
+        if (isLibraryModule(fileId)) libraryBufferRevision++ else {
+            sourceBufferRevision++
+            sourceTextObserver?.invoke(fileId, text)
+        }
     }
 
     private fun recordSourceUndo(
@@ -2090,9 +2360,9 @@ internal class AsmWorkspaceState(
         diagnostics: List<AsmBuildDiagnostic>,
     ) {
         if (
-            workspaceKind != AsmWorkspaceKind.PROJECT ||
+            (workspaceKind != AsmWorkspaceKind.PROJECT && !isLibraryModule(fileId)) ||
             selectedFileId != fileId ||
-            sourceBufferRevision != revision
+            sourceRevision(fileId) != revision
         ) return
         liveDiagnosticFileId = fileId
         liveDiagnostics = diagnostics
@@ -2106,7 +2376,8 @@ internal class AsmWorkspaceState(
      * file on each editor keystroke. Indexed lines are the saved fallback;
      * already-open buffers and the active draft remain authoritative. */
     fun sourceAnalysisTexts(activeFileId: String, activeText: String): Map<String, String> =
-        workspace?.index?.files.orEmpty().associate { source ->
+        if (isLibraryModule(activeFileId)) mapOf(activeFileId to activeText)
+        else workspace?.index?.files.orEmpty().associate { source ->
             source.id to when (source.id) {
                 activeFileId -> activeText
                 else -> sourceBuffers[source.id] ?: source.lines.joinToString("\n")
@@ -2233,22 +2504,38 @@ internal class AsmWorkspaceState(
 
     fun discardSourceBuffer(fileId: String? = selectedFileId) {
         val selectedId = fileId ?: return
-        val source = workspace?.index?.file(selectedId) ?: return
-        val diskText = source.file.readText()
+        val diskText = persistedSourceText(selectedId) ?: return
         val current = sourceEditText(selectedId)
         if (current != diskText) recordSourceUndo(selectedId, current, diskText)
         sourceBuffers[selectedId] = diskText
         savedSourceTexts[selectedId] = diskText
         dirtySourceFileIds.remove(selectedId)
         editSessionSerial++
-        sourceBufferRevision++
+        if (isLibraryModule(selectedId)) {
+            if (moduleLibrary.read(selectedId) == null) libraryTemplateDrafts.add(selectedId)
+            else libraryTemplateDrafts.remove(selectedId)
+            libraryBufferRevision++
+        } else sourceBufferRevision++
     }
 
     suspend fun saveSource(fileId: String? = selectedFileId): Boolean {
+        val selectedId = fileId ?: return false
+        if (isLibraryModule(selectedId)) {
+            return libraryAction {
+                if (hasUnsavedSourceChanges(selectedId)) {
+                    val text = sourceBuffers.getValue(selectedId)
+                    val expected = savedSourceTexts.getValue(selectedId).takeUnless { selectedId in libraryTemplateDrafts }
+                    moduleLibrary.write(selectedId, expected, text)
+                    libraryTemplateDrafts.remove(selectedId)
+                    savedSourceTexts[selectedId] = text
+                    dirtySourceFileIds.remove(selectedId)
+                    libraryBufferRevision++
+                }
+            }
+        }
         if (projectWorkspace == null || boundProjectFilePath.isBlank()) return false
         val projectPath = boundProjectFilePath
         val session = sourceIndexingGeneration
-        val selectedId = fileId ?: return false
         val text = sourceBuffers[selectedId] ?: projectSourceText(selectedId)
         val expectedText = savedSourceTexts[selectedId]
         if (busy) return false
@@ -2442,18 +2729,28 @@ internal class AsmWorkspaceState(
         }
     }
 
-    suspend fun createProjectModule(name: String, description: String = ""): Boolean {
-        if (workspaceKind != AsmWorkspaceKind.PROJECT || boundProjectFilePath.isBlank() || busy) return false
+    suspend fun createProjectModule(
+        name: String,
+        description: String = "",
+        initialSource: String? = null,
+        enabled: Boolean = true,
+        addToHistory: Boolean = false,
+        openCreatedSource: Boolean = true,
+    ): Boolean {
+        if (!hasProjectWorkspace || boundProjectFilePath.isBlank() || busy) return false
+        val projectPath = boundProjectFilePath
+        val binding = projectBindingGeneration
         busy = true
         error = null
         return try {
             progress = "Creating project module…"
             val (result, fileId) = withContext(Dispatchers.IO) {
-                projectRepository.createModule(boundProjectFilePath, name, description)
+                projectRepository.createModule(projectPath, name, description, initialSource, enabled)
             }
-            adoptProjectWorkspace(result)
+            if (projectPath != boundProjectFilePath || binding != projectBindingGeneration) return false
+            adoptProjectWorkspace(result, openProjectSource = openCreatedSource)
             buildReport = null
-            openSource(fileId, addToHistory = false)
+            if (openCreatedSource) openSource(fileId, addToHistory = addToHistory)
             true
         } catch (problem: Exception) {
             error = problem.message ?: "Could not create the project module"
@@ -2740,13 +3037,13 @@ internal class AsmWorkspaceState(
             error = "${formatSnesAddress(snesAddress)} is not a mapped LoROM address."
             return
         }
-        val index = workspace?.index
+        val index = if (isLibrarySourceSelected) sourceIndex(selectedFileId) else workspace?.index
         if (index == null) {
             pendingSnesAddress = snesAddress
             return
         }
         pendingSnesAddress = null
-        val resolution = index.addressAtlas.resolve(AsmAddressQuery(snesAddress, AsmAddressSpace.SNES))
+        val resolution = index.resolveAddress(AsmAddressQuery(snesAddress, AsmAddressSpace.SNES))
         val exactSource = resolution.exactSourceAnchors.firstOrNull()
         when {
             exactSource != null -> openSource(exactSource.fileId, exactSource.lineIndex)
@@ -2760,13 +3057,8 @@ internal class AsmWorkspaceState(
     }
 
     fun openLabel(token: String) {
-        val index = workspace?.index ?: return
         val fileId = selectedFileId ?: return
-        index.resolveLabel(fileId, selectedLineIndex, token)?.let { label ->
-            openSource(label.fileId, label.lineIndex)
-            activeReferenceSymbol = label.symbolId
-            activeReferenceMacro = null
-        }
+        openLabel(fileId, selectedLineIndex, token)
     }
 
     /** Generated entry symbols navigate to their current authored body, even before Save/Build. */
@@ -2789,7 +3081,7 @@ internal class AsmWorkspaceState(
     }
 
     fun openLabel(fileId: String, lineIndex: Int, token: String) {
-        workspace?.index?.resolveLabel(fileId, lineIndex, token)
+        sourceIndex(fileId)?.resolveLabel(fileId, lineIndex, token)
             ?.let { label ->
                 openSource(label.fileId, label.lineIndex)
                 activeReferenceSymbol = label.symbolId
@@ -2798,7 +3090,7 @@ internal class AsmWorkspaceState(
     }
 
     fun showReferences(fileId: String, lineIndex: Int, token: String) {
-        val index = workspace?.index ?: return
+        val index = sourceIndex(fileId) ?: return
         val label = index.definition(fileId, lineIndex, token) ?: return
         selectedFileId = fileId
         selectedLineIndex = lineIndex
@@ -2811,7 +3103,7 @@ internal class AsmWorkspaceState(
     /** Shows a symbol's usage list in-place. Unlike definition navigation,
      * this deliberately keeps the current source/caret visible. */
     fun findLabelUsages(fileId: String, lineIndex: Int, token: String): Boolean {
-        val index = workspace?.index ?: return false
+        val index = sourceIndex(fileId) ?: return false
         val label = index.definition(fileId, lineIndex, token)
             ?: index.resolveLabel(fileId, lineIndex, token)
             ?: return false
@@ -2855,7 +3147,7 @@ internal class AsmWorkspaceState(
     }
 
     fun selectSourcePosition(lineIndex: Int, columnIndex: Int) {
-        if (workspace?.index?.file(selectedFileId) == null) return
+        if (!isLibraryModule(selectedFileId) && workspace?.index?.file(selectedFileId) == null) return
         // Editable callers already provide a position from TextFieldValue.
         // Re-splitting an 18k-line bank merely to revalidate that caret on
         // every keystroke made ordinary typing visibly lag.
@@ -2891,6 +3183,7 @@ internal class AsmWorkspaceState(
         val normalized = token.substringBefore('.')
         if (AsmInstructionReference.find(normalized) == null) return
         rememberCurrentLocation()
+        libraryModulePageSelected = false
         browserMode = AsmBrowserMode.LIBRARY
         selectedInstruction = normalized
         selectedInstructionToken = token
@@ -2905,6 +3198,7 @@ internal class AsmWorkspaceState(
         val guide = AsmLibrary.guide(pageId) ?: return
         if (addToHistory) rememberCurrentLocation()
         roomSourceInspection = null
+        libraryModulePageSelected = false
         browserMode = AsmBrowserMode.LIBRARY
         selectedInstruction = null
         selectedInstructionToken = null
@@ -2920,6 +3214,7 @@ internal class AsmWorkspaceState(
         val instruction = AsmInstructionReference.find(token.substringBefore('.')) ?: return
         if (addToHistory) rememberCurrentLocation()
         roomSourceInspection = null
+        libraryModulePageSelected = false
         browserMode = AsmBrowserMode.LIBRARY
         selectedInstruction = instruction.mnemonic
         selectedInstructionToken = token
@@ -2934,6 +3229,7 @@ internal class AsmWorkspaceState(
         val info = AsmLibrary.directive(directive) ?: return
         if (addToHistory) rememberCurrentLocation()
         roomSourceInspection = null
+        libraryModulePageSelected = false
         browserMode = AsmBrowserMode.LIBRARY
         selectedInstruction = null
         selectedInstructionToken = null
@@ -3009,11 +3305,13 @@ internal class AsmWorkspaceState(
         navigationSerial++
     }
 
-    private fun adoptProjectWorkspace(project: AsmProjectWorkspace) {
+    private fun adoptProjectWorkspace(project: AsmProjectWorkspace, openProjectSource: Boolean = true) {
         cancelSourceIndexing()
         projectWorkspace = project
-        workspace = project.referenceWorkspace
-        workspaceKind = AsmWorkspaceKind.PROJECT
+        if (openProjectSource || workspaceKind == AsmWorkspaceKind.PROJECT) {
+            workspace = project.referenceWorkspace
+            workspaceKind = AsmWorkspaceKind.PROJECT
+        }
         sourceBufferRevision++
         editSessionSerial++
         navigationSerial++
@@ -3027,11 +3325,12 @@ internal class AsmWorkspaceState(
         sourceEditorInterceptor = null
         sourceTextObserver = null
         sourceEditorLinks = null
-        sourceBuffers.clear()
-        savedSourceTexts.clear()
-        dirtySourceFileIds.clear()
-        sourceUndoStacks.clear()
-        sourceRedoStacks.clear()
+        // Library documents remain open across project switches.
+        sourceBuffers.keys.removeAll { !isLibraryModule(it) }
+        savedSourceTexts.keys.removeAll { !isLibraryModule(it) }
+        dirtySourceFileIds.keys.removeAll { !isLibraryModule(it) }
+        sourceUndoStacks.keys.removeAll { !isLibraryModule(it) }
+        sourceRedoStacks.keys.removeAll { !isLibraryModule(it) }
         liveDiagnosticFileId = null
         liveDiagnostics = emptyList()
         editSessionSerial++
@@ -3039,9 +3338,10 @@ internal class AsmWorkspaceState(
     }
 
     private fun ensureSelection() {
-        val index = workspace?.index ?: return
+        val index = workspace?.index
+        if (index == null) return
         val validPanes = sourcePanes.mapNotNull { pane ->
-            pane.fileId?.takeIf { index.file(it) != null }?.let { pane }
+            pane.takeIf { index.file(it.fileId) != null }
         }
         if (validPanes.isNotEmpty() && validPanes.size != sourcePanes.size) {
             sourcePanes = validPanes.take(MAX_SOURCE_PANES)
@@ -3054,33 +3354,39 @@ internal class AsmWorkspaceState(
             activeReferenceSymbolValue = active.referenceSymbol
             activeReferenceMacroValue = active.referenceMacro
         }
-        if (index.file(selectedFileId) == null) {
-            selectedFileId = index.files.firstOrNull { it.id == "bank_80.asm" }?.id
-                ?: index.files.firstOrNull()?.id
-            selectedLineIndex = 0
-            selectedColumnIndex = 0
+        if (index.file(selectedFileIdValue) == null) {
+            val fallback = index.files.firstOrNull { it.id == "bank_80.asm" } ?: index.files.firstOrNull()
+            selectedFileIdValue = fallback?.id
+            selectedLineIndexValue = 0
+            selectedColumnIndexValue = 0
+            sourcePanes = sourcePanes.map { pane ->
+                if (pane.id == activeSourcePaneId) pane.copy(fileId = fallback?.id, lineIndex = 0, columnIndex = 0)
+                else pane
+            }
         }
         if (expandedSourceFileId == null) {
-            expandedSourceFileId = selectedFileId?.takeIf { index.file(it)?.isBank == true }
+            expandedSourceFileId = selectedFileIdValue?.takeIf { index.file(it)?.isBank == true }
         }
         if (selectedAssetPath != null && index.asset(selectedAssetPath) == null) selectedAssetPath = null
-        pendingSnesAddress?.let(::openAddress)
+        if (!isLibrarySourceSelected) pendingSnesAddress?.let(::openAddress)
+    }
+
+    private fun currentSourceLocation(): AsmWorkspaceLocation.Source? = selectedFileId?.let {
+        AsmWorkspaceLocation.Source(
+            fileId = it,
+            lineIndex = selectedLineIndex,
+            referenceSymbol = activeReferenceSymbol,
+            referenceMacro = activeReferenceMacro,
+            workspaceKind = workspaceKind,
+            columnIndex = selectedColumnIndex,
+        )
     }
 
     internal fun locationSnapshot(): AsmWorkspaceLocation? = roomSourceInspection?.takeIf { it.fileId == selectedFileId }
         ?.let(AsmWorkspaceLocation::RoomSourceInspection) ?: when (browserMode) {
-        AsmBrowserMode.SOURCE -> selectedFileId?.let {
-            AsmWorkspaceLocation.Source(
-                fileId = it,
-                lineIndex = selectedLineIndex,
-                referenceSymbol = activeReferenceSymbol,
-                referenceMacro = activeReferenceMacro,
-                workspaceKind = workspaceKind,
-                columnIndex = selectedColumnIndex,
-            )
-        }
+        AsmBrowserMode.SOURCE -> currentSourceLocation()
         AsmBrowserMode.ASSETS -> selectedAssetPath?.let { AsmWorkspaceLocation.Asset(it, workspaceKind) }
-        AsmBrowserMode.LIBRARY -> AsmWorkspaceLocation.Library(
+        AsmBrowserMode.LIBRARY -> if (isLibrarySourceSelected) currentSourceLocation() else AsmWorkspaceLocation.Library(
             selectedLibraryPageId, selectedInstructionToken, selectedLibraryDirective,
         )
         AsmBrowserMode.ROM -> AsmWorkspaceLocation.Rom(romPreviewView)
@@ -3098,8 +3404,6 @@ internal class AsmWorkspaceState(
         when (location) {
             is AsmWorkspaceLocation.Source -> {
                 restoreWorkspaceKind(location.workspaceKind)
-                activeReferenceSymbol = location.referenceSymbol
-                activeReferenceMacro = location.referenceMacro
                 openSource(
                     location.fileId,
                     location.lineIndex,
@@ -3107,6 +3411,8 @@ internal class AsmWorkspaceState(
                     preserveReferences = true,
                     columnIndex = location.columnIndex,
                 )
+                activeReferenceSymbol = location.referenceSymbol
+                activeReferenceMacro = location.referenceMacro
             }
             is AsmWorkspaceLocation.Asset -> {
                 restoreWorkspaceKind(location.workspaceKind)
@@ -3146,6 +3452,7 @@ internal class AsmWorkspaceState(
         private const val MAX_SOURCE_UNDO_STEPS = 250
         private const val MAX_PROJECT_BUILD_OUTPUT_LINES = 2_000
         private const val PRIMARY_SOURCE_PANE_ID = 0L
+        private const val LIBRARY_SOURCE_PANE_ID = -1L
         private const val LOROM_BANK_CAPACITY_BYTES = 0x8000
     }
 }

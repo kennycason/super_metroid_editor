@@ -282,7 +282,7 @@ private fun AsmLinkedPlmRefreshEffect(
  * the same hot revision that drives editor diagnostics. */
 @Composable
 private fun AsmSourceStatusText(state: AsmWorkspaceState, fontFamily: FontFamily) {
-    val revision = state.sourceBufferRevision
+    val revision = state.sourceRevision(state.selectedFileId)
     val navigation = state.navigationSerial
     val buildReport = state.buildReport
     val liveDiagnostics = state.liveDiagnostics
@@ -385,6 +385,7 @@ fun main() = application {
     var missingProjectRom by remember { mutableStateOf<OpenProject?>(null) }
     var projectDialogError by remember { mutableStateOf<String?>(null) }
     var pendingProjectAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var leftTab by remember { mutableStateOf(TAB_ROOMS) }
 
     fun requestProjectAction(action: () -> Unit) {
         if (editorState.dirty || asmWorkspaceState.unsavedSourceFileIds.isNotEmpty()) pendingProjectAction = action
@@ -523,7 +524,9 @@ fun main() = application {
         onPreviewKeyEvent = { keyEvent ->
             if (keyEvent.type == KeyEventType.KeyDown && keyEvent.key == Key.S &&
                 (keyEvent.isCtrlPressed || keyEvent.isMetaPressed)) {
-                if (asmWorkspaceState.isProjectSourceEditable) {
+                if (leftTab == TAB_ASM && asmWorkspaceState.isLibrarySourceSelected) {
+                    scope.launch { asmWorkspaceState.saveSource() }
+                } else if (asmWorkspaceState.isProjectSourceEditable) {
                     scope.launch {
                         editorState.setProjectRomBuildMode(ProjectRomBuildMode.ASM_SOURCE)
                         if (asmWorkspaceState.saveSource()) {
@@ -588,6 +591,7 @@ fun main() = application {
                                 ?: rooms.firstOrNull()
                         },
                         parser = { romParser },
+                        asmWorkspaceState = asmWorkspaceState,
                     ),
                 )
             }
@@ -648,7 +652,6 @@ fun main() = application {
                 romLoadMessageDetailsOpen = false
             }
 
-            var leftTab by remember { mutableStateOf(TAB_ROOMS) }
             var roomKeyboardNavigator by remember { mutableStateOf<((Int) -> Boolean)?>(null) }
             var itemKeyboardNavigator by remember { mutableStateOf<((Int) -> Boolean)?>(null) }
             var soundKeyboardNavigator by remember { mutableStateOf<((Int) -> Boolean)?>(null) }
@@ -1093,6 +1096,10 @@ fun main() = application {
             }
 
             fun buildAsmProject() {
+                if (leftTab == TAB_ASM && asmWorkspaceState.isLibrarySourceSelected) {
+                    scope.launch { asmWorkspaceState.assembleLibraryModule(romParser) }
+                    return
+                }
                 val parser = romParser ?: return
                 scope.launch {
                     if (saveAsmForExecution()) {
@@ -1211,15 +1218,21 @@ fun main() = application {
                                 )
                             }
                         }
-                        if (editorState.project.asmWorkspace.enabled) {
-                            val buildFailed = asmWorkspaceState.buildReport?.let {
+                        val libraryModuleActive = leftTab == TAB_ASM && asmWorkspaceState.isLibrarySourceSelected
+                        if (editorState.project.asmWorkspace.enabled || libraryModuleActive) {
+                            val assemblyReport = if (libraryModuleActive) {
+                                asmWorkspaceState.selectedFileId?.let(asmWorkspaceState::libraryBuildReport)
+                            } else asmWorkspaceState.buildReport
+                            val buildFailed = assemblyReport?.let {
                                 !it.succeeded && !it.validationOnly
                             } == true && !asmWorkspaceState.previewBusy && !editorState.romBuildInProgress
+                            val running = if (libraryModuleActive) asmWorkspaceState.assemblingLibraryFileId != null
+                            else asmWorkspaceState.previewBusy
                             OutlinedButton(
                                 onClick = ::buildAsmProject,
                                 modifier = Modifier.defaultMinSize(minWidth = ProjectToolbarActionMinWidth),
                                 contentPadding = ProjectToolbarActionPadding,
-                                enabled = romEditable && !asmWorkspaceState.busy &&
+                                enabled = (romEditable || libraryModuleActive) && !asmWorkspaceState.busy &&
                                     !asmWorkspaceState.previewBusy && !editorState.romBuildInProgress,
                                 shape = RoundedCornerShape(6.dp),
                                 colors = ButtonDefaults.outlinedButtonColors(
@@ -1229,7 +1242,7 @@ fun main() = application {
                                         else MaterialTheme.colorScheme.primary,
                                 ),
                             ) {
-                                if (asmWorkspaceState.previewBusy) {
+                                if (running) {
                                     CircularProgressIndicator(
                                         modifier = Modifier.size(16.dp),
                                         strokeWidth = 2.dp,
@@ -1238,7 +1251,11 @@ fun main() = application {
                                 }
                                 Text(
                                     when {
-                                        asmWorkspaceState.previewBusy -> "BUILDING…"
+                                        libraryModuleActive && running -> "ASSEMBLING…"
+                                        libraryModuleActive && buildFailed -> "ASSEMBLY FAILED"
+                                        libraryModuleActive && assemblyReport?.succeeded == true -> "ASSEMBLE ✓"
+                                        libraryModuleActive -> "ASSEMBLE"
+                                        running -> "BUILDING…"
                                         buildFailed -> "BUILD FAILED"
                                         asmWorkspaceState.sourceBuildRequired -> "BUILD*"
                                         asmWorkspaceState.projectBuildStatus == AsmProjectBuildStatus.SUCCEEDED -> "BUILD ✓"
@@ -1332,11 +1349,16 @@ fun main() = application {
                                 )
                             }
                         }
+                        val savingLibraryModule = leftTab == TAB_ASM && asmWorkspaceState.isLibrarySourceSelected
                         Button(
                             modifier = Modifier.defaultMinSize(minWidth = ProjectToolbarActionMinWidth),
                             contentPadding = ProjectToolbarActionPadding,
                             onClick = {
                                 scope.launch {
+                                    if (savingLibraryModule) {
+                                        asmWorkspaceState.saveSource()
+                                        return@launch
+                                    }
                                     if (asmWorkspaceState.unsavedSourceFileIds.isNotEmpty()) {
                                         editorState.setProjectRomBuildMode(ProjectRomBuildMode.ASM_SOURCE)
                                     }
@@ -1347,11 +1369,13 @@ fun main() = application {
                                     }
                                 }
                             },
-                            enabled = romEditable,
+                            enabled = romEditable || savingLibraryModule,
                             shape = RoundedCornerShape(6.dp),
                         ) {
-                            val hasUnsavedAsm = asmWorkspaceState.unsavedSourceFileIds.isNotEmpty()
-                            Text(if (editorState.dirty || hasUnsavedAsm) "Save*" else "Save", fontSize = fs.body, softWrap = false)
+                            val unsaved = if (savingLibraryModule) {
+                                asmWorkspaceState.selectedFileId?.let(asmWorkspaceState::hasUnsavedSourceChanges) == true
+                            } else editorState.dirty || asmWorkspaceState.unsavedSourceFileIds.isNotEmpty()
+                            Text(if (unsaved) "Save*" else "Save", fontSize = fs.body, softWrap = false)
                         }
                         Button(
                             modifier = Modifier.defaultMinSize(minWidth = ProjectToolbarActionMinWidth),

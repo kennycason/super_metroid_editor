@@ -29,6 +29,8 @@ import com.supermetroid.editor.asm.AsmSourceAssetMaterializer
 import com.supermetroid.editor.asm.AsmSourcePatchMaterializer
 import com.supermetroid.editor.asm.AsmSourceRoomMaterializer
 import com.supermetroid.editor.asm.copyForReuse
+import com.supermetroid.editor.asm.enabledProjectModuleSources
+import com.supermetroid.editor.asm.withAsmModuleSoundEffects
 import com.supermetroid.editor.data.PatternLibrary
 import com.supermetroid.editor.data.ProjectPaths
 import com.supermetroid.editor.data.ProjectRomBuildMode
@@ -113,8 +115,8 @@ internal object ProjectFileService {
         onStatus: (String) -> Unit,
         projectFilePath: String = "",
     ): String? = withBuildFailureReport(project, projectFilePath, onLog, onStatus, "Export failed safely") { status ->
-        val compiledAsmBase = prepareBuildBase(project, projectFilePath, romParser, onLog, status)
-        val exporter = RomExporter(project, romParser, onLog, status, compiledAsmBase = compiledAsmBase, projectFilePath = projectFilePath)
+        val (buildProject, compiledAsmBase) = prepareBuildBase(project, projectFilePath, romParser, onLog, status)
+        val exporter = RomExporter(buildProject, romParser, onLog, status, compiledAsmBase = compiledAsmBase, projectFilePath = projectFilePath)
         val built = exporter.build()
         exporter.export(built).also { path ->
             if (path != null && built != null) publishRoomData(project, projectFilePath, romParser, built, onLog)
@@ -129,9 +131,9 @@ internal object ProjectFileService {
         projectFilePath: String = "",
         onRomSpaceSnapshot: (RomSpaceBuildSnapshot) -> Unit = {},
     ): RomBuildResult? = withBuildFailureReport(project, projectFilePath, onLog, onStatus, "Export preview failed safely") { status ->
-        val compiledAsmBase = prepareBuildBase(project, projectFilePath, romParser, onLog, status)
+        val (buildProject, compiledAsmBase) = prepareBuildBase(project, projectFilePath, romParser, onLog, status)
         RomExporter(
-            project = project,
+            project = buildProject,
             romParser = romParser,
             onLog = onLog,
             onStatus = status,
@@ -216,13 +218,14 @@ internal object ProjectFileService {
     }
 
     private fun prepareBuildBase(
-        project: SmEditProject,
+        savedProject: SmEditProject,
         projectFilePath: String,
         romParser: RomParser,
         onLog: (String) -> Unit,
         onStatus: (String) -> Unit,
-    ): AsmCompiledBuildBase? {
-        if (project.asmWorkspace.buildMode == ProjectRomBuildMode.PATCHED_ROM) {
+    ): Pair<SmEditProject, AsmCompiledBuildBase?> {
+        if (savedProject.asmWorkspace.buildMode == ProjectRomBuildMode.PATCHED_ROM) {
+            val project = savedProject
             require(project.asmWorkspace.enemyTuningSourceKeys.isEmpty()) { "Authored enemy tuning requires ASM source mode." }
             require(project.asmWorkspace.beamDamageSourceKeys.isEmpty()) { "Authored projectile damage requires ASM source mode." }
             require(project.asmWorkspace.bossStatsSourceKeys.isEmpty()) { "Authored boss stats require ASM source mode." }
@@ -246,23 +249,23 @@ internal object ProjectFileService {
                 "Loaded ROM mode cannot ignore saved ASM data edits (${assetEdits.sorted().joinToString()}). " +
                     "Restore those assets to their original data or select ASM source mode."
             }
-            return null
+            return project to null
         }
-        require(project.asmWorkspace.enabled) { "Enable Project ASM before selecting the ASM source build" }
+        require(savedProject.asmWorkspace.enabled) { "Enable Project ASM before selecting the ASM source build" }
         require(projectFilePath.isNotBlank()) { "Save the SMEDIT project before building from ASM source" }
         onLog("[ASM-BUILD] Preparing clean source build for $projectFilePath")
         val compiler = asmProjectCompiler
         val loadedRom = romParser.copyRomData()
-        val communityExpanded = project.customGfx.samusCommunitySource?.injectionArtifact != null
-        val introExpanded = project.patches.any { it.enabled && it.configType == INTRO_SEQUENCE_CONFIG_TYPE }
-        val asmOutputRomSize = if (project.asmWorkspace.expandRomTo4MiB || communityExpanded || introExpanded) {
+        val communityExpanded = savedProject.customGfx.samusCommunitySource?.injectionArtifact != null
+        val introExpanded = savedProject.patches.any { it.enabled && it.configType == INTRO_SEQUENCE_CONFIG_TYPE }
+        val asmOutputRomSize = if (savedProject.asmWorkspace.expandRomTo4MiB || communityExpanded || introExpanded) {
             com.supermetroid.editor.rom.RomConstants.EXPANDED_ROM_SIZE
         } else {
             com.supermetroid.editor.rom.RomConstants.ROM_SIZE
         }
         val expandedFillByte = if (communityExpanded) 0x00 else 0xFF
-        com.supermetroid.editor.asm.AsmFastDoorsModule.prepare(project, projectFilePath)
-        com.supermetroid.editor.asm.AsmCreditsSourceModule.validateForBuild(project, projectFilePath, romParser)
+        com.supermetroid.editor.asm.AsmFastDoorsModule.prepare(savedProject, projectFilePath)
+        com.supermetroid.editor.asm.AsmCreditsSourceModule.validateForBuild(savedProject, projectFilePath, romParser)
         val sourceInputs = compiler.sourceInputsFingerprint(
             projectFilePath,
             loadedRom,
@@ -274,8 +277,10 @@ internal object ProjectFileService {
         }
         // Automatic ownership must work even when this room was never visited and no binding was saved.
         val linkedWorkspace = requireNotNull(AsmProjectWorkspaceRepository().loadForBuild(projectFilePath))
+        val modules = enabledProjectModuleSources(linkedWorkspace).toList()
+        val project = savedProject.withAsmModuleSoundEffects(modules.asSequence())
         val customEnemyGfxSizeWords = com.supermetroid.editor.asm.customEnemyGfxSizeWords(
-            com.supermetroid.editor.asm.enabledProjectModuleCustomEnemies(linkedWorkspace),
+            modules.flatMap { com.supermetroid.editor.asm.projectModuleCustomEnemies(it.text) },
         )
         if (project.patches.any { it.id == com.supermetroid.editor.asm.AsmFastDoorsModule.PATCH_ID && it.enabled }) {
             com.supermetroid.editor.asm.AsmFastDoorsModule.validateNative(linkedWorkspace)
@@ -314,7 +319,7 @@ internal object ProjectFileService {
             }
             onLog("[ASM-BUILD] $message")
             onStatus(message)
-            return cached
+            return project to cached
         }
         val linkedCatalog = AsmPlmSourceCatalog.load(linkedWorkspace.originalDirectory, romParser)
         val linkedSource = File(linkedWorkspace.workingDirectory, "src/$PLM_SOURCE_FILE").readText()
@@ -695,7 +700,7 @@ internal object ProjectFileService {
             putPreparedAsmBase(hydratedPreparedKey, compiled)
             AsmPreparedBuildDiskCache.store(projectFilePath, hydratedPreparedKey, compiled)
         }
-        return compiled
+        return project to compiled
     }
 
     private fun preparedAsmCacheKey(project: SmEditProject, sourceInputs: String): String {

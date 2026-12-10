@@ -986,6 +986,25 @@ data class SmeditAsmFileExcerpt(
 )
 
 @Serializable
+data class SmeditAsmModuleSummary(
+    val id: String,
+    val title: String,
+    val description: String? = null,
+    val revision: String,
+    val lineCount: Int,
+    val enabled: Boolean? = null,
+    val unsaved: Boolean = false,
+)
+
+@Serializable
+data class SmeditAsmModuleExcerpt(
+    val module: SmeditAsmModuleSummary,
+    val startLine: Int,
+    val endLine: Int,
+    val text: String,
+)
+
+@Serializable
 data class SmeditProjectChangeCategory(
     val category: String,
     val count: Int,
@@ -1113,6 +1132,8 @@ interface SmeditWorkspaceAccess {
     fun readProjectFile(path: String, startLine: Int, maxLines: Int): SmeditProjectFileExcerpt? = null
     fun asmFiles(): List<SmeditAsmFileSummary> = emptyList()
     fun readAsmFile(fileId: String, startLine: Int, maxLines: Int): SmeditAsmFileExcerpt? = null
+    fun asmModules(): List<SmeditAsmModuleSummary> = emptyList()
+    fun readAsmModule(id: String, startLine: Int, maxLines: Int): SmeditAsmModuleExcerpt? = null
     fun projectChanges(): SmeditProjectChanges = SmeditProjectChanges(false, 0, 0, emptyList())
     fun validateProject(limit: Int): SmeditValidationReport = SmeditValidationReport(0, 0, 0, 0, false, emptyList())
     fun findResourceUsages(resourceType: String, identifier: String, limit: Int): List<SmeditResourceUsage> = emptyList()
@@ -1470,6 +1491,56 @@ class SmeditToolRegistry(private val access: SmeditWorkspaceAccess) {
                 required = listOf("query"),
             ),
             effect = SmeditToolEffect.READ_ONLY,
+        ),
+        SmeditToolDefinition(
+            name = "list_asm_modules",
+            description = "List bundled ASM modules, locally saved library modules, and installed project modules. The id starts with bundled/, library/, or project/.",
+            inputSchema = objectSchema(properties = mapOf(
+                "query" to stringSchema("Optional filter for module id, title, or description."),
+                "limit" to integerSchema("Maximum modules to return, from 1 through 100."),
+            )),
+            effect = SmeditToolEffect.READ_ONLY,
+        ),
+        SmeditToolDefinition(
+            name = "read_asm_module",
+            description = "Read a bounded source excerpt and revision of a bundled, library, or project module. Reads include the current editor draft.",
+            inputSchema = objectSchema(
+                properties = mapOf(
+                    "module_id" to stringSchema("Exact module id from list_asm_modules."),
+                    "start_line" to integerSchema("First one-based line, from 1 through 100000.", 1, 100000),
+                    "max_lines" to integerSchema("Maximum lines to read, from 1 through 200.", 1, 200),
+                ),
+                required = listOf("module_id"),
+            ),
+            effect = SmeditToolEffect.READ_ONLY,
+        ),
+        SmeditToolDefinition(
+            name = "write_asm_module",
+            description = "Stage a new library/project module or one exact text replacement for approval. Project creations start disabled and project edits go to the shared ASM draft. Copy bundled source with copy_asm_module before editing it.",
+            inputSchema = objectSchema(
+                properties = mapOf(
+                    "module_id" to stringSchema("Existing library/ or project/ id, or a new id ending in .asm."),
+                    "source" to stringSchema("Complete new module source. Only for creation."),
+                    "expected_revision" to stringSchema("Current revision from read_asm_module. Required for edits."),
+                    "find" to stringSchema("Exact, non-empty source text occurring once. Required for edits."),
+                    "replacement" to stringSchema("Text replacing find. An empty string removes the match."),
+                ),
+                required = listOf("module_id"),
+            ),
+            effect = SmeditToolEffect.MUTATION,
+        ),
+        SmeditToolDefinition(
+            name = "copy_asm_module",
+            description = "Stage a copy of a bundled, saved, or project module into a new saved library entry or disabled project module. The full source and its inline dependencies accompany the copy.",
+            inputSchema = objectSchema(
+                properties = mapOf(
+                    "source_id" to stringSchema("Exact module id from list_asm_modules."),
+                    "expected_revision" to stringSchema("Source revision from read_asm_module."),
+                    "module_id" to stringSchema("New library/ or project/ id ending in .asm."),
+                ),
+                required = listOf("source_id", "expected_revision", "module_id"),
+            ),
+            effect = SmeditToolEffect.MUTATION,
         ),
         SmeditToolDefinition(
             name = "get_project_changes",
@@ -2365,6 +2436,24 @@ class SmeditToolRegistry(private val access: SmeditWorkspaceAccess) {
                         ?: return failure("invalid_arguments", "query must not be blank.")
                     val matches = access.searchAsm(query, arguments.limit())
                     success(json.encodeToJsonElement(kotlinx.serialization.builtins.ListSerializer(SmeditAsmSearchMatch.serializer()), matches))
+                }
+                "list_asm_modules" -> {
+                    val query = arguments.string("query")?.trim().orEmpty()
+                    val modules = access.asmModules().filter { module ->
+                        listOf(module.id, module.title, module.description.orEmpty()).any { it.contains(query, ignoreCase = true) }
+                    }.take(arguments.limit(default = 100))
+                    success(json.encodeToJsonElement(kotlinx.serialization.builtins.ListSerializer(SmeditAsmModuleSummary.serializer()), modules))
+                }
+                "read_asm_module" -> {
+                    val id = arguments.string("module_id")?.trim()?.takeIf(String::isNotEmpty)
+                        ?: return failure("invalid_arguments", "module_id must not be blank.")
+                    val start = arguments.positiveInt("start_line", default = 1, maximum = 100000)
+                        ?: return failure("invalid_arguments", "start_line must be an integer from 1 through 100000.")
+                    val count = arguments.positiveInt("max_lines", default = 120, maximum = 200)
+                        ?: return failure("invalid_arguments", "max_lines must be an integer from 1 through 200.")
+                    val excerpt = access.readAsmModule(id, start, count)
+                        ?: return failure("asm_module_not_found", "No source excerpt exists at '$id' line $start.")
+                    success(json.encodeToJsonElement(SmeditAsmModuleExcerpt.serializer(), excerpt))
                 }
                 "get_project_changes" -> success(
                     json.encodeToJsonElement(SmeditProjectChanges.serializer(), access.projectChanges()),

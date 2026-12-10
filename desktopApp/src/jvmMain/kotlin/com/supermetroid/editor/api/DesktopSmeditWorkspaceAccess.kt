@@ -5,6 +5,7 @@ import com.supermetroid.editor.ai.AiCredentialSource
 import com.supermetroid.editor.ai.AiProviderId
 import com.supermetroid.editor.asm.AsmWorkspaceState
 import com.supermetroid.editor.asm.AsmSemanticBridge
+import com.supermetroid.editor.asm.AsmModuleSource
 import com.supermetroid.editor.asm.findAsmSourceText
 import com.supermetroid.editor.data.AppConfig
 import com.supermetroid.editor.data.Room
@@ -1777,6 +1778,29 @@ internal class DesktopSmeditWorkspaceAccess(
             text = selected.joinToString("\n").take(MAX_ASM_EXCERPT),
         )
     }
+
+    override fun asmModules(): List<SmeditAsmModuleSummary> =
+        (asmWorkspaceState.moduleLibrary.entries() + asmWorkspaceState.projectModuleFileIds.mapNotNull(asmWorkspaceState::moduleSource))
+            .map { module ->
+                val draft = if (asmWorkspaceState.isLibraryModule(module.id) && asmWorkspaceState.hasUnsavedSourceChanges(module.id)) {
+                    asmWorkspaceState.moduleSource(module.id)
+                } else null
+                moduleSummary(draft ?: module)
+            }
+
+    override fun readAsmModule(id: String, startLine: Int, maxLines: Int): SmeditAsmModuleExcerpt? {
+        val module = asmWorkspaceState.moduleSource(id) ?: return null
+        val lines = module.text.lineSequence().drop(startLine - 1).take(maxLines).toList()
+        if (lines.isEmpty()) return null
+        return SmeditAsmModuleExcerpt(moduleSummary(module), startLine, startLine + lines.lastIndex,
+            lines.joinToString("\n").take(MAX_ASM_EXCERPT))
+    }
+
+    private fun moduleSummary(module: AsmModuleSource): SmeditAsmModuleSummary = SmeditAsmModuleSummary(
+        module.id, module.title, module.description, module.revision, module.text.lineSequence().count(),
+        enabled = if (asmWorkspaceState.isProjectModule(module.id)) asmWorkspaceState.isProjectModuleEnabled(module.id) else null,
+        unsaved = asmWorkspaceState.hasUnsavedSourceChanges(module.id),
+    )
 
     override fun projectChanges(): SmeditProjectChanges {
         val project = editorState.project

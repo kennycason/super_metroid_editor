@@ -22,6 +22,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.text.selection.DisableSelection
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -49,6 +50,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -452,6 +454,7 @@ class AiWorkspaceState(
         protectedRoomIds = protectedRoomIds,
         protectedRoomPreview = protectedRoomPreview,
         kind = kind.name,
+        asmModule = asmModule,
         roomStateFields = roomStateFields?.let { fields ->
             StoredAiRoomStateFieldsMutationPlan(
                 roomId = fields.roomId,
@@ -697,6 +700,7 @@ class AiWorkspaceState(
         protectedRoomPreview = protectedRoomPreview,
         kind = SmeditMutationPlanKind.entries.firstOrNull { it.name == kind }
             ?: SmeditMutationPlanKind.ROOM_MUSIC,
+        asmModule = asmModule,
         roomStateFields = roomStateFields?.let { fields ->
             SmeditRoomStateFieldsMutationPlan(
                 roomId = fields.roomId,
@@ -2048,6 +2052,21 @@ private fun AiMutationApprovalCard(
                 fontSize = fs.body,
             )
             when (plan.kind) {
+                SmeditMutationPlanKind.ASM_MODULE -> plan.asmModule?.let { module ->
+                    module.sourceId?.let { source ->
+                        Text("Source $source · revision ${module.sourceRevision?.take(12).orEmpty()}", fontSize = fs.detail)
+                    }
+                    listOf("Before" to module.beforeText, "After" to module.afterText).forEach { (label, text) ->
+                        if (text != null) {
+                            Text(label, fontSize = fs.detail, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                text.ifEmpty { "(removed)" },
+                                fontFamily = FontFamily.Monospace, fontSize = fs.detail,
+                                modifier = Modifier.fillMaxWidth().heightIn(max = 180.dp).verticalScroll(rememberScrollState()),
+                            )
+                        }
+                    }
+                }
                 SmeditMutationPlanKind.ROOM_MUSIC -> {
                     Text(
                         "Music data 0x${plan.musicData.toString(16).uppercase().padStart(2, '0')} · " +

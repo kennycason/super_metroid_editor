@@ -1,9 +1,8 @@
-; Project module: Metroid Queen Render
+; Project module: Metroid Queen
 ; SMEDIT description: Placeable Metroid Queen with authentic art, articulated attacks, mouth capture, stomach bombs, homing spit, cries, and aggression.
 ; SMEDIT enemy: $F7D3 | Metroid Queen | gfx=$0C40
 ;;;
-;;; Audio dependency: the containing SMEDIT project owns the two-voice custom
-;;; effects 2:$80 (normal roar) and 3:$30 (hurt roar).
+;;; SMEDIT assembles the two custom roar programs below with this module.
 ;;;
 ;;; Milestone 8 keeps the proven Super Metroid integration seam and advances
 ;;; the M2 state cycle to wait -> advance -> open/close twice -> retreat ->
@@ -2467,3 +2466,6 @@ MetroidQueen_HeadFrameC_Tiles_End:
 
 assert MetroidQueen_HeadFrameC_Tiles_End-MetroidQueen_HeadFrameC_Tiles == $0300
 warnpc $B6F800
+
+; SMEDIT sound effect: {"library":2,"id":128,"name":"Metroid Queen roar","routingId":89,"voices":[{"steps":[{"opcode":249,"params":[143,224]},{"opcode":245,"params":[96,128]},{"opcode":7,"params":[208,8,156,28]},{"opcode":7,"params":[144,8,136,18]},{"opcode":255,"params":[]}]},{"steps":[{"opcode":252,"params":[]},{"opcode":20,"params":[176,12,164,4]},{"opcode":16,"params":[144,12,164,4]},{"opcode":12,"params":[112,12,164,6]},{"opcode":8,"params":[64,12,164,10]},{"opcode":255,"params":[]}]}],"baseline":[{"steps":[{"opcode":249,"params":[143,224]},{"opcode":245,"params":[96,128]},{"opcode":7,"params":[208,8,156,28]},{"opcode":7,"params":[144,8,136,18]},{"opcode":255,"params":[]}]},{"steps":[{"opcode":252,"params":[]},{"opcode":20,"params":[176,12,164,4]},{"opcode":16,"params":[144,12,164,4]},{"opcode":12,"params":[112,12,164,6]},{"opcode":8,"params":[64,12,164,10]},{"opcode":255,"params":[]}]}]}
+; SMEDIT sound effect: {"library":3,"id":48,"name":"Metroid Queen hurt roar","routingId":4,"voices":[{"steps":[{"opcode":249,"params":[143,224]},{"opcode":245,"params":[192,128]},{"opcode":7,"params":[224,8,170,20]},{"opcode":7,"params":[160,8,140,12]},{"opcode":255,"params":[]}]},{"steps":[{"opcode":252,"params":[]},{"opcode":23,"params":[224,12,164,3]},{"opcode":18,"params":[192,12,164,3]},{"opcode":13,"params":[144,12,164,4]},{"opcode":8,"params":[80,12,164,8]},{"opcode":255,"params":[]}]}],"baseline":[{"steps":[{"opcode":249,"params":[143,224]},{"opcode":245,"params":[192,128]},{"opcode":7,"params":[224,8,170,20]},{"opcode":7,"params":[160,8,140,12]},{"opcode":255,"params":[]}]},{"steps":[{"opcode":252,"params":[]},{"opcode":23,"params":[224,12,164,3]},{"opcode":18,"params":[192,12,164,3]},{"opcode":13,"params":[144,12,164,4]},{"opcode":8,"params":[80,12,164,8]},{"opcode":255,"params":[]}]}]}

@@ -78,6 +78,9 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -196,6 +199,7 @@ import com.supermetroid.editor.asm.AsmMacro
 import com.supermetroid.editor.asm.AsmMacroCallAnalyzer
 import com.supermetroid.editor.asm.AsmMacroCallHint
 import com.supermetroid.editor.asm.AsmMacroUsage
+import com.supermetroid.editor.asm.AsmModuleSource
 import com.supermetroid.editor.asm.AsmProjectSourceChange
 import com.supermetroid.editor.asm.AsmProjectBuildStatus
 import com.supermetroid.editor.asm.AsmReferenceContract
@@ -239,6 +243,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import java.awt.FileDialog
+import java.io.File
 import java.awt.event.InputEvent
 import java.awt.Cursor
 import java.awt.event.MouseEvent
@@ -451,6 +457,7 @@ private data class AsmSearchResult(
 private data class AsmLibrarySelection(
     val guideId: String? = null,
     val mnemonic: String? = null,
+    val moduleId: String? = null,
 )
 
 internal enum class AsmIntegrationCoverageFilter { ALL, RECIPROCAL, ASM_ONLY }
@@ -490,6 +497,29 @@ internal fun asmIntegrationCoverageRows(
 private const val MAX_REPLACE_PREVIEW_ROWS = 100
 private const val ASM_INTEGRATION_COVERAGE_GUIDE = "asm-visual-capability-matrix"
 
+private enum class AsmModuleCollection { PROJECT, LIBRARY }
+
+private fun asmModuleFileDialog(title: String, mode: Int, initialName: String? = null): File? {
+    val dialog = FileDialog(null as java.awt.Frame?, title, mode)
+    return try {
+        dialog.file = initialName
+        dialog.isVisible = true
+        dialog.file?.let { File(dialog.directory, it) }
+    } finally {
+        dialog.dispose()
+    }
+}
+
+private fun exportAsmModule(state: AsmWorkspaceState, id: String) {
+    state.dismissError()
+    runCatching {
+        val module = state.editableModuleSource(id) ?: return
+        val destination = asmModuleFileDialog("Export ASM module", FileDialog.SAVE, module.fileName) ?: return
+        require(destination.extension.equals("asm", true)) { "Use the .asm extension for this module." }
+        writeBytesAtomically(destination, module.text.encodeToByteArray())
+    }.onFailure { state.reportSourceEditError(it.message ?: "Could not export the ASM module.") }
+}
+
 @Composable
 internal fun AsmWorkspaceSidebar(
     state: AsmWorkspaceState,
@@ -513,7 +543,7 @@ internal fun AsmWorkspaceSidebar(
     val searchFocusRequester = remember { FocusRequester() }
     val hasProjectSourceChanges = state.hasProjectSourceChanges
     var showReplaceDialog by remember { mutableStateOf(false) }
-    var showCreateModuleDialog by remember { mutableStateOf(false) }
+    var createModuleIn by remember { mutableStateOf<AsmModuleCollection?>(null) }
     var projectSourceChanges by remember { mutableStateOf<List<AsmProjectSourceChange>?>(null) }
     var projectAssetChanges by remember { mutableStateOf<List<com.supermetroid.editor.asm.AsmProjectAssetChange>>(emptyList()) }
     val projectChangesSemanticIndex = remember(romParser) { romParser?.let(AsmSemanticBridge::buildIndex) }
@@ -566,25 +596,27 @@ internal fun AsmWorkspaceSidebar(
             },
         )
     }
-    if (showCreateModuleDialog) {
+    createModuleIn?.let { destination ->
+        val inLibrary = destination == AsmModuleCollection.LIBRARY
+        val projectModuleCount = state.projectModuleFileIds.size
         AsmModuleSettingsDialog(
-            title = "New project module",
-            initialName = if (state.projectModuleFileIds.isEmpty()) {
-                "custom_code"
-            } else {
-                "custom_code_${state.projectModuleFileIds.size + 1}"
-            },
+            title = if (inLibrary) "New library module" else "New project module",
+            initialName = if (inLibrary || projectModuleCount == 0) "custom_code" else "custom_code_${projectModuleCount + 1}",
             initialDescription = "",
             confirmLabel = "Create module",
-            onDismiss = { showCreateModuleDialog = false },
+            onDismiss = { createModuleIn = null },
             onConfirm = { name, description ->
-                showCreateModuleDialog = false
                 scope.launch {
-                    if (state.createProjectModule(name, description)) {
-                        onProjectBuildModeChanged(ProjectRomBuildMode.ASM_SOURCE)
+                    val created = if (inLibrary) state.createLibraryModule(name, description)
+                    else state.createProjectModule(name, description)
+                    if (created) {
+                        createModuleIn = null
+                        if (!inLibrary) onProjectBuildModeChanged(ProjectRomBuildMode.ASM_SOURCE)
                     }
                 }
             },
+            error = state.error,
+            confirmEnabled = !state.busy,
         )
     }
     projectSourceChanges?.let { changes ->
@@ -694,7 +726,9 @@ internal fun AsmWorkspaceSidebar(
             }
         }
 
-        if ((workspace != null || state.browserMode == AsmBrowserMode.LIBRARY) && state.browserMode != AsmBrowserMode.ROM) {
+        if ((workspace != null && state.browserMode != AsmBrowserMode.ROM) ||
+            state.browserMode == AsmBrowserMode.SOURCE || state.browserMode == AsmBrowserMode.LIBRARY
+        ) {
             Spacer(Modifier.height(6.dp))
             OutlinedTextField(
                 value = state.query,
@@ -716,7 +750,7 @@ internal fun AsmWorkspaceSidebar(
                         when (state.browserMode) {
                             AsmBrowserMode.SOURCE, AsmBrowserMode.GENERATED_ROOMS, AsmBrowserMode.PLM_PLACEMENT -> "Find room, source, label, or address"
                             AsmBrowserMode.ASSETS -> "Find extracted asset"
-                            AsmBrowserMode.LIBRARY -> "Find lesson, instruction, or integration"
+                            AsmBrowserMode.LIBRARY -> "Find module, lesson, or instruction"
                             AsmBrowserMode.ROM -> ""
                         },
                         fontSize = fs.detail,
@@ -739,12 +773,15 @@ internal fun AsmWorkspaceSidebar(
         }
 
         when (state.browserMode) {
-            AsmBrowserMode.SOURCE, AsmBrowserMode.GENERATED_ROOMS, AsmBrowserMode.PLM_PLACEMENT -> workspace?.let {
+            AsmBrowserMode.SOURCE, AsmBrowserMode.GENERATED_ROOMS, AsmBrowserMode.PLM_PLACEMENT ->
                 AsmSourceTree(
                     state = state,
-                    index = it.index,
+                    index = workspace?.index,
                     roomNames = romParser?.roomCatalog?.rooms.orEmpty().associate { room -> room.getRoomIdAsInt() to room.name },
-                    onCreateModule = { showCreateModuleDialog = true },
+                    onCreateModule = {
+                        state.dismissError()
+                        createModuleIn = AsmModuleCollection.PROJECT
+                    },
                     onMoveModule = { fileId, offset ->
                         scope.launch {
                             if (state.moveProjectModule(fileId, offset)) {
@@ -757,11 +794,17 @@ internal fun AsmWorkspaceSidebar(
                     },
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                 )
-            } ?: Spacer(Modifier.weight(1f))
             AsmBrowserMode.ASSETS -> workspace?.let {
                 AsmAssetTree(state, it.index.assets, Modifier.weight(1f).fillMaxWidth())
             } ?: Spacer(Modifier.weight(1f))
-            AsmBrowserMode.LIBRARY -> AsmLibraryTree(state, Modifier.weight(1f).fillMaxWidth())
+            AsmBrowserMode.LIBRARY -> AsmLibraryTree(
+                state = state,
+                onCreateModule = {
+                    state.dismissError()
+                    createModuleIn = AsmModuleCollection.LIBRARY
+                },
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+            )
             AsmBrowserMode.ROM -> AsmRomPreviewTree(
                 state = state,
                 romAvailable = romParser != null && buildRomPreview != null,
@@ -804,6 +847,9 @@ private fun AsmModuleSettingsDialog(
     onConfirm: (String, String) -> Unit,
     destructiveLabel: String? = null,
     onDestructive: (() -> Unit)? = null,
+    confirmEnabled: Boolean = true,
+    error: String? = null,
+    actions: @Composable () -> Unit = {},
 ) {
     val fs = LocalEditorTheme.current.fontSize.value
     var name by remember(initialName) { mutableStateOf(initialName) }
@@ -837,16 +883,18 @@ private fun AsmModuleSettingsDialog(
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Text(
-                    "The name becomes the source-controlled .asm filename. The description is stored as a harmless comment inside that file.",
+                    "The name sets the .asm filename. The description is stored in a comment in that file.",
                     fontSize = fs.detail,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                actions()
+                error?.let { Text(it, fontSize = fs.detail, color = MaterialTheme.colorScheme.error) }
             }
         },
         confirmButton = {
             Button(
                 onClick = { onConfirm(name, description) },
-                enabled = name.isNotBlank(),
+                enabled = name.isNotBlank() && confirmEnabled,
                 shape = ASM_CONTROL_SHAPE,
             ) { Text(confirmLabel, fontSize = fs.body) }
         },
@@ -1538,10 +1586,24 @@ private fun romRangeTitle(range: AsmRomDiffRange): String {
     return "$snes · $pc · ${range.length} B"
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun AsmLibraryTree(state: AsmWorkspaceState, modifier: Modifier) {
+private fun AsmLibraryTree(state: AsmWorkspaceState, onCreateModule: () -> Unit, modifier: Modifier) {
     val fs = LocalEditorTheme.current.fontSize.value
     val query = state.query.trim()
+    val library = state.moduleLibrary
+    val loadedModules = remember(library, library.revision) { runCatching(library::editorEntries) }
+    val matchingModules = remember(query, loadedModules) {
+        loadedModules.getOrDefault(emptyList()).filter { module ->
+            "ASM Modules".contains(query, ignoreCase = true) ||
+                listOf(module.title, module.fileName, module.description.orEmpty()).any { it.contains(query, ignoreCase = true) }
+        }
+    }
+    var modulesExpanded by remember { mutableStateOf(true) }
+    val showModuleSection = query.isEmpty() || matchingModules.isNotEmpty()
+    val libraryModules = if (modulesExpanded || query.isNotEmpty()) matchingModules else emptyList()
+    val moduleError = loadedModules.exceptionOrNull()?.message
+    val moduleHeadingRows = if (showModuleSection) 1 + (if (moduleError != null && modulesExpanded) 1 else 0) else 0
     val guides = remember(query) {
         AsmLibrary.guides.filter { guide ->
             query.isEmpty() || guide.title.contains(query, true) || guide.summary.contains(query, true) ||
@@ -1556,8 +1618,9 @@ private fun AsmLibraryTree(state: AsmWorkspaceState, modifier: Modifier) {
         }
     }
     val listState = rememberLazyListState()
-    val selections = remember(guides, instructions) {
+    val selections = remember(libraryModules, guides, instructions) {
         buildList {
+            libraryModules.forEach { add(AsmLibrarySelection(moduleId = it.id)) }
             guides.forEach { add(AsmLibrarySelection(guideId = it.id)) }
             AsmInstructionCategory.entries.forEach { category ->
                 instructions.filter { it.category == category }.forEach {
@@ -1566,19 +1629,23 @@ private fun AsmLibraryTree(state: AsmWorkspaceState, modifier: Modifier) {
             }
         }
     }
-    val selectedSelectionIndex = remember(selections, state.selectedLibraryPageId, state.selectedInstruction) {
-        selections.indexOfFirst { selection ->
-            if (state.selectedInstruction != null) selection.mnemonic == state.selectedInstruction
-            else selection.guideId == state.selectedLibraryPageId
+    val selectedModuleId = state.selectedFileId.takeIf { state.isLibrarySourceSelected }
+    val selectedSelectionIndex = selections.indexOfFirst { selection ->
+        when {
+            selectedModuleId != null -> selection.moduleId == selectedModuleId
+            state.selectedInstruction != null -> selection.mnemonic == state.selectedInstruction
+            else -> selection.guideId == state.selectedLibraryPageId
         }
     }
-    val selectedLazyIndex = remember(guides, instructions, state.selectedLibraryPageId, state.selectedInstruction) {
+    val selectedLazyIndex = if (selectedModuleId != null) {
+        libraryModules.indexOfFirst { it.id == selectedModuleId }.takeIf { it >= 0 }?.plus(moduleHeadingRows)
+    } else {
         librarySidebarIndex(
             guides = guides,
             instructions = instructions,
             selectedGuideId = state.selectedLibraryPageId,
             selectedMnemonic = state.selectedInstruction,
-        )
+        )?.plus(moduleHeadingRows + libraryModules.size)
     }
     val libraryFocusRequester = rememberVerticalSelectionFocusRequester(
         enabled = selections.isNotEmpty(),
@@ -1590,8 +1657,12 @@ private fun AsmLibraryTree(state: AsmWorkspaceState, modifier: Modifier) {
         selectedIndex = selectedSelectionIndex,
         enabled = selections.isNotEmpty(),
         onSelectIndex = { index ->
-            selections[index].guideId?.let(state::openLibraryGuide)
-                ?: selections[index].mnemonic?.let(state::openLibraryInstruction)
+            val selection = selections[index]
+            when {
+                selection.moduleId != null -> state.openSource(selection.moduleId)
+                selection.guideId != null -> state.openLibraryGuide(selection.guideId)
+                selection.mnemonic != null -> state.openLibraryInstruction(selection.mnemonic)
+            }
         },
     )
 
@@ -1600,9 +1671,60 @@ private fun AsmLibraryTree(state: AsmWorkspaceState, modifier: Modifier) {
     }
 
     AsmSidebarScrollPane(listModifier, listState) {
+        if (showModuleSection) {
+            item(key = "asm-modules") {
+                FlowRow(
+                    Modifier.fillMaxWidth().padding(start = 8.dp, end = 2.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        "${if (modulesExpanded || query.isNotEmpty()) "▾" else "▸"} ASM MODULES",
+                        fontSize = fs.detail,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.align(Alignment.CenterVertically)
+                            .clickable { modulesExpanded = !modulesExpanded }.padding(vertical = 7.dp),
+                    )
+                    TextButton(
+                        onClick = {
+                            modulesExpanded = true
+                            onCreateModule()
+                        },
+                        enabled = !state.busy,
+                        contentPadding = PaddingValues(horizontal = 6.dp),
+                    ) { Text("+ Module", fontSize = fs.detail, softWrap = false) }
+                    TextButton(
+                        onClick = {
+                            asmModuleFileDialog("Import ASM module", FileDialog.LOAD)?.let {
+                                if (state.importLibraryModule(it)) modulesExpanded = true
+                            }
+                        },
+                        enabled = !state.busy,
+                        contentPadding = PaddingValues(horizontal = 6.dp),
+                    ) { Text("Import .asm", fontSize = fs.detail, softWrap = false) }
+                }
+            }
+            if (moduleError != null && modulesExpanded) item {
+                Text(moduleError, fontSize = fs.detail, modifier = Modifier.padding(8.dp))
+            }
+            items(libraryModules, key = AsmModuleSource::id) { module ->
+                SourceTreeRow(
+                    state = state,
+                    fileId = module.id,
+                    title = module.title,
+                    description = module.description.orEmpty(),
+                    onClick = {
+                        requestVerticalSelectionFocus(libraryFocusRequester)
+                        state.openSource(module.id)
+                    },
+                    contextItems = listOf(ContextMenuItem("Export .asm") { exportAsmModule(state, module.id) }),
+                    trailingContent = {},
+                )
+            }
+        }
         if (guides.isNotEmpty()) item { TreeHeading("Learn") }
         items(guides, key = { "guide:${it.id}" }) { guide ->
-            val selected = state.selectedInstruction == null && state.selectedLibraryPageId == guide.id
+            val selected = selectedModuleId == null && state.selectedInstruction == null && state.selectedLibraryPageId == guide.id
             Column(
                 Modifier.fillMaxWidth()
                     .background(if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f) else Color.Transparent)
@@ -1628,7 +1750,7 @@ private fun AsmLibraryTree(state: AsmWorkspaceState, modifier: Modifier) {
             if (categoryInstructions.isNotEmpty()) {
                 item { TreeHeading(category.displayName) }
                 items(categoryInstructions, key = { "instruction:${it.mnemonic}" }) { instruction ->
-                    val selected = state.selectedInstruction == instruction.mnemonic
+                    val selected = selectedModuleId == null && state.selectedInstruction == instruction.mnemonic
                     Row(
                         Modifier.fillMaxWidth()
                             .background(if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f) else Color.Transparent)
@@ -1653,7 +1775,7 @@ private fun AsmLibraryTree(state: AsmWorkspaceState, modifier: Modifier) {
             }
         }
 
-        if (guides.isEmpty() && instructions.isEmpty()) {
+        if (guides.isEmpty() && instructions.isEmpty() && libraryModules.isEmpty()) {
             item { Text("No Library entry matches", fontSize = fs.detail, modifier = Modifier.padding(8.dp)) }
         }
     }
@@ -1745,9 +1867,48 @@ private fun AsmSourceSearchEffect(
 }
 
 @Composable
+private fun AsmAddProjectModuleMenu(state: AsmWorkspaceState, onCreateModule: () -> Unit) {
+    val fs = LocalEditorTheme.current.fontSize.value
+    val scope = rememberCoroutineScope()
+    var open by remember { mutableStateOf(false) }
+    Box {
+        TextButton(onClick = { open = true }, enabled = !state.busy) { Text("+ Module", fontSize = fs.detail) }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            DropdownMenuItem(
+                text = { Text("New module…", fontSize = fs.body) },
+                onClick = {
+                    open = false
+                    onCreateModule()
+                },
+            )
+            val library = state.moduleLibrary
+            val modules = remember(library, library.revision) { runCatching(library::editorEntries) }
+            val available = modules.getOrDefault(emptyList()).filter { state.installedProjectModule(it.id) == null }
+            if (available.isNotEmpty() || modules.isFailure) {
+                Divider()
+                TreeHeading("ASM Modules")
+            }
+            modules.exceptionOrNull()?.let { problem ->
+                Text(problem.message ?: "Could not read ASM Modules.", fontSize = fs.detail, modifier = Modifier.padding(8.dp))
+            }
+            available.forEach { module ->
+                DropdownMenuItem(
+                    text = { Text(module.title, fontSize = fs.body) },
+                    enabled = !state.busy,
+                    onClick = {
+                        open = false
+                        scope.launch { state.addModuleToProject(module.id, openSource = true) }
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun AsmSourceTree(
     state: AsmWorkspaceState,
-    index: AsmReferenceIndex,
+    index: AsmReferenceIndex?,
     roomNames: Map<Int, String>,
     onCreateModule: () -> Unit,
     onMoveModule: (String, Int) -> Unit,
@@ -1759,7 +1920,7 @@ private fun AsmSourceTree(
     var settledResults by remember(index, query, state.roomSourceInspection) {
         mutableStateOf(emptyList<AsmSearchResult>())
     }
-    AsmSourceSearchEffect(state, index, query) { settledResults = it }
+    if (index != null) AsmSourceSearchEffect(state, index, query) { settledResults = it }
     val results = if (query.isEmpty()) emptyList() else settledResults
     val roomGroups = remember(state.roomDataSnapshot, roomNames, query) { state.roomDataSnapshot?.groups(roomNames, query).orEmpty() }
     val writeGroups = remember(state.generatedRoomInput, roomNames, query) { state.generatedRoomInput?.groups(roomNames, query).orEmpty() }
@@ -1851,13 +2012,15 @@ private fun AsmSourceTree(
                     }
                 }
             }
-            if (results.isEmpty() && !showGenerated) item { Text("No source or address matches", fontSize = fs.detail, modifier = Modifier.padding(8.dp)) }
+            if (results.isEmpty() && !showGenerated) {
+                item { Text("No source or address matches", fontSize = fs.detail, modifier = Modifier.padding(8.dp)) }
+            }
         } else {
-            val banks = index.files.filter(AsmSourceFile::isBank)
-            val modules = state.projectModuleFileIds.mapNotNull(index::file)
+            val banks = index?.files.orEmpty().filter(AsmSourceFile::isBank)
+            val modules = index?.let { state.projectModuleFileIds.mapNotNull(it::file) }.orEmpty()
             val moduleIds = modules.mapTo(hashSetOf(), AsmSourceFile::id)
-            val references = index.files.filterNot { it.isBank || it.id in moduleIds }
-            if (state.workspaceKind == AsmWorkspaceKind.PROJECT) {
+            val references = index?.files.orEmpty().filterNot { it.isBank || it.id in moduleIds }
+            if (state.workspaceKind == AsmWorkspaceKind.PROJECT && state.hasProjectWorkspace) {
                 item {
                     Row(
                         Modifier.fillMaxWidth().padding(start = 8.dp, end = 2.dp, top = 2.dp, bottom = 2.dp),
@@ -1870,9 +2033,7 @@ private fun AsmSourceTree(
                             color = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.weight(1f),
                         )
-                        TextButton(onClick = onCreateModule, enabled = !state.busy) {
-                            Text("+ Module", fontSize = fs.detail)
-                        }
+                        AsmAddProjectModuleMenu(state, onCreateModule)
                     }
                 }
                 if (modules.isEmpty()) {
@@ -1915,7 +2076,7 @@ private fun AsmSourceTree(
                 }
             }
             roomDataSection()
-            item { TreeHeading("Banks · select a chapter to expand") }
+            if (banks.isNotEmpty()) item { TreeHeading("Banks · select a chapter to expand") }
             banks.forEach { source ->
                 val expanded = state.expandedSourceFileId == source.id
                 item(key = source.id) {
@@ -1954,7 +2115,7 @@ private fun AsmSourceTree(
                     }
                 }
             }
-            item { TreeHeading("Build & symbols") }
+            if (references.isNotEmpty()) item { TreeHeading("Build & symbols") }
             references.forEach { source ->
                 item(key = source.id) {
                     SourceFileRow(
@@ -1996,15 +2157,32 @@ private fun SourceFileRow(
     onClick: () -> Unit,
     onOpenInSplit: (() -> Unit)? = null,
     trailingContent: @Composable RowScope.() -> Unit = {},
+) = SourceTreeRow(
+    state, source.id, source.displayName, source.description, onClick,
+    expandable, expanded, onOpenInSplit, trailingContent = trailingContent,
+)
+
+@Composable
+private fun SourceTreeRow(
+    state: AsmWorkspaceState,
+    fileId: String,
+    title: String,
+    description: String,
+    onClick: (() -> Unit)?,
+    expandable: Boolean = false,
+    expanded: Boolean = false,
+    onOpenInSplit: (() -> Unit)? = null,
+    contextItems: List<ContextMenuItem> = emptyList(),
+    trailingContent: @Composable RowScope.() -> Unit,
 ) {
     val fs = LocalEditorTheme.current.fontSize.value
-    val selected = state.browserMode == AsmBrowserMode.SOURCE &&
-        state.selectedFileId == source.id && state.selectedAssetPath == null
-    AsmSourceOpenContextMenu(onOpenInSplit) {
+    val selected = (state.browserMode == AsmBrowserMode.SOURCE || state.isLibrarySourceSelected) &&
+        state.selectedFileId == fileId && state.selectedAssetPath == null
+    AsmSourceOpenContextMenu(onOpenInSplit, contextItems) {
         Row(
             Modifier.fillMaxWidth()
                 .background(if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f) else Color.Transparent)
-                .clickable(onClick = onClick)
+                .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
                 .padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.Top,
         ) {
@@ -2019,19 +2197,19 @@ private fun SourceFileRow(
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        source.displayName,
+                        title,
                         fontSize = fs.body,
                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
                         modifier = Modifier.weight(1f),
                     )
                     when {
-                        state.hasUnsavedSourceChanges(source.id) -> Text(
+                        state.hasUnsavedSourceChanges(fileId) -> Text(
                             "*",
                             fontSize = fs.body,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.error,
                         )
-                        !state.isProjectModule(source.id) && source.id in state.projectModifiedFileIds -> Text(
+                        !state.isLibraryModule(fileId) && !state.isProjectModule(fileId) && fileId in state.projectModifiedFileIds -> Text(
                             "EDITED",
                             fontSize = fs.statusBar,
                             fontWeight = FontWeight.Bold,
@@ -2039,8 +2217,8 @@ private fun SourceFileRow(
                         )
                     }
                 }
-                if (source.description.isNotBlank()) {
-                    Text(source.description, fontSize = fs.detail, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (description.isNotBlank()) {
+                    Text(description, fontSize = fs.detail, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }
             trailingContent()
@@ -2051,16 +2229,17 @@ private fun SourceFileRow(
 @Composable
 private fun AsmSourceOpenContextMenu(
     onOpenInSplit: (() -> Unit)?,
+    contextItems: List<ContextMenuItem> = emptyList(),
     content: @Composable () -> Unit,
 ) {
-    if (onOpenInSplit == null) {
+    if (onOpenInSplit == null && contextItems.isEmpty()) {
         content()
         return
     }
     CompositionLocalProvider(LocalContextMenuRepresentation provides ASM_CONTEXT_MENU_REPRESENTATION) {
         ContextMenuArea(
             items = {
-                listOf(ContextMenuItem("Open in Split Right") { onOpenInSplit() })
+                contextItems + listOfNotNull(onOpenInSplit?.let { ContextMenuItem("Open in Split Right", it) })
             },
             content = content,
         )
@@ -2294,25 +2473,26 @@ private fun AsmWorkspaceCanvasContent(
         return
     }
     if (state.browserMode == AsmBrowserMode.LIBRARY) {
-        AsmLibraryCanvas(state, workspace?.index, onOpenIntegrationEditor, modifier)
-        return
-    }
-    if (workspace == null) {
-        AsmWelcomeCanvas(state, modifier)
+        if (state.isLibrarySourceSelected) {
+            AsmLibraryModuleCanvas(
+                state, romParser, onOpenInEditor, onOpenRoomSource,
+                problemsPaneHeightDp, onProblemsPaneHeightChange, modifier,
+            )
+        } else AsmLibraryCanvas(state, workspace?.index, onOpenIntegrationEditor, modifier)
         return
     }
     var sourceSplitRatio by remember(state) { mutableStateOf(0.5f) }
-    val asset = workspace.index.asset(state.selectedAssetPath)
-    if (asset != null) {
+    val asset = workspace?.index?.asset(state.selectedAssetPath)
+    if (workspace != null && asset != null) {
         AsmAssetCanvas(state, asset, workspace.metadata.romName, semanticIndex, onOpenInEditor, onOpenRoomSource, modifier)
     } else {
         val panes = state.sourcePanes.mapNotNull { pane ->
-            workspace.index.file(pane.fileId)?.let { pane to it }
+            workspace?.index?.file(pane.fileId)?.let { pane to it }
         }
         if (panes.isEmpty()) {
             AsmWelcomeCanvas(state, modifier)
         } else {
-            var sourceToolContext by remember(state, workspace.root) {
+            var sourceToolContext by remember(state, workspace?.root, state.selectedFileId) {
                 mutableStateOf<AsmSourceToolContext?>(null)
             }
             Column(modifier.fillMaxSize()) {
@@ -2340,7 +2520,7 @@ private fun AsmWorkspaceCanvasContent(
                                     emulatorState = emulatorState,
                                     pane = pane,
                                     isActivePane = pane.id == state.activeSourcePaneId,
-                                    index = workspace.index,
+                                    index = checkNotNull(workspace).index,
                                     source = source,
                                     romParser = romParser,
                                     semanticIndex = semanticIndex,
@@ -2378,6 +2558,63 @@ private fun AsmWorkspaceCanvasContent(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun AsmLibraryModuleCanvas(
+    state: AsmWorkspaceState,
+    romParser: RomParser?,
+    onOpenInEditor: (AsmEditorTarget) -> Unit,
+    onOpenRoomSource: ((AsmRoomSourceLink) -> Unit)?,
+    problemsPaneHeightDp: Float,
+    onProblemsPaneHeightChange: (Float) -> Unit,
+    modifier: Modifier,
+) {
+    val pane = state.librarySourcePane
+    val fileId = pane.fileId ?: return
+    val scope = rememberCoroutineScope()
+    var settledText by remember(fileId, state.editSessionSerial) { mutableStateOf(state.sourceEditorText(fileId)) }
+    AsmSettledSourceTextEffect(state, fileId) { settledText = it }
+    val index = remember(state.workspace, fileId, settledText, state.moduleLibrary.revision) {
+        state.sourceIndex(fileId, settledText)
+    } ?: return
+    val source = index.file(fileId) ?: return
+    val report = state.libraryBuildReport(fileId)
+    Column(modifier.fillMaxSize()) {
+        AsmSourceCanvas(
+            state = state,
+            emulatorState = null,
+            pane = pane,
+            isActivePane = true,
+            index = index,
+            source = source,
+            romParser = null,
+            semanticIndex = null,
+            onOpenInEditor = onOpenInEditor,
+            onOpenRoomSource = onOpenRoomSource,
+            onSaveProject = { true },
+            onBuildProject = { scope.launch { state.assembleLibraryModule(romParser) } },
+            onRunInEmulator = null,
+            onOpenRomSpaceBank = {},
+            onToolContextChanged = {},
+            moduleBuildReport = report,
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+        )
+        AsmBottomToolWindow(
+            state = state,
+            report = report,
+            diagnostics = (report?.diagnostics.orEmpty() + state.liveDiagnostics.filter { it.fileId == fileId }).distinct(),
+            toolContext = null,
+            emulatorState = null,
+            onOpenInEditor = onOpenInEditor,
+            onRunInEmulator = null,
+            onOpenHexAddress = { _, _ -> },
+            onOpenRomSpaceBank = {},
+            requestedHeightDp = problemsPaneHeightDp,
+            onHeightChange = onProblemsPaneHeightChange,
+            libraryFileId = fileId,
+        )
     }
 }
 
@@ -3479,7 +3716,7 @@ private fun AsmSettledSourceTextEffect(
     fileId: String,
     onSettled: (String) -> Unit,
 ) {
-    val revision = state.sourceBufferRevision
+    val revision = state.sourceRevision(fileId)
     val currentOnSettled by rememberUpdatedState(onSettled)
     LaunchedEffect(fileId, revision, state.roomSourceInspection) {
         delay(ASM_SOURCE_ANALYSIS_IDLE_DELAY_MS)
@@ -3488,7 +3725,7 @@ private fun AsmSettledSourceTextEffect(
 }
 
 @Composable
-@OptIn(ExperimentalComposeUiApi::class)
+@OptIn(ExperimentalComposeUiApi::class, ExperimentalLayoutApi::class)
 private fun AsmSourceCanvas(
     state: AsmWorkspaceState,
     emulatorState: EmulatorWorkspaceState?,
@@ -3505,10 +3742,14 @@ private fun AsmSourceCanvas(
     onRunInEmulator: (() -> Unit)?,
     onOpenRomSpaceBank: (Int) -> Unit,
     onToolContextChanged: (AsmSourceToolContext) -> Unit,
+    moduleBuildReport: AsmBuildReport? = null,
     modifier: Modifier,
 ) {
     val fs = LocalEditorTheme.current.fontSize.value
     val scope = rememberCoroutineScope()
+    val libraryDocument = state.isLibraryModule(source.id)
+    val projectDocument = !libraryDocument && state.workspaceKind == AsmWorkspaceKind.PROJECT
+    val editable = libraryDocument || projectDocument
     val find = remember(pane.id, source.id, state.workspaceKind) { AsmDocumentFindState() }
     val textFocus = remember(pane.id) { FocusRequester() }
     val closeFind = { find.close(); runCatching { textFocus.requestFocus() }; Unit }
@@ -3518,13 +3759,13 @@ private fun AsmSourceCanvas(
     AsmSettledSourceTextEffect(state, source.id) { latest ->
         if (latest != settledSourceText) settledSourceText = latest
     }
-    val documentText = remember(source, settledSourceText, find.open, state.workspaceKind, state.roomSourceInspection) {
-        if (!find.open) "" else if (state.workspaceKind == AsmWorkspaceKind.PROJECT) settledSourceText
+    val documentText = remember(source, settledSourceText, find.open, editable, state.roomSourceInspection) {
+        if (!find.open) "" else if (editable) settledSourceText
         else source.lines.joinToString("\n")
     }
     val lineOffsets = remember(source) { asmDocumentLineOffsets(source.lines) }
-    val presentedLines = remember(source, state.workspaceKind) {
-        if (state.workspaceKind == AsmWorkspaceKind.REFERENCE) source.lines.map(::AsmSourcePresentation) else emptyList()
+    val presentedLines = remember(source, editable) {
+        if (editable) emptyList() else source.lines.map(::AsmSourcePresentation)
     }
     val gutterMode = state.sourceGutterMode
     val characterWidthPx = with(LocalDensity.current) { fs.body.toPx() * MONOSPACE_CHARACTER_WIDTH }
@@ -3541,9 +3782,10 @@ private fun AsmSourceCanvas(
             index.addressAtlas.exactAt(source.id, lineIndex).firstOrNull()?.let { lineIndex to it }
         }.toMap()
     }
-    val currentCompiledAddresses = state.workspaceKind == AsmWorkspaceKind.PROJECT && !state.sourceBuildRequired
-    val compiledAddressesByLine = remember(currentCompiledAddresses, state.buildReport?.generatedAt, source.id) {
-        if (currentCompiledAddresses) state.buildReport?.symbols?.addressesFor(source.id).orEmpty() else emptyMap()
+    val currentCompiledAddresses = projectDocument && !state.sourceBuildRequired
+    val compiledAddressesByLine = remember(currentCompiledAddresses, state.buildReport?.generatedAt, moduleBuildReport, source.id) {
+        val report = state.buildReport?.takeIf { currentCompiledAddresses }
+        report?.symbols?.addressesFor(source.id).orEmpty()
     }
     val debugAddressesByLine = remember(state.buildReport?.generatedAt, source.id) {
         state.buildReport?.takeIf { it.succeeded }?.symbols?.addressesFor(source.id).orEmpty()
@@ -3560,18 +3802,18 @@ private fun AsmSourceCanvas(
     LaunchedEffect(pane.navigationSerial, source.id) {
         if (source.lines.isNotEmpty()) listState.revealItemIfNeeded(pane.lineIndex.coerceIn(source.lines.indices))
     }
-    val editorLines = remember(source, state.workspaceKind, settledSourceText, state.roomSourceInspection) {
-        if (state.workspaceKind == AsmWorkspaceKind.PROJECT) settledSourceText.lines() else source.lines
+    val editorLines = remember(source, editable, settledSourceText, state.roomSourceInspection) {
+        if (editable) settledSourceText.lines() else source.lines
     }
     var visualEditorLine by remember(pane.id, source.id, pane.navigationSerial, state.editSessionSerial, state.workspaceKind) {
         mutableStateOf(pane.lineIndex)
     }
-    val bankBudget = state.sourceBankBudget(source.id, visualEditorLine)
+    val bankBudget = if (libraryDocument) null else state.sourceBankBudget(source.id, visualEditorLine)
     // Links can depend on other banks, including ones absent from the startup index.
     val visualEditors = remember(index, source, editorLines, semanticIndex, visualEditorAddresses,
-        state.workspaceKind, state.sourceEditorLinks) {
+        projectDocument, state.sourceEditorLinks) {
         AsmVisualEditorResolver(source, editorLines, semanticIndex, visualEditorAddresses,
-            if (state.workspaceKind == AsmWorkspaceKind.PROJECT) ({ line -> state.sourceEditorLinks?.invoke(source.id, line).orEmpty() }) else null)
+            if (projectDocument) ({ line -> state.sourceEditorLinks?.invoke(source.id, line).orEmpty() }) else null)
     }
     val editorLinks = visualEditors.linksAt(visualEditorLine)
     val compiledOutput = remember(
@@ -3583,7 +3825,7 @@ private fun AsmSourceCanvas(
         state.romSpacePlan,
         state.compiledOutputFreshnessRevision,
     ) {
-        state.compiledOutputInspection(source.id, visualEditorLine, index)
+        if (libraryDocument) null else state.compiledOutputInspection(source.id, visualEditorLine, index)
     }
     val runtimeInspection = emulatorState?.debugCpu?.let { cpu ->
         state.runtimeDebugInspection(
@@ -3604,7 +3846,7 @@ private fun AsmSourceCanvas(
         editorLinks,
         runtimeInspection,
     ) {
-        if (isActivePane && state.workspaceKind == AsmWorkspaceKind.PROJECT) {
+        if (isActivePane && projectDocument && compiledOutput != null) {
             onToolContextChanged(
                 AsmSourceToolContext(
                     paneId = pane.id,
@@ -3634,9 +3876,9 @@ private fun AsmSourceCanvas(
                 }
             }, confirmButton = { TextButton(onClick = { visualEditorChoices = emptyList() }) { Text("Close") } })
     }
-    val roomSourceLinks = remember(index, semanticIndex, source, visualEditorLine, state.workspaceKind, settledSourceText, state.roomSourceInspection) {
+    val roomSourceLinks = remember(index, semanticIndex, source, visualEditorLine, projectDocument, settledSourceText, state.roomSourceInspection) {
         asmRoomSourceLinksAt(index, source, visualEditorLine, semanticIndex,
-            if (state.workspaceKind == AsmWorkspaceKind.PROJECT) settledSourceText else null)
+            if (projectDocument) settledSourceText else null)
     }
     val referenceLabel = remember(index, source.id, pane.lineIndex, pane.referenceSymbol) {
         index.label(pane.referenceSymbol)
@@ -3654,26 +3896,90 @@ private fun AsmSourceCanvas(
         referenceMacro?.let(index::usagesFor).orEmpty()
     }
     val isProjectModule = state.isProjectModule(source.id)
+    val isModule = isProjectModule || libraryDocument
+    val unsaved = state.hasUnsavedSourceChanges(source.id)
     var confirmRestoreOrDelete by remember(source.id) { mutableStateOf(false) }
     var showModuleSettings by remember(source.id) { mutableStateOf(false) }
+    var showCloneModule by remember(source.id) { mutableStateOf(false) }
     var showBankSettings by remember(source.id) { mutableStateOf(false) }
+    val moduleName = source.id.substringAfterLast('/').removeSuffix(".asm")
     if (showModuleSettings) {
+        val savedModule = remember(source.id, state.moduleLibrary.revision) {
+            !libraryDocument || state.moduleLibrary.read(source.id) != null
+        }
         AsmModuleSettingsDialog(
             title = "Module settings",
-            initialName = source.id.substringAfterLast('/').removeSuffix(".asm"),
+            initialName = moduleName,
             initialDescription = source.description,
             confirmLabel = "Apply",
             onDismiss = { showModuleSettings = false },
             onConfirm = { name, description ->
-                showModuleSettings = false
                 scope.launch {
-                    if (state.updateProjectModuleSettings(source.id, name, description)) onSaveProject()
+                    val changed = if (libraryDocument) state.updateLibraryModuleSettings(source.id, name, description)
+                    else state.updateProjectModuleSettings(source.id, name, description)
+                    if (changed) {
+                        showModuleSettings = false
+                        if (isProjectModule) onSaveProject()
+                    }
                 }
             },
-            destructiveLabel = "Delete module…",
+            destructiveLabel = "Delete".takeIf { savedModule },
             onDestructive = {
                 showModuleSettings = false
                 confirmRestoreOrDelete = true
+            },
+            confirmEnabled = savedModule && !unsaved && !state.busy,
+            error = state.error,
+            actions = {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(onClick = {
+                        state.dismissError()
+                        showModuleSettings = false
+                        showCloneModule = true
+                    }) { Text("Clone", fontSize = fs.body) }
+                    TextButton(onClick = { exportAsmModule(state, source.id) }) { Text("Export .asm", fontSize = fs.body) }
+                    if (unsaved) {
+                        TextButton(onClick = {
+                            state.discardSourceBuffer(source.id)
+                            showModuleSettings = false
+                        }) {
+                            Text("Discard unsaved changes", fontSize = fs.body)
+                        }
+                    }
+                }
+            },
+        )
+    }
+    if (showCloneModule) {
+        var destination by remember(source.id) {
+            mutableStateOf(if (libraryDocument) AsmModuleCollection.LIBRARY else AsmModuleCollection.PROJECT)
+        }
+        AsmModuleSettingsDialog(
+            title = "Clone module",
+            initialName = moduleName.take(75) + "_copy",
+            initialDescription = source.description,
+            confirmLabel = "Clone",
+            onDismiss = { showCloneModule = false },
+            onConfirm = { name, description ->
+                scope.launch {
+                    if (state.cloneModule(source.id, name, description, destination == AsmModuleCollection.LIBRARY)) {
+                        showCloneModule = false
+                    }
+                }
+            },
+            confirmEnabled = !state.busy,
+            error = state.error,
+            actions = {
+                if (state.hasProjectWorkspace) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(selected = destination == AsmModuleCollection.PROJECT,
+                            onClick = { destination = AsmModuleCollection.PROJECT })
+                        Text("Project ASM", fontSize = fs.body, modifier = Modifier.clickable { destination = AsmModuleCollection.PROJECT })
+                        RadioButton(selected = destination == AsmModuleCollection.LIBRARY,
+                            onClick = { destination = AsmModuleCollection.LIBRARY })
+                        Text("Module Library", fontSize = fs.body, modifier = Modifier.clickable { destination = AsmModuleCollection.LIBRARY })
+                    }
+                }
             },
         )
     }
@@ -3722,16 +4028,20 @@ private fun AsmSourceCanvas(
             onDismissRequest = { confirmRestoreOrDelete = false },
             title = {
                 Text(
-                    if (isProjectModule) "Delete project module?" else "Restore project baseline?",
+                    when {
+                        libraryDocument -> "Delete library module?"
+                        isProjectModule -> "Delete project module?"
+                        else -> "Restore project baseline?"
+                    },
                     fontSize = fs.heading,
                 )
             },
             text = {
                 Text(
-                    if (isProjectModule) {
-                        "This permanently removes ${source.displayName} from the project and its build order. Its saved and unsaved source will be discarded."
-                    } else {
-                        "This replaces the saved project copy of ${source.displayName} with its frozen project baseline, including the comments and names it started with. Unsaved changes in this file will also be discarded."
+                    when {
+                        libraryDocument -> "This permanently removes ${source.displayName} and its draft from the Module Library."
+                        isProjectModule -> "This permanently removes ${source.displayName} from the project and its build order. Its saved and unsaved source will be discarded."
+                        else -> "This replaces the saved project copy of ${source.displayName} with its frozen project baseline, including the comments and names it started with. Unsaved changes in this file will also be discarded."
                     },
                     fontSize = fs.body,
                 )
@@ -3740,12 +4050,15 @@ private fun AsmSourceCanvas(
                 Button(onClick = {
                     confirmRestoreOrDelete = false
                     scope.launch {
-                        val changed = if (isProjectModule) state.deleteProjectModule(source.id)
-                        else state.restoreOriginalSource(source.id)
-                        if (changed) onSaveProject()
+                        val changed = when {
+                            libraryDocument -> state.deleteLibraryModule(source.id)
+                            isProjectModule -> state.deleteProjectModule(source.id)
+                            else -> state.restoreOriginalSource(source.id)
+                        }
+                        if (changed && !libraryDocument) onSaveProject()
                     }
                 }, shape = ASM_CONTROL_SHAPE) {
-                    Text(if (isProjectModule) "Delete module" else "Restore baseline", fontSize = fs.body)
+                    Text(if (isModule) "Delete" else "Restore baseline", fontSize = fs.body)
                 }
             },
             dismissButton = {
@@ -3755,7 +4068,7 @@ private fun AsmSourceCanvas(
     }
     val saveSource: () -> Unit = {
         scope.launch {
-            if (state.saveSource(source.id)) onSaveProject()
+            if (state.saveSource(source.id) && !libraryDocument) onSaveProject()
         }
     }
     Column(
@@ -3771,7 +4084,8 @@ private fun AsmSourceCanvas(
         AsmNavigationHeader(
             state,
             source.displayName,
-            source.description,
+            if (libraryDocument) listOfNotNull("Module Library", source.description.takeIf(String::isNotEmpty)).joinToString(" · ")
+            else source.description,
             trailing = "",
             active = isActivePane,
             actions = {
@@ -3779,13 +4093,20 @@ private fun AsmSourceCanvas(
                     AsmSourceBankChip(budget) { onOpenRomSpaceBank(budget.bank) }
                 }
                 AsmDocumentFindButton(find::show)
-                if (state.workspaceKind == AsmWorkspaceKind.PROJECT) {
+                if (libraryDocument) {
+                    val added = state.installedProjectModule(source.id) != null
+                    TextButton(
+                        onClick = { scope.launch { state.addModuleToProject(source.id) } },
+                        enabled = !added && state.hasProjectWorkspace && !state.busy,
+                    ) { Text(if (added) "Added to Project" else "Add to Project", fontSize = fs.detail, softWrap = false) }
+                }
+                if (editable) {
                     AsmSourceToolbarActions(
                         state = state,
                         source = source,
                         onSave = saveSource,
-                        onEditModuleSettings = if (isProjectModule) ({ showModuleSettings = true }) else null,
-                        onOpenBankSettings = if (isProjectModule) null else ({ showBankSettings = true }),
+                        onEditModuleSettings = if (isModule) ({ state.dismissError(); showModuleSettings = true }) else null,
+                        onOpenBankSettings = if (isModule) null else ({ showBankSettings = true }),
                         onClosePane = if (state.hasSourceSplit) ({ state.closeSourcePane(pane.id) }) else null,
                     )
                 }
@@ -3797,7 +4118,7 @@ private fun AsmSourceCanvas(
             val column = presentedLines.getOrNull(match.line)?.displayOffset(match.column) ?: match.column
             scope.launch { horizontal.scrollTo(((column - 8).coerceAtLeast(0) * characterWidthPx).toInt()) }
         }, closeFind, findMatches = ::findAsmPresentedDocumentText)
-        if (state.workspaceKind == AsmWorkspaceKind.PROJECT) {
+        if (editable) {
             state.roomSourceInspection?.takeIf { it.fileId == source.id && it.automaticEdit != null }?.let {
                 Text("This room data is ready to edit and syncs with the visual editor. Opening this view changes nothing.",
                     fontSize = fs.detail, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -3813,6 +4134,7 @@ private fun AsmSourceCanvas(
                 state = state,
                 pane = pane,
                 source = source,
+                analysisIndex = index,
                 romParser = romParser,
                 onBuild = onBuildProject,
                 onRun = onRunInEmulator,
@@ -3825,6 +4147,7 @@ private fun AsmSourceCanvas(
                 emulatorState = emulatorState,
                 debugAddressesByLine = debugAddressesByLine,
                 debugMappingFresh = debugMappingFresh,
+                moduleBuildReport = moduleBuildReport,
                 modifier = Modifier.weight(1f).fillMaxWidth().background(codeBackground()),
             )
         } else {
@@ -3957,6 +4280,7 @@ private fun AsmBottomToolWindow(
     onOpenRomSpaceBank: (Int) -> Unit,
     requestedHeightDp: Float,
     onHeightChange: (Float) -> Unit,
+    libraryFileId: String? = null,
 ) {
     val fs = LocalEditorTheme.current.fontSize.value
     val density = LocalDensity.current
@@ -3967,6 +4291,14 @@ private fun AsmBottomToolWindow(
     val firstError = orderedDiagnostics.firstOrNull {
         it.severity == AsmDiagnosticSeverity.ERROR && state.diagnosticPresentation(it).navigable
     }
+    val library = libraryFileId != null
+    val buildStatus = if (library) when {
+        state.assemblingLibraryFileId == libraryFileId -> AsmProjectBuildStatus.BUILDING
+        report?.succeeded == true -> AsmProjectBuildStatus.SUCCEEDED
+        report != null -> AsmProjectBuildStatus.FAILED
+        else -> AsmProjectBuildStatus.IDLE
+    } else state.projectBuildStatus
+    val buildOutput = if (library) report?.output.orEmpty() else state.projectBuildOutput
     val failed = errors > 0 || report?.succeeded == false && (report.validationOnly.not() || errors > 0)
     var selectedTab by remember(state) { mutableStateOf(AsmBottomToolTab.PROBLEMS) }
     var expanded by remember(state) { mutableStateOf(failed || warnings > 0) }
@@ -3980,16 +4312,16 @@ private fun AsmBottomToolWindow(
         }
     }
     LaunchedEffect(state.buildProblemsRequestSerial) {
-        if (state.buildProblemsRequestSerial != handledProblemsRequest) {
+        if (!library && state.buildProblemsRequestSerial != handledProblemsRequest) {
             handledProblemsRequest = state.buildProblemsRequestSerial
             selectedTab = AsmBottomToolTab.PROBLEMS
             expanded = true
         }
     }
-    LaunchedEffect(state.buildOutputRequestSerial, state.projectBuildStatus) {
+    LaunchedEffect(state.buildOutputRequestSerial, buildStatus) {
         if (
-            state.buildOutputRequestSerial != handledBuildOutputRequest ||
-            state.projectBuildStatus == AsmProjectBuildStatus.BUILDING
+            (!library && state.buildOutputRequestSerial != handledBuildOutputRequest) ||
+            buildStatus == AsmProjectBuildStatus.BUILDING
         ) {
             handledBuildOutputRequest = state.buildOutputRequestSerial
             selectedTab = AsmBottomToolTab.BUILD_OUTPUT
@@ -3997,7 +4329,7 @@ private fun AsmBottomToolWindow(
         }
     }
     LaunchedEffect(state.debuggerRequestSerial) {
-        if (state.debuggerRequestSerial != handledDebuggerRequest) {
+        if (!library && state.debuggerRequestSerial != handledDebuggerRequest) {
             handledDebuggerRequest = state.debuggerRequestSerial
             selectedTab = AsmBottomToolTab.DEBUGGER
             expanded = true
@@ -4095,14 +4427,14 @@ private fun AsmBottomToolWindow(
                         },
                     )
                     AsmBottomToolTabButton(
-                        label = when (state.projectBuildStatus) {
+                        label = when (buildStatus) {
                             AsmProjectBuildStatus.IDLE -> "Build Output"
                             AsmProjectBuildStatus.BUILDING -> "Build Output · Building…"
                             AsmProjectBuildStatus.SUCCEEDED -> "Build Output · Succeeded"
                             AsmProjectBuildStatus.FAILED -> "Build Output · Failed"
                         },
                         selected = selectedTab == AsmBottomToolTab.BUILD_OUTPUT,
-                        color = when (state.projectBuildStatus) {
+                        color = when (buildStatus) {
                             AsmProjectBuildStatus.FAILED -> MaterialTheme.colorScheme.error
                             AsmProjectBuildStatus.SUCCEEDED -> Color(0xFF24B39B)
                             else -> MaterialTheme.colorScheme.primary
@@ -4112,7 +4444,7 @@ private fun AsmBottomToolWindow(
                             expanded = true
                         },
                     )
-                    AsmBottomToolTabButton(
+                    if (!library) AsmBottomToolTabButton(
                         label = "Compiled Output",
                         selected = selectedTab == AsmBottomToolTab.COMPILED_OUTPUT,
                         enabled = toolContext != null,
@@ -4121,7 +4453,7 @@ private fun AsmBottomToolWindow(
                             expanded = true
                         },
                     )
-                    AsmBottomToolTabButton(
+                    if (!library) AsmBottomToolTabButton(
                         label = buildString {
                             append("Debugger")
                             val breakpoints = emulatorState?.executionBreakpoints?.size ?: 0
@@ -4143,7 +4475,7 @@ private fun AsmBottomToolWindow(
                             report = report,
                             diagnostics = orderedDiagnostics,
                         )
-                        AsmBottomToolTab.BUILD_OUTPUT -> state.projectBuildOutput.joinToString("\n")
+                        AsmBottomToolTab.BUILD_OUTPUT -> buildOutput.joinToString("\n")
                         else -> ""
                     }
                     if (copyAllText.isNotBlank()) {
@@ -4166,8 +4498,8 @@ private fun AsmBottomToolWindow(
                             modifier = Modifier.weight(1f).fillMaxWidth(),
                         )
                         AsmBottomToolTab.BUILD_OUTPUT -> AsmBuildOutputContent(
-                            status = state.projectBuildStatus,
-                            output = state.projectBuildOutput,
+                            status = buildStatus,
+                            output = buildOutput,
                             modifier = Modifier.weight(1f).fillMaxWidth(),
                         )
                         AsmBottomToolTab.COMPILED_OUTPUT -> toolContext?.let { context ->
@@ -5812,7 +6144,7 @@ private fun AsmSourceToolbarActions(
         if (openSettings != null) {
             IconButton(
                 onClick = openSettings,
-                enabled = (onOpenBankSettings != null || !unsaved) && !state.busy,
+                enabled = !state.busy,
                 modifier = Modifier.size(32.dp),
             ) {
                 Icon(
@@ -5844,7 +6176,7 @@ private fun AsmLiveSourceDiagnosticsEffect(
     indexedMacros: List<AsmMacro>,
     inactiveModuleFileIds: Set<String>,
 ) {
-    val revision = state.sourceBufferRevision
+    val revision = state.sourceRevision(fileId)
     LaunchedEffect(fileId, revision, analysisIndex, indexedMacros, inactiveModuleFileIds, state.roomSourceInspection) {
         delay(ASM_LIVE_DIAGNOSTIC_DELAY_MS)
         val text = state.sourceEditorText(fileId)
@@ -5872,6 +6204,7 @@ private fun AsmEditableSourcePane(
     state: AsmWorkspaceState,
     pane: AsmSourcePaneState,
     source: AsmSourceFile,
+    analysisIndex: AsmReferenceIndex,
     romParser: RomParser?,
     onBuild: (() -> Unit)?,
     onRun: (() -> Unit)?,
@@ -5884,9 +6217,11 @@ private fun AsmEditableSourcePane(
     emulatorState: EmulatorWorkspaceState?,
     debugAddressesByLine: Map<Int, Int>,
     debugMappingFresh: Boolean,
+    moduleBuildReport: AsmBuildReport?,
     modifier: Modifier,
 ) {
     val fs = LocalEditorTheme.current.fontSize.value
+    val libraryDocument = state.isLibraryModule(source.id)
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     var totalLineCount by remember(source.id, state.editSessionSerial, state.roomSourceInspection) {
@@ -6099,9 +6434,8 @@ private fun AsmEditableSourcePane(
     val inactiveModuleFileIds = remember(state.disabledProjectModuleFileIds, source.id) {
         state.disabledProjectModuleFileIds - source.id
     }
-    val analysisIndex = state.workspace?.index
     val indexedMacros = remember(analysisIndex, inactiveModuleFileIds) {
-        analysisIndex?.macros.orEmpty().filterNot { it.fileId in inactiveModuleFileIds }
+        analysisIndex.availableMacros.filterNot { it.fileId in inactiveModuleFileIds }
     }
     AsmLiveSourceDiagnosticsEffect(state, source.id, analysisIndex, indexedMacros, inactiveModuleFileIds)
     val completionResult = remember(
@@ -6109,13 +6443,13 @@ private fun AsmEditableSourcePane(
         fieldValue.selection,
         completionExplicit,
         completionFromTyping,
-        state.workspace?.index,
+        analysisIndex,
         source.id,
         page.startLine,
     ) {
         if (!fieldValue.selection.collapsed || (!completionExplicit && !completionFromTyping)) {
             null
-        } else state.workspace?.index?.let { completionIndex ->
+        } else analysisIndex.let { completionIndex ->
             AsmCompletionEngine.complete(
                 index = completionIndex,
                 fileId = source.id,
@@ -6134,11 +6468,11 @@ private fun AsmEditableSourcePane(
     val macroCallHint = remember(
         fieldValue.text,
         fieldValue.selection,
-        state.workspace?.index,
+        analysisIndex,
         inactiveModuleFileIds,
     ) {
         if (!fieldValue.selection.collapsed) null
-        else state.workspace?.index?.let { completionIndex ->
+        else analysisIndex.let { completionIndex ->
             AsmMacroCallAnalyzer.hint(
                 index = completionIndex,
                 text = fieldValue.text,
@@ -6198,7 +6532,7 @@ private fun AsmEditableSourcePane(
         val offset = presentation.sourceOffset(layout.getOffsetForPosition(position))
         asmOpenEditableReference(
             state = state,
-            index = state.workspace?.index,
+            index = analysisIndex,
             fileId = source.id,
             pageText = fieldValue.text,
             requestedOffset = offset,
@@ -6249,13 +6583,16 @@ private fun AsmEditableSourcePane(
     }
     val diagnosticPageLines = remember(
         state.buildReport?.generatedAt,
+        moduleBuildReport,
         state.liveDiagnostics,
         source.id,
         page.startLine,
         lineCount,
     ) {
         buildMap<Int, AsmDiagnosticSeverity> {
-            state.displayedDiagnostics.forEach { diagnostic ->
+            val diagnostics = if (libraryDocument) state.liveDiagnostics + moduleBuildReport?.diagnostics.orEmpty()
+            else state.displayedDiagnostics
+            diagnostics.forEach { diagnostic ->
                 val lineIndex = diagnostic.lineIndex ?: return@forEach
                 if (diagnostic.fileId != source.id || lineIndex !in page.startLine until (page.startLine + lineCount)) {
                     return@forEach
@@ -6267,6 +6604,9 @@ private fun AsmEditableSourcePane(
                 }
             }
         }
+    }
+    val moduleAddresses = remember(moduleBuildReport, source.id) {
+        moduleBuildReport?.takeIf(AsmBuildReport::succeeded)?.symbols?.addressesFor(source.id).orEmpty()
     }
     val selectedLineColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
     val runtimeLineColor = Color(0xFFFFC857).copy(alpha = 0.18f)
@@ -6362,8 +6702,8 @@ private fun AsmEditableSourcePane(
         hoverColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.78f),
     )
     val syntaxColors = asmEditSyntaxColors()
-    val sourceHighlighter = remember(syntaxColors, state.workspace?.index, source.id, page.startLine) {
-        AsmEditableHighlighter(syntaxColors, state.workspace?.index, source.id, page.startLine)
+    val sourceHighlighter = remember(syntaxColors, analysisIndex, source.id, page.startLine) {
+        AsmEditableHighlighter(syntaxColors, analysisIndex, source.id, page.startLine)
     }
     val transformedSource = remember(
         presentation,
@@ -6513,7 +6853,9 @@ private fun AsmEditableSourcePane(
                     modifier = Modifier.width(numberWidth).padding(end = 10.dp).testTag("asm-source-line-numbers-${pane.id}"),
                 )
                 if (gutterMode.addresses) Text(
-                    presentation.originalAddresses.joinToString("\n") { it.orEmpty() },
+                    presentation.originalAddresses.mapIndexed { index, recorded ->
+                        moduleAddresses[page.startLine + index]?.let(::formatSnesAddress) ?: recorded.orEmpty()
+                    }.joinToString("\n"),
                     fontSize = fs.body,
                     lineHeight = lineHeight,
                     fontFamily = FontFamily.Monospace,
@@ -6550,7 +6892,7 @@ private fun AsmEditableSourcePane(
                                     state.redoSourceEdit(source.id)
                                 })
                                 addAll(asmVisualEditorContextMenuItems(visualEditorLinksAt(contextLine), onOpenVisualEditors))
-                                addAll(asmDebuggerContextMenuItems(
+                                if (!libraryDocument) addAll(asmDebuggerContextMenuItems(
                                     address = debugAddressesByLine[contextLine],
                                     available = emulatorState?.cpuDebugAvailable == true,
                                     mappingFresh = debugMappingFresh,
@@ -6590,7 +6932,7 @@ private fun AsmEditableSourcePane(
                                 ContextMenuItem("Go to Definition\t$ASM_MODIFIER_LABEL+D") {
                                     asmOpenEditableReference(
                                         state = state,
-                                        index = state.workspace?.index,
+                                        index = analysisIndex,
                                         fileId = source.id,
                                         pageText = fieldValue.text,
                                         requestedOffset = contextMenuOffset ?: fieldValue.selection.end,
@@ -6602,7 +6944,7 @@ private fun AsmEditableSourcePane(
                                 ContextMenuItem("Find Usages\t$ASM_MODIFIER_LABEL+U") {
                                     asmShowEditableUsages(
                                         state = state,
-                                        index = state.workspace?.index,
+                                        index = analysisIndex,
                                         fileId = source.id,
                                         pageText = fieldValue.text,
                                         requestedOffset = contextMenuOffset ?: fieldValue.selection.end,
@@ -6612,7 +6954,7 @@ private fun AsmEditableSourcePane(
                                 )
                                 val renameReference = contextSymbol
                                 renameReference?.let { renameCandidate ->
-                                    addAll(asmSymbolRenameContextMenuItems(state.workspaceKind, renameCandidate) {
+                                    addAll(asmSymbolRenameContextMenuItems(state.workspaceKind, renameCandidate, libraryDocument) {
                                         renameTarget = renameCandidate
                                         renameName = renameCandidate.token
                                         renamePlan = null
@@ -6684,7 +7026,7 @@ private fun AsmEditableSourcePane(
                                 commandDown && event.key == Key.U -> {
                                     asmShowEditableUsages(
                                         state = state,
-                                        index = state.workspace?.index,
+                                        index = analysisIndex,
                                         fileId = source.id,
                                         pageText = fieldValue.text,
                                         requestedOffset = fieldValue.selection.end,
@@ -6694,19 +7036,19 @@ private fun AsmEditableSourcePane(
                                 commandDown && event.key == Key.D -> {
                                     asmOpenEditableReference(
                                         state = state,
-                                        index = state.workspace?.index,
+                                        index = analysisIndex,
                                         fileId = source.id,
                                         pageText = fieldValue.text,
                                         requestedOffset = fieldValue.selection.end,
                                         pageStartLine = page.startLine,
                                     )
                                 }
-                                commandDown && event.key == Key.B -> {
-                                    if (!state.busy && !state.previewBusy) onBuild?.invoke()
+                                onBuild != null && commandDown && event.key == Key.B -> {
+                                    if (!state.busy && !state.previewBusy) onBuild()
                                     true
                                 }
-                                commandDown && event.key == Key.R -> {
-                                    if (!state.busy && !state.previewBusy) onRun?.invoke()
+                                onRun != null && commandDown && event.key == Key.R -> {
+                                    if (!state.busy && !state.previewBusy) onRun()
                                     true
                                 }
                                 completionVisible && event.key == Key.DirectionDown -> {
@@ -6744,7 +7086,7 @@ private fun AsmEditableSourcePane(
                                 ?.let { position -> fieldLayout?.takeIf { it.layoutInput.text.text == presentation.text }
                                     ?.getOffsetForPosition(position)?.let(presentation::sourceOffset) }
                             hoveredEditableLink = offset != null && asmEditableReferenceIsNavigable(
-                                index = state.workspace?.index,
+                                index = analysisIndex,
                                 fileId = source.id,
                                 pageText = fieldValue.text,
                                 requestedOffset = offset,
@@ -6807,7 +7149,7 @@ private fun AsmEditableSourcePane(
                             val offset = presentation.sourceOffset(layout.getOffsetForPosition(change.position))
                             if (asmOpenEditableReference(
                                     state = state,
-                                    index = state.workspace?.index,
+                                    index = analysisIndex,
                                     fileId = source.id,
                                     pageText = fieldValue.text,
                                     requestedOffset = offset,
@@ -7096,7 +7438,7 @@ internal fun asmEditableReferenceIsNavigable(
     if (AsmLibrary.directive(token) != null) return true
     if (token.startsWith('"') && sourceIndex.resolveAsset(token.removeSurrounding("\"")) != null) return true
     if (token.startsWith('$')) {
-        val resolution = parseAsmAddressQuery(token)?.let(sourceIndex.addressAtlas::resolve)
+        val resolution = parseAsmAddressQuery(token)?.let(sourceIndex::resolveAddress)
         if (
             resolution != null &&
             (resolution.exactSourceAnchors.isNotEmpty() ||
@@ -7138,7 +7480,7 @@ internal fun asmOpenEditableReference(
     }
     if (token?.startsWith('$') == true) {
         val address = parseAsmAddressQuery(token)
-        val resolution = address?.let(sourceIndex.addressAtlas::resolve)
+        val resolution = address?.let(sourceIndex::resolveAddress)
         if (
             address != null && resolution != null &&
             (resolution.exactSourceAnchors.isNotEmpty() ||
@@ -7370,9 +7712,10 @@ internal data class AsmEditableSymbolReference(val lineIndex: Int, val token: St
 internal fun asmSymbolRenameContextMenuItems(
     workspaceKind: AsmWorkspaceKind,
     reference: AsmEditableSymbolReference?,
+    libraryDocument: Boolean = false,
     onRename: () -> Unit,
 ): List<ContextMenuItem> = if (
-    workspaceKind == AsmWorkspaceKind.PROJECT &&
+    (workspaceKind == AsmWorkspaceKind.PROJECT || libraryDocument) &&
     reference?.token?.matches(Regex("[A-Za-z_][A-Za-z0-9_]*")) == true
 ) listOf(ContextMenuItem("Rename Symbol…", onRename)) else emptyList()
 
