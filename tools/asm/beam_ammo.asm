@@ -194,7 +194,7 @@ CollectExpansion:
     lda.l $8489C2               ; missile pickup's configured fanfare duration
     jsl $82E118                 ; resume room music after the fanfare
     lda.w #$0020
-    jsl $858080                 ; Beam Ammo Expansion message
+    jsl $858080                 ; Beam Expanded message
     ply
     plx
     iny
@@ -218,11 +218,12 @@ org $859C00
 org $859CC0
     dw $8436,$8289,$9DC0
 org $859CCA
-    dw $9E80
+    dw BeamRefillTilemapEnd
 org $859D80
     incbin "expansion_message.bin"
 org $859DC0
     incbin "refill_message.bin"
+BeamRefillTilemapEnd:
 
 ; Give the refill box the short native station delay, even when item fanfares
 ; use a different configured delay. Preserve the vanilla save-complete case.
@@ -529,8 +530,9 @@ org $86EEB7
     dw $0009
 org $86EEC1
     dw DropLists
-org $86EF42
-    jsr SelectPickup
+org $86EF3E
+    jsr SelectSpawnedPickup
+    nop #4
 org $86EF48
     dw $0009
 org $86EF52
@@ -540,7 +542,27 @@ org $86F028
 org $86F08F
     dw CollectPickup
 
+; Golden Torizo's vanilla death routine passes Bomb Torizo's header.
+org $A0BAFA
+    lda.w #$EF7F
+
+; These encounters start an escape instead of calling a death-drop routine.
+org $A6C131
+    jsl CeresRidleyReward
+org $A9B30F
+    jsl MotherBrainReward
+
 org $86F600
+SelectSpawnedPickup:
+    ; X points to the projectile definition here. Y is the new projectile slot.
+    phx
+    tyx
+    sta.l $7EF3C8,x
+    jsr SelectPickup
+    plx
+    cmp.w #$0000
+    rts
+
 SelectPickup:
     jsr $F106                    ; vanilla drop and health hysteresis
     cmp.w #$0006
@@ -636,6 +658,43 @@ CollectBeamDrop:
     lda.w #$0003
     jsl $8090C1
     rts
+
+CeresRidleyReward:
+    jsl $8081A6                 ; original SetBossBitsInAForCurrentArea
+    php
+    rep #$20
+    pha
+    lda.w #$E13F
+    bra SpawnEscapeReward
+
+MotherBrainReward:
+    jsl $8081A6
+    php
+    rep #$20
+    pha
+    lda.w #$EC7F
+SpawnEscapeReward:
+    ; Drop at Samus so the reward is reachable when the timer starts.
+    pha
+    lda.b $12
+    pha
+    lda.b $14
+    pha
+    lda.l $7E0AF6
+    sta.b $12
+    lda.l $7E0AFA
+    sta.b $14
+    lda $05,s                   ; enemy header saved below the two coordinates
+    jsl $A0920E                 ; Spawn_Enemy_Drops preserves X and Y
+    pla
+    sta.b $14
+    pla
+    sta.b $12
+    pla
+    pla
+    plp
+    rtl
+warnpc $86F800
 
 ; Unused dust-cloud duplicates of the energy pickup spritemaps.
 org $8DB281

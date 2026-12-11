@@ -14,10 +14,12 @@ import com.supermetroid.editor.rom.EnvironmentalTemperatureMenuPatch
 import com.supermetroid.editor.rom.BabyMetroidPatch
 import com.supermetroid.editor.rom.BeamAmmoPatch
 import com.supermetroid.editor.rom.LZ5Compressor
+import com.supermetroid.editor.rom.LongBeamPatch
 import com.supermetroid.editor.rom.MinimapData
 import com.supermetroid.editor.rom.PaletteEffects
 import com.supermetroid.editor.rom.RomConstants
 import com.supermetroid.editor.rom.RomParser
+import com.supermetroid.editor.rom.RomWriteConflictException
 import com.supermetroid.editor.rom.RomWritePreconditionException
 import com.supermetroid.editor.rom.RoomNamePauseMapPatch
 import com.supermetroid.editor.rom.SaveLoadHeatProtectionPatch
@@ -993,6 +995,12 @@ class SmeditBuildServiceTest {
         assertEquals(listOf(0x3F, 0xDC, 96, 0), migratedTable.subList(6, 10))
         assertEquals(bundled.writes.filterNot { it === table }, legacyWrites.filterNot { it.offset == configPc.toLong() })
 
+        val refillEnd = bundled.writes.single { it.offset == 0x029CCAL }
+        val oldMessage = bundled.copy(writes = bundled.writes.map {
+            if (it === refillEnd) it.copy(bytes = listOf(0x80, 0x9E)) else it
+        }.toMutableList())
+        assertEquals(listOf(0x00, 0x9E), BeamAmmoPatch.writes(oldMessage).single { it.offset == refillEnd.offset }.bytes)
+
         val custom = service.buildPatch(request(mapOf(
             BeamAmmoPatch.SMALL_DROP_AMMO to 4,
             BeamAmmoPatch.BIG_DROP_AMMO to 300,
@@ -1425,6 +1433,67 @@ class SmeditBuildServiceTest {
         assertTrue(result.report.applied.any { it.identifier == "request_item_placements" })
         assertEquals(0xF700, result.romBytes.readWord(parser.snesToPc(0x90A353)))
         assertEquals(0xFF, result.romBytes[parser.snesToPc(0x90FFE3)].toInt() and 0xFF)
+    }
+
+    @Test
+    fun `long beam encodes its default and configured range in patch-only builds`() {
+        val service = SmeditBuildService()
+        fun request(config: Map<String, Int> = emptyMap()) = SmeditBuildRequest(
+            patches = mapOf("long_beam" to SmeditPatchRequest(config = config)),
+        )
+        val rom = ByteArray(0x300000)
+        val configPc = 0x027C00
+        for ((config, pixels) in listOf(emptyMap<String, Int>() to 96, mapOf("range_pixels" to 255) to 255)) {
+            applyIps(rom, service.buildPatch(request(config)).ipsPatchBytes)
+            assertEquals(pixels * 256, rom.readWord(configPc))
+            assertEquals(0, rom.readWord(configPc + 2))
+            assertEquals(pixels * 181, rom.readWord(configPc + 4))
+        }
+        assertFailsWith<IllegalArgumentException> { service.buildPatch(request(mapOf("range_pixels" to 0))) }
+        assertFailsWith<IllegalArgumentException> { service.buildPatch(request(mapOf("range_pixels" to 256))) }
+        assertFailsWith<RomWriteConflictException> {
+            service.buildPatch(request().copy(rawWrites = listOf(SmeditRawWriteRequest(pcOffset = 0x082F2B, bytes = listOf(0xEA)))))
+        }
+    }
+
+    @Test
+    fun `long beam verifies the original movement hook`() {
+        val original = TestRomHelper.loadRomBytes() ?: return
+        val patches = SmeditPatchCatalog.defaultPatches()
+        patches.single { it.id == LongBeamPatch.PATCH_ID }.compatibleRomHashes.clear()
+        original[0x082F2B] = 0xEA.toByte()
+        assertFailsWith<RomWritePreconditionException> {
+            SmeditBuildService(patches).build(original, SmeditBuildRequest(patches = mapOf("long_beam" to SmeditPatchRequest())))
+        }
+    }
+
+    @Test
+    fun `long beam places all forms beside the other bundled item patches`() {
+        val original = TestRomHelper.loadRomBytes() ?: return
+        val slots = LongBeamPatch.Slot.entries
+        val config = mapOf("range_pixels" to 56, slots[1].enabledKey to 1, slots[2].enabledKey to 1,
+            slots[1].paletteKey to LongBeamPatch.Palette.ROSE.ordinal)
+        val request = SmeditBuildRequest(
+            patches = mapOf("long_beam" to SmeditPatchRequest(config = config, longBeamNames = mapOf(slots[1].id to "Rose Beam"))) +
+                listOf("beam_ammo", "spider_ball", "hyper_beam_item").associateWith { SmeditPatchRequest() },
+            items = listOf("visible", "chozo", "hidden").mapIndexed { index, kind ->
+                val item = if (index == 1) "Rose Beam" else slots[index].id
+                SmeditItemPlacementRequest(item = item, roomId = 0x91F8, x = 76 + index, y = 76, kind = kind)
+            },
+        )
+        val service = SmeditBuildService()
+        val result = service.build(original, request)
+        val parser = RomParser(result.romBytes)
+        val placements = parser.getAllPlmEntriesForRoom(0x91F8).filter { LongBeamPatch.slotForPlm(it.id) != null }
+        assertEquals(setOf(0xFA00, 0xFC84, 0xFD48), placements.map { it.id }.toSet())
+        assertEquals(3, placements.map { it.param }.distinct().size)
+        assertEquals(56 * 256, result.romBytes.readWord(parser.snesToPc(0x84FC00)))
+        val chozoScript = result.romBytes.readWord(parser.snesToPc(0x84FC86))
+        assertEquals(0xF700, result.romBytes.readWord(parser.snesToPc(0x840000 or (chozoScript + 2))))
+        assertFailsWith<IllegalArgumentException> { service.build(original, request.copy(patches = request.patches - "long_beam")) }
+        assertFailsWith<IllegalArgumentException> {
+            service.build(original, request.copy(patches = request.patches + ("long_beam" to SmeditPatchRequest(config = config - slots[2].enabledKey, longBeamNames = mapOf(slots[1].id to "Rose Beam")))))
+        }
     }
 
     @Test

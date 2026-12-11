@@ -39,6 +39,7 @@ internal fun selectEnemyTuning(speciesId: Int, section: AsmEnemyTuningSection) {
     tuningSelection.value = speciesId to (tuningSelection.value.second + 1)
 }
 internal fun selectedEnemyTuningSpecies(): Int = tuningSelection.value.first
+internal fun enemyTuningSelection(): Pair<Int, Int> = tuningSelection.value
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable

@@ -93,9 +93,9 @@ internal fun patchSettingsDifferFromBaseline(patch: SmPatch, parser: RomParser?)
         "enemy_stats" -> ENEMY_DEFS.flatMap { enemy -> listOf(
             "${enemy.key}_hp" to (word((0xA00000 or enemy.speciesId) + 4) ?: enemy.defaultHp),
             "${enemy.key}_dmg" to (word((0xA00000 or enemy.speciesId) + 6) ?: enemy.defaultDamage)) }.toMap()
-        "enemy_drops" -> ENEMY_DEFS.flatMap { enemy ->
-            val table = readDropTable(parser, enemy.speciesId)
-            DROP_SLOTS.map { "${enemy.key}_drop${it.index}" to (table?.get(it.index) ?: 0) }
+        "enemy_drops" -> ENEMY_DROP_KEYS.flatMap { (speciesId, key) ->
+            val table = readDropTable(parser, speciesId)
+            DROP_SLOTS.map { "${key}_drop${it.index}" to (table?.get(it.index) ?: 0) }
         }.toMap()
         "enemy_vuln" -> ENEMY_DEFS.flatMap { enemy ->
             val table = readResistanceTable(parser, enemy.speciesId)

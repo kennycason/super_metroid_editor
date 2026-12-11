@@ -24,6 +24,7 @@ object BeamAmmoPatch {
     const val PLACEMENT_DEPENDENCY = "Enable Lo Beam or remove the placed Beam Ammo expansions and refill stations before building."
 
     private const val MAX_DROP_RECORDS = 192
+    private const val REFILL_TILEMAP_END_PC = 0x029CCAL
     private const val DROP_WEIGHTS_OFFSET = 6
     private const val SMALL_DROP_AMOUNT_OFFSET = DROP_WEIGHTS_OFFSET + MAX_DROP_RECORDS * 4 + 2
     private const val BIG_DROP_AMOUNT_OFFSET = SMALL_DROP_AMOUNT_OFFSET + 2
@@ -54,9 +55,9 @@ object BeamAmmoPatch {
     fun writes(patch: SmPatch): List<PatchWrite> {
         require(patch.id == PATCH_ID && patch.configValue == null) { "Lo Beam requires the bundled patch and named settings." }
         val data = patch.configData.orEmpty()
-        // Older projects store the bundled IPS with hard-coded pickup routines.
-        // Use the current payload while keeping the project's named settings.
-        val writes = if (patch.writes.any { it.offset == CONFIG_PC.toLong() && it.bytes.size == SMALL_DROP_AMOUNT_OFFSET }) {
+        // Older bundled snapshots have a three-row refill message. Upgrade
+        // the payload while keeping the project's named settings.
+        val writes = if (patch.writes.none { it.offset == REFILL_TILEMAP_END_PC && it.bytes == listOf(0x00, 0x9E) }) {
             bundledWrites
         } else patch.writes
         val table = checkNotNull(writes.singleOrNull { it.offset == CONFIG_PC.toLong() && it.bytes.size == CONFIG_SIZE }) {

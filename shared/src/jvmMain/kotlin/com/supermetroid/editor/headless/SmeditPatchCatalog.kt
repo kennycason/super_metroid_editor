@@ -7,6 +7,7 @@ import com.supermetroid.editor.data.withVanillaHexPatchPreconditions
 import com.supermetroid.editor.rom.EnvironmentalDamagePatch
 import com.supermetroid.editor.rom.BabyMetroidPatch
 import com.supermetroid.editor.rom.BeamAmmoPatch
+import com.supermetroid.editor.rom.LongBeamPatch
 import com.supermetroid.editor.rom.RoomNamePauseMapPatch
 import com.supermetroid.editor.rom.SaveLoadHeatProtectionPatch
 import com.supermetroid.editor.rom.SuitPatches
@@ -127,6 +128,7 @@ object SmeditPatchCatalog {
             CONTROLLER_CONFIG_TYPE,
             BabyMetroidPatch.CONFIG_TYPE,
             BeamAmmoPatch.CONFIG_TYPE,
+            LongBeamPatch.CONFIG_TYPE,
             EnvironmentalDamagePatch.CONFIG_TYPE,
         ) + HEADLESS_BOSS_BEHAVIOR_CONFIG_TYPES
 
@@ -141,6 +143,7 @@ object SmeditPatchCatalog {
             enemyStatsSchema(),
             enemyDropsSchema(),
             beamAmmoSchema(),
+            longBeamSchema(),
             enemyVulnerabilitySchema(),
             bossStatsSchema(),
             hyperBeamSchema(),
@@ -743,7 +746,7 @@ object SmeditPatchCatalog {
             headlessSupported = true,
             supportsPatchOnly = false,
             requiresRom = true,
-            fields = HEADLESS_ENEMY_DEFS.flatMap { enemy ->
+            fields = HEADLESS_DROP_ENEMIES.flatMap { enemy ->
                 HEADLESS_DROP_SLOTS.map { slot ->
                     intField(
                         key = "${enemy.key}_drop${slot.index}",
@@ -763,7 +766,7 @@ object SmeditPatchCatalog {
             configType = BeamAmmoPatch.CONFIG_TYPE,
             patchId = BeamAmmoPatch.PATCH_ID,
             name = "Lo Beam",
-            description = "Sets starting capacity and ammo granted by expansions and pickups. Small and big pickup weights for each enemy must total at most 255.",
+            description = "Sets beam ammo amounts and pickup odds. The small and big weights divide a separate 255-point roll. The remaining points keep the normal drop.",
             headlessSupported = true,
             supportsPatchOnly = true,
             requiresRom = false,
@@ -772,10 +775,40 @@ object SmeditPatchCatalog {
                 intField(BeamAmmoPatch.EXPANSION_AMMO, "Ammo per Expansion", 1, BeamAmmoPatch.MAX_AMMO, BeamAmmoPatch.DEFAULT_EXPANSION_AMMO),
                 intField(BeamAmmoPatch.SMALL_DROP_AMMO, "Ammo per Small Drop", 1, BeamAmmoPatch.MAX_AMMO, BeamAmmoPatch.DEFAULT_SMALL_DROP_AMMO),
                 intField(BeamAmmoPatch.BIG_DROP_AMMO, "Ammo per Big Drop", 1, BeamAmmoPatch.MAX_AMMO, BeamAmmoPatch.DEFAULT_BIG_DROP_AMMO),
-            ) + HEADLESS_ENEMY_DEFS.distinctBy { it.speciesId }.flatMap { enemy ->
+            ) + HEADLESS_DROP_ENEMIES.flatMap { enemy ->
                 listOf("Small", "Big").mapIndexed { index, size ->
                     intField(BeamAmmoPatch.dropKey(enemy.speciesId, index + 1), "${enemy.label} $size Beam Ammo Weight", 0, 255, 0, enemy.category)
                 }
+            },
+        )
+
+    private fun longBeamSchema(): SmeditConfigSchema =
+        SmeditConfigSchema(
+            configType = LongBeamPatch.CONFIG_TYPE,
+            patchId = LongBeamPatch.PATCH_ID,
+            name = "Long Beam",
+            description = "Configures starting range and up to three saved upgrades. Use longBeamNames to override pickup names by item ID.",
+            headlessSupported = true,
+            supportsPatchOnly = true,
+            requiresRom = false,
+            fields = listOf(
+                intField(LongBeamPatch.RANGE_PIXELS, "Starting Beam Range (px)", LongBeamPatch.MIN_RANGE, LongBeamPatch.MAX_RANGE, LongBeamPatch.DEFAULT_RANGE),
+                intField(LongBeamPatch.MODE_KEY, "Upgrade Mode", 0, 1, 0).copy(choices = listOf(
+                    SmeditConfigChoiceSchema("Fixed range", LongBeamPatch.Mode.FIXED.ordinal),
+                    SmeditConfigChoiceSchema("Stacking bonuses", LongBeamPatch.Mode.STACKING.ordinal),
+                )),
+            ) + LongBeamPatch.Slot.entries.flatMap { slot ->
+                listOf(
+                    intField(slot.enabledKey, "Enabled", 0, 1, if (slot == LongBeamPatch.Slot.LONG) 1 else 0, slot.title),
+                    intField(slot.vanillaKey, "Vanilla range", 0, 1, category = slot.title,
+                        description = "In Fixed mode the last enabled upgrade defaults to vanilla range. In Stacking mode all upgrades default to pixel bonuses."),
+                    intField(slot.pixelsKey, "Range or Bonus (px)", LongBeamPatch.MIN_RANGE, LongBeamPatch.MAX_RANGE, category = slot.title,
+                        description = "Defaults to ${slot.fixedPixels} px in Fixed mode and +${LongBeamPatch.DEFAULT_BONUS} px in Stacking mode."),
+                    intField(slot.paletteKey, "Orb Palette", 0, LongBeamPatch.Palette.entries.lastIndex, slot.palette.ordinal, slot.title)
+                        .copy(choices = LongBeamPatch.Palette.entries.map { SmeditConfigChoiceSchema(it.label, it.ordinal) }),
+                    intField(slot.colorKey, "Custom Orb Color", LongBeamPatch.PRESET_COLOR, 0x7FFF, LongBeamPatch.PRESET_COLOR, slot.title,
+                        description = "BGR555 color matched to a blend of the shared SNES palette. -1 uses the orb palette preset."),
+                )
             },
         )
 

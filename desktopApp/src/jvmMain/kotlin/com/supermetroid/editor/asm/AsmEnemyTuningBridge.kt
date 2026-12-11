@@ -2,6 +2,7 @@ package com.supermetroid.editor.asm
 
 import com.supermetroid.editor.data.SmEditProject
 import com.supermetroid.editor.data.SmPatch
+import com.supermetroid.editor.rom.EnemyDropCatalog
 
 internal data class AsmEnemyTuningView(val value: Int?, val problem: String? = null)
 
@@ -37,8 +38,10 @@ internal class AsmEnemyTuningBridge(val catalog: AsmEnemyTuningSource, val works
         val headers = texts.getValue(ENEMY_HEADER_SOURCE_FILE)
         val drops = texts.getValue(ENEMY_DROP_SOURCE_FILE)
         return catalog.navigationTargetsAt(headers, drops, fileId, line).map { target ->
-            val enemy = com.supermetroid.editor.ui.ENEMY_DEFS.single { it.speciesId == target.speciesId }
-            AsmEditorLink("Edit ${enemy.name} ${target.section.title}", "Reciprocal enemy data", target)
+            val name = if (target.section == AsmEnemyTuningSection.DROPS) {
+                EnemyDropCatalog.species.first { it.speciesId == target.speciesId }.name
+            } else com.supermetroid.editor.ui.ENEMY_DEFS.single { it.speciesId == target.speciesId }.name
+            AsmEditorLink("Edit $name ${target.section.title}", "Reciprocal enemy data", target)
         }.distinctBy { it.target }
     }
     fun value(patch: SmPatch, key: String): AsmEnemyTuningView {

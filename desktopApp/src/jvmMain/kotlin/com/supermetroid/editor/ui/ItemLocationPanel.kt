@@ -25,12 +25,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.res.loadImageBitmap
 import androidx.compose.ui.res.useResource
 import androidx.compose.ui.text.font.FontFamily
@@ -43,25 +47,29 @@ import com.supermetroid.editor.data.CustomItemDef
 import com.supermetroid.editor.data.RoomInfo
 import com.supermetroid.editor.rom.RomParser
 
-private data class ItemSpriteCoord(val x: Int, val y: Int)
+internal data class ItemSpriteCoord(val x: Int, val y: Int)
 
-private data class ItemLocation(
+internal data class ItemLocation(
     val itemName: String,
     val shortLabel: String,
     val sprite: ItemSpriteCoord?,
     val plm: RomParser.PlmEntry,
     val room: RoomInfo,
     val area: Int,
+    val customItemId: String? = null,
+    val iconColor: Int? = null,
 ) {
     val areaName: String get() = itemAreaName(area)
     val navigationKey: String
-        get() = "${room.handle}:${plm.id}:${plm.x}:${plm.y}:${plm.param}:$itemName"
+        get() = "${room.handle}:${plm.id}:${plm.x}:${plm.y}:${plm.param}"
 }
 
 private data class ItemLocationDef(
     val name: String,
     val shortLabel: String,
     val sprite: ItemSpriteCoord?,
+    val customItemId: String? = null,
+    val iconColor: Int? = null,
 )
 
 private val ITEM_SPRITE_COORDS = mapOf(
@@ -138,16 +146,16 @@ fun ItemLocationPanel(
     val editVersion = editorState.editVersion
     val romVersion = editorState.romVersion
     val patchVersion = editorState.patchVersion
-    val itemLocations = remember(rooms, romParser, editVersion, romVersion, patchVersion, editorState.project) {
-        if (romParser == null) emptyList()
-        else collectItemLocations(rooms, romParser, editorState)
-    }
-    val customItems = remember(editorState.patchVersion, editorState.project.patches) {
+    val customItems = remember(patchVersion, editorState.project.patches) {
         editorState.enabledCustomItems()
+    }
+    val itemLocations = remember(rooms, romParser, editVersion, romVersion, customItems, editorState.project) {
+        if (romParser == null) emptyList()
+        else collectItemLocations(rooms, romParser, editorState, customItems)
     }
 
     val majorLocations = remember(itemLocations) {
-        MAJOR_ITEM_ORDER.mapNotNull { name -> itemLocations.firstOrNull { it.itemName == name } }
+        MAJOR_ITEM_ORDER.mapNotNull { name -> itemLocations.firstOrNull { it.customItemId == null && it.itemName == name } }
     }
     val energyTanks = remember(itemLocations) { itemLocations.ofType("Energy Tank") }
     val reserveTanks = remember(itemLocations) { itemLocations.ofType("Reserve Tank") }
@@ -157,14 +165,16 @@ fun ItemLocationPanel(
     val knownGroupedNames = remember {
         (MAJOR_ITEM_ORDER + listOf("Energy Tank", "Reserve Tank", "Missile", "Super Missile", "Power Bomb")).toSet()
     }
-    val otherItems = remember(itemLocations, knownGroupedNames) {
-        itemLocations.filter { it.itemName !in knownGroupedNames }.sortedWith(LOCATION_ITEM_SORT)
-    }
-    val customLocations = remember(customItems, itemLocations) {
-        customItems.mapNotNull { item -> itemLocations.firstOrNull { it.itemName == item.name } }
+    val customLocations = remember(itemLocations) { primaryCustomItemLocations(itemLocations) }
+    val otherItems = remember(itemLocations, knownGroupedNames, customLocations) {
+        itemLocations.filter { location ->
+            val customId = location.customItemId
+            if (customId == null) location.itemName !in knownGroupedNames else location != customLocations[customId]
+        }
     }
     val navigableLocations = remember(
         majorLocations,
+        customItems,
         customLocations,
         energyTanks,
         reserveTanks,
@@ -175,7 +185,7 @@ fun ItemLocationPanel(
     ) {
         buildList {
             addAll(majorLocations)
-            addAll(customLocations)
+            addAll(customItems.mapNotNull { customLocations[it.id] })
             addAll(energyTanks)
             addAll(reserveTanks)
             addAll(missiles)
@@ -269,7 +279,7 @@ fun ItemLocationPanel(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "Items (${itemLocations.size + customItems.size})",
+                    text = "Items (${itemLocations.size})",
                     fontSize = fs.heading,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f),
@@ -331,13 +341,10 @@ fun ItemLocationPanel(
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             for (item in customItems) {
-                                val location = itemLocations.firstOrNull { it.itemName == item.name }
-                                CustomItemTile(
-                                    bitmap = itemBitmap,
-                                    item = item,
-                                    isSelected = location != null && isSelectedLocation(location),
-                                    onClick = location?.let { loc -> { selectLocation(loc) } },
-                                )
+                                key(item.id) {
+                                    val location = customLocations[item.id]
+                                    CustomItemTile(itemBitmap, item, location, location?.let(::isSelectedLocation) == true, ::selectLocation)
+                                }
                             }
                         }
                     }
@@ -391,10 +398,18 @@ fun ItemLocationPanel(
     }
 }
 
-private fun collectItemLocations(
+internal fun primaryCustomItemLocations(locations: List<ItemLocation>): Map<String, ItemLocation> = buildMap {
+    for (location in locations) {
+        val itemId = location.customItemId ?: continue
+        if (itemId !in this) put(itemId, location)
+    }
+}
+
+internal fun collectItemLocations(
     rooms: List<RoomInfo>,
     romParser: RomParser,
     editorState: EditorState,
+    customItems: List<CustomItemDef>,
 ): List<ItemLocation> {
     val itemDefByPlmId = buildMap {
         for (def in RomParser.ITEM_DEFS) {
@@ -407,11 +422,13 @@ private fun collectItemLocations(
             put(def.visibleId, locationDef)
             put(def.hiddenId, locationDef)
         }
-        for (item in editorState.enabledCustomItems()) {
+        for (item in customItems) {
             val locationDef = ItemLocationDef(
                 name = item.name,
                 shortLabel = item.shortLabel,
                 sprite = ItemSpriteCoord(item.iconX, item.iconY),
+                customItemId = item.id,
+                iconColor = item.longBeamOrbColor,
             )
             item.chozoPlmId?.let { put(it, locationDef) }
             item.visiblePlmId?.let { put(it, locationDef) }
@@ -432,7 +449,7 @@ private fun collectItemLocations(
             null
         }
         val plms = try {
-            editorState.effectivePlmsForRoom(roomId, romParser)
+            editorState.effectivePlmsForRoom(roomId, romParser, allStates = true)
         } catch (_: Exception) {
             emptyList()
         }
@@ -447,6 +464,8 @@ private fun collectItemLocations(
                     plm = plm,
                     room = roomInfo,
                     area = roomHeader?.area ?: -1,
+                    customItemId = def.customItemId,
+                    iconColor = def.iconColor,
                 )
             )
         }
@@ -456,7 +475,7 @@ private fun collectItemLocations(
 }
 
 private fun List<ItemLocation>.ofType(itemName: String): List<ItemLocation> =
-    filter { it.itemName == itemName }.sortedWith(LOCATION_ITEM_SORT)
+    filter { it.customItemId == null && it.itemName == itemName }
 
 @Composable
 private fun ItemSectionHeader(title: String) {
@@ -521,12 +540,15 @@ private fun androidx.compose.foundation.lazy.LazyListScope.itemRows(
 private fun CustomItemTile(
     bitmap: ImageBitmap?,
     item: CustomItemDef,
-    isSelected: Boolean = false,
-    onClick: (() -> Unit)? = null,
+    location: ItemLocation?,
+    isSelected: Boolean,
+    onSelect: (ItemLocation) -> Unit,
 ) {
     val fs = LocalEditorTheme.current.fontSize.value
     Surface(
-        modifier = if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier,
+        modifier = Modifier
+            .alpha(if (location == null) 0.50f else 1f)
+            .clickable(enabled = location != null) { location?.let(onSelect) },
         color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
         shape = RoundedCornerShape(6.dp),
     ) {
@@ -539,6 +561,7 @@ private fun CustomItemTile(
                 sprite = ItemSpriteCoord(item.iconX, item.iconY),
                 label = item.shortLabel,
                 sizeDp = 22,
+                iconColor = item.longBeamOrbColor,
             )
             Spacer(Modifier.width(6.dp))
             Column {
@@ -551,15 +574,11 @@ private fun CustomItemTile(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = if (item.inventoryTracked) {
-                        "bit 0x${item.bitMask.toString(16).uppercase().padStart(4, '0')}"
-                    } else {
-                        "runtime effect · no inventory bit"
-                    },
+                    text = location?.room?.name ?: "Not placed",
                     fontSize = fs.detail,
-                    fontFamily = if (item.inventoryTracked) FontFamily.Monospace else FontFamily.Default,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
@@ -615,11 +634,12 @@ private fun ItemLocationRow(
                 sprite = location.sprite,
                 label = location.shortLabel,
                 sizeDp = 20,
+                iconColor = location.iconColor,
             )
             Spacer(Modifier.width(8.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "#$index ${location.areaName}",
+                    text = if (location.customItemId == null) "#$index ${location.areaName}" else location.itemName,
                     fontSize = fs.body,
                     fontWeight = FontWeight.Medium,
                     color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
@@ -652,15 +672,19 @@ private fun ItemGlyph(
     sprite: ItemSpriteCoord?,
     label: String,
     sizeDp: Int,
+    iconColor: Int? = null,
 ) {
-    if (bitmap != null && sprite != null) {
+    val orb = remember(iconColor) { iconColor?.let { longBeamOrbImage(it).toComposeImageBitmap() } }
+    val image = orb ?: bitmap
+    if (image != null && (sprite != null || orb != null)) {
         Canvas(modifier = Modifier.size(sizeDp.dp)) {
             drawImage(
-                image = bitmap,
-                srcOffset = IntOffset(sprite.x, sprite.y),
+                image = image,
+                srcOffset = if (orb != null) IntOffset.Zero else IntOffset(checkNotNull(sprite).x, sprite.y),
                 srcSize = IntSize(16, 16),
                 dstOffset = IntOffset(0, 0),
                 dstSize = IntSize(size.width.toInt(), size.height.toInt()),
+                filterQuality = FilterQuality.None,
             )
         }
     } else {

@@ -667,7 +667,10 @@ data class CustomItemDef(
     var category: String = "Major",
     var visiblePlmId: Int? = null,
     var chozoPlmId: Int? = null,
-    var hiddenPlmId: Int? = null
+    var hiddenPlmId: Int? = null,
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val longBeamOrbColor: Int? = null,
 )
 
 /**
@@ -709,6 +712,10 @@ data class SmPatch(
     @OptIn(ExperimentalSerializationApi::class)
     @EncodeDefault(EncodeDefault.Mode.NEVER)
     var temperatureDefaultPreset: String? = null,
+    /** Custom pickup names keyed by the stable Long Beam item IDs. */
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    var longBeamNames: Map<String, String> = emptyMap(),
 )
 
 @Serializable

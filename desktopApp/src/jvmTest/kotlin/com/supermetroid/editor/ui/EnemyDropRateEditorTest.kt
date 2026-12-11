@@ -1,0 +1,57 @@
+package com.supermetroid.editor.ui
+
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.unit.Constraints
+import com.supermetroid.editor.data.SmEditProject
+import com.supermetroid.editor.data.SmPatch
+import com.supermetroid.editor.rom.BeamAmmoPatch
+import kotlinx.coroutines.runBlocking
+import org.junit.jupiter.api.io.TempDir
+import java.io.File
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+@OptIn(ExperimentalComposeUiApi::class)
+class EnemyDropRateEditorTest {
+    @TempDir lateinit var directory: File
+
+    @Test fun `boss search and ammo budget work independently from normal drops`() = runBlocking {
+        val big = BeamAmmoPatch.dropKey(0xEF7F, 2)
+        val beam = SmPatch(BeamAmmoPatch.PATCH_ID, "Lo Beam", enabled = true, configType = BeamAmmoPatch.CONFIG_TYPE,
+            configData = mutableMapOf(BeamAmmoPatch.dropKey(0xEF7F, 1) to 48, big to 16))
+        val normal = SmPatch("config_enemy_drops", "Enemy Drops", configType = "enemy_drops")
+        val editor = EditorState().apply {
+            testMode = true
+            initForProject(File(directory, "Drops.smedit"), SmEditProject("base.smc", patches = mutableListOf(beam, normal)))
+        }
+        withHeadlessComposeScene(Constraints.fixed(960, 660), content = {
+            MaterialTheme { EnemyDropRateEditor(normal, editor, null) }
+        }) { scene, render ->
+            fun SemanticsNode.tree(): List<SemanticsNode> = listOf(this) + children.flatMap { it.tree() }
+            fun nodes() = scene.roots.flatMap { it.semanticsOwner.unmergedRootSemanticsNode.tree() }
+            fun field(tag: String) = nodes().first { it.config.getOrNull(SemanticsProperties.TestTag) == tag }
+            fun texts() = nodes().flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty().map(AnnotatedString::text) }
+            suspend fun type(tag: String, selection: TextRange, input: String) {
+                val focused = selectComposeText(selection, render) { field(tag) }
+                assertTrue(focused.config[SemanticsActions.InsertTextAtCursor].action!!.invoke(AnnotatedString(input)))
+                render()
+            }
+
+            type("enemy-drop-search", TextRange(0), "Golden Torizo")
+            assertTrue(texts().containsAll(listOf("Normal drops", "Beam ammo roll", "Golden Torizo", "191/255", "25.1%")))
+
+            type("beam-drop-EF7F-2", TextRange(0, 2), "255")
+            assertEquals(207, beam.configData?.get(big))
+            assertTrue(texts().containsAll(listOf("0/255", "100.0%")))
+            assertTrue(normal.configData.isNullOrEmpty())
+        }
+    }
+}

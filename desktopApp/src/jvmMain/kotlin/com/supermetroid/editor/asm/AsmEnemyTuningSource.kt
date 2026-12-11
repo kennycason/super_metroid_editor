@@ -3,6 +3,7 @@ package com.supermetroid.editor.asm
 import com.supermetroid.editor.data.SmEditProject
 import com.supermetroid.editor.rom.RomParser
 import com.supermetroid.editor.ui.ENEMY_DEFS
+import com.supermetroid.editor.ui.ENEMY_DROP_KEYS
 import java.io.File
 
 internal const val ENEMY_HEADER_SOURCE_FILE = "bank_A0.asm"
@@ -50,11 +51,13 @@ internal class AsmEnemyTuningSource(val originalHeaders: String, val originalDro
     }
     val headers: Map<Int, String> = bindings.enemyHeaders(originalHeaders)
     private val enemiesByKey = ENEMY_DEFS.filter { it.speciesId in headers }.associateBy { it.key }
+    private val dropSpeciesByKey = ENEMY_DROP_KEYS.entries.filter { it.key in headers }.associate { (id, key) -> key to id }
+    private val speciesByKey = enemiesByKey.mapValues { it.value.speciesId } + dropSpeciesByKey
     private val originalFields = mutableMapOf<String, Result<AsmEnemyTuningField>>()
-    val keys = enemiesByKey.values.flatMap { enemy ->
-        listOf("${enemy.key}_hp", "${enemy.key}_dmg") + (0..5).map { "${enemy.key}_drop$it" } +
+    val keys = (enemiesByKey.values.flatMap { enemy ->
+        listOf("${enemy.key}_hp", "${enemy.key}_dmg") +
             (0..21).map { "${enemy.key}_vuln$it" }
-    }.toSet()
+    } + dropSpeciesByKey.keys.flatMap { key -> (0..5).map { "${key}_drop$it" } }).toSet()
     private fun block(text: String, label: String): Pair<Int, String> {
         val document = document(text)
         document.blocks[label]?.let { return it }
@@ -85,21 +88,21 @@ internal class AsmEnemyTuningSource(val originalHeaders: String, val originalDro
     }
     fun field(key: String, headerText: String, dropText: String): AsmEnemyTuningField {
         require(key in keys) { "Unsupported enemy tuning field $key." }
-        val enemy = enemiesByKey.getValue(key.substringBeforeLast('_'))
-        val label = headers.getValue(enemy.speciesId)
-        val suffix = key.removePrefix(enemy.key + "_")
+        val speciesId = speciesByKey.getValue(key.substringBeforeLast('_'))
+        val label = headers.getValue(speciesId)
+        val suffix = key.substringAfterLast('_')
         if (suffix == "hp" || suffix == "dmg") {
             val (span, token) = argument(headerText, label, if (suffix == "hp") "health" else "damage")
             val value = AsmPlmDocument.literal(token)
             require(value != null && value in 0..65535) { "$label: %${if (suffix == "hp") "health" else "damage"} expects a 16-bit literal. This field is read-only until its ASM is repaired." }
-            return AsmEnemyTuningField(key, enemy.speciesId, label, if (suffix == "hp") 4 else 6, ENEMY_HEADER_SOURCE_FILE, span, value)
+            return AsmEnemyTuningField(key, speciesId, label, if (suffix == "hp") 4 else 6, ENEMY_HEADER_SOURCE_FILE, span, value)
         }
         val section = if (suffix.startsWith("drop")) AsmEnemyTuningSection.DROPS else AsmEnemyTuningSection.VULNERABILITIES
         val (binding, table) = argument(headerText, label, section.macro)
         require(table.matches(Regex("[A-Za-z_][A-Za-z0-9_]*"))) { "$label: ${section.macro} must name an exact bank-B4 table label." }
         val fields = tableBytes(dropText, table, section)
         val slot = suffix.removePrefix(if (section == AsmEnemyTuningSection.DROPS) "drop" else "vuln").toInt()
-        return AsmEnemyTuningField(key, enemy.speciesId, label, slot, ENEMY_DROP_SOURCE_FILE, fields[slot].first, fields[slot].second, table, binding, section)
+        return AsmEnemyTuningField(key, speciesId, label, slot, ENEMY_DROP_SOURCE_FILE, fields[slot].first, fields[slot].second, table, binding, section)
     }
     private fun tableBytes(text: String, table: String, section: AsmEnemyTuningSection): List<Pair<IntRange, Int>> {
         val document = document(text)
@@ -134,18 +137,22 @@ internal class AsmEnemyTuningSource(val originalHeaders: String, val originalDro
     fun navigationTargetsAt(headerText: String, tableText: String, fileId: String, line: Int): List<AsmEditorTarget.EnemyTuning> {
         val doc = document(if (fileId == ENEMY_HEADER_SOURCE_FILE) headerText else tableText)
         val selected = doc.sections.at(line) ?: return emptyList()
-        return enemiesByKey.values.flatMap { enemy ->
-            val header = headers.getValue(enemy.speciesId)
+        return speciesByKey.flatMap { (key, speciesId) ->
+            val header = headers.getValue(speciesId)
+            val tableSections = buildList {
+                if (key in dropSpeciesByKey) add(AsmEnemyTuningSection.DROPS)
+                if (key in enemiesByKey) add(AsmEnemyTuningSection.VULNERABILITIES)
+            }
             if (fileId == ENEMY_HEADER_SOURCE_FILE) {
                 if (doc.sections.unique(header) != selected) emptyList() else {
-                    val sections = listOf(AsmEnemyTuningSection.DROPS, AsmEnemyTuningSection.VULNERABILITIES).filter { section ->
+                    val sections = tableSections.filter { section ->
                         runCatching { doc.sections.lineAt(argument(headerText, header, section.macro).first.first) == line }.getOrDefault(false)
-                    }.ifEmpty { listOf(AsmEnemyTuningSection.STATS) }
-                    sections.map { AsmEditorTarget.EnemyTuning(enemy.speciesId, it) }
+                    }.ifEmpty { listOf(if (key in enemiesByKey) AsmEnemyTuningSection.STATS else AsmEnemyTuningSection.DROPS) }
+                    sections.map { AsmEditorTarget.EnemyTuning(speciesId, it) }
                 }
-            } else listOf(AsmEnemyTuningSection.DROPS, AsmEnemyTuningSection.VULNERABILITIES).mapNotNull { section ->
+            } else tableSections.mapNotNull { section ->
                 val table = runCatching { argument(headerText, header, section.macro).second }.getOrNull()
-                if (table != null && doc.sections.unique(table) == selected) AsmEditorTarget.EnemyTuning(enemy.speciesId, section) else null
+                if (table != null && doc.sections.unique(table) == selected) AsmEditorTarget.EnemyTuning(speciesId, section) else null
             }
         }
     }
@@ -157,15 +164,15 @@ internal class AsmEnemyTuningSource(val originalHeaders: String, val originalDro
             return field.fileId to text.take(field.span.first).count { it == '\n' }
         }
         require(key in keys) { "Unsupported enemy tuning field $key." }
-        val enemy = enemiesByKey.getValue(key.substringBeforeLast('_'))
-        val suffix = key.removePrefix(enemy.key + "_")
+        val speciesId = speciesByKey.getValue(key.substringBeforeLast('_'))
+        val suffix = key.substringAfterLast('_')
         val macro = when {
             suffix == "hp" -> "health"
             suffix == "dmg" -> "damage"
             suffix.startsWith("drop") -> "drops"
             else -> "vulnerabilities"
         }
-        val (binding, token) = argument(headers, this.headers.getValue(enemy.speciesId), macro)
+        val (binding, token) = argument(headers, this.headers.getValue(speciesId), macro)
         val table = if (suffix in setOf("hp", "dmg")) null else runCatching { block(tables, token).first }.getOrNull()
         return if (table != null) ENEMY_DROP_SOURCE_FILE to tables.take(table).count { it == '\n' }
             else ENEMY_HEADER_SOURCE_FILE to headers.take(binding.first).count { it == '\n' }

@@ -1,6 +1,7 @@
 package com.supermetroid.editor.headless
 
 import com.supermetroid.editor.rom.BeamAmmoPatch
+import com.supermetroid.editor.rom.LongBeamPatch
 
 import com.supermetroid.editor.data.PatchWrite
 import com.supermetroid.editor.data.PlmChange
@@ -75,7 +76,7 @@ class SmeditBuildService(
                 roomIds = validationRoomIds,
                 project = project,
             ).filter { issue ->
-                issue.severity == RomValidator.Severity.ERROR && issue !in baselineIssues
+                issue.severity == RomValidator.Severity.ERROR && issue !in baselineIssues && issue.category != "Custom Items"
             }
             if (projectErrors.isNotEmpty()) {
                 throw IllegalArgumentException(
@@ -184,6 +185,11 @@ class SmeditBuildService(
 
         val applied = mutableListOf<SmeditAppliedPatchReport>()
         val patchEntries = resolvedPatchEntries(project, request, context.warnings)
+        if (project != null) {
+            val effectiveProject = project.copy(patches = patchEntries.map { it.patch }.toMutableList())
+            val dependency = RomValidator.checkProjectCustomItemDependencies(effectiveProject).firstOrNull()
+            require(dependency == null) { dependency?.message.orEmpty() }
+        }
         require(project == null || patchEntries.any { it.patch.id == BeamAmmoPatch.PATCH_ID && it.patch.enabled } ||
             !BeamAmmoPatch.hasPlacements(project)) { BeamAmmoPatch.PLACEMENT_DEPENDENCY }
         val requestedKeys = request.patches.keys
@@ -356,6 +362,10 @@ class SmeditBuildService(
             val patch = entry.patch
             patch.enabled = patchRequest.enabled
             if (patchRequest.configType != null) patch.configType = patchRequest.configType
+            if (patchRequest.longBeamNames.isNotEmpty()) {
+                require(patch.id == LongBeamPatch.PATCH_ID) { "Patch '$key' does not support longBeamNames." }
+                patch.longBeamNames += patchRequest.longBeamNames
+            }
             patchRequest.temperatureMenuLabel?.let { label ->
                 require(patch.configType == EnvironmentalDamagePatch.CONFIG_TYPE) {
                     "Patch '$key' does not support temperatureMenuLabel."
@@ -426,6 +436,7 @@ class SmeditBuildService(
     }
 
     private fun hydrateSafetyMetadata(target: SmPatch, catalogPatch: SmPatch) {
+        LongBeamPatch.upgradeLegacyBundle(target, catalogPatch)
         if (target.id == BeamAmmoPatch.PATCH_ID || target.id == BeamAmmoPatch.HUD_PATCH_ID) {
             target.configType = catalogPatch.configType
             target.writes.clear()
@@ -587,15 +598,20 @@ class SmeditBuildService(
         val roomsById = roomInfos.associateBy { it.getRoomIdAsInt() }
         val usedParams = collectUsedItemParams(parser, roomInfos.map { it.getRoomIdAsInt() })
         val itemProject = SmEditProject(romPath = "")
+        val longBeam = patchEntries.firstOrNull { it.patch.id == LongBeamPatch.PATCH_ID }?.patch
 
         for (placement in items) {
-            val item = resolveItemDefinition(placement.item)
+            val item = resolveItemDefinition(placement.item, longBeam)
             requireCustomItemPatchEnabled(item, patchEntries, context)
             val roomId = resolvePlacementRoomId(placement, roomsById)
             val plmId = item.plmIdFor(placement.kind)
                 ?: throw IllegalArgumentException(
                     "Item '${placement.item}' does not support placement kind '${placement.kind}'."
                 )
+            if (LongBeamPatch.CONFIG_TYPE in item.sourcePatchIds) {
+                val placementProblem = LongBeamPatch.placementProblem(longBeam, plmId)
+                require(placementProblem == null) { placementProblem.orEmpty() }
+            }
             require(placement.x in 0..0xFF) {
                 "Item '${placement.item}' x coordinate must be from 0 to 255."
             }
@@ -639,13 +655,14 @@ class SmeditBuildService(
         return used
     }
 
-    private fun resolveItemDefinition(item: String): HeadlessItemDefinition {
+    private fun resolveItemDefinition(item: String, longBeam: SmPatch?): HeadlessItemDefinition {
         val key = lookupKey(item)
+        val customId = longBeam?.let(LongBeamPatch::settings)?.upgrades?.singleOrNull { lookupKey(it.name) == key }?.slot?.id
         return itemDefinitions.firstOrNull { definition ->
             key == lookupKey(definition.id) ||
                 key == lookupKey(definition.name) ||
                 key == lookupKey(definition.shortLabel)
-        } ?: throw IllegalArgumentException("Unknown item '$item'.")
+        } ?: itemDefinitions.firstOrNull { it.id == customId } ?: throw IllegalArgumentException("Unknown item '$item'.")
     }
 
     private fun requireCustomItemPatchEnabled(
@@ -1353,6 +1370,7 @@ class SmeditBuildService(
         if (patch.configType in setOf(CERES_ESCAPE_CONFIG_TYPE, ZEBES_ESCAPE_CONFIG_TYPE, BOMB_CONFIG_TYPE, FANFARE_CONFIG_TYPE, CONTROLLER_CONFIG_TYPE) &&
             patch.configValue == null && patch.configData.isNullOrEmpty()) patch.configType else when (patch.configType) {
             BeamAmmoPatch.CONFIG_TYPE -> BeamAmmoPatch.CONFIG_TYPE // Encoded with the bundled writes.
+            LongBeamPatch.CONFIG_TYPE -> LongBeamPatch.CONFIG_TYPE
             CERES_ESCAPE_CONFIG_TYPE -> {
                 val data = patch.configData
                 val totalSecs = (
@@ -1480,7 +1498,7 @@ class SmeditBuildService(
         context: ApplyContext,
     ) {
         val configType = patch.configType ?: return
-        if (configType == BeamAmmoPatch.CONFIG_TYPE) return // BeamAmmoPatch validates the complete table.
+        if (configType == BeamAmmoPatch.CONFIG_TYPE || configType == LongBeamPatch.CONFIG_TYPE) return // Validated while encoding bundled writes.
         val data = patch.configData ?: return
         if (data.isEmpty()) return
 
@@ -2071,7 +2089,11 @@ class SmeditBuildService(
         context: ApplyContext,
     ) {
         val data = patch.configData ?: return
-        for (enemy in HEADLESS_ENEMY_DEFS) {
+        for (enemy in HEADLESS_DROP_ENEMIES) {
+            val requested = (0 until ENEMY_DROP_TABLE_BYTES).mapNotNull { index ->
+                data["${enemy.key}_drop$index"]?.let { index to it }
+            }
+            if (requested.isEmpty()) continue
             val dropTablePc = resolveEnemyBankB4TablePc(
                 context = context,
                 enemy = enemy,
@@ -2080,8 +2102,7 @@ class SmeditBuildService(
                 tableLabel = "drop table",
             ) ?: continue
 
-            for (index in 0 until ENEMY_DROP_TABLE_BYTES) {
-                val value = data["${enemy.key}_drop$index"] ?: continue
+            for ((index, value) in requested) {
                 writeByte(context, dropTablePc + index, value.coerceIn(0, 255), "Enemy drop ${enemy.key}[$index]")
             }
         }
@@ -2156,7 +2177,11 @@ class SmeditBuildService(
     ): Int {
         if (patch.id == INFINITE_BLUE_SUIT_PATCH_ID) return 0
         var writes = 0
-        val effectiveWrites = if (patch.id == BeamAmmoPatch.PATCH_ID) BeamAmmoPatch.writes(patch) else patch.writes
+        val effectiveWrites = when (patch.id) {
+            BeamAmmoPatch.PATCH_ID -> BeamAmmoPatch.writes(patch)
+            LongBeamPatch.PATCH_ID -> LongBeamPatch.writes(patch)
+            else -> patch.writes
+        }
         for (write in effectiveWrites) {
             val offset = write.offset.toInt()
             if (writeBytes(
@@ -2614,4 +2639,5 @@ private fun SmPatch.deepCopy(): SmPatch =
         temperaturePresets = temperaturePresets.toMap(),
         temperaturePresetOrder = temperaturePresetOrder.toList(),
         temperatureDefaultPreset = temperatureDefaultPreset,
+        longBeamNames = longBeamNames.toMap(),
     )

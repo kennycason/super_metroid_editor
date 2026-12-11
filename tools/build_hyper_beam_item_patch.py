@@ -233,6 +233,7 @@ def relocate_morph_plm_list(
     new_start: int,
     pickup_instruction: int = HYPER_PICKUP_INSTRUCTION,
     item_gfx_addr: int = HYPER_ITEM_GFX_ADDR,
+    pickup_args: bytes = b"\x00\x00\x00",
 ) -> bytes:
     out = bytearray(data)
     old_end = old_start + len(out)
@@ -250,9 +251,9 @@ def relocate_morph_plm_list(
         raise ValueError(f"expected one Morph Ball pickup instruction, found {len(pickup_offsets)}")
     pickup_offset = pickup_offsets[0]
     out[pickup_offset : pickup_offset + 2] = u16(pickup_instruction)
-    # Preserve the original three-byte instruction footprint. The custom
-    # instruction ignores these arguments and advances Y by three bytes.
-    out[pickup_offset + 2 : pickup_offset + 5] = b"\x00\x00\x00"
+    if len(pickup_args) != 3:
+        raise ValueError("A Morph Ball pickup instruction has three argument bytes")
+    out[pickup_offset + 2 : pickup_offset + 5] = pickup_args
 
     gfx_offsets = [
         i

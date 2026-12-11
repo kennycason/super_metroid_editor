@@ -50,7 +50,7 @@ def main() -> None:
 
     for path in SHEETS:
         sheet = Image.open(path).convert("RGBA")
-        if sheet.size != (128, 128):
+        if sheet.width != 128 or sheet.height < ICON_Y + 16 or sheet.height % 16:
             raise SystemExit(f"Unexpected item sprite sheet size for {path}: {sheet.size}")
         current = sheet.crop((ICON_X, ICON_Y, ICON_X + 16, ICON_Y + 16))
         if current.getbbox() is not None and current.tobytes() != icon.tobytes():

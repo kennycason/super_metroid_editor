@@ -141,6 +141,7 @@ object RomValidator {
 
         val ownersByPlmId = mutableMapOf<Int, MutableList<Owner>>()
         for (patch in project.patches) {
+            if (patch.id == LongBeamPatch.PATCH_ID) continue
             for (item in patch.customItems) {
                 val variants = listOf(
                     "Visible" to item.visiblePlmId,
@@ -155,18 +156,23 @@ object RomValidator {
                 }
             }
         }
-        if (ownersByPlmId.isEmpty()) return emptyList()
-
+        val longBeam = project.patches.firstOrNull { it.id == LongBeamPatch.PATCH_ID }
         val issues = mutableListOf<Issue>()
         val reported = mutableSetOf<String>()
         fun inspect(plmId: Int, x: Int, y: Int, roomId: Int?, roomName: String, scope: String) {
             val owners = ownersByPlmId[plmId].orEmpty()
-            if (owners.isEmpty() || owners.any { it.patchEnabled }) return
-            val item = owners.first()
-            val patchChoices = owners.map { it.patchName }.distinct().joinToString(" or ")
+            if (owners.any { it.patchEnabled }) return
+            val longBeamProblem = LongBeamPatch.placementProblem(longBeam, plmId)
+            if (longBeamProblem == null && owners.isEmpty()) return
             val plmHex = plmId.toString(16).uppercase().padStart(4, '0')
             val reportKey = "$roomName:$scope:$plmHex:$x:$y"
             if (!reported.add(reportKey)) return
+            if (longBeamProblem != null) {
+                issues += Issue(Severity.ERROR, "Custom Items", roomId, roomName, "$scope has PLM \$$plmHex at ($x,$y). $longBeamProblem")
+                return
+            }
+            val item = owners.first()
+            val patchChoices = owners.map { it.patchName }.distinct().joinToString(" or ")
             issues += Issue(
                 Severity.ERROR,
                 "Custom Items",

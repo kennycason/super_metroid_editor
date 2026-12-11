@@ -130,6 +130,7 @@ import com.supermetroid.editor.rom.RomConstants
 import com.supermetroid.editor.rom.RomFreeSpaceAllocator
 import com.supermetroid.editor.rom.RomParser
 import com.supermetroid.editor.rom.BeamAmmoPatch
+import com.supermetroid.editor.rom.LongBeamPatch
 import com.supermetroid.editor.rom.ShotGate
 import com.supermetroid.editor.rom.SCROLL_EXTENSION_DIRECTIONS
 import com.supermetroid.editor.rom.scrollExtensionConnectsToTrigger
@@ -2197,7 +2198,18 @@ class EditorState(
      * PLMs for any room with project-level PLM additions/removals applied.
      * For the active room, return the live working list so unsaved edits are visible immediately.
      */
-    fun effectivePlmsForRoom(roomId: Int, romParser: RomParser): List<RomParser.PlmEntry> {
+    fun effectivePlmsForRoom(roomId: Int, romParser: RomParser, allStates: Boolean = false): List<RomParser.PlmEntry> {
+        if (allStates) {
+            val edits = project.rooms[project.roomKey(roomId)]
+            if ((edits?.asmPlmSourceVersion ?: 0) != 0) return effectiveRoomPlms(roomId, romParser)
+            project.newRoomForPreviewId(roomId)?.let { room ->
+                val seed = room.initialState.plms.map { RomParser.PlmEntry(it.id, it.x, it.y, it.param, it.greyDoorUnlock) }
+                val common = applyPlmChanges(seed, edits?.plmChanges.orEmpty())
+                val states = edits?.states.orEmpty()
+                return if (states.isEmpty()) common else states.flatMap { applyPlmChanges(common, it.plmChanges) }.distinct()
+            }
+            return if (edits == null) romParser.getAllPlmEntriesForRoom(roomId) else effectiveRoomPlms(roomId, romParser)
+        }
         if (roomId == currentRoomId && workingLevelData != null) {
             return _workingPlms.toList()
         }
@@ -5264,8 +5276,13 @@ class EditorState(
         project.patches
             .asSequence()
             .filter { it.enabled }
-            .flatMap { it.customItems.asSequence() }
-            .map { it.copy() }
+            .flatMap { patch ->
+                if (patch.id == LongBeamPatch.PATCH_ID) {
+                    LongBeamPatch.settings(patch).upgrades.asSequence().filter { it.enabled }.map { it.item() }
+                } else {
+                    patch.customItems.asSequence().map { it.copy() }
+                }
+            }
             .toList()
 
     fun stationPlacementCatalog(): List<RomParser.Companion.StationPlmDef> {
@@ -5404,6 +5421,36 @@ class EditorState(
         patch.configData = data
         if (patch.configType != null) setPatchEnabled(patch, true)
         dirty = true; patchVersion++
+    }
+
+    internal fun setLongBeamUpgradeEnabled(slot: LongBeamPatch.Slot, enabled: Boolean) {
+        val patch = project.patches.find { it.id == LongBeamPatch.PATCH_ID } ?: return
+        if (!enabled && patch.enabled) {
+            val candidate = patch.copy(configData = (patch.configData.orEmpty() + (slot.enabledKey to 0)).toMutableMap())
+            val preview = project.copy(patches = project.patches.map { if (it === patch) candidate else it }.toMutableList())
+            val existingIssues = RomValidator.checkProjectCustomItemDependencies(project).toSet()
+            val introduced = RomValidator.checkProjectCustomItemDependencies(preview).firstOrNull { it !in existingIssues }
+            if (introduced != null) {
+                postStatus(introduced.message)
+                return
+            }
+        }
+        setPatchConfigData(patch.id, slot.enabledKey, if (enabled) 1 else 0)
+    }
+
+    internal fun setLongBeamUpgradeName(slot: LongBeamPatch.Slot, name: String) {
+        val patch = project.patches.find { it.id == LongBeamPatch.PATCH_ID } ?: return
+        if (!LongBeamPatch.validName(name)) return
+        patch.longBeamNames = patch.longBeamNames + (slot.id to name)
+        dirty = true; patchVersion++
+    }
+
+    internal fun setLongBeamOrbColor(slot: LongBeamPatch.Slot, palette: LongBeamPatch.Palette, color: Int?) {
+        val patch = project.patches.find { it.id == LongBeamPatch.PATCH_ID } ?: return
+        val data = patch.configData ?: mutableMapOf()
+        data[slot.paletteKey] = palette.ordinal
+        patch.configData = data
+        setPatchConfigData(patch.id, slot.colorKey, color ?: LongBeamPatch.PRESET_COLOR)
     }
 
     internal fun setEnvironmentalTemperatureMenuLabel(patch: SmPatch, label: String) {
@@ -8286,7 +8333,7 @@ class EditorState(
     }
 
     private fun itemFamilyName(plmId: Int): String? =
-        (customItemNameForPlm(plmId) ?: RomParser.itemNameForPlm(plmId))?.lowercase()
+        LongBeamPatch.slotForPlm(plmId)?.id ?: (customItemNameForPlm(plmId) ?: RomParser.itemNameForPlm(plmId))?.lowercase()
 
     private fun applyPlmChanges(
         source: List<RomParser.PlmEntry>,
@@ -8587,9 +8634,9 @@ class EditorState(
         val conflicts = candidates.filter { (_, entry) -> itemFamilyName(entry.id) != family }
         if (conflicts.isEmpty()) return true
         val states = conflicts.map { it.first }.distinct().joinToString()
-        val existing = conflicts.mapNotNull { itemFamilyName(it.second.id) }.distinct().joinToString()
+        val existing = conflicts.mapNotNull { customItemNameForPlm(it.second.id) ?: itemFamilyName(it.second.id) }.distinct().joinToString()
         postStatus(
-            "Cannot place ${itemFamilyName(plmId)} at ($x,$y) for " +
+            "Cannot place ${customItemNameForPlm(plmId) ?: family} at ($x,$y) for " +
                 "${if (scope == ItemStateScope.ALL_STATES) "all states" else "this state"}: " +
                 "$existing already occupies that item position in $states. Remove it first.",
         )

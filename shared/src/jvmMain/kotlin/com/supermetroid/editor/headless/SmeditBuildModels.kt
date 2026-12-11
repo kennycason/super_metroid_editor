@@ -26,6 +26,7 @@ data class SmeditPatchRequest(
     val temperaturePresets: Map<String, TemperaturePresetSetting>? = null,
     val temperaturePresetOrder: List<String>? = null,
     val temperatureDefaultPreset: String? = null,
+    val longBeamNames: Map<String, String> = emptyMap(),
 )
 
 @Serializable

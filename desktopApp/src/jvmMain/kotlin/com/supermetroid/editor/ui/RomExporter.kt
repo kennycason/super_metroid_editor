@@ -28,6 +28,7 @@ import com.supermetroid.editor.rom.RomSegmentKind
 import com.supermetroid.editor.rom.RomSegmentAllocationRegistry
 import com.supermetroid.editor.rom.RomParser
 import com.supermetroid.editor.rom.BeamAmmoPatch
+import com.supermetroid.editor.rom.LongBeamPatch
 import com.supermetroid.editor.rom.RomOverlapPolicy
 import com.supermetroid.editor.rom.RomWriteKind
 import com.supermetroid.editor.rom.RomWritePlan
@@ -259,6 +260,14 @@ internal class RomExporter(
 ) {
 
     fun build(): RomBuildResult? {
+        val longBeam = project.patches.firstOrNull { it.id == LongBeamPatch.PATCH_ID }
+        val unavailableLongBeam = sourcePlmSets.values.asSequence().flatMap { it.values.asSequence() }
+            .flatMap { it.entries.asSequence() }.firstNotNullOfOrNull { LongBeamPatch.placementProblem(longBeam, it.id) }
+        if (unavailableLongBeam != null) {
+            onStatus(unavailableLongBeam)
+            onLog("ERROR: $unavailableLongBeam")
+            return null
+        }
         if (BeamAmmoPatch.enabled(project.patches) == null &&
             (BeamAmmoPatch.hasPlacements(project) || sourcePlmSets.values.any { room ->
                 room.values.any { set -> set.entries.any { BeamAmmoPatch.ownsPlacement(it.id) } }
@@ -931,6 +940,7 @@ internal class RomExporter(
             ).associateBy { it.id }
         for (target in project.patches) {
             val source = catalog[target.id] ?: continue
+            LongBeamPatch.upgradeLegacyBundle(target, source)
             SuitPatches.upgradeLegacyWrites(target, source)
             if (target.compatibleRomHashes.isEmpty()) {
                 target.compatibleRomHashes.addAll(source.compatibleRomHashes)
@@ -1024,7 +1034,7 @@ internal class RomExporter(
                 patchesApplied++
                 continue
             }
-            if (patch.configType == null || patch.id == BeamAmmoPatch.PATCH_ID) {
+            if (patch.configType == null || patch.id == BeamAmmoPatch.PATCH_ID || patch.id == LongBeamPatch.PATCH_ID) {
                 if (patch.id == "bundled_infinite_blue_suit") {
                     onLog("[EXPORT]   (deferred to combined per-frame hook; legacy standalone hook suppressed)")
                     patchesApplied++
@@ -1040,6 +1050,8 @@ internal class RomExporter(
                 }
                 val writesToApply = if (patch.id == BeamAmmoPatch.PATCH_ID) {
                     BeamAmmoPatch.writes(patch)
+                } else if (patch.id == LongBeamPatch.PATCH_ID) {
+                    LongBeamPatch.writes(patch)
                 } else if (communitySamusActive && patch.id.startsWith("bundled_spider_ball")) {
                     patch.writes
                         .filterNot { it.offset in SPIDER_BALL_COMMUNITY_OMITTED_WRITE_OFFSETS }
@@ -1285,33 +1297,33 @@ internal class RomExporter(
                 val data = patch.configData ?: continue
                 validateConfigKeys(
                     data,
-                    ENEMY_DEFS.flatMapTo(mutableSetOf()) { enemy ->
-                        (0..5).map { index -> "${enemy.key}_drop$index" }
+                    ENEMY_DROP_KEYS.values.flatMapTo(mutableSetOf()) { key ->
+                        (0..5).map { index -> "${key}_drop$index" }
                     },
                     patch,
                 )
                 var modCount = 0
-                for (e in ENEMY_DEFS) {
+                for ((speciesId, key) in ENEMY_DROP_KEYS) {
                     val requested = (0..5).mapNotNull { index ->
-                        data["${e.key}_drop$index"]?.let { index to it }
+                        data["${key}_drop$index"]?.let { index to it }
                     }
                     if (requested.isEmpty()) continue
-                    val snesAddr = RomConstants.BANK_ENEMY_AI or e.speciesId
+                    val snesAddr = RomConstants.BANK_ENEMY_AI or speciesId
                     val headerPc = romParser.snesToPc(snesAddr)
                     if (headerPc < 0 || headerPc + 0x3C > romData.size) {
-                        throw RomWritePlanException("Enemy drop edit for ${e.key} has an invalid species header")
+                        throw RomWritePlanException("Enemy drop edit for $key has an invalid species header")
                     }
                     val ptr = (romData[headerPc + 0x3A].toInt() and 0xFF) or
                             ((romData[headerPc + 0x3B].toInt() and 0xFF) shl 8)
                     if (ptr == 0 || ptr == 0xFFFF) {
-                        throw RomWritePlanException("Enemy drop edit for ${e.key} has no writable drop-table pointer")
+                        throw RomWritePlanException("Enemy drop edit for $key has no writable drop-table pointer")
                     }
                     val dropPc = romParser.snesToPc(0xB40000 or ptr)
                     if (dropPc < 0 || dropPc + 6 > romData.size) {
-                        throw RomWritePlanException("Enemy drop edit for ${e.key} resolves outside ROM bounds")
+                        throw RomWritePlanException("Enemy drop edit for $key resolves outside ROM bounds")
                     }
                     for ((index, value) in requested) {
-                        patchByte(dropPc + index, value, "${patch.name} · ${e.key} drop $index")
+                        patchByte(dropPc + index, value, "${patch.name} · $key drop $index")
                         modCount++
                     }
                 }

@@ -463,6 +463,194 @@
     ]
   },
   {
+    "file": "long_beam.ips",
+    "name": "Long Beam",
+    "description": "Adds up to three saved beam range upgrades with fixed distances or stacking pixel bonuses.",
+    "configType": "long_beam",
+    "resources": [
+      {
+        "namespace": "wram",
+        "start": 2546,
+        "endInclusive": 2547,
+        "label": "Saved Long Beam upgrade ownership"
+      },
+      {
+        "namespace": "wram",
+        "start": 3196,
+        "endInclusive": 3205,
+        "label": "Travel budget low words in the five direct beam projectile slots"
+      },
+      {
+        "namespace": "wram",
+        "start": 3236,
+        "endInclusive": 3245,
+        "label": "Travel budget high words in the five direct beam projectile slots"
+      },
+      {
+        "namespace": "sram",
+        "start": 7340128,
+        "endInclusive": 7340129,
+        "label": "Long Beam acquisition marker in save slot 1"
+      },
+      {
+        "namespace": "sram",
+        "start": 7341756,
+        "endInclusive": 7341757,
+        "label": "Long Beam acquisition marker in save slot 2"
+      },
+      {
+        "namespace": "sram",
+        "start": 7343384,
+        "endInclusive": 7343385,
+        "label": "Long Beam acquisition marker in save slot 3"
+      },
+      {
+        "namespace": "rom_hook",
+        "start": 45902,
+        "endInclusive": 45907,
+        "label": "Long Beam reset on new save file"
+      },
+      {
+        "namespace": "rom_hook",
+        "start": 536363,
+        "endInclusive": 536366,
+        "label": "Direct beam range before block collision"
+      },
+      {
+        "namespace": "rom_hook",
+        "start": 536860,
+        "endInclusive": 536863,
+        "label": "Wave beam range before block collision"
+      },
+      {
+        "namespace": "rom_hook",
+        "start": 538984,
+        "endInclusive": 538987,
+        "label": "Uncharged beam range initialization"
+      },
+      {
+        "namespace": "rom_hook",
+        "start": 539186,
+        "endInclusive": 539189,
+        "label": "Charged beam range initialization"
+      },
+      {
+        "namespace": "message_id",
+        "start": 35,
+        "label": "Long Beam acquisition messages",
+        "endInclusive": 37
+      },
+      {
+        "namespace": "plm_id",
+        "start": 64000,
+        "endInclusive": 64008,
+        "label": "Long Beam item PLMs"
+      },
+      {
+        "namespace": "rom_hook",
+        "start": 164433,
+        "endInclusive": 164434,
+        "label": "Shared custom-item message initial-draw table pointer",
+        "access": "shared",
+        "sharedGroup": "smedit_custom_item_messages_v1"
+      },
+      {
+        "namespace": "rom_hook",
+        "start": 164437,
+        "endInclusive": 164438,
+        "label": "Shared custom-item message setup table pointer",
+        "access": "shared",
+        "sharedGroup": "smedit_custom_item_messages_v1"
+      },
+      {
+        "namespace": "rom_hook",
+        "start": 164594,
+        "endInclusive": 164595,
+        "label": "Shared custom-item message tilemap pointer",
+        "access": "shared",
+        "sharedGroup": "smedit_custom_item_messages_v1"
+      },
+      {
+        "namespace": "rom_hook",
+        "start": 164599,
+        "endInclusive": 164600,
+        "label": "Shared custom-item message length pointer",
+        "access": "shared",
+        "sharedGroup": "smedit_custom_item_messages_v1"
+      },
+      {
+        "namespace": "rom_region",
+        "start": 171008,
+        "endInclusive": 171199,
+        "label": "Shared custom-item message definition table",
+        "access": "shared",
+        "sharedGroup": "smedit_custom_item_messages_v1"
+      },
+      {
+        "namespace": "plm_id",
+        "start": 64640,
+        "endInclusive": 64648,
+        "label": "Longer Beam item PLMs"
+      },
+      {
+        "namespace": "plm_id",
+        "start": 64832,
+        "endInclusive": 64840,
+        "label": "Longest Beam item PLMs"
+      }
+    ],
+    "customItems": [
+      {
+        "id": "long_beam",
+        "name": "Long Beam",
+        "shortLabel": "LB",
+        "description": "Increases beam range.",
+        "source": "patch",
+        "inventoryTracked": false,
+        "itemWordAddress": 0,
+        "bitMask": 0,
+        "iconX": 112,
+        "iconY": 80,
+        "category": "Beam",
+        "visiblePlmId": 64000,
+        "chozoPlmId": 64004,
+        "hiddenPlmId": 64008
+      },
+      {
+        "id": "longer_beam",
+        "name": "Longer Beam",
+        "shortLabel": "L2",
+        "description": "Increases beam range.",
+        "source": "patch",
+        "inventoryTracked": false,
+        "itemWordAddress": 0,
+        "bitMask": 0,
+        "iconX": 112,
+        "iconY": 112,
+        "category": "Beam",
+        "visiblePlmId": 64640,
+        "chozoPlmId": 64644,
+        "hiddenPlmId": 64648
+      },
+      {
+        "id": "longest_beam",
+        "name": "Longest Beam",
+        "shortLabel": "L3",
+        "description": "Increases beam range.",
+        "source": "patch",
+        "inventoryTracked": false,
+        "itemWordAddress": 0,
+        "bitMask": 0,
+        "iconX": 0,
+        "iconY": 128,
+        "category": "Beam",
+        "visiblePlmId": 64832,
+        "chozoPlmId": 64836,
+        "hiddenPlmId": 64840
+      }
+    ]
+  },
+  {
     "file": "beam_ammo.ips",
     "name": "Lo Beam",
     "description": "Adds a shared, saved beam ammo pool, placeable expansions, blue refill stations, and beam ammo enemy drops.",
@@ -489,12 +677,12 @@
       {
         "namespace": "message_id",
         "start": 32,
-        "label": "Beam Ammo Expansion acquisition message"
+        "label": "Beam Expanded message"
       },
       {
         "namespace": "message_id",
         "start": 33,
-        "label": "Beam ammo refill completion message"
+        "label": "Beam Refilled message"
       },
       {
         "namespace": "rom_hook",

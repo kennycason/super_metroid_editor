@@ -40,7 +40,9 @@ class BeamAmmoRuntimeTest {
             BeamAmmoPatch.EXPANSION_AMMO to 7,
             BeamAmmoPatch.dropKey(0xDC3F, 1) to 255,
             BeamAmmoPatch.dropKey(0xD27F, 2) to 255,
+            BeamAmmoPatch.dropKey(0xF213, 1) to 255,
         )
+        for (boss in bossDrops) beamPatch.configData!![BeamAmmoPatch.dropKey(boss.speciesId, 2)] = 255
         val parser = RomParser(base.readBytes())
         project.getOrCreateRoom(0x91F8).plmChanges.add(PlmChange("add", 0xF500, 76, 76, 0xE0))
         val editor = EditorState().apply {
@@ -63,7 +65,9 @@ class BeamAmmoRuntimeTest {
         assertTrue(editor.redo())
         val logs = mutableListOf<String>()
         val build = assertNotNull(ProjectFileService.buildRom(editor.project, parser, logs::add, logs::add), logs.joinToString("\n"))
-        val rom = File(temporary, "beam-ammo.sfc").apply { writeBytes(build.resultRom) }
+        val rom = File(temporary, "beam-ammo.sfc").apply {
+            writeBytes(build.resultRom.copyOf().also(::addDropTestInstructions))
+        }
         val core = LibretroCore(requireNotNull(corePath))
         core.setSaveDirectory(temporary.path)
         core.init()
@@ -116,9 +120,7 @@ class BeamAmmoRuntimeTest {
             assertEquals(10, word(core, CAPACITY))
             assertEquals(7, word(core, AMMO))
             assertEquals(0x20, word(core, 0x1C1F))
-            "beam ammo expansion".forEachIndexed { index, letter ->
-                assertEquals(if (letter == ' ') 0x284E else 0x28E0 + (letter - 'a'), word(core, 0x324C + 2 * index))
-            }
+            assertMessageText(core, "beam expanded", 0x2800)
             frames(core, 420)
             frames(core, 40, A_BUTTON) // A dismisses the box after the item fanfare.
 
@@ -153,6 +155,14 @@ class BeamAmmoRuntimeTest {
             testPickup(core, species = 0xD27F, health = 20, ammo = 0)
             core.unserializeState(onShip)
             testPickup(core, species = 0xD27F, health = 99, ammo = 3)
+
+            core.unserializeState(onShip)
+            testGametPickup(core)
+
+            for ((index, boss) in bossDrops.withIndex()) {
+                core.unserializeState(onShip)
+                testBossPickup(core, index, boss)
+            }
 
             core.unserializeState(onShip)
             frames(core, 100)
@@ -213,16 +223,15 @@ class BeamAmmoRuntimeTest {
             val displayedTile = (counter[offset].toInt() and 0xFF) or ((counter[offset + 1].toInt() and 0xFF) shl 8)
             assertEquals(tile, displayedTile, "The HUD shows the refilled ammo while the box is open")
         }
-        val textRows = listOf(" beam ammo refill  ", "    completed.     ")
-        for ((row, text) in textRows.withIndex()) {
-            text.forEachIndexed { column, letter ->
-                val tile = when (letter) {
-                    ' ' -> 0x3C4E
-                    '.' -> 0x3CFA
-                    else -> 0x3CE0 + (letter - 'a')
-                }
-                assertEquals(tile, word(core, 0x324C + row * 0x80 + column * 2))
-            }
+        assertContentEquals(byteArrayOf(0x00, 0x9E.toByte()), core.readBus(0x859CCA, 2))
+        assertMessageText(core, "beam refilled", 0x3C00)
+    }
+
+    private fun assertMessageText(core: LibretroCore, text: String, palette: Int) {
+        val centered = text.padStart(text.length + (19 - text.length) / 2).padEnd(19)
+        centered.forEachIndexed { index, letter ->
+            val tile = if (letter == ' ') 0x4E else 0xE0 + (letter - 'a')
+            assertEquals(palette or tile, word(core, 0x324C + 2 * index))
         }
     }
 
@@ -270,6 +279,114 @@ class BeamAmmoRuntimeTest {
         writeWord(core, 0x1A93 + slot, word(core, SAMUS_Y))
         frames(core, 3)
         assertEquals((ammo + refill).coerceAtMost(word(core, CAPACITY)), word(core, AMMO))
+    }
+
+    private data class BossDrop(val speciesId: Int, val routine: Int, val area: Int? = null, val bossBit: Int = 1)
+
+    private val bossDrops = listOf(
+        BossDrop(0xE0FF, 0xA0B8EE), // Mini Kraid
+        BossDrop(0xF593, 0xA0B92B), // Golden Ninja Pirate
+        BossDrop(0xE17F, 0xA0B9A5), // Ridley
+        BossDrop(0xDDBF, 0xA0B9D8), // Crocomire
+        BossDrop(0xE4BF, 0xA0BA0B), // Phantoon
+        BossDrop(0xF293, 0xA0BA3E), // Botwoon
+        BossDrop(0xE2BF, 0xA0BA71), // Kraid
+        BossDrop(0xEEFF, 0xA0BAA4), // Bomb Torizo
+        BossDrop(0xEF7F, 0xA0BAD7), // Golden Torizo
+        BossDrop(0xDF3F, 0xA0BB0A), // Spore Spawn
+        BossDrop(0xDE3F, 0xA0BB3D), // Draygon
+        BossDrop(0xE13F, 0xA6C131, area = 6), // Ceres Ridley escape
+        BossDrop(0xEC7F, 0xA9B30F, area = 5, bossBit = 2), // Mother Brain escape
+    )
+
+    /** Run the native death and boss drop routines from temporary projectile instruction lists. */
+    private fun addDropTestInstructions(rom: ByteArray) {
+        fun pc(address: Int) = ((address ushr 16 and 0x7F) shl 15) or (address and 0x7FFF)
+        fun install(script: Int, vararg body: Int) {
+            val routine = script + 7
+            val header = intArrayOf(
+                0x71, 0x81, routine and 255, routine ushr 8, 0x86, // call external function
+                0x54, 0x81, // delete fixture projectile
+            )
+            val instructions = (header + body).map(Int::toByte).toByteArray()
+            val offset = pc(0x860000 or script)
+            assertTrue(rom.copyOfRange(offset, offset + instructions.size).all { it == 0xFF.toByte() })
+            instructions.copyInto(rom, offset)
+        }
+        for ((index, boss) in bossDrops.withIndex()) {
+            val call = if (boss.area == null) boss.routine else {
+                val hook = pc(boss.routine)
+                assertEquals(0x22, rom[hook].toInt() and 255)
+                (1..3).sumOf { (rom[hook + it].toInt() and 255) shl ((it - 1) * 8) }
+            }
+            install(
+                0xFD00 + index * 16,
+                0xA9, boss.bossBit, 0x00, // LDA #bossBit (the escape hooks receive it in A)
+                0x22, call and 255, call ushr 8 and 255, call ushr 16,
+                0x6B,
+            )
+        }
+        install(
+            0xFE00,
+            0xDA, // PHX (preserve projectile slot)
+            0xA2, 0xC0, 0x07, // LDX #$07C0 (unused enemy slot)
+            0x8E, 0x54, 0x0E, // STX $0E54 (current enemy)
+            0xA9, 0x13, 0xF2, // LDA #$F213 (Gamet)
+            0x9D, 0x78, 0x0F, // STA Enemy.ID,X
+            0xAD, 0xF6, 0x0A, // LDA SamusXPosition
+            0x9D, 0x7A, 0x0F, // STA Enemy.XPosition,X
+            0xAD, 0xFA, 0x0A, // LDA SamusYPosition
+            0x9D, 0x7E, 0x0F, // STA Enemy.YPosition,X
+            0x9E, 0x86, 0x0F, // STZ Enemy.properties,X
+            0xA9, 0x00, 0x00, // LDA #0 (small death explosion)
+            0x22, 0xAF, 0xA3, 0xA0, // JSL EnemyDeath
+            0xFA, 0x6B, // PLX, RTL
+        )
+    }
+
+    private fun testBossPickup(core: LibretroCore, index: Int, boss: BossDrop) {
+        writeWord(core, AMMO, 0)
+        writeWord(core, 0x09C2, 99)
+        boss.area?.let { writeWord(core, 0x079F, it) }
+        runDropTestInstruction(core, 0xFD00 + index * 16)
+
+        val spawned = core.runUntil(listOf(0x86EF45), 1_000_000, 5)
+        val species = boss.speciesId.toString(16)
+        assertEquals(DebugHaltReason.BREAKPOINT, spawned.haltReason, "Boss $$species must spawn a pickup")
+        assertEquals(8, spawned.cpu.a, "Boss $$species must use its configured big ammo weight")
+        assertEquals(boss.speciesId, word(core, 0xF3C8 + spawned.cpu.y), "The projectile slot owns the boss header")
+    }
+
+    private fun testGametPickup(core: LibretroCore) {
+        writeWord(core, AMMO, 0)
+        writeWord(core, CAPACITY, 10)
+        writeWord(core, 0x09C2, 99)
+        runDropTestInstruction(core, 0xFE00)
+
+        assertEquals(DebugHaltReason.BREAKPOINT, core.runUntil(listOf(0xA0A3AF), 1_000_000, 10).haltReason,
+            "Gamet fixture enters the native death routine")
+        val creation = core.runUntil(listOf(0x86EFB7), 1_000_000, 5)
+        assertEquals(DebugHaltReason.BREAKPOINT, creation.haltReason, "Gamet death enters the native explosion initializer")
+        assertEquals(0xF213, creation.cpu.a, "The native explosion reads the Gamet header")
+        val slot = creation.cpu.x
+        assertEquals(DebugHaltReason.BREAKPOINT, core.runUntil(listOf(0xA0A3E0), 1_000_000, 5).haltReason)
+        val spawned = core.runUntil(listOf(0x86EEB4), 10_000_000, 90)
+        assertEquals(DebugHaltReason.BREAKPOINT, spawned.haltReason, "Gamet explosion becomes a pickup")
+        assertEquals(7, spawned.cpu.a, "A Gamet death rolls the configured small ammo pickup")
+        assertEquals(slot, spawned.cpu.x)
+        assertEquals(0xF213, word(core, 0xF3C8 + slot))
+        writeWord(core, 0x1A4B + slot, word(core, SAMUS_X))
+        writeWord(core, 0x1A93 + slot, word(core, SAMUS_Y))
+        frames(core, 3)
+        assertEquals(4, word(core, AMMO), "Collecting the Gamet's pickup restores beam ammo")
+    }
+
+    private fun runDropTestInstruction(core: LibretroCore, script: Int) {
+        val fixtureSlot = 2
+        writeWord(core, 0x1997 + fixtureSlot, 0xF345)
+        writeWord(core, 0x1A03 + fixtureSlot, 0xEFDF)
+        writeWord(core, 0x1B47 + fixtureSlot, script)
+        writeWord(core, 0x1B8F + fixtureSlot, 1)
     }
 
     private fun placeSamus(core: LibretroCore, x: Int, y: Int) {

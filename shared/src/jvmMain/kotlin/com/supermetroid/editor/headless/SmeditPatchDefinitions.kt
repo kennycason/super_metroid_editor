@@ -1,5 +1,8 @@
 package com.supermetroid.editor.headless
 
+import com.supermetroid.editor.rom.EnemyDropCatalog
+import com.supermetroid.editor.rom.EnemyDropSource
+
 internal data class HeadlessBeamDef(
     val key: String,
     val label: String,
@@ -147,6 +150,20 @@ internal val HEADLESS_DROP_SLOTS = listOf(
     HeadlessDropSlot(4, "Super Missile"),
     HeadlessDropSlot(5, "Power Bomb"),
 )
+
+internal val HEADLESS_DROP_ENEMIES = run {
+    val legacy = HEADLESS_ENEMY_DEFS.associateBy { it.speciesId }
+    EnemyDropCatalog.species.filter { it.source != EnemyDropSource.NONE || it.speciesId in legacy }.map { species ->
+        HeadlessEnemyDef(
+            legacy[species.speciesId]?.key ?: species.defaultKey,
+            species.name,
+            species.speciesId,
+            0,
+            0,
+            species.source.category,
+        )
+    }
+}
 
 internal val HEADLESS_WEAPON_SLOTS = listOf(
     HeadlessWeaponSlot(0, "Power (base beam)"),

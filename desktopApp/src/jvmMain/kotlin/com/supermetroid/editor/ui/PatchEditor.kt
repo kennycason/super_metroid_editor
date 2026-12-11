@@ -1,11 +1,14 @@
 package com.supermetroid.editor.ui
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -13,10 +16,12 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
@@ -51,11 +56,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.toComposeImageBitmap
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.supermetroid.editor.asm.AsmPatchBackendRegistry
 import com.supermetroid.editor.asm.PatchImplementationBackend
@@ -66,8 +78,10 @@ import com.supermetroid.editor.data.RoomRepository
 import com.supermetroid.editor.data.SmPatch
 import com.supermetroid.editor.rom.BeamAmmoPatch
 import com.supermetroid.editor.rom.EnvironmentalDamagePatch
+import com.supermetroid.editor.rom.LongBeamPatch
 import com.supermetroid.editor.rom.RomParser
 import com.supermetroid.editor.rom.RoomNamePauseMapPatch
+import com.supermetroid.editor.rom.SpritePalettes
 import io.github.oshai.kotlinlogging.KotlinLogging
 import java.awt.FileDialog
 import java.io.File
@@ -473,6 +487,7 @@ fun PatchEditorCanvas(
             in com.supermetroid.editor.asm.DATA_PATCH_TYPES -> NativeDataPatchEditor(patch, editorState, romParser, Modifier.weight(1f).fillMaxWidth(), onNavigateToAsm)
             "beam_damage" -> BeamDamageEditor(patch, editorState, romParser, Modifier.weight(1f).fillMaxWidth(), onNavigateToAsm)
             BeamAmmoPatch.CONFIG_TYPE -> BeamAmmoConfig(patch, editorState, Modifier.weight(1f).fillMaxWidth())
+            LongBeamPatch.CONFIG_TYPE -> LongBeamConfig(patch, editorState, Modifier.weight(1f).fillMaxWidth())
             "boss_stats" -> BossStatsEditor(patch, editorState, romParser, Modifier.weight(1f).fillMaxWidth(), onNavigateToAsm)
             "phantoon" -> PhantoonEditor(patch, editorState, romParser, Modifier.weight(1f).fillMaxWidth())
             KRAID_CONFIG_TYPE -> KraidEditor(patch, editorState, romParser, Modifier.weight(1f).fillMaxWidth())
@@ -501,6 +516,165 @@ fun PatchEditorCanvas(
 }
 
 @Composable
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+private fun LongBeamConfig(patch: SmPatch, editor: EditorState, modifier: Modifier) {
+    val settings = LongBeamPatch.settings(patch)
+    val fs = LocalEditorTheme.current.fontSize.value
+    Column(modifier.verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            PatchIntegerField(
+                "Start (px)", settings.startingPixels, LongBeamPatch.MIN_RANGE, LongBeamPatch.MAX_RANGE,
+                modifier = Modifier.width(104.dp).align(Alignment.CenterVertically), showLimits = false,
+            ) { editor.setPatchConfigData(patch.id, LongBeamPatch.RANGE_PIXELS, it) }
+            Row(Modifier.align(Alignment.CenterVertically), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                for (mode in LongBeamPatch.Mode.entries) {
+                    FilterChip(
+                        selected = settings.mode == mode,
+                        onClick = { editor.setPatchConfigData(patch.id, LongBeamPatch.MODE_KEY, mode.ordinal) },
+                        label = { Text(if (mode == LongBeamPatch.Mode.FIXED) "Fixed range" else "Stacking bonuses") },
+                    )
+                }
+            }
+        }
+        Text(
+            if (settings.mode == LongBeamPatch.Mode.FIXED) "Highest unlocked range wins. The last enabled tier defaults to vanilla."
+            else "Each distinct upgrade adds its bonus once.",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontSize = fs.detail,
+        )
+        for (upgrade in settings.upgrades) {
+            val slot = upgrade.slot
+            Divider()
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                LongBeamCheck(
+                    slot.title,
+                    upgrade.enabled,
+                    onChange = { editor.setLongBeamUpgradeEnabled(slot, it) },
+                    modifier = Modifier.width(145.dp).align(Alignment.CenterVertically),
+                )
+                if (upgrade.enabled) {
+                    Row(
+                        Modifier.align(Alignment.CenterVertically),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        AppOutlinedTextField(
+                            value = patch.longBeamNames[slot.id] ?: slot.title,
+                            onValueChange = { if (LongBeamPatch.validName(it)) editor.setLongBeamUpgradeName(slot, it) },
+                            label = "Item name",
+                            singleLine = true,
+                            modifier = Modifier.width(182.dp),
+                        )
+                        LongBeamPalettePicker(upgrade) { palette, color -> editor.setLongBeamOrbColor(slot, palette, color) }
+                    }
+                    Row(
+                        Modifier.align(Alignment.CenterVertically),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        LongBeamCheck("Vanilla range", upgrade.vanilla, onChange = {
+                            editor.setPatchConfigData(patch.id, slot.vanillaKey, if (it) 1 else 0)
+                        })
+                        if (!upgrade.vanilla) {
+                            PatchIntegerField(
+                                if (settings.mode == LongBeamPatch.Mode.FIXED) "Range (px)" else "Bonus (+px)",
+                                upgrade.pixels, LongBeamPatch.MIN_RANGE, LongBeamPatch.MAX_RANGE,
+                                modifier = Modifier.width(104.dp), showLimits = false,
+                            ) { editor.setPatchConfigData(patch.id, slot.pixelsKey, it) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LongBeamCheck(label: String, checked: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = Modifier) {
+    Row(
+        modifier.heightIn(min = 36.dp).toggleable(checked, role = Role.Checkbox, onValueChange = onChange),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Checkbox(checked, onCheckedChange = null)
+        Text(label, fontSize = LocalEditorTheme.current.fontSize.value.body)
+    }
+}
+
+@Composable
+private fun LongBeamPalettePicker(
+    upgrade: LongBeamPatch.Upgrade,
+    onSelect: (LongBeamPatch.Palette, Int?) -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    IconButton(
+        onClick = { open = true },
+        modifier = Modifier.size(36.dp).semantics { contentDescription = "Choose orb color for ${upgrade.slot.title}" },
+    ) {
+        LongBeamOrbPreview(upgrade.palette, upgrade.color, 24.dp)
+    }
+    if (open) {
+        var palette by remember { mutableStateOf(upgrade.palette) }
+        var color by remember { mutableStateOf(upgrade.color) }
+        AlertDialog(
+            onDismissRequest = { open = false },
+            title = { Text("Orb color") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        LongBeamOrbPreview(palette, color, 36.dp)
+                        Text("ROM preview", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    HsvColorPicker(color ?: palette.bgr555, onColorChanged = { color = it })
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        for (choice in LongBeamPatch.Palette.entries) {
+                            IconButton(
+                                onClick = {
+                                    palette = choice
+                                    color = null
+                                },
+                                modifier = Modifier.size(36.dp).semantics { contentDescription = "${choice.label} preset" },
+                            ) {
+                                LongBeamOrbPreview(choice, null, 24.dp)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    onSelect(palette, color)
+                    open = false
+                }) { Text("Apply") }
+            },
+            dismissButton = { TextButton(onClick = { open = false }) { Text("Cancel") } },
+        )
+    }
+}
+
+@Composable
+private fun LongBeamOrbPreview(palette: LongBeamPatch.Palette, color: Int?, size: Dp) {
+    val image = remember(palette, color) {
+        (color?.let(::longBeamOrbImage)
+            ?: ItemSpriteSheetCache.get()?.getSubimage(palette.iconX, palette.iconY, 16, 16))?.toComposeImageBitmap()
+    }
+    if (image == null) {
+        Box(Modifier.size(size).background(Color(SpritePalettes.bgr555ToArgb(color ?: palette.bgr555)), RoundedCornerShape(4.dp)))
+    } else {
+        Canvas(Modifier.size(size)) {
+            drawImage(
+                image,
+                dstSize = IntSize(this.size.width.toInt(), this.size.height.toInt()),
+                filterQuality = FilterQuality.None,
+            )
+        }
+    }
+}
+
+@Composable
 private fun BeamAmmoConfig(patch: SmPatch, editor: EditorState, modifier: Modifier) {
     Column(modifier.verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(patch.name, fontSize = LocalEditorTheme.current.fontSize.value.heading, fontWeight = FontWeight.Bold)
@@ -520,19 +694,31 @@ private fun BeamAmmoConfig(patch: SmPatch, editor: EditorState, modifier: Modifi
 }
 
 @Composable
-private fun BeamAmmoAmount(label: String, value: Int, minimum: Int, onChange: (Int) -> Unit) {
+private fun BeamAmmoAmount(label: String, value: Int, minimum: Int, onChange: (Int) -> Unit) =
+    PatchIntegerField(label, value, minimum, BeamAmmoPatch.MAX_AMMO, onChange = onChange)
+
+@Composable
+private fun PatchIntegerField(
+    label: String,
+    value: Int,
+    minimum: Int,
+    maximum: Int,
+    modifier: Modifier = Modifier.width(224.dp),
+    showLimits: Boolean = true,
+    onChange: (Int) -> Unit,
+) {
     var text by remember(value) { mutableStateOf(value.toString()) }
     AppOutlinedTextField(
         value = text,
         onValueChange = { input ->
             val amount = input.toIntOrNull()
-            if (input.isEmpty() || input.all { it in '0'..'9' } && amount != null && amount in minimum..BeamAmmoPatch.MAX_AMMO) {
+            if (input.isEmpty() || input.all { it in '0'..'9' } && amount != null && amount in minimum..maximum) {
                 text = input
                 amount?.let(onChange)
             }
         },
-        label = "$label ($minimum–${BeamAmmoPatch.MAX_AMMO})",
-        modifier = Modifier.width(224.dp),
+        label = if (showLimits) "$label ($minimum–$maximum)" else label,
+        modifier = modifier,
         singleLine = true,
     )
 }

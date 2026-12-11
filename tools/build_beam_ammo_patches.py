@@ -54,12 +54,13 @@ HOOKS = {
         0x9491D5: 4,
         0x82E41D: 7, 0x82E7A8: 4, 0x82E845: 7, 0x82EAF5: 7,
         0x86EEB1: 3, 0x86EEB6: 3, 0x86EEC0: 3,
-        0x86EF42: 3, 0x86EF47: 3, 0x86EF51: 3,
+        0x86EF3E: 7, 0x86EF47: 3, 0x86EF51: 3,
         0x86F027: 3, 0x86F08E: 3,
+        0xA0BAFA: 3, 0xA6C131: 4, 0xA9B30F: 4,
         0x8DB281: 0x65, 0x9AD900: 0xA0, 0x9AD9E0: 0x20, 0x9ADAE0: 0x20,
         0x858251: 2, 0x858255: 2, 0x8582F2: 2, 0x8582F7: 2,
         0x85848C: 4,
-        0x859C00: 192,
+        0x859C00: 192, 0x859CCA: 2,
     },
     "beam_ammo_hud": {
         0x84EF27: 2, 0x84EF7B: 2, 0x84EFCF: 2, 0x8180EB: 3,
@@ -228,11 +229,8 @@ def write_graphics(base: bytes, work: Path) -> list[list[int]]:
     assert MESSAGE_BOX_TABLE_RELOCATED + len(message_table) == 0x9CC0
     assert CUSTOM_ITEM_MESSAGE_TILEMAP_END == 0x9D80
     (work / "message_table.bin").write_bytes(message_table)
-    (work / "expansion_message.bin").write_bytes(encode_small_message_tilemap("beam ammo expansion"))
-    # Keep the blank line and "COMPLETED." from the native energy recharge box.
-    refill = encode_small_message_tilemap("beam ammo refill", palette_bits=0x3C00)
-    refill += read_bank(base, 0x85, 0x927F, 0x80)
-    (work / "refill_message.bin").write_bytes(refill)
+    (work / "expansion_message.bin").write_bytes(encode_small_message_tilemap("beam expanded"))
+    (work / "refill_message.bin").write_bytes(encode_small_message_tilemap("beam refilled", palette_bits=0x3C00))
     return expansion
 
 

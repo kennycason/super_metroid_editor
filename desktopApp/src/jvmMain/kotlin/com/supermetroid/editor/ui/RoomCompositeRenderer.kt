@@ -4,6 +4,7 @@ import com.supermetroid.editor.data.CustomItemDef
 import com.supermetroid.editor.rom.BossPoseScanner
 import com.supermetroid.editor.rom.EnemySpriteGraphics
 import com.supermetroid.editor.rom.EnemySpritemap
+import com.supermetroid.editor.rom.LongBeamOrb
 import com.supermetroid.editor.rom.RomConstants
 import com.supermetroid.editor.rom.RomParser
 import com.supermetroid.editor.rom.RoomRenderData
@@ -181,7 +182,12 @@ internal data class ItemOverlayDef(
     val name: String,
     val shortLabel: String,
     val sprite: RoomItemSpriteCoord?,
+    val iconColor: Int? = null,
 )
+
+internal fun longBeamOrbImage(color: Int): BufferedImage = BufferedImage(16, 16, BufferedImage.TYPE_INT_ARGB).apply {
+    setRGB(0, 0, 16, 16, LongBeamOrb.iconArgb(color), 0, 16)
+}
 
 internal val ROOM_ITEM_SPRITE_COORDS = mapOf(
     "Morph Ball" to RoomItemSpriteCoord(0, 0),
@@ -223,6 +229,7 @@ internal fun buildItemOverlayDefs(customItems: List<CustomItemDef>): Map<Int, It
             name = item.name,
             shortLabel = item.shortLabel,
             sprite = RoomItemSpriteCoord(item.iconX, item.iconY),
+            iconColor = item.longBeamOrbColor,
         )
         item.chozoPlmId?.let { put(it, def) }
         item.visiblePlmId?.let { put(it, def) }
@@ -751,6 +758,7 @@ internal fun buildCompositeImage(
         val gateColor = java.awt.Color(0xCC, 0x66, 0xFF)       // purple
         val itemSpriteSheet = ItemSpriteSheetCache.get()
         val itemDefs = buildItemOverlayDefs(customItems)
+        val orbImages = mutableMapOf<Int, BufferedImage>()
         val gateSwitches = data.plmEntries.filter { ShotGate.switchOffsetX(it) != null }
             .map { Triple(it.x, it.y, it.id) }.toSet()
         for (plm in data.plmEntries) {
@@ -788,23 +796,27 @@ internal fun buildCompositeImage(
             }
             if (isItem) {
                 val sprite = itemDef?.sprite
-                if (itemSpriteSheet != null && sprite != null) {
+                val orb = itemDef?.iconColor?.let { orbImages.getOrPut(it) { longBeamOrbImage(it) } }
+                val sheet = orb ?: itemSpriteSheet
+                if (sheet != null && sprite != null) {
                     if (highlightItems) {
                         g2.color = java.awt.Color(0, 0, 0, 160)
                         g2.fillRoundRect(cx - 10, cy - 10, 20, 20, 4, 4)
                         g2.color = itemColor
                         g2.drawRoundRect(cx - 10, cy - 10, 20, 20, 4, 4)
                     }
+                    val sourceX = if (orb == null) sprite.x else 0
+                    val sourceY = if (orb == null) sprite.y else 0
                     g2.drawImage(
-                        itemSpriteSheet,
+                        sheet,
                         cx - 8,
                         cy - 8,
                         cx + 8,
                         cy + 8,
-                        sprite.x,
-                        sprite.y,
-                        sprite.x + 16,
-                        sprite.y + 16,
+                        sourceX,
+                        sourceY,
+                        sourceX + 16,
+                        sourceY + 16,
                         null,
                     )
                 } else {
