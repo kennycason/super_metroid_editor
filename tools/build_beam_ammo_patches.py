@@ -266,7 +266,7 @@ def make_patch(asar: Path, base: bytes, work: Path, name: str) -> bytes:
     if len(patched) != len(base):
         raise ValueError(f"{name} changed the ROM size.")
     hook_offsets = {offset for address, size in HOOKS[name].items() for offset in range(pc(address), pc(address) + size)}
-    # Preserve the shared table as a record distinct from Low Beam's private entries.
+    # Preserve the shared table as a record distinct from Lo Beam's private entries.
     shared_table_end = pc(0x859CC0) if name == "beam_ammo" else None
     records = []
     start = None

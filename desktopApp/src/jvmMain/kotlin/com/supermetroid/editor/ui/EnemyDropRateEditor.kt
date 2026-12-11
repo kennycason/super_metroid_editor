@@ -65,8 +65,8 @@ val DROP_SLOTS = listOf(
 )
 
 private val BEAM_DROP_SLOTS = listOf(
-    DropSlot(1, "Small Beam Ammo (+1)", "Sm Ammo", Color(0xFF64B5F6)),
-    DropSlot(2, "Big Beam Ammo (+2)", "Big Ammo", Color(0xFF42A5F5)),
+    DropSlot(1, "Small Beam Ammo", "Sm Ammo", Color(0xFF64B5F6)),
+    DropSlot(2, "Big Beam Ammo", "Big Ammo", Color(0xFF42A5F5)),
 )
 private val BEAM_DROP_COLUMN_WIDTH = 60.dp
 
@@ -144,7 +144,8 @@ fun EnemyDropRateEditor(
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         if (beamAmmo != null) Text(
-            "Sm Ammo (+1) and Big Ammo (+2) share a separate 255-point roll when beam ammo is below capacity. Low-energy protection takes priority.",
+            "Sm Ammo (+${BeamAmmoPatch.smallDropAmmo(beamAmmo)}) and Big Ammo (+${BeamAmmoPatch.bigDropAmmo(beamAmmo)}) " +
+                "share a separate 255-point roll when beam ammo is below capacity. Low-energy protection takes priority.",
             fontSize = LocalEditorTheme.current.fontSize.value.detail,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

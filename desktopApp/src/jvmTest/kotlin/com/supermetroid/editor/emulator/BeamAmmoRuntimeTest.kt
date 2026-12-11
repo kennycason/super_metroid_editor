@@ -48,6 +48,8 @@ class BeamAmmoRuntimeTest {
             initForProject(File(temporary, "beam-ammo.smedit"), project)
             loadRoom(0x91F8, parser, assertNotNull(parser.readRoomHeader(0x91F8)))
             setCurrentLayoutEditScope(LayoutEditScope.ALL_SHARING_STATES)
+            setPatchConfigData(BeamAmmoPatch.PATCH_ID, BeamAmmoPatch.SMALL_DROP_AMMO, 4)
+            setPatchConfigData(BeamAmmoPatch.PATCH_ID, BeamAmmoPatch.BIG_DROP_AMMO, 5)
         }
         val original = editor.readBlockWord(66, 74)
         editor.placeStation(RomParser.BEAM_REFILL_STATION, 67, 75)
@@ -140,15 +142,17 @@ class BeamAmmoRuntimeTest {
             }
 
             core.unserializeState(onShip)
-            testPickup(core, species = 0xDC3F, health = 99, ammo = 0, expected = 1)
+            writeWord(core, CAPACITY, 10)
+            testPickup(core, species = 0xDC3F, health = 99, ammo = 0, pickupType = 7, refill = 4)
             core.unserializeState(onShip)
-            testPickup(core, species = 0xD27F, health = 99, ammo = 0, expected = 2)
+            writeWord(core, CAPACITY, 10)
+            testPickup(core, species = 0xD27F, health = 99, ammo = 0, pickupType = 8, refill = 5)
             core.unserializeState(onShip)
-            testPickup(core, species = 0xD27F, health = 99, ammo = 2, expected = 2)
+            testPickup(core, species = 0xD27F, health = 99, ammo = 2, pickupType = 8, refill = 5)
             core.unserializeState(onShip)
-            testPickup(core, species = 0xD27F, health = 20, ammo = 0, expected = 0)
+            testPickup(core, species = 0xD27F, health = 20, ammo = 0)
             core.unserializeState(onShip)
-            testPickup(core, species = 0xD27F, health = 99, ammo = 3, expected = 0)
+            testPickup(core, species = 0xD27F, health = 99, ammo = 3)
 
             core.unserializeState(onShip)
             frames(core, 100)
@@ -228,7 +232,14 @@ class BeamAmmoRuntimeTest {
         }
     }
 
-    private fun testPickup(core: LibretroCore, species: Int, health: Int, ammo: Int, expected: Int) {
+    private fun testPickup(
+        core: LibretroCore,
+        species: Int,
+        health: Int,
+        ammo: Int,
+        pickupType: Int? = null,
+        refill: Int = 0,
+    ) {
         writeWord(core, 0x09C2, health)
         writeWord(core, AMMO, ammo)
         // Seed a death projectile at the native become-pickup instruction. The
@@ -243,22 +254,22 @@ class BeamAmmoRuntimeTest {
         ).forEach { (address, value) -> writeWord(core, address + slot, value) }
         frames(core, 3)
         val type = word(core, 0x1AFF + slot) / 2
-        if (expected > 0) {
-            assertEquals(6 + expected, type)
+        if (pickupType != null) {
+            assertEquals(pickupType, type)
             val spriteCounts = List(4) {
                 val spritemap = word(core, 0x1B6B + slot)
                 val count = core.readBus(0x8D0000 or spritemap, 1).single().toInt()
                 frames(core, 8)
                 count
             }
-            assertEquals(if (expected == 1) listOf(1, 1, 1, 1) else listOf(4, 4, 4, 1), spriteCounts)
+            assertEquals(if (pickupType == 7) listOf(1, 1, 1, 1) else listOf(4, 4, 4, 1), spriteCounts)
         } else {
             assertTrue(type in 0..5)
         }
         writeWord(core, 0x1A4B + slot, word(core, SAMUS_X))
         writeWord(core, 0x1A93 + slot, word(core, SAMUS_Y))
         frames(core, 3)
-        assertEquals((ammo + expected).coerceAtMost(word(core, CAPACITY)), word(core, AMMO))
+        assertEquals((ammo + refill).coerceAtMost(word(core, CAPACITY)), word(core, AMMO))
     }
 
     private fun placeSamus(core: LibretroCore, x: Int, y: Int) {

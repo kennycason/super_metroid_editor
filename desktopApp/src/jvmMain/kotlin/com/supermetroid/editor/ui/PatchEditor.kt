@@ -502,13 +502,19 @@ fun PatchEditorCanvas(
 
 @Composable
 private fun BeamAmmoConfig(patch: SmPatch, editor: EditorState, modifier: Modifier) {
-    Column(modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(modifier.verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(patch.name, fontSize = LocalEditorTheme.current.fontSize.value.heading, fontWeight = FontWeight.Bold)
         Text("Beam shots use one round from a shared pool. The scripted Hyper Beam sequence has unlimited ammo.")
         val startingAmmo = patch.configData?.get(BeamAmmoPatch.STARTING_AMMO) ?: BeamAmmoPatch.DEFAULT_STARTING_AMMO
         val expansion = patch.configData?.get(BeamAmmoPatch.EXPANSION_AMMO) ?: BeamAmmoPatch.DEFAULT_EXPANSION_AMMO
         BeamAmmoAmount("Starting ammo", startingAmmo, 0) { editor.setPatchConfigData(patch.id, BeamAmmoPatch.STARTING_AMMO, it) }
         BeamAmmoAmount("Ammo per expansion", expansion, 1) { editor.setPatchConfigData(patch.id, BeamAmmoPatch.EXPANSION_AMMO, it) }
+        BeamAmmoAmount("Ammo per small drop", BeamAmmoPatch.smallDropAmmo(patch), 1) {
+            editor.setPatchConfigData(patch.id, BeamAmmoPatch.SMALL_DROP_AMMO, it)
+        }
+        BeamAmmoAmount("Ammo per big drop", BeamAmmoPatch.bigDropAmmo(patch), 1) {
+            editor.setPatchConfigData(patch.id, BeamAmmoPatch.BIG_DROP_AMMO, it)
+        }
         TextButton(onClick = { editor.selectPatch("config_enemy_drops") }) { Text("Edit enemy drop rates") }
     }
 }

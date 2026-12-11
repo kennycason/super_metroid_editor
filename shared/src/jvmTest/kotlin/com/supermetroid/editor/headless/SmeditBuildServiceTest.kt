@@ -12,6 +12,7 @@ import com.supermetroid.editor.data.TemperaturePresetSetting
 import com.supermetroid.editor.rom.EnvironmentalDamagePatch
 import com.supermetroid.editor.rom.EnvironmentalTemperatureMenuPatch
 import com.supermetroid.editor.rom.BabyMetroidPatch
+import com.supermetroid.editor.rom.BeamAmmoPatch
 import com.supermetroid.editor.rom.LZ5Compressor
 import com.supermetroid.editor.rom.MinimapData
 import com.supermetroid.editor.rom.PaletteEffects
@@ -962,6 +963,51 @@ class SmeditBuildServiceTest {
         }
 
         assertTrue(error.message.orEmpty().contains("not supported by headless build v1"))
+    }
+
+    @Test
+    fun `lo beam pickup amounts have defaults and independent headless settings`() {
+        val output = ByteArray(0x300000)
+        val configPc = BeamAmmoPatch.CONFIG_PC
+        val smallAmountPc = 0x1A7B08 // $B4:FB08
+        val bigAmountPc = smallAmountPc + 2
+        val service = SmeditBuildService()
+        fun request(config: Map<String, Int> = emptyMap()) = SmeditBuildRequest(
+            patches = mapOf(BeamAmmoPatch.CONFIG_TYPE to SmeditPatchRequest(config = config)),
+        )
+
+        applyIps(output, service.buildPatch(request()).ipsPatchBytes)
+        assertEquals(2, output.readWord(smallAmountPc))
+        assertEquals(3, output.readWord(bigAmountPc))
+
+        val bundled = PatchRepository.loadBundledPatches().single { it.id == BeamAmmoPatch.PATCH_ID }
+        val table = bundled.writes.single { it.offset == configPc.toLong() }
+        val legacy = bundled.copy(
+            writes = mutableListOf(table.copy(bytes = table.bytes.dropLast(4))),
+            configData = mutableMapOf(BeamAmmoPatch.STARTING_AMMO to 10, BeamAmmoPatch.dropKey(0xDC3F, 1) to 96),
+        )
+        val legacyWrites = BeamAmmoPatch.writes(legacy)
+        val migratedTable = legacyWrites.single { it.offset == configPc.toLong() }.bytes
+        assertEquals(listOf(2, 0, 3, 0), migratedTable.takeLast(4))
+        assertEquals(listOf(10, 0), migratedTable.take(2))
+        assertEquals(listOf(0x3F, 0xDC, 96, 0), migratedTable.subList(6, 10))
+        assertEquals(bundled.writes.filterNot { it === table }, legacyWrites.filterNot { it.offset == configPc.toLong() })
+
+        val custom = service.buildPatch(request(mapOf(
+            BeamAmmoPatch.SMALL_DROP_AMMO to 4,
+            BeamAmmoPatch.BIG_DROP_AMMO to 300,
+            BeamAmmoPatch.dropKey(0xDC3F, 2) to 48,
+        )))
+        applyIps(output, custom.ipsPatchBytes)
+        assertEquals(4, output.readWord(smallAmountPc))
+        assertEquals(300, output.readWord(bigAmountPc))
+        assertEquals(listOf(0x3F, 0xDC, 0, 48), output.readBytes(configPc + 6, 4))
+        assertFailsWith<IllegalArgumentException> {
+            service.buildPatch(request(mapOf(BeamAmmoPatch.SMALL_DROP_AMMO to 0)))
+        }
+        assertFailsWith<IllegalArgumentException> {
+            service.buildPatch(request(mapOf(BeamAmmoPatch.BIG_DROP_AMMO to 1000)))
+        }
     }
 
     @Test

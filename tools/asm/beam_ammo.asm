@@ -517,6 +517,11 @@ BeamAmmoSignature:
 BeamAmmoDropWeights:
     fillbyte $00
     fill $302                    ; 192 enemy records plus a two-byte terminator
+BeamAmmoSmallDropAmount:
+    dw 2
+BeamAmmoBigDropAmount:
+    dw 3
+warnpc $B4FB0C
 
 org $86EEB1
     jsr SelectPickup
@@ -622,10 +627,10 @@ BigAmmoDrop:
     dw $0008,$B29D,$0008,$B2B3,$0008,$B2C9,$0008,$B2DF,$81AB,BigAmmoDrop
 
 CollectSmallAmmo:
-    lda.w #$0001
+    lda.l BeamAmmoSmallDropAmount
     bra CollectBeamDrop
 CollectBigAmmo:
-    lda.w #$0002
+    lda.l BeamAmmoBigDropAmount
 CollectBeamDrop:
     jsl BeamAmmoRestore
     lda.w #$0003

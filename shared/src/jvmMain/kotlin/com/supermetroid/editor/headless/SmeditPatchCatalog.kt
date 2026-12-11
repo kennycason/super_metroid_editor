@@ -762,17 +762,19 @@ object SmeditPatchCatalog {
         SmeditConfigSchema(
             configType = BeamAmmoPatch.CONFIG_TYPE,
             patchId = BeamAmmoPatch.PATCH_ID,
-            name = "Low Beam",
-            description = "Sets starting capacity, expansion size, and independent +1/+2 pickup weights. The weights for each enemy must total at most 255.",
+            name = "Lo Beam",
+            description = "Sets starting capacity and ammo granted by expansions and pickups. Small and big pickup weights for each enemy must total at most 255.",
             headlessSupported = true,
             supportsPatchOnly = true,
             requiresRom = false,
             fields = listOf(
                 intField(BeamAmmoPatch.STARTING_AMMO, "Starting Beam Ammo", 0, BeamAmmoPatch.MAX_AMMO, BeamAmmoPatch.DEFAULT_STARTING_AMMO),
                 intField(BeamAmmoPatch.EXPANSION_AMMO, "Ammo per Expansion", 1, BeamAmmoPatch.MAX_AMMO, BeamAmmoPatch.DEFAULT_EXPANSION_AMMO),
+                intField(BeamAmmoPatch.SMALL_DROP_AMMO, "Ammo per Small Drop", 1, BeamAmmoPatch.MAX_AMMO, BeamAmmoPatch.DEFAULT_SMALL_DROP_AMMO),
+                intField(BeamAmmoPatch.BIG_DROP_AMMO, "Ammo per Big Drop", 1, BeamAmmoPatch.MAX_AMMO, BeamAmmoPatch.DEFAULT_BIG_DROP_AMMO),
             ) + HEADLESS_ENEMY_DEFS.distinctBy { it.speciesId }.flatMap { enemy ->
-                (1..2).map { rounds ->
-                    intField(BeamAmmoPatch.dropKey(enemy.speciesId, rounds), "${enemy.label} Beam +$rounds", 0, 255, 0, enemy.category)
+                listOf("Small", "Big").mapIndexed { index, size ->
+                    intField(BeamAmmoPatch.dropKey(enemy.speciesId, index + 1), "${enemy.label} $size Beam Ammo Weight", 0, 255, 0, enemy.category)
                 }
             },
         )
