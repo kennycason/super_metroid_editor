@@ -10,10 +10,11 @@ import com.supermetroid.editor.ui.EditorTheme
 import com.supermetroid.editor.ui.EditorThemeState
 import com.supermetroid.editor.ui.FontSize
 import com.supermetroid.editor.ui.LocalEditorTheme
+import com.supermetroid.editor.ui.awaitComposeValue
 import com.supermetroid.editor.ui.materialTypography
+import com.supermetroid.editor.ui.withHeadlessComposeScene
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.ComposeScene
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.geometry.Offset
@@ -27,13 +28,11 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Constraints
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.yield
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
-import org.jetbrains.skia.Surface
 import kotlin.test.*
 
 @OptIn(ExperimentalComposeUiApi::class)
@@ -102,40 +101,31 @@ class AsmEnemyTuningSourceTest {
     private suspend fun withVulnerabilityEditor(f: Fixture, width: Int = 2300, height: Int = 1000, font: FontSize = FontSize.MEDIUM,
         captureName: String = "vulnerability",
         check: suspend (ComposeScene, suspend () -> Unit, List<Int>) -> Unit) {
-        val scene = ComposeScene()
-        val surface = Surface.makeRasterN32Premul(width, height)
         val opened = mutableListOf<Int>()
+        val settings = EditorThemeState().apply { fontSize.value = font }
         try {
-            scene.constraints = Constraints.fixed(width, height)
             selectEnemyTuning(0, AsmEnemyTuningSection.VULNERABILITIES)
-            val settings = EditorThemeState().apply { fontSize.value = font }
-            scene.setContent {
-                CompositionLocalProvider(LocalEditorTheme provides settings) {
-                    MaterialTheme(colorScheme = EditorTheme.DARK.colorScheme, typography = font.materialTypography()) {
-                        androidx.compose.material3.Surface(color = MaterialTheme.colorScheme.background) {
-                            EnemyTabCanvas(f.editor, f.parser, onNavigateToAsm = opened::add)
+            withHeadlessComposeScene(
+                Constraints.fixed(width, height),
+                content = {
+                    CompositionLocalProvider(LocalEditorTheme provides settings) {
+                        MaterialTheme(colorScheme = EditorTheme.DARK.colorScheme, typography = font.materialTypography()) {
+                            androidx.compose.material3.Surface(color = MaterialTheme.colorScheme.background) {
+                                EnemyTabCanvas(f.editor, f.parser, onNavigateToAsm = opened::add)
+                            }
                         }
                     }
-                }
-            }
-            var time = System.nanoTime()
-            val render: suspend () -> Unit = { repeat(8) {
-                // Focus/scroll actions run outside composition; make their state
-                // notifications deterministic before advancing the headless frame.
-                Snapshot.sendApplyNotifications()
-                yield()
-                surface.canvas.clear(0xFF1A1A1A.toInt())
-                time += 16_666_667; scene.render(surface.canvas, time)
-                yield()
-            }; Unit }
-            render()
-            check(scene, render, opened)
-            if (System.getenv("SMEDIT_CAPTURE_VULNERABILITY_UI") == "true") {
-                val output = File("build/test-output/$captureName-${font.name}-${width}.png").apply { parentFile.mkdirs() }
-                surface.makeImageSnapshot().use { snapshot -> snapshot.encodeToData()!!.use { output.writeBytes(it.bytes) } }
+                },
+                afterTest = { surface ->
+                    if (System.getenv("SMEDIT_CAPTURE_VULNERABILITY_UI") == "true") {
+                        val output = File("build/test-output/$captureName-${font.name}-${width}.png").apply { parentFile.mkdirs() }
+                        surface.makeImageSnapshot().use { snapshot -> snapshot.encodeToData()!!.use { output.writeBytes(it.bytes) } }
+                    }
+                },
+            ) { scene, render ->
+                check(scene, render, opened)
             }
         } finally {
-            scene.close(); surface.close()
             selectEnemyTuning(0, AsmEnemyTuningSection.STATS)
         }
     }
@@ -296,11 +286,13 @@ class AsmEnemyTuningSourceTest {
         val f = fixture()
         withVulnerabilityEditor(f) { scene, render, _ ->
             val good = f.b()
+            fun disabled(key: String) = input(scene, key).config.contains(SemanticsProperties.Disabled)
+            val affectedCells = listOf("zoomer_vuln1", "ripper_vuln21")
             assertTrue(f.workspace.updateSourceEditText(ENEMY_DROP_SOURCE_FILE, good.replace("${'$'}00, ${'$'}80,", "${'$'}00, unfinished,")))
-            render()
+            awaitComposeValue(render, "Invalid source did not disable both cells sharing the table") {
+                Unit.takeIf { affectedCells.all(::disabled) }
+            }
             assertEquals("128", inputText(scene, "zoomer_vuln1"))
-            assertTrue(input(scene, "zoomer_vuln1").config.contains(SemanticsProperties.Disabled))
-            assertTrue(input(scene, "ripper_vuln21").config.contains(SemanticsProperties.Disabled))
             val revision = f.workspace.sourceBufferRevision
             assertTrue(tagged(scene, "enemy-vulnerability-source-zoomer").config[SemanticsActions.OnClick].action!!.invoke())
             assertEquals(ENEMY_DROP_SOURCE_FILE, f.workspace.selectedFileId)
@@ -310,8 +302,9 @@ class AsmEnemyTuningSourceTest {
                 it.text.startsWith("Last-good / read-only:") && "byte literals" in it.text
             } })
             assertTrue(f.workspace.updateSourceEditText(ENEMY_DROP_SOURCE_FILE, good))
-            render()
-            assertFalse(input(scene, "zoomer_vuln1").config.contains(SemanticsProperties.Disabled))
+            awaitComposeValue(render, "Repairing the table did not reenable both cells") {
+                Unit.takeIf { affectedCells.none(::disabled) }
+            }
             assertEquals("128", inputText(scene, "zoomer_vuln1"))
         }
     }

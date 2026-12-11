@@ -153,14 +153,29 @@ class AsmModuleLibraryTest {
     @OptIn(ExperimentalComposeUiApi::class)
     @Test
     fun `Library adds an editable template in place and Source adds modules from its dropdown`() = runBlocking {
-        val fixture = AsmProjectTestFixture.synthetic(directory, objectSourceTestRom())
+        val referenceRoot = File(directory, "reference")
+        val src = File(referenceRoot, "src").apply { mkdirs() }
+        val data = File(referenceRoot, "data").apply { mkdirs() }
+        File(src, "main.asm").writeText("incsrc bank_8F.asm\n")
+        File(src, "bank_8F.asm").writeText("; Project source\n")
+        val reference = AsmReferenceWorkspace(
+            referenceRoot,
+            AsmReferenceMetadata(AsmReferenceContract.REPOSITORY_URL, AsmReferenceContract.COMMIT,
+                "test", "base.sfc", "ab".repeat(32), 0x300000, 0),
+            AsmSourceParser().parse(src, data, emptyList()),
+        )
+        val projectFile = File(directory, "LibraryTest.smedit").apply { writeText("{}") }
+        val repository = AsmProjectWorkspaceRepository(emptyList(), emptyList())
+        repository.initialize(projectFile.path, reference)
         val library = AsmModuleLibrary(File(directory, "library"))
-        val state = AsmWorkspaceState(moduleLibrary = library).apply { bindProject(fixture.projectFile.path, true) }
+        val state = AsmWorkspaceState(projectRepository = repository, moduleLibrary = library).apply {
+            bindProject(projectFile.path, true)
+        }
         val bundledId = "bundled/metroid_queen.asm"
         val localId = "library/metroid_queen.asm"
         val projectId = "project/metroid_queen.asm"
 
-        withModuleWorkspace(state, fixture.projectFile.path) { scene, render ->
+        withModuleWorkspace(state, projectFile.path) { scene, render ->
             val previousFile = state.selectedFileId
             assertTrue(nodes(scene).none { node -> node.hasText("▾ ASM MODULES") })
             click(scene, render, "Library")

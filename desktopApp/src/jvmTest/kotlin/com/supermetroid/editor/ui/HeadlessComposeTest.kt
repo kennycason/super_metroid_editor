@@ -21,6 +21,7 @@ import kotlin.test.assertTrue
 internal suspend fun withHeadlessComposeScene(
     constraints: Constraints,
     content: @Composable () -> Unit,
+    afterTest: (Surface) -> Unit = {},
     test: suspend (ComposeScene, suspend () -> Unit) -> Unit,
 ) = withContext(MainUIDispatcher) {
     // Compose Desktop delivers global snapshot notifications on this dispatcher.
@@ -40,6 +41,7 @@ internal suspend fun withHeadlessComposeScene(
         }
         render()
         test(scene, ::render)
+        afterTest(surface)
     } finally {
         scene.close()
         surface.close()

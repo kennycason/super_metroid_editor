@@ -28,7 +28,7 @@ class AiWorkspaceLayoutTest {
     @TempDir lateinit var temporary: File
 
     @Test
-    fun `composer keeps useful height grows for multiline text and conversation stays at bottom`() {
+    fun `composer keeps useful height grows for multiline text and conversation stays at bottom`() = runBlocking {
         val state = AiWorkspaceState(
             credentialStore = AiCredentialStore(temporary) { null },
             conversationStore = AiConversationStore(temporary),
@@ -43,28 +43,15 @@ class AiWorkspaceLayoutTest {
         state.addChatMessage(AiChatRole.ASSISTANT, "Newest marker")
         val listState = LazyListState()
 
-        val scene = ComposeScene()
-        val surface = Surface.makeRasterN32Premul(900, 600)
-        try {
-            scene.constraints = Constraints.fixed(900, 600)
-            scene.setContent {
-                CompositionLocalProvider(LocalEditorTheme provides EditorThemeState()) {
-                    MaterialTheme {
-                        Box(Modifier.fillMaxSize()) {
-                            AiWorkspaceCanvas(state, Modifier.fillMaxSize(), listState)
-                        }
+        withHeadlessComposeScene(Constraints.fixed(900, 600), content = {
+            CompositionLocalProvider(LocalEditorTheme provides EditorThemeState()) {
+                MaterialTheme {
+                    Box(Modifier.fillMaxSize()) {
+                        AiWorkspaceCanvas(state, Modifier.fillMaxSize(), listState)
                     }
                 }
             }
-            var frameTime = System.nanoTime()
-            fun render() {
-                repeat(16) {
-                    frameTime += 16_666_667
-                    scene.render(surface.canvas, frameTime)
-                }
-            }
-
-            render()
+        }) { scene, render ->
             val initialComposerHeight = tagged(scene, "ai-prompt").boundsInRoot.height
             assertTrue(
                 initialComposerHeight >= 96f,
@@ -72,22 +59,21 @@ class AiWorkspaceLayoutTest {
                     it.config.contains(SemanticsProperties.TestTag)
                 }.joinToString { "${it.config[SemanticsProperties.TestTag]}=${it.boundsInRoot}" },
             )
-            assertConversationAtBottom(scene, listState)
+            assertConversationAtBottom(scene, listState, render)
             assertNewestMessageVisible(scene)
 
             val prompt = tagged(scene, "ai-prompt")
             val multiline = (1..8).joinToString("\n") { "A longer prompt line $it" }
             assertTrue(prompt.config[SemanticsActions.SetText].action!!.invoke(AnnotatedString(multiline)))
-            render()
-
-            val grownComposerHeight = tagged(scene, "ai-prompt").boundsInRoot.height
-            assertTrue(grownComposerHeight > initialComposerHeight, "Composer did not grow for multiline input")
+            val grownComposerHeight = awaitComposeValue(render, "Composer did not grow for multiline input") {
+                val field = tagged(scene, "ai-prompt")
+                field.boundsInRoot.height.takeIf { height ->
+                    height > initialComposerHeight && field.config[SemanticsProperties.EditableText].text == multiline
+                }
+            }
             assertTrue(grownComposerHeight <= 240f, "Composer exceeded its bounded maximum")
-            assertConversationAtBottom(scene, listState)
+            assertConversationAtBottom(scene, listState, render)
             assertNewestMessageVisible(scene)
-        } finally {
-            scene.close()
-            surface.close()
         }
     }
 
@@ -159,19 +145,12 @@ class AiWorkspaceLayoutTest {
         }
     }
 
-    private fun assertConversationAtBottom(scene: ComposeScene, state: LazyListState) {
+    private suspend fun assertConversationAtBottom(scene: ComposeScene, state: LazyListState, render: suspend () -> Unit) {
         val list = tagged(scene, "ai-message-list")
         val range = list.config[SemanticsProperties.VerticalScrollAxisRange]
-        val remaining = range.maxValue() - range.value()
-        val newest = nodes(scene).filter { text(it) == "Newest marker" }.maxByOrNull { it.boundsInRoot.height }
-        assertTrue(
-            remaining < 1f,
-            "Conversation is not at its newest message: value=${range.value()}, max=${range.maxValue()}, " +
-                "remaining=$remaining, list=${list.boundsInRoot}, conversation=${tagged(scene, "ai-conversation").boundsInRoot}, " +
-                "prompt=${tagged(scene, "ai-prompt").boundsInRoot}, newest=${newest?.boundsInRoot}, " +
-                "canScrollForward=${state.canScrollForward}, viewport=${state.layoutInfo.viewportSize}, " +
-                "visible=${state.layoutInfo.visibleItemsInfo.joinToString { "${it.index}@${it.offset}+${it.size}" }}",
-        )
+        awaitComposeValue(render, "Conversation did not scroll to its newest message") {
+            Unit.takeIf { !state.canScrollForward && range.maxValue() - range.value() < 1f }
+        }
     }
 
     private fun assertNewestMessageVisible(scene: ComposeScene) {
