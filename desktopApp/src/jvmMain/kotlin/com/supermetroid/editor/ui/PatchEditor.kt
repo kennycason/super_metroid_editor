@@ -503,7 +503,7 @@ fun PatchEditorCanvas(
 @Composable
 private fun BeamAmmoConfig(patch: SmPatch, editor: EditorState, modifier: Modifier) {
     Column(modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Beam Ammo", fontSize = LocalEditorTheme.current.fontSize.value.heading, fontWeight = FontWeight.Bold)
+        Text(patch.name, fontSize = LocalEditorTheme.current.fontSize.value.heading, fontWeight = FontWeight.Bold)
         Text("Beam shots use one round from a shared pool. The scripted Hyper Beam sequence has unlimited ammo.")
         val startingAmmo = patch.configData?.get(BeamAmmoPatch.STARTING_AMMO) ?: BeamAmmoPatch.DEFAULT_STARTING_AMMO
         val expansion = patch.configData?.get(BeamAmmoPatch.EXPANSION_AMMO) ?: BeamAmmoPatch.DEFAULT_EXPANSION_AMMO

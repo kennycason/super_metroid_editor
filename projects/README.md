@@ -8,6 +8,7 @@ Included projects:
 - `Super Metroid ASM Sandbox/Super Metroid ASM Sandbox.smedit` — ASM-source sandbox.
 - `Super Metroid Echolocation/Super Metroid Echolocation.smedit`
 - `Super Metroid Kaizo More Possible/Super Metroid Kaizo Lite.smedit`
+- `Super Metroid Low Beam/Super Metroid Low Beam.smedit`
 - `Super Metroid Sandbox/Super Metroid Sandbox.smedit` — ROM-patching sandbox.
 - `Super Metroid Spike Olympics I/Super Metroid Spike Olympics I.smedit`
 

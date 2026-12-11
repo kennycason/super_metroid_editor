@@ -422,7 +422,7 @@ class AsmPlmSourceBridgeTest {
         val before = bridge.sourceText()
         editor.addPlm(0xB6EB, 8, 8, 0)
         assertEquals(before, bridge.sourceText())
-        assertContains(editor.statusMessage, "occupies this position")
+        assertContains(editor.statusMessage, "A different Energy Refill")
         editor.addPlm(0xB6EB, 8, 8, 0, com.supermetroid.editor.data.ItemStateScope.THIS_STATE)
         assertTrue(editor.workingPlms.any { it.id == 0xB6EB })
         assertTrue(bridge.managedView(0x91F8, other).document!!.entries.contains(refill))

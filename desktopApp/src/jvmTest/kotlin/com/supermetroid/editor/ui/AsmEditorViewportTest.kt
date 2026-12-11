@@ -22,7 +22,6 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.unit.Constraints
 import com.supermetroid.editor.asm.*
 import kotlinx.coroutines.runBlocking
-import org.jetbrains.skia.Surface
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import java.awt.Canvas
@@ -181,7 +180,12 @@ class AsmEditorViewportTest {
         withEditor(state) { scene, render ->
             val node = editableNode(scene)
             assertTrue(node.config[SemanticsActions.OnClick].action!!.invoke())
-            assertTrue(node.config[SemanticsActions.InsertTextAtCursor].action!!.invoke(AnnotatedString("\n")))
+            // Let Compose handle the focus scroll on the current page before entering text.
+            render()
+            val focused = awaitComposeValue(render, "The source field did not receive focus") {
+                editableNode(scene).takeIf { it.config[SemanticsProperties.Focused] }
+            }
+            assertTrue(focused.config[SemanticsActions.InsertTextAtCursor].action!!.invoke(AnnotatedString("\n")))
             render()
             assertEquals(original.replace("; source line 63\n", "; source line 63\n\n"), state.sourceEditText("bank_8F.asm"))
             val editor = editableNode(scene)
@@ -244,7 +248,7 @@ class AsmEditorViewportTest {
         val state = workspace(raw)
         state.openSource("bank_8F.asm", 0)
         withEditor(state) { scene, render ->
-            fun select(offset: Int) {
+            suspend fun select(offset: Int) {
                 val node = editableNode(scene)
                 assertTrue(node.config[SemanticsActions.OnClick].action!!.invoke())
                 // Establish BasicTextField focus before changing its selection.
@@ -255,7 +259,7 @@ class AsmEditorViewportTest {
                 render()
                 assertEquals(offset, editableNode(scene).config[SemanticsProperties.TextSelectionRange].end)
             }
-            fun key(code: Int) {
+            suspend fun key(code: Int) {
                 scene.sendKeyEvent(KeyEvent(AwtKeyEvent(Canvas(), AwtKeyEvent.KEY_PRESSED, 0L, 0, code, AwtKeyEvent.CHAR_UNDEFINED)))
                 render()
             }
@@ -451,21 +455,10 @@ class AsmEditorViewportTest {
         }
     }
 
-    private fun withEditor(state: AsmWorkspaceState, test: (ComposeScene, () -> Unit) -> Unit) {
-        val scene = ComposeScene()
-        val surface = Surface.makeRasterN32Premul(1000, 800)
-        try {
-            scene.constraints = Constraints.fixed(1000, 800)
-            scene.setContent { ViewportEditor(state) }
-            var frameTime = System.nanoTime()
-            val render = { repeat(12) { frameTime += 16_666_667; scene.render(surface.canvas, frameTime) }; Unit }
-            render()
-            test(scene, render)
-        } finally {
-            scene.close()
-            surface.close()
-        }
-    }
+    private suspend fun withEditor(
+        state: AsmWorkspaceState,
+        test: suspend (ComposeScene, suspend () -> Unit) -> Unit,
+    ) = withHeadlessComposeScene(Constraints.fixed(1000, 800), content = { ViewportEditor(state) }, test = test)
 
     @Composable
     private fun ViewportEditor(state: AsmWorkspaceState) {

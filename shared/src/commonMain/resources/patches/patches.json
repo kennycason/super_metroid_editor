@@ -464,7 +464,7 @@
   },
   {
     "file": "beam_ammo.ips",
-    "name": "Beam Ammo",
+    "name": "Low Beam",
     "description": "Adds a shared, saved beam ammo pool, placeable expansions, blue refill stations, and beam ammo enemy drops.",
     "configType": "beam_ammo",
     "resources": [
@@ -556,8 +556,8 @@
   },
   {
     "file": "beam_ammo_hud.ips",
-    "name": "Beam Ammo HUD & Reserve Removal",
-    "description": "Removes reserve pickups and reserve controls. Displays beam ammo directly left of missiles when Beam Ammo is enabled.",
+    "name": "Low Beam HUD & Reserve Removal",
+    "description": "Removes reserve pickups and reserve controls. Displays beam ammo directly left of missiles when Low Beam is enabled.",
     "resources": [
       {
         "namespace": "wram",

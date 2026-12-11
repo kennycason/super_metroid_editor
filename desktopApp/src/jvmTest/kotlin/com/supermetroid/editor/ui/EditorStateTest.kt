@@ -1883,9 +1883,9 @@ class EditorStateTest {
         }
 
         @Test
-        fun `painting unchanged tile with PLM skips both tile and PLM`() {
-            // Pre-write the exact tile value the brush would paint
-            writeWord(0, 0, 0x40 or (0x9 shl 12))
+        fun `painting a pattern on matching tiles adds the missing PLM once`() {
+            val tileWord = 0x40 or (0x9 shl 12)
+            writeWord(0, 0, tileWord)
             writeBts(0, 0, 0x00)
 
             val plmKey = 0L
@@ -1900,12 +1900,26 @@ class EditorStateTest {
 
             val undoBefore = state.undoStack.size
             state.beginStroke()
-            state.paintAt(0, 0)
+            assertTrue(state.paintAt(0, 0))
             state.endStroke()
 
-            // Tile is unchanged, so no edit or PLM should be recorded
-            assertEquals(undoBefore, state.undoStack.size,
-                "No undo entry when tile is unchanged")
+            assertEquals(undoBefore + 1, state.undoStack.size)
+            val operation = state.undoStack.last()
+            assertTrue(operation.edits.isEmpty())
+            assertEquals(0xB76F, operation.plmAdds.single().plmId)
+            val station = state.getPlmsAt(0, 0).single()
+            assertEquals(0xB76F, station.id)
+
+            state.beginStroke()
+            assertFalse(state.paintAt(0, 0))
+            state.endStroke()
+            assertEquals(undoBefore + 1, state.undoStack.size)
+            assertEquals(listOf(station), state.getPlmsAt(0, 0))
+
+            assertTrue(state.undo())
+            assertTrue(state.getPlmsAt(0, 0).isEmpty())
+            assertEquals(tileWord, state.readBlockWord(0, 0))
+            assertEquals(0x00, state.readBts(0, 0))
         }
     }
 

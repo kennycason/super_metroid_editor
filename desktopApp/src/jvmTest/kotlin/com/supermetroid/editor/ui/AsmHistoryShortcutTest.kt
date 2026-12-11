@@ -10,7 +10,7 @@ import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.unit.Constraints
 import com.supermetroid.editor.asm.AsmWorkspaceState
 import com.supermetroid.editor.asm.AsmDocumentFindState
-import org.jetbrains.skia.Surface
+import kotlinx.coroutines.runBlocking
 import java.awt.Canvas
 import java.awt.event.InputEvent
 import java.awt.event.KeyEvent as AwtKeyEvent
@@ -81,19 +81,9 @@ class AsmHistoryShortcutTest {
         it.showInstruction("STA")
     }
 
-    private fun withScene(content: @Composable () -> Unit, test: (ComposeScene) -> Unit) {
-        val scene = ComposeScene()
-        val surface = Surface.makeRasterN32Premul(600, 800)
-        try {
-            scene.constraints = Constraints.fixed(600, 800)
-            scene.setContent {
-                MaterialTheme { content() }
-            }
-            repeat(3) { scene.render(surface.canvas, System.nanoTime()) }
+    private fun withScene(content: @Composable () -> Unit, test: (ComposeScene) -> Unit) = runBlocking {
+        withHeadlessComposeScene(Constraints.fixed(600, 800), content = { MaterialTheme { content() } }) { scene, _ ->
             test(scene)
-        } finally {
-            scene.close()
-            surface.close()
         }
     }
 

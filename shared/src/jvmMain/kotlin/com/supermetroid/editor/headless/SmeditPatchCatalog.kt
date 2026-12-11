@@ -762,7 +762,7 @@ object SmeditPatchCatalog {
         SmeditConfigSchema(
             configType = BeamAmmoPatch.CONFIG_TYPE,
             patchId = BeamAmmoPatch.PATCH_ID,
-            name = "Beam Ammo",
+            name = "Low Beam",
             description = "Sets starting capacity, expansion size, and independent +1/+2 pickup weights. The weights for each enemy must total at most 255.",
             headlessSupported = true,
             supportsPatchOnly = true,

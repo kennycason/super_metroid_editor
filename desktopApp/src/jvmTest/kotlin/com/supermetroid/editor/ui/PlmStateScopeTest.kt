@@ -223,7 +223,7 @@ class PlmStateScopeTest {
         val other = room.states.first { it.sourceStateIndex != editor.currentStateIndex }
         other.plmChanges += PlmChange("add", 0xB6DF, 8, 8, 0)
         val before = Json.encodeToString(SmEditProject.serializer(), editor.project)
-        editor.addPlm(0xB6EB, 8, 8, 0)
+        editor.addPlm(0xB6D3, 8, 8, 0) // A mapping station is a different PLM family.
         assertEquals(before, Json.encodeToString(SmEditProject.serializer(), editor.project))
         assertContains(editor.statusMessage, "occupies this position")
         other.operations += EditOperation("Different wall", listOf(TileEdit(12, 8, 0, 0x8000)))
@@ -232,6 +232,34 @@ class PlmStateScopeTest {
         assertEquals(geometry, Json.encodeToString(SmEditProject.serializer(), editor.project))
         assertContains(editor.statusMessage, "geometry differs")
         assertTrue(editor.workingPlms.none { RomParser.isGatePlm(it.id) })
+    }
+
+    @Test fun `refill variants protect sibling states during station placement`() {
+        val (editor, parser) = fixture()
+        editor.setCurrentLayoutEditScope(LayoutEditScope.THIS_STATE)
+        val room = editor.project.rooms.getValue("91F8")
+        val sibling = room.states.first { it.sourceStateIndex != editor.currentStateIndex }
+        val energyRefill = RomParser.PlmEntry(0xB6DF, 8, 8, 0)
+        sibling.plmChanges += energyRefill.change("add")
+        val missileRefill = RomParser.STATION_PLMS.single { it.plmId == 0xB6EB }
+        val before = Json.encodeToString(SmEditProject.serializer(), editor.project)
+        val layout = editor.workingLevelData!!.copyOf()
+        val placements = editor.workingPlms.toList()
+
+        editor.placeStation(missileRefill, 8, 8)
+
+        assertEquals(before, Json.encodeToString(SmEditProject.serializer(), editor.project))
+        assertContentEquals(layout, editor.workingLevelData)
+        assertEquals(placements, editor.workingPlms)
+        assertContains(editor.statusMessage, "A different Energy Refill")
+        assertContains(editor.statusMessage, "This state")
+
+        editor.selectItemEditScope(ItemStateScope.THIS_STATE)
+        editor.placeStation(missileRefill, 8, 8)
+        assertContains(editor.workingPlms, RomParser.PlmEntry(missileRefill.plmId, 8, 8, missileRefill.defaultParam))
+        editor.switchRoomState(sibling.id, parser)
+        assertEquals(listOf(energyRefill), editor.workingPlms.filter { it.x == 8 && it.y == 8 })
+        assertContentEquals(layout, editor.workingLevelData)
     }
 
     @Test fun `explicit local edit overrides inferred shared membership not the default for new additions`() {
