@@ -6,6 +6,9 @@ lorom
 !active = $0A1A
 !enabled = $4143
 !disabled = $4142
+!beamAmmo = $09EC
+!beamAmmoSignature = $B4F804
+!beamAmmoMarker = $B34A
 !flare = $0CD0
 !hyper = $0A76
 !pose = $0A1C
@@ -20,8 +23,8 @@ org $90B816
     jml AutoChargeBeamInput
     nop
 
-; After the game handles HUD selection, before it dispatches to the selected
-; weapon or movement handler. Clear only a charge started by this patch.
+; After HUD selection, before it dispatches to the selected weapon.
+; Empty Auto Charge mode also clears any charge left from manual charging.
 org $90DCF0
     jml CancelAutoChargeWhenUnavailable
     nop #2
@@ -49,7 +52,7 @@ CollectAutoCharge:
     rts
 warnpc $84F100
 
-org $84F900
+org $84F8E0
 InitializeAutoCharge:
     stz.w !state
     stz.w !active
@@ -65,6 +68,9 @@ AutoChargeBeamInput:
     lda.w !state
     cmp.w #!enabled
     bne .native
+    jsr CheckBeamAmmoForAutoCharge
+    beq .return               ; even with Charge Beam equipped, an empty pool stays idle
+    lda.w #!enabled
     sta.w !active
     lda.w $0B5E               ; pending shot during a pose transition
     bne .fire
@@ -98,16 +104,15 @@ AutoChargeBeamInput:
     jml $90B823
 
 CancelAutoChargeWhenUnavailable:
-    lda.w !active
-    cmp.w #!enabled
-    bne .resume
     lda.w !hyper
     bne .forget               ; Hyper Beam owns its own flare state
     lda.w !state
     cmp.w #!enabled
-    bne .cancel
+    bne .cancelIfActive
     lda.w !selection
-    bne .cancel
+    bne .cancelIfActive
+    jsr CheckBeamAmmoForAutoCharge
+    beq .cancel
     lda.w $0A1F               ; detect the morph and spring ball handlers
     and.w #$00FF
     cmp.w #$001C
@@ -116,6 +121,10 @@ CancelAutoChargeWhenUnavailable:
     lda.l MorphMovement,x
     and.w #$00FF
     beq .resume
+.cancelIfActive:
+    lda.w !active
+    cmp.w #!enabled
+    bne .resume
 .cancel:
     lda.w !flare
     beq .forget
@@ -135,6 +144,14 @@ CancelAutoChargeWhenUnavailable:
     and.w #$00FF
     jml $90DCF6
 
+CheckBeamAmmoForAutoCharge:
+    lda.l !beamAmmoSignature  ; use the ROM signature, as the Lo Beam HUD does
+    cmp.w #!beamAmmoMarker
+    bne .return               ; zero flag is set only when Lo Beam is installed and empty
+    lda.w !beamAmmo
+.return:
+    rts
+
 MorphMovement:
     db 0,0,0,0,1,0,0,1,1,1,0,0,0,0,0,0,0,1,1,0,0,0,0,0,0,0,0,0,0
 
@@ -145,6 +162,8 @@ CheckAutoChargeRunningDrawPose:
     lda.w !selection
     ora.w !hyper
     bne .native
+    jsr CheckBeamAmmoForAutoCharge
+    beq .native                ; the current frame's shot may have spent the last round
     lda.w !pose
     cmp.w #$0009              ; running right with the cannon lowered
     beq .raised

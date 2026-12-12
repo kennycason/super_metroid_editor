@@ -16,8 +16,8 @@ applies it after explicit approval.
    - **Open API Key** to store a key locally and connect.
 4. SMEDIT loads only models compatible with its Responses API and function-tool
    workflow. The newest full-size general model is selected automatically when
-   no previous selection exists; another compatible model can be chosen in the
-   AI tab.
+   no previous selection exists. Open the assistant with **AI** beside **Run**
+   in the toolbar to choose another compatible model.
 
 An API key saved by SMEDIT is stored in `~/.smedit/credentials.json`. SMEDIT
 requests owner-only filesystem permissions where the platform supports POSIX
@@ -81,8 +81,8 @@ rejected.
 Approval cards show the exact target and important sharing or exclusion rules.
 SMEDIT compares optimistic project, ROM, resource, and live-source revisions at
 approval time. A newer overlapping edit blocks the action instead of replacing
-it. Applied AI actions use the AI tab's guarded **Undo** and **Redo** controls;
-those transitions also fail closed when their inputs are stale.
+it. Applied AI actions use the assistant's guarded **Undo** and **Redo** controls.
+Those transitions also fail closed when their inputs are stale.
 
 Save the project normally after reviewing the applied result. AI approval is
 not a substitute for project validation, building, or gameplay testing.

@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.widthIn
 import com.supermetroid.editor.ui.ProjectToolbar
 import com.supermetroid.editor.ui.ProjectToolbarActionPadding
 import com.supermetroid.editor.ui.ProjectToolbarActionMinWidth
+import com.supermetroid.editor.ui.ProjectRunControls
 import com.supermetroid.editor.asm.RoomAsmSourceRequest
 import com.supermetroid.editor.asm.RoomAsmSourceKind
 import com.supermetroid.editor.asm.AsmRoomSourceLink
@@ -188,41 +189,22 @@ private const val TAB_TEXT = 7
 private const val TAB_ENEMY = 8
 private const val TAB_BOSS = 9
 private const val TAB_ASM = 10
-internal const val TAB_AI = 11
 private const val ASM_VISUAL_PREVIEW_IDLE_DELAY_MS = 300L
 private val asmNativeSpritePreviewMutex = Mutex()
 
-internal data class MainTabActivation(
-    val selectedTab: Int,
-    val openFloatingAi: Boolean,
+internal val mainTabs = listOf(
+    TAB_ROOMS to "Rooms",
+    TAB_ITEMS to "Items",
+    TAB_TILES to "Tiles",
+    TAB_PATCHES to "Patches",
+    TAB_SOUND to "Sound",
+    TAB_SPRITES to "Sprites",
+    TAB_MAP to "Map",
+    TAB_TEXT to "Text",
+    TAB_ENEMY to "Enemy",
+    TAB_BOSS to "Boss",
+    TAB_ASM to "ASM",
 )
-
-internal fun mainTabActivation(currentTab: Int, clickedTab: Int): MainTabActivation =
-    if (clickedTab == TAB_AI) MainTabActivation(currentTab, openFloatingAi = true)
-    else MainTabActivation(clickedTab, openFloatingAi = false)
-
-internal fun mainTabLabels(aiConfigured: Boolean): List<String> = buildList {
-    addAll(listOf("Rooms", "Items", "Tiles", "Patches", "Sound", "Sprites", "Map", "Text", "Enemy", "Boss", "ASM"))
-    if (aiConfigured) add("AI")
-}
-
-private fun mainTabs(aiConfigured: Boolean): List<Pair<Int, String>> {
-    val ids = listOf(
-        TAB_ROOMS,
-        TAB_ITEMS,
-        TAB_TILES,
-        TAB_PATCHES,
-        TAB_SOUND,
-        TAB_SPRITES,
-        TAB_MAP,
-        TAB_TEXT,
-        TAB_ENEMY,
-        TAB_BOSS,
-        TAB_ASM,
-    )
-    val editorTabs = ids.zip(mainTabLabels(aiConfigured = false))
-    return if (aiConfigured) editorTabs + (TAB_AI to "AI") else editorTabs
-}
 
 private val READ_ONLY_INSPECTABLE_TABS = setOf(
     TAB_ROOMS,
@@ -236,7 +218,6 @@ private val READ_ONLY_INSPECTABLE_TABS = setOf(
     TAB_ENEMY,
     TAB_BOSS,
     TAB_ASM,
-    TAB_AI,
 )
 
 private fun isTabAvailableForRom(tab: Int, romReadOnly: Boolean): Boolean =
@@ -1266,23 +1247,15 @@ fun main() = application {
                                 )
                             }
                         }
-                        Button(
-                            onClick = ::runProjectInEmulator,
-                            modifier = Modifier.defaultMinSize(minWidth = ProjectToolbarActionMinWidth),
-                            contentPadding = ProjectToolbarActionPadding,
-                            enabled = romEditable && !asmWorkspaceState.busy &&
+                        ProjectRunControls(
+                            aiConfigured = aiWorkspaceState.hasAnyCredential,
+                            aiOpen = aiWindowFloating,
+                            onToggleAi = { aiWindowFloating = !aiWindowFloating },
+                            onRun = ::runProjectInEmulator,
+                            runEnabled = romEditable && !asmWorkspaceState.busy &&
                                 !asmWorkspaceState.previewBusy && !editorState.romBuildInProgress,
-                            shape = RoundedCornerShape(6.dp),
-                        ) {
-                            if (editorState.romBuildInProgress) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(16.dp),
-                                    strokeWidth = 2.dp,
-                                )
-                                Spacer(Modifier.width(4.dp))
-                            }
-                            Text(if (editorState.romBuildInProgress) "RUNNING…" else "RUN", fontSize = fs.detail, softWrap = false)
-                        }
+                            running = editorState.romBuildInProgress,
+                        )
                         OutlinedButton(
                             modifier = Modifier.defaultMinSize(minWidth = ProjectToolbarActionMinWidth),
                             contentPadding = ProjectToolbarActionPadding,
@@ -1626,9 +1599,8 @@ fun main() = application {
                                 horizontalArrangement = Arrangement.spacedBy(1.dp),
                                 verticalArrangement = Arrangement.spacedBy(2.dp),
                             ) {
-                                val tabs = mainTabs(aiWorkspaceState.hasAnyCredential)
-                                tabs.forEach { (tabId, name) ->
-                                    val selected = if (tabId == TAB_AI) aiWindowFloating else leftTab == tabId
+                                mainTabs.forEach { (tabId, name) ->
+                                    val selected = leftTab == tabId
                                     val tabEnabled = isTabAvailableForRom(tabId, romReadOnly)
                                     Text(
                                         text = name,
@@ -1641,16 +1613,9 @@ fun main() = application {
                                         fontWeight = if (selected) androidx.compose.ui.text.font.FontWeight.Bold else null,
                                         modifier = Modifier
                                             .clickable(enabled = tabEnabled) {
-                                                val activation = mainTabActivation(leftTab, tabId)
-                                                if (activation.openFloatingAi) {
-                                                    aiWindowFloating = true
-                                                } else {
-                                                    if (leftTab != activation.selectedTab) {
-                                                        navigate { leftTab = activation.selectedTab }
-                                                    }
-                                                    if (!romReadOnly && (tabId == TAB_PATCHES || tabId == TAB_ITEMS)) {
-                                                        editorState.seedDefaultPatches()
-                                                    }
+                                                if (leftTab != tabId) navigate { leftTab = tabId }
+                                                if (!romReadOnly && (tabId == TAB_PATCHES || tabId == TAB_ITEMS)) {
+                                                    editorState.seedDefaultPatches()
                                                 }
                                             }
                                             .padding(horizontal = 7.dp, vertical = 6.dp)

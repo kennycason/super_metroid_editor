@@ -223,9 +223,22 @@ class LongBeamRuntimeTest {
 
             val charged = core.serializeState()
             writeWord(core, 0x09EC, 0)
-            frames(core, 1, X_BUTTON)
+            frames(core, 1)
+            assertEquals(0, word(core, FLARE), "An empty pool cancels the live flare immediately")
+            writeWord(core, 0x09A6, 0x1000) // Native Charge Beam also equipped.
+            writeWord(core, FLARE, 20) // Charge carried over from manual mode.
+            frames(core, 80, X_BUTTON)
             assertEquals(0, word(core, 0x09EC))
-            assertEquals(0, word(core, 0x0CCE), "An empty Lo Beam pool still blocks a fully charged shot")
+            assertEquals(0, word(core, FLARE), "Auto Charge stays idle at zero ammo even while holding Shot")
+            assertEquals(0, word(core, 0x0CCE), "An empty Lo Beam pool blocks shots")
+            writeWord(core, 0x09EC, 1)
+            frames(core, 60)
+            assertEquals(60, word(core, FLARE), "A refill resumes Auto Charge from zero")
+            frames(core, 1, X_BUTTON)
+            assertEquals(0, word(core, 0x09EC), "The last round can be fired as a charged shot")
+            assertEquals(0x0010, word(core, 0x0C18) and 0x0010)
+            frames(core, 80)
+            assertEquals(0, word(core, FLARE), "Auto Charge stays idle after the last round")
             core.unserializeState(charged)
 
             for (selection in 1..5) {
@@ -310,6 +323,28 @@ class LongBeamRuntimeTest {
             frames(core, 1, START)
             frames(core, 120)
             assertEquals(60, word(core, FLARE), "Enabling resumes automatic charging")
+        }
+    }
+
+    @Test
+    fun `auto charge works without the Lo Beam ammo pool`() {
+        val (base, corePath) = fixtures()
+        val request = SmeditBuildRequest(patches = mapOf(
+            "auto_charge" to SmeditPatchRequest(),
+            "skip_intro" to SmeditPatchRequest(),
+        ))
+        val rom = File(temporary, "auto-charge-standalone.sfc").apply {
+            writeBytes(SmeditBuildService().build(base.readBytes(), request).romBytes)
+        }
+        withGame(rom, corePath) { core ->
+            writeWord(core, AUTO_CHARGE_OWNED, 0x4143)
+            writeWord(core, 0x09EC, 0)
+            writeWord(core, 0x09F0, 0xB34A) // A save can still have Lo Beam's marker after switching builds.
+            prepareToShoot(core)
+            frames(core, 80)
+            assertEquals(60, word(core, FLARE))
+            frames(core, 1, X_BUTTON)
+            assertEquals(0x0010, word(core, 0x0C18) and 0x0010)
         }
     }
 
@@ -416,6 +451,17 @@ class LongBeamRuntimeTest {
         frames(core, 2, RIGHT)
         assertRunningSprite(pose = 0x09, topHalfBase = 0x01F9)
         assertEquals(0, word(core, FLARE))
+
+        core.unserializeState(ready)
+        frames(core, 12, RIGHT)
+        writeWord(core, 0x09EC, 0)
+        frames(core, 1, RIGHT)
+        assertRunningSprite(pose = 0x09, topHalfBase = 0x01F9)
+        assertEquals(0, word(core, FLARE))
+        writeWord(core, 0x09EC, 1)
+        frames(core, 1, RIGHT)
+        assertRunningSprite(pose = 0x09, topHalfBase = 0x020D)
+        assertEquals(1, word(core, FLARE))
 
         core.unserializeState(ready)
         frames(core, 18, LEFT)

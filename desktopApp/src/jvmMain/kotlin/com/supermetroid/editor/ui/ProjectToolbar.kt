@@ -1,7 +1,21 @@
 package com.supermetroid.editor.ui
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.layout.SubcomposeLayout
@@ -10,9 +24,49 @@ import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.dp
 
+private val ProjectToolbarActionGap = 8.dp
 internal val ProjectToolbarActionPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
 // Match the minimum interaction width so compact short/icon buttons remain visibly aligned.
 internal val ProjectToolbarActionMinWidth = 48.dp
+
+@Composable
+internal fun ProjectRunControls(
+    aiConfigured: Boolean,
+    aiOpen: Boolean,
+    onToggleAi: () -> Unit,
+    onRun: () -> Unit,
+    runEnabled: Boolean,
+    running: Boolean,
+) {
+    val labelSize = LocalEditorTheme.current.fontSize.value.detail
+    val shape = RoundedCornerShape(6.dp)
+    Row(horizontalArrangement = Arrangement.spacedBy(ProjectToolbarActionGap), verticalAlignment = Alignment.CenterVertically) {
+        if (aiConfigured) {
+            OutlinedButton(
+                modifier = Modifier.defaultMinSize(minWidth = ProjectToolbarActionMinWidth),
+                contentPadding = ProjectToolbarActionPadding,
+                onClick = onToggleAi,
+                shape = shape,
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = if (aiOpen) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+                ),
+            ) { Text("AI", fontSize = labelSize, softWrap = false) }
+        }
+        Button(
+            onClick = onRun,
+            modifier = Modifier.defaultMinSize(minWidth = ProjectToolbarActionMinWidth),
+            contentPadding = ProjectToolbarActionPadding,
+            enabled = runEnabled,
+            shape = shape,
+        ) {
+            if (running) {
+                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                Spacer(Modifier.width(4.dp))
+            }
+            Text(if (running) "RUNNING…" else "RUN", fontSize = labelSize, softWrap = false)
+        }
+    }
+}
 
 private enum class ToolbarSlot { LEADING, ACTIONS }
 
@@ -33,7 +87,7 @@ internal fun ProjectToolbar(
     actions: @Composable () -> Unit,
 ) {
     SubcomposeLayout(modifier) { constraints ->
-        val gap = 8.dp.roundToPx()
+        val gap = ProjectToolbarActionGap.roundToPx()
         val rowGap = 4.dp.roundToPx()
         // Measure against the whole viewport, not the remaining space in a row.
         val childConstraints = Constraints(maxWidth = constraints.maxWidth, maxHeight = constraints.maxHeight)
