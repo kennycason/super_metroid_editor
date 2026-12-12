@@ -57,7 +57,7 @@ HOOKS = {
         0x86EF3E: 7, 0x86EF47: 3, 0x86EF51: 3,
         0x86F027: 3, 0x86F08E: 3,
         0xA0BAFA: 3, 0xA6C131: 4, 0xA9B30F: 4,
-        0x8DB281: 0x65, 0x9AD900: 0xA0, 0x9AD9E0: 0x20, 0x9ADAE0: 0x20,
+        0x8DB281: 0x65, 0x9ADAE0: 0x20,
         0x858251: 2, 0x858255: 2, 0x8582F2: 2, 0x8582F7: 2,
         0x85848C: 4,
         0x859C00: 192, 0x859CCA: 2,
@@ -67,9 +67,9 @@ HOOKS = {
         0x8099D5: 4, 0x8099E4: 4, 0x8099EB: 4, 0x8099F2: 4,
         0x8099F9: 4, 0x809A00: 4, 0x809A07: 4,
         0x809A19: 3, 0x809A29: 3, 0x809A39: 3, 0x809A49: 3,
-        0x809B09: 3, 0x809B14: 3, 0x809B23: 3,
+        0x809B09: 3, 0x809B14: 3, 0x809B25: 3,
         0x809C10: 3, 0x809C26: 3, 0x809C4F: 3, 0x809D6E: 10, 0x809B4E: 6,
-        0x809955: 4, 0x809BF3: 3,
+        0x80994B: 14, 0x809BF3: 3, 0x809CCE: 28,
         0x828F70: 0x64,
     },
 }
@@ -95,6 +95,18 @@ HUD_ORB = (
     "23222232",
     "22322322",
     "22233222",
+)
+
+# Blue and white from OBJ palette 5, shared by enemy pickups.
+DROP_ORB = (
+    "000EE000",
+    "00EFFE00",
+    "0EFFEEE0",
+    "EFFE111E",
+    "EFE11EEE",
+    "0EE1EEE0",
+    "00EEEE00",
+    "000EE000",
 )
 
 
@@ -171,30 +183,26 @@ def write_station_art(tiles: bytes, metatiles: bytes, work: Path) -> None:
     (work / "station_metatiles.bin").write_bytes(entries)
 
 
-def write_drop_art(base: bytes, work: Path) -> None:
-    # Recolor the native energy tiles using existing colors in shared OBJ palette 5.
-    # $38-$3C, $3F, and $47 are unused in the standard gameplay sprite sheet.
-    tile_ids = {0x3E: 0x38, 0x3D: 0x39, 0x41: 0x3A, 0x42: 0x3B, 0x44: 0x3C, 0x45: 0x3F, 0x46: 0x47}
-    colors = {0: 0, 1: 1, 5: 1, 6: 0xF, 7: 0xE}
-    tiles = {}
-    for source, target in tile_ids.items():
-        tile = decode_tile(read_bank(base, 0x9A, 0xD200 + source * 32, 32))
-        tiles[target] = encode_4bpp_tile([[colors[color] for color in row] for row in tile])
-    (work / "drop_tiles_38_3c.4bpp").write_bytes(b"".join(tiles[index] for index in range(0x38, 0x3D)))
-    (work / "drop_tile_3f.4bpp").write_bytes(tiles[0x3F])
-    (work / "drop_tile_47.4bpp").write_bytes(tiles[0x47])
+def write_drop_art(work: Path) -> None:
+    (work / "drop_orb.4bpp").write_bytes(encode_4bpp_tile(pixels(DROP_ORB)))
 
-    # Use the unused dust-cloud copies of the eight energy frames. Keep the
-    # native quadrant offsets, flips, and palette, replacing only tile indices.
-    maps = bytearray(read_bank(base, 0x8D, 0xC064, 0xC0C9 - 0xC064))
-    offset = 0
-    while offset < len(maps):
-        count = struct.unpack_from("<H", maps, offset)[0]
-        offset += 2
-        for _ in range(count):
-            attributes = struct.unpack_from("<H", maps, offset + 3)[0]
-            struct.pack_into("<H", maps, offset + 3, (attributes & 0xFE00) | tile_ids[attributes & 0x01FF])
-            offset += 5
+    # Keep the four small and four big frame addresses used by the drop lists.
+    # The small orb bobs, and four mirrored copies spread out for the big pulse.
+    frames = [[(-4, -4 - lift, flip)] for lift, flip in ((0, 0), (1, 0x4000), (2, 0xC000), (1, 0x8000))]
+    for spread in (2, 3, 4):
+        frames.append([
+            (-4 - spread, -4 - spread, 0xC000),
+            (-4 + spread, -4 - spread, 0x8000),
+            (-4 - spread, -4 + spread, 0x4000),
+            (-4 + spread, -4 + spread, 0),
+        ])
+    frames.append(frames[0])
+    maps = bytearray()
+    for frame in frames:
+        maps.extend(struct.pack("<H", len(frame)))
+        for x, y, flip in frame:
+            maps.extend(struct.pack("<HbH", x & 0x01FF, y, 0x3A47 | flip))
+    assert len(maps) == 0x65
     (work / "drop_spritemaps.bin").write_bytes(maps)
 
 
@@ -219,7 +227,7 @@ def write_graphics(base: bytes, work: Path) -> list[list[int]]:
     table = decode_lz5(base, pc(0xB9A09D)).data
     expansion, bright_frame = expansion_frames(cre, table)
     (work / "expansion.4bpp").write_bytes(split_frame_into_tiles(expansion) + split_frame_into_tiles(bright_frame))
-    write_drop_art(base, work)
+    write_drop_art(work)
     hud_center = [[1] * 8, *([[2] * 8] * 3), *pixels(HUD_ORB), *([[2] * 8] * 3), [1] * 8]
     (work / "beam_hud.2bpp").write_bytes(
         encode_4bpp_tile(hud_center[:8])[:16] + encode_4bpp_tile(hud_center[8:])[:16]
@@ -264,7 +272,7 @@ def make_patch(asar: Path, base: bytes, work: Path, name: str) -> bytes:
     if len(patched) != len(base):
         raise ValueError(f"{name} changed the ROM size.")
     hook_offsets = {offset for address, size in HOOKS[name].items() for offset in range(pc(address), pc(address) + size)}
-    # Preserve the shared table as a record distinct from Lo Beam's private entries.
+    # Preserve the shared table as a record distinct from Beam Ammo's private entries.
     shared_table_end = pc(0x859CC0) if name == "beam_ammo" else None
     records = []
     start = None

@@ -29,6 +29,7 @@ import com.supermetroid.editor.rom.RomSegmentAllocationRegistry
 import com.supermetroid.editor.rom.RomParser
 import com.supermetroid.editor.rom.BeamAmmoPatch
 import com.supermetroid.editor.rom.AutoChargePatch
+import com.supermetroid.editor.rom.GtCodePatch
 import com.supermetroid.editor.rom.LongBeamPatch
 import com.supermetroid.editor.rom.RomOverlapPolicy
 import com.supermetroid.editor.rom.RomWriteKind
@@ -1035,7 +1036,7 @@ internal class RomExporter(
                 patchesApplied++
                 continue
             }
-            if (patch.configType == null || patch.id in setOf(BeamAmmoPatch.PATCH_ID, LongBeamPatch.PATCH_ID, AutoChargePatch.PATCH_ID)) {
+            if (patch.configType == null || patch.id in setOf(BeamAmmoPatch.PATCH_ID, LongBeamPatch.PATCH_ID, AutoChargePatch.PATCH_ID, GtCodePatch.PATCH_ID)) {
                 if (patch.id == "bundled_infinite_blue_suit") {
                     onLog("[EXPORT]   (deferred to combined per-frame hook; legacy standalone hook suppressed)")
                     patchesApplied++
@@ -1055,6 +1056,8 @@ internal class RomExporter(
                     LongBeamPatch.writes(patch)
                 } else if (patch.id == AutoChargePatch.PATCH_ID) {
                     AutoChargePatch.writes(patch)
+                } else if (patch.id == GtCodePatch.PATCH_ID) {
+                    GtCodePatch.writes(patch)
                 } else if (communitySamusActive && patch.id.startsWith("bundled_spider_ball")) {
                     patch.writes
                         .filterNot { it.offset in SPIDER_BALL_COMMUNITY_OMITTED_WRITE_OFFSETS }

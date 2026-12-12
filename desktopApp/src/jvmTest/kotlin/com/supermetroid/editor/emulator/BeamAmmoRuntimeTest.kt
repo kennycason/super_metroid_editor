@@ -75,6 +75,9 @@ class BeamAmmoRuntimeTest {
             assertTrue(core.loadGame(rom.path))
             assumeTrue(core.supportsCpuDebugging(), "Snes9x SMEDIT debug API required")
             frames(core, 100)
+            val title = core.serializeState()
+            testHudLayout(core)
+            core.unserializeState(title)
             for (attempt in 0 until 80) {
                 if (word(core, GAME_STATE) in 7..8) break
                 frames(core, 1, START)
@@ -95,6 +98,8 @@ class BeamAmmoRuntimeTest {
             frames(core, 40, RIGHT)
             frames(core, 20)
             val readyToFire = core.serializeState()
+            assertVanillaWaveTrail(core, parser)
+            core.unserializeState(readyToFire)
             assertBeamPalette(core, 0x1000)
             writeWord(core, 0x09C6, 5) // Current missiles
             writeWord(core, 0x09C8, 5) // Max missiles, so Select can cycle to them
@@ -178,6 +183,91 @@ class BeamAmmoRuntimeTest {
         }
     }
 
+    private fun assertVanillaWaveTrail(core: LibretroCore, parser: RomParser) {
+        writeWord(core, 0x09A6, 0x0001) // Equipped Wave Beam
+        frames(core, 1, X_BUTTON)
+        val trail = core.runUntil(listOf(0x90B715), 1_000_000, 20) // Write a trail sprite to OAM.
+        assertEquals(DebugHaltReason.BREAKPOINT, trail.haltReason)
+        assertTrue(trail.cpu.a and 0x01FF in 0x3C..0x3F, "The shot draws a native Wave Beam trail frame")
+
+        val offset = parser.snesToPc(0x9AD900)
+        assertContentEquals(
+            parser.getRomData().copyOfRange(offset, offset + 0x100),
+            core.readVram(0x6380 * 2, 0x100),
+            "Ammo drops preserve all eight Wave, Ice, and charged Power Beam trail tiles",
+        )
+    }
+
+    private fun testHudLayout(core: LibretroCore) {
+        val hudInit = listOf(0x809A79)
+        val reachedHud = (0 until 80).any {
+            setInput(core, START)
+            val pressed = core.runUntil(hudInit, 1_000_000, 1)
+            setInput(core, -1)
+            pressed.haltReason == DebugHaltReason.BREAKPOINT ||
+                core.runUntil(hudInit, 1_000_000, 12).haltReason == DebugHaltReason.BREAKPOINT
+        }
+        assertTrue(reachedHud, "Reached the native HUD initializer")
+        mapOf(
+            0x09A2 to 0xC000, 0x09A4 to 0xC000, // Equipped and collected Grapple and X-Ray
+            0x09C2 to 994, 0x09C4 to 1499, // Nine filled tanks across both rows
+            0x09C6 to 45, 0x09C8 to 55,
+            0x09CA to 4, 0x09CC to 20,
+            0x09CE to 15, 0x09D0 to 20,
+        ).forEach { (address, value) -> writeWord(core, address, value) }
+        assertEquals(DebugHaltReason.BREAKPOINT, core.runUntil(listOf(0x828067), 5_000_000, 180).haltReason,
+            "The HUD initializer returns with Power Bombs equipped")
+        frames(core, 410)
+
+        assertEquals(listOf(0x2C0B, 0x2C0C, 0x2C0D, 0x2C32, 0x2C08, 0x2C03), hudTiles(core, 2, 0, 6))
+        assertEquals(List(7) { 0x2831 }, hudTiles(core, 1, 0, 7))
+        assertEquals(List(2) { 0x2831 } + List(5) { 0x3430 }, hudTiles(core, 0, 0, 7))
+
+        val items = listOf(
+            BEAM_COLUMN to listOf(0x4B, 0x46, 0x4B),
+            11 to listOf(0x4B, 0x49, 0x4B),
+            15 to listOf(0x34, 0x34),
+            18 to listOf(0x36, 0x36),
+            21 to listOf(0x38, 0x38),
+            24 to listOf(0x3A, 0x3A),
+        )
+        for ((column, tiles) in items) {
+            assertEquals(tiles, hudTiles(core, 0, column, tiles.size).map { it and 0x03FF })
+            assertEquals(tiles.map { it + 1 }, hudTiles(core, 1, column, tiles.size).map { it and 0x03FF })
+        }
+        assertEquals(listOf(0x2C09, 0x2C09, 0x2C02), hudTiles(core, 2, BEAM_COLUMN, 3))
+        assertEquals(listOf(0x2C09, 0x2C03, 0x2C04), hudTiles(core, 2, 11, 3))
+        assertEquals(listOf(0x2C09, 0x2C03), hudTiles(core, 2, 15, 2))
+        assertEquals(listOf(0x2C00, 0x2C04), hudTiles(core, 2, 18, 2))
+        for (row in 0..1) {
+            assertEquals(listOf(0x2C0F), hudTiles(core, row, 23, 1), "Blank tile between Grapple and X-Ray")
+            assertEquals(listOf(0x2C1E), hudTiles(core, row, 31, 1), "The minimap border stays aligned")
+        }
+
+        // Force energy and ammo changes after initialization, then check their live positions.
+        writeWord(core, 0x09C2, 983)
+        writeWord(core, 0x09C6, 32)
+        writeWord(core, 0x09CA, 16)
+        writeWord(core, 0x09CE, 8)
+        frames(core, 2)
+        assertEquals(listOf(0x2C07, 0x2C02), hudTiles(core, 2, 4, 2))
+        assertEquals(listOf(0x2C09, 0x2C02, 0x2C01), hudTiles(core, 2, 11, 3))
+        assertEquals(listOf(0x2C00, 0x2C05), hudTiles(core, 2, 15, 2))
+        assertEquals(listOf(0x2C09, 0x2C07), hudTiles(core, 2, 18, 2))
+
+        frames(core, 40, RIGHT) // Face sideways so the native weapon selection handler runs.
+        frames(core, 20)
+        for (selected in 1..items.lastIndex) {
+            frames(core, 2, SELECT)
+            assertEquals(selected, word(core, 0x09D2))
+            val (column, tiles) = items[selected]
+            val (previous, previousTiles) = items[selected - 1]
+            assertEquals(List(tiles.size) { 0x1000 }, hudTiles(core, 0, column, tiles.size).map { it and 0x1C00 })
+            assertEquals(List(previousTiles.size) { 0x1400 }, hudTiles(core, 0, previous, previousTiles.size).map { it and 0x1C00 })
+            frames(core, 1)
+        }
+    }
+
     private fun testGunshipRecharge(core: LibretroCore) {
         frames(core, 100) // Let Samus finish exiting after the opening landing.
         writeWord(core, AMMO, 0)
@@ -215,13 +305,10 @@ class BeamAmmoRuntimeTest {
         assertEquals(DebugHaltReason.BREAKPOINT, opened.haltReason)
         assertEquals(0x21, word(core, 0x1C1F))
         assertEquals(10, opened.cpu.x, "Refill messages use the native short delay")
-        // The native HUD upload copies $7E:C608 to VRAM word $5820.
-        val counter = core.readVram(0x5820 * 2 + (0xC698 - 0xC608), 6)
+        val counter = hudTiles(core, 2, BEAM_COLUMN, 3)
         word(core, AMMO).toString().padStart(3, '0').forEachIndexed { column, digit ->
             val tile = if (digit == '0') 0x2C09 else 0x2C00 + (digit - '1')
-            val offset = column * 2
-            val displayedTile = (counter[offset].toInt() and 0xFF) or ((counter[offset + 1].toInt() and 0xFF) shl 8)
-            assertEquals(tile, displayedTile, "The HUD shows the refilled ammo while the box is open")
+            assertEquals(tile, counter[column], "The HUD shows the refilled ammo while the box is open")
         }
         assertContentEquals(byteArrayOf(0x00, 0x9E.toByte()), core.readBus(0x859CCA, 2))
         assertMessageText(core, "beam refilled", 0x3C00)
@@ -236,8 +323,15 @@ class BeamAmmoRuntimeTest {
     }
 
     private fun assertBeamPalette(core: LibretroCore, palette: Int) {
-        for (address in listOf(0xC618, 0xC61A, 0xC61C, 0xC658, 0xC65A, 0xC65C)) {
-            assertEquals(palette, word(core, address) and 0x1C00)
+        for (row in 0..1) {
+            assertEquals(List(3) { palette }, hudTiles(core, row, BEAM_COLUMN, 3).map { it and 0x1C00 })
+        }
+    }
+
+    private fun hudTiles(core: LibretroCore, row: Int, column: Int, count: Int): List<Int> {
+        val bytes = core.readVram((0x5820 + 32 * row + column) * 2, count * 2)
+        return List(count) { index ->
+            (bytes[2 * index].toInt() and 0xFF) or ((bytes[2 * index + 1].toInt() and 0xFF) shl 8)
         }
     }
 
@@ -267,7 +361,13 @@ class BeamAmmoRuntimeTest {
             assertEquals(pickupType, type)
             val spriteCounts = List(4) {
                 val spritemap = word(core, 0x1B6B + slot)
-                val count = core.readBus(0x8D0000 or spritemap, 1).single().toInt()
+                val address = 0x8D0000 or spritemap
+                val count = core.readBus(address, 1).single().toInt()
+                repeat(count) { sprite ->
+                    val attributes = core.readBus(address + 5 + sprite * 5, 2)
+                    val tile = (attributes[0].toInt() and 0xFF) or ((attributes[1].toInt() and 1) shl 8)
+                    assertEquals(0x47, tile, "Ammo drops draw from their reserved tile")
+                }
                 frames(core, 8)
                 count
             }
@@ -413,6 +513,7 @@ class BeamAmmoRuntimeTest {
         const val GAME_STATE = 0x0998
         const val AMMO = 0x09EC
         const val CAPACITY = 0x09EE
+        const val BEAM_COLUMN = 7
         const val SAMUS_X = 0x0AF6
         const val SAMUS_Y = 0x0AFA
         const val SELECT = 2

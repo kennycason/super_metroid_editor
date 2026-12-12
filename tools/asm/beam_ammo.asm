@@ -701,10 +701,7 @@ org $8DB281
 incbin "drop_spritemaps.bin"
 warnpc $8DB2E6
 
-; Unused beam-trail and pickup tiles in the standard gameplay sheet.
-org $9AD900
-incbin "drop_tiles_38_3c.4bpp"
-org $9AD9E0
-incbin "drop_tile_3f.4bpp"
+; OBJ tile $47 in the standard gameplay sheet. Pause loads its own tile $47.
+; Leave $38-$3F intact for native projectile trails.
 org $9ADAE0
-incbin "drop_tile_47.4bpp"
+incbin "drop_orb.4bpp"

@@ -284,7 +284,7 @@ private fun DropRow(
             }) { Text("Use ASM weights", fontSize = LocalEditorTheme.current.fontSize.value.detail) }
         }
         if (!canDrop) {
-            Text(if (enemy.source == EnemyDropSource.ESCAPE_REWARD) "Enable Lo Beam for this reward." else "This actor has no pickup roll.",
+            Text(if (enemy.source == EnemyDropSource.ESCAPE_REWARD) "Enable Beam Ammo for this reward." else "This actor has no pickup roll.",
                 fontSize = LocalEditorTheme.current.fontSize.value.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
             return@Row
         }

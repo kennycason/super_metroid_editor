@@ -25,8 +25,10 @@ TILE_IDS = tuple(range(0x281, 0x284))
 GAME_HOOKS = {
     0x81B2F1: bytes.fromhex("9C D2 09 9C A8 09"),
     0x90B816: bytes.fromhex("AD 76 0A D0 08"),
+    0x90BBE1: bytes.fromhex("08 E2 20 A9 93"),
     0x90DCF0: bytes.fromhex("AD 1F 0A 29 FF 00"),
     0x90EB3B: bytes.fromhex("20 4B EB"),
+    0x91D76C: bytes.fromhex("AE 74 0A BD D5 D7"),
 }
 PAUSE_HOOKS = {
     0x82A1DB: bytes.fromhex("A0 00 00"),
@@ -113,7 +115,9 @@ def main() -> None:
     if hashlib.sha256(base).hexdigest() != EXPECTED_SHA256:
         parser.error("Use the vanilla Super Metroid (Japan, USA) ROM.")
 
-    game = assemble(base, args.asar, "auto_charge", GAME_HOOKS, ((0x84F0C0, 0x40), (0x84F8E0, 0x120), (0x90FFE4, 0x18)))
+    game = assemble(base, args.asar, "auto_charge", GAME_HOOKS, (
+        (0x84F0C0, 0x40), (0x84F100, 0x50), (0x84F8E0, 0x120), (0x90FFE4, 0x18),
+    ))
     frames = item_frames(base)
     plms = build_morph_item_plms(base, 0xF000, 0xF0C0, 0xFE00, b"\0\0\0")
     game.append(checked_record(base, 0x84F000, plms))

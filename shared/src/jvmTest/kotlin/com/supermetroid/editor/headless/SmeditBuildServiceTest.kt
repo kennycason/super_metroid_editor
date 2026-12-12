@@ -33,6 +33,7 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class SmeditBuildServiceTest {
@@ -969,7 +970,7 @@ class SmeditBuildServiceTest {
     }
 
     @Test
-    fun `lo beam pickup amounts have defaults and independent headless settings`() {
+    fun `beam ammo pickup amounts have defaults and independent headless settings`() {
         val output = ByteArray(0x300000)
         val configPc = BeamAmmoPatch.CONFIG_PC
         val smallAmountPc = 0x1A7B08 // $B4:FB08
@@ -1001,6 +1002,10 @@ class SmeditBuildServiceTest {
             if (it === refillEnd) it.copy(bytes = listOf(0x80, 0x9E)) else it
         }.toMutableList())
         assertEquals(listOf(0x00, 0x9E), BeamAmmoPatch.writes(oldMessage).single { it.offset == refillEnd.offset }.bytes)
+
+        val oldTrailWrite = table.copy(offset = 0x0D5900L, bytes = List(0xA0) { 0 }) // $9A:D900
+        val staleGraphics = bundled.copy(writes = (bundled.writes + oldTrailWrite).toMutableList())
+        assertFalse(BeamAmmoPatch.writes(staleGraphics).any { it.offset == oldTrailWrite.offset })
 
         val custom = service.buildPatch(request(mapOf(
             BeamAmmoPatch.SMALL_DROP_AMMO to 4,

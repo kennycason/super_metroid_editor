@@ -79,6 +79,7 @@ import com.supermetroid.editor.data.SmPatch
 import com.supermetroid.editor.rom.AutoChargePatch
 import com.supermetroid.editor.rom.BeamAmmoPatch
 import com.supermetroid.editor.rom.EnvironmentalDamagePatch
+import com.supermetroid.editor.rom.GtCodePatch
 import com.supermetroid.editor.rom.LongBeamPatch
 import com.supermetroid.editor.rom.RomParser
 import com.supermetroid.editor.rom.RoomNamePauseMapPatch
@@ -490,6 +491,7 @@ fun PatchEditorCanvas(
             BeamAmmoPatch.CONFIG_TYPE -> BeamAmmoConfig(patch, editorState, Modifier.weight(1f).fillMaxWidth())
             LongBeamPatch.CONFIG_TYPE -> LongBeamConfig(patch, editorState, Modifier.weight(1f).fillMaxWidth())
             AutoChargePatch.CONFIG_TYPE -> AutoChargeConfig(patch, editorState, Modifier.weight(1f).fillMaxWidth())
+            GtCodePatch.CONFIG_TYPE -> GtCodeConfig(patch, editorState, Modifier.weight(1f).fillMaxWidth())
             "boss_stats" -> BossStatsEditor(patch, editorState, romParser, Modifier.weight(1f).fillMaxWidth(), onNavigateToAsm)
             "phantoon" -> PhantoonEditor(patch, editorState, romParser, Modifier.weight(1f).fillMaxWidth())
             KRAID_CONFIG_TYPE -> KraidEditor(patch, editorState, romParser, Modifier.weight(1f).fillMaxWidth())
@@ -613,6 +615,49 @@ private fun AutoChargeConfig(patch: SmPatch, editor: EditorState, modifier: Modi
             editor.setPatchConfigData(patch.id, AutoChargePatch.SHOW_IN_PAUSE, if (it) 1 else 0)
         })
         Text("Place the Auto Charge item to let Samus charge her selected beam between shots. Press Shot to fire at the current charge level.")
+    }
+}
+
+@Composable
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+private fun GtCodeConfig(patch: SmPatch, editor: EditorState, modifier: Modifier) {
+    val fs = LocalEditorTheme.current.fontSize.value
+    Column(modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Hold A+B+X+Y as you enter Golden Torizo's room.", fontSize = fs.body)
+        Text("Energy and ammo", fontSize = fs.heading, fontWeight = FontWeight.Bold)
+        Text("Each amount sets both current and maximum. One Energy Tank adds 100 energy.", fontSize = fs.body)
+        for (field in GtCodePatch.amounts) {
+            val value = GtCodePatch.amount(patch, field)
+            val keep = value == GtCodePatch.KEEP_AMOUNT
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.Center) {
+                if (keep) {
+                    Text(field.label, modifier = Modifier.width(224.dp).padding(vertical = 8.dp), fontSize = fs.body)
+                } else {
+                    PatchIntegerField(field.label, value, field.range.first, field.range.last) {
+                        editor.setPatchConfigData(patch.id, field.key, it)
+                    }
+                }
+                PatchSettingCheckbox("Keep", keep, onChange = { selected ->
+                    editor.setPatchConfigData(patch.id, field.key, if (selected) GtCodePatch.KEEP_AMOUNT else field.default)
+                })
+            }
+        }
+        for ((title, upgrades) in listOf("Equipment" to GtCodePatch.equipment, "Beams" to GtCodePatch.beams)) {
+            Text(title, fontSize = fs.heading, fontWeight = FontWeight.Bold)
+            for (upgrade in upgrades) {
+                val selected = GtCodePatch.action(patch, upgrade)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(upgrade.label, modifier = Modifier.width(160.dp).padding(vertical = 10.dp), fontSize = fs.body)
+                    for (action in GtCodePatch.Action.entries) {
+                        FilterChip(
+                            selected = selected == action,
+                            onClick = { editor.setPatchConfigData(patch.id, upgrade.key, action.ordinal) },
+                            label = { Text(action.label, fontSize = fs.body) },
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 

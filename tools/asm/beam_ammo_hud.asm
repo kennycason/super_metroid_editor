@@ -1,14 +1,16 @@
-; Reserve removal and beam ammo HUD. Keep a blank tile between the counters
-; and finish the item icons before the minimap at column 26.
+; Reserve removal and beam ammo HUD. Leave a blank tile between Grapple and
+; X-ray, with the minimap starting at column 26.
 lorom
 
 !hudRow1 = $7EC608
 !hudRow2 = $7EC648
 !counterOffset = $80
-!missileColumn = 12*2
-!superColumn = 16*2
-!powerBombColumn = 19*2
-!grappleColumn = 22*2
+!energyColumn = 4*2
+!beamColumn = 7*2
+!missileColumn = 11*2
+!superColumn = 15*2
+!powerBombColumn = 18*2
+!grappleColumn = 21*2
 !xrayColumn = 24*2
 
 org $84EF27
@@ -85,7 +87,7 @@ org $809B0A
     dw !counterOffset+(!missileColumn)
 org $809B15
     dw !counterOffset+(!superColumn)
-org $809B24
+org $809B26
     dw !counterOffset+(!powerBombColumn)
 org $809C11
     dw !counterOffset+(!missileColumn)
@@ -100,10 +102,14 @@ org $809B4E
     jsr DrawBeamAmmoHUD
     jmp $9B8B                   ; next native HUD task: health
 
-org $809955
-    dw $2C09,$2C0F
+; Start the ENERGY label and both rows of tank pips at column 0.
+org $80994B
+    dw $2C0B,$2C0C,$2C0D,$2C32,$2C09,$2C0F,$2C0F
 org $809BF4
-    dw $008A
+    dw !counterOffset+(!energyColumn)
+org $809CCE
+    dw $0040,$0042,$0044,$0046,$0048,$004A,$004C
+    dw $0000,$0002,$0004,$0006,$0008,$000A,$000C
 
 org $80F000
 DrawBeamAmmoHUD:
@@ -119,26 +125,26 @@ DrawBeamAmmoHUD:
     stx.w $077C
     lda.w #$204B
     ora.w $077C
-    sta.l $7EC618
+    sta.l !hudRow1+(!beamColumn)
     ora.w #$4000                ; mirror the right edge
-    sta.l $7EC61C
+    sta.l !hudRow1+(!beamColumn)+4
     lda.w #$2046
     ora.w $077C
-    sta.l $7EC61A
+    sta.l !hudRow1+(!beamColumn)+2
     lda.w #$204C
     ora.w $077C
-    sta.l $7EC658
+    sta.l !hudRow2+(!beamColumn)
     ora.w #$4000
-    sta.l $7EC65C
+    sta.l !hudRow2+(!beamColumn)+4
     lda.w #$2047
     ora.w $077C
-    sta.l $7EC65A
+    sta.l !hudRow2+(!beamColumn)+2
     lda.w #$9DD3
     sta $00
     lda.w #$0080
     sta $02
     lda.w $09EC
-    ldx.w #$0090
+    ldx.w #!counterOffset+(!beamColumn)
     jmp $9D78                   ; native three-digit drawing routine
 .done:
     rts

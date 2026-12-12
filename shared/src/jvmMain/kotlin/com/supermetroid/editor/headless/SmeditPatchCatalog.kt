@@ -8,6 +8,7 @@ import com.supermetroid.editor.rom.EnvironmentalDamagePatch
 import com.supermetroid.editor.rom.BabyMetroidPatch
 import com.supermetroid.editor.rom.BeamAmmoPatch
 import com.supermetroid.editor.rom.AutoChargePatch
+import com.supermetroid.editor.rom.GtCodePatch
 import com.supermetroid.editor.rom.LongBeamPatch
 import com.supermetroid.editor.rom.RoomNamePauseMapPatch
 import com.supermetroid.editor.rom.SaveLoadHeatProtectionPatch
@@ -131,6 +132,7 @@ object SmeditPatchCatalog {
             BeamAmmoPatch.CONFIG_TYPE,
             LongBeamPatch.CONFIG_TYPE,
             AutoChargePatch.CONFIG_TYPE,
+            GtCodePatch.CONFIG_TYPE,
             EnvironmentalDamagePatch.CONFIG_TYPE,
         ) + HEADLESS_BOSS_BEHAVIOR_CONFIG_TYPES
 
@@ -147,6 +149,7 @@ object SmeditPatchCatalog {
             beamAmmoSchema(),
             longBeamSchema(),
             autoChargeSchema(),
+            gtCodeSchema(),
             enemyVulnerabilitySchema(),
             bossStatsSchema(),
             hyperBeamSchema(),
@@ -768,7 +771,7 @@ object SmeditPatchCatalog {
         SmeditConfigSchema(
             configType = BeamAmmoPatch.CONFIG_TYPE,
             patchId = BeamAmmoPatch.PATCH_ID,
-            name = "Lo Beam",
+            name = "Beam Ammo",
             description = "Sets beam ammo amounts and pickup odds. The small and big weights divide a separate 255-point roll. The remaining points keep the normal drop.",
             headlessSupported = true,
             supportsPatchOnly = true,
@@ -825,6 +828,26 @@ object SmeditPatchCatalog {
             supportsPatchOnly = true,
             requiresRom = false,
             fields = listOf(intField(AutoChargePatch.SHOW_IN_PAUSE, "Show Above Charge Beam", 0, 1, 0)),
+        )
+
+    private fun gtCodeSchema(): SmeditConfigSchema =
+        SmeditConfigSchema(
+            configType = GtCodePatch.CONFIG_TYPE,
+            patchId = GtCodePatch.PATCH_ID,
+            name = GtCodePatch.NAME,
+            description = GtCodePatch.DESCRIPTION,
+            headlessSupported = true,
+            supportsPatchOnly = true,
+            requiresRom = false,
+            fields = GtCodePatch.amounts.map { amount ->
+                intField(amount.key, amount.label, GtCodePatch.KEEP_AMOUNT, amount.range.last, amount.default, "Energy and ammo",
+                    description = "Sets both current amount and capacity to ${amount.range.first}–${amount.range.last}. Use -1 to keep both.",
+                    signed = true)
+            } + (GtCodePatch.equipment + GtCodePatch.beams).map { upgrade ->
+                intField(upgrade.key, upgrade.label, 0, GtCodePatch.Action.entries.lastIndex, upgrade.default.ordinal,
+                    if (upgrade in GtCodePatch.equipment) "Equipment" else "Beams")
+                    .copy(choices = GtCodePatch.Action.entries.map { SmeditConfigChoiceSchema(it.label, it.ordinal) })
+            },
         )
 
     private fun enemyVulnerabilitySchema(): SmeditConfigSchema =

@@ -21,10 +21,9 @@ object BeamAmmoPatch {
     const val MAX_AMMO = 999
     const val STATION_PLM = 0xF50C
     const val CONFIG_PC = 0x1A7800
-    const val PLACEMENT_DEPENDENCY = "Enable Lo Beam or remove the placed Beam Ammo expansions and refill stations before building."
+    const val PLACEMENT_DEPENDENCY = "Enable Beam Ammo or remove the placed Beam Ammo expansions and refill stations before building."
 
     private const val MAX_DROP_RECORDS = 192
-    private const val REFILL_TILEMAP_END_PC = 0x029CCAL
     private const val DROP_WEIGHTS_OFFSET = 6
     private const val SMALL_DROP_AMOUNT_OFFSET = DROP_WEIGHTS_OFFSET + MAX_DROP_RECORDS * 4 + 2
     private const val BIG_DROP_AMOUNT_OFFSET = SMALL_DROP_AMOUNT_OFFSET + 2
@@ -32,7 +31,7 @@ object BeamAmmoPatch {
     private val dropKeyPattern = Regex("drop_([0-9a-fA-F]{4})_([12])")
     private val placementPlms = setOf(0xF500, 0xF504, 0xF508, STATION_PLM)
     private val bundledWrites by lazy {
-        val ips = checkNotNull(loadResource("patches/beam_ammo.ips")) { "The bundled Lo Beam patch is missing." }
+        val ips = checkNotNull(loadResource("patches/beam_ammo.ips")) { "The bundled Beam Ammo patch is missing." }
         PatchRepository.parseIps(ips.use { it.readBytes() })
     }
 
@@ -53,38 +52,35 @@ object BeamAmmoPatch {
     fun bigDropAmmo(patch: SmPatch): Int = patch.configData?.get(BIG_DROP_AMMO) ?: DEFAULT_BIG_DROP_AMMO
 
     fun writes(patch: SmPatch): List<PatchWrite> {
-        require(patch.id == PATCH_ID && patch.configValue == null) { "Lo Beam requires the bundled patch and named settings." }
+        require(patch.id == PATCH_ID && patch.configValue == null) { "Beam Ammo requires the bundled patch and named settings." }
         val data = patch.configData.orEmpty()
-        // Older bundled snapshots have a three-row refill message. Upgrade
-        // the payload while keeping the project's named settings.
-        val writes = if (patch.writes.none { it.offset == REFILL_TILEMAP_END_PC && it.bytes == listOf(0x00, 0x9E) }) {
-            bundledWrites
-        } else patch.writes
-        val table = checkNotNull(writes.singleOrNull { it.offset == CONFIG_PC.toLong() && it.bytes.size == CONFIG_SIZE }) {
-            "The Lo Beam patch is missing its configuration table."
+        // Project files can contain older bundle snapshots, including the drop
+        // art that overwrote native trail tiles. Apply the current bundled IPS.
+        val table = checkNotNull(bundledWrites.singleOrNull { it.offset == CONFIG_PC.toLong() && it.bytes.size == CONFIG_SIZE }) {
+            "The Beam Ammo patch is missing its configuration table."
         }
         val startingAmmo = data[STARTING_AMMO] ?: DEFAULT_STARTING_AMMO
         val expansion = data[EXPANSION_AMMO] ?: DEFAULT_EXPANSION_AMMO
         val smallDrop = smallDropAmmo(patch)
         val bigDrop = bigDropAmmo(patch)
         require(startingAmmo in 0..MAX_AMMO && expansion in 1..MAX_AMMO) {
-            "Lo Beam starting ammo must be 0–$MAX_AMMO and expansion ammo must be 1–$MAX_AMMO."
+            "Beam Ammo starting ammo must be 0–$MAX_AMMO and expansion ammo must be 1–$MAX_AMMO."
         }
         require(smallDrop in 1..MAX_AMMO && bigDrop in 1..MAX_AMMO) {
-            "Lo Beam pickup amounts must be 1–$MAX_AMMO."
+            "Beam Ammo pickup amounts must be 1–$MAX_AMMO."
         }
         val weights = mutableMapOf<Int, IntArray>()
         data.forEach { (key, value) ->
             if (key == STARTING_AMMO || key == EXPANSION_AMMO || key == SMALL_DROP_AMMO || key == BIG_DROP_AMMO) return@forEach
-            val match = requireNotNull(dropKeyPattern.matchEntire(key)) { "Unknown Lo Beam setting '$key'." }
+            val match = requireNotNull(dropKeyPattern.matchEntire(key)) { "Unknown Beam Ammo setting '$key'." }
             val species = match.groupValues[1].toInt(16)
             val size = match.groupValues[2].toInt()
             require(species >= 0x8000 && key == dropKey(species, size) && value in 0..255) {
-                "Invalid Lo Beam drop weight for '$key'."
+                "Invalid Beam Ammo drop weight for '$key'."
             }
             if (value > 0) weights.getOrPut(species) { IntArray(2) }[size - 1] = value
         }
-        require(weights.size <= MAX_DROP_RECORDS) { "Lo Beam supports $MAX_DROP_RECORDS enemy drop records." }
+        require(weights.size <= MAX_DROP_RECORDS) { "Beam Ammo supports $MAX_DROP_RECORDS enemy drop records." }
         val bytes = MutableList(CONFIG_SIZE) { 0 }
         fun word(offset: Int, value: Int) {
             bytes[offset] = value and 255
@@ -96,12 +92,12 @@ object BeamAmmoPatch {
         word(SMALL_DROP_AMOUNT_OFFSET, smallDrop)
         word(BIG_DROP_AMOUNT_OFFSET, bigDrop)
         weights.entries.sortedBy { it.key }.forEachIndexed { index, (species, chance) ->
-            require(chance.sum() <= 255) { "Lo Beam drop weights for $${species.toString(16).uppercase()} must total at most 255." }
+            require(chance.sum() <= 255) { "Beam Ammo drop weights for $${species.toString(16).uppercase()} must total at most 255." }
             val offset = DROP_WEIGHTS_OFFSET + index * 4
             word(offset, species)
             bytes[offset + 2] = chance[0]
             bytes[offset + 3] = chance[1]
         }
-        return writes.map { if (it === table) it.copy(bytes = bytes) else it }
+        return bundledWrites.map { if (it === table) it.copy(bytes = bytes) else it }
     }
 }

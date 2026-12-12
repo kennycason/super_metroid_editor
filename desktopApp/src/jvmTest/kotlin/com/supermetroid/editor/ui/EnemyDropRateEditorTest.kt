@@ -25,7 +25,7 @@ class EnemyDropRateEditorTest {
 
     @Test fun `boss search and ammo budget work independently from normal drops`() = runBlocking {
         val big = BeamAmmoPatch.dropKey(0xEF7F, 2)
-        val beam = SmPatch(BeamAmmoPatch.PATCH_ID, "Lo Beam", enabled = true, configType = BeamAmmoPatch.CONFIG_TYPE,
+        val beam = SmPatch(BeamAmmoPatch.PATCH_ID, "Beam Ammo", enabled = true, configType = BeamAmmoPatch.CONFIG_TYPE,
             configData = mutableMapOf(BeamAmmoPatch.dropKey(0xEF7F, 1) to 48, big to 16))
         val normal = SmPatch("config_enemy_drops", "Enemy Drops", configType = "enemy_drops")
         val editor = EditorState().apply {

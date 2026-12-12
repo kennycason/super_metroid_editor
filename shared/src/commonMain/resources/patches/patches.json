@@ -681,6 +681,12 @@
     ]
   },
   {
+    "file": "gt_code.ips",
+    "name": "GT Code",
+    "description": "Customize what holding A+B+X+Y on entering Golden Torizo's room does to Samus's inventory.",
+    "configType": "gt_code"
+  },
+  {
     "file": "auto_charge.ips",
     "name": "Auto Charge",
     "description": "Adds a placeable upgrade that charges the selected beam automatically and fires on a single Shot press.",
@@ -730,6 +736,12 @@
       },
       {
         "namespace": "rom_hook",
+        "start": 539617,
+        "endInclusive": 539621,
+        "label": "Hide Auto Charge cannon flare during spin"
+      },
+      {
+        "namespace": "rom_hook",
         "start": 548080,
         "endInclusive": 548085,
         "label": "Cancel Auto Charge after leaving beam mode"
@@ -739,6 +751,12 @@
         "start": 551739,
         "endInclusive": 551741,
         "label": "Auto Charge running sprite"
+      },
+      {
+        "namespace": "rom_hook",
+        "start": 579436,
+        "endInclusive": 579441,
+        "label": "Hide Auto Charge suit tint during spin"
       },
       {
         "namespace": "message_id",
@@ -822,7 +840,7 @@
   },
   {
     "file": "beam_ammo.ips",
-    "name": "Lo Beam",
+    "name": "Beam Ammo",
     "description": "Adds a shared, saved beam ammo pool, placeable expansions, blue refill stations, and beam ammo enemy drops.",
     "configType": "beam_ammo",
     "resources": [
@@ -914,8 +932,8 @@
   },
   {
     "file": "beam_ammo_hud.ips",
-    "name": "Lo Beam HUD & Reserve Removal",
-    "description": "Removes reserve pickups and reserve controls. Displays beam ammo directly left of missiles when Lo Beam is enabled.",
+    "name": "Beam Ammo HUD & Reserve Removal",
+    "description": "Removes reserve pickups and reserve controls. Displays beam ammo directly left of missiles when Beam Ammo is enabled.",
     "resources": [
       {
         "namespace": "wram",

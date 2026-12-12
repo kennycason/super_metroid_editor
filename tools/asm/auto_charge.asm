@@ -12,6 +12,7 @@ lorom
 !flare = $0CD0
 !hyper = $0A76
 !pose = $0A1C
+!movementType = $0A1F
 !selection = $09D2
 !chargeThreshold = $90B860    ; native shot release CMP immediate operand
 
@@ -23,6 +24,10 @@ org $90B816
     jml AutoChargeBeamInput
     nop
 
+org $90BBE1
+    jml DrawAutoChargeFlare
+    nop
+
 ; After HUD selection, before it dispatches to the selected weapon.
 ; Empty Auto Charge mode also clears any charge left from manual charging.
 org $90DCF0
@@ -31,6 +36,11 @@ org $90DCF0
 
 org $90EB3B
     jsr DrawAutoChargeSamus
+
+; The native pseudo-screw palette branches around this normal charge tint.
+org $91D76C
+    jml DrawAutoChargePalette
+    nop #2
 
 org $84F0C0
 CollectAutoCharge:
@@ -51,6 +61,43 @@ CollectAutoCharge:
     iny #3
     rts
 warnpc $84F100
+
+org $84F100
+DrawAutoChargeFlare:
+    php                       ; displaced draw routine prologue
+    jsr CheckAutoChargeSpin
+    beq .hide
+    sep #$20
+    lda.b #$93
+    jml $90BBE6
+.hide:
+    jml $90BC37               ; return without adding a flare or sparks to OAM
+
+DrawAutoChargePalette:
+    jsr CheckAutoChargeSpin
+    beq .hide
+    ldx.w $0A74               ; displaced suit palette index and charge palette table
+    lda.w $D7D5,x
+    jml $91D772
+.hide:
+    jsl $91DEBA               ; remove the tint carried over from the previous frame
+    jml $91D7B0               ; resume native visor and special palette handling
+
+; Zero is set only for an Auto Charge-owned flare during a spin or wall jump.
+CheckAutoChargeSpin:
+    lda.w !active
+    cmp.w #!enabled
+    bne .return
+    lda.w !hyper
+    bne .return
+    lda.w !movementType
+    and.w #$00FF
+    cmp.w #$0003              ; spin jump, including Space Jump and Screw Attack
+    beq .return
+    cmp.w #$0014              ; wall jump
+.return:
+    rts
+warnpc $84F150
 
 org $84F8E0
 InitializeAutoCharge:
@@ -113,7 +160,7 @@ CancelAutoChargeWhenUnavailable:
     bne .cancelIfActive
     jsr CheckBeamAmmoForAutoCharge
     beq .cancel
-    lda.w $0A1F               ; detect the morph and spring ball handlers
+    lda.w !movementType       ; detect the morph and spring ball handlers
     and.w #$00FF
     cmp.w #$001C
     bcs .resume
@@ -140,14 +187,14 @@ CancelAutoChargeWhenUnavailable:
 .forget:
     stz.w !active
 .resume:
-    lda.w $0A1F
+    lda.w !movementType
     and.w #$00FF
     jml $90DCF6
 
 CheckBeamAmmoForAutoCharge:
-    lda.l !beamAmmoSignature  ; use the ROM signature, as the Lo Beam HUD does
+    lda.l !beamAmmoSignature  ; use the ROM signature, as the Beam Ammo HUD does
     cmp.w #!beamAmmoMarker
-    bne .return               ; zero flag is set only when Lo Beam is installed and empty
+    bne .return               ; zero flag is set only when Beam Ammo is installed and empty
     lda.w !beamAmmo
 .return:
     rts

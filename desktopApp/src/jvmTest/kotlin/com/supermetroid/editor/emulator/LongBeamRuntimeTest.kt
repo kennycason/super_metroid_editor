@@ -20,6 +20,7 @@ import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
@@ -222,6 +223,8 @@ class LongBeamRuntimeTest {
             frames(core, 80)
 
             val charged = core.serializeState()
+            verifyAutoChargeSpinSprites(core)
+            core.unserializeState(charged)
             writeWord(core, 0x09EC, 0)
             frames(core, 1)
             assertEquals(0, word(core, FLARE), "An empty pool cancels the live flare immediately")
@@ -474,6 +477,41 @@ class LongBeamRuntimeTest {
         assertRunningSprite(pose = 0x0F, topHalfBase = 0x0235)
 
         core.unserializeState(ready)
+    }
+
+    private fun verifyAutoChargeSpinSprites(core: LibretroCore) {
+        fun cannonFlareVisible(): Boolean {
+            val oam = core.readWram(0x0370, 0x200)
+            return oam.indices.step(4).any { offset ->
+                (oam[offset + 1].toInt() and 0xFF) < 224 &&
+                    (readWord(oam, offset + 2) and 0x3FFF) in 0x2C50..0x2C53
+            }
+        }
+
+        val ammo = word(core, 0x09EC)
+        frames(core, 1, RIGHT)
+        assertTrue(cannonFlareVisible(), "A charged cannon draws its flare before jumping")
+
+        frames(core, 1, RIGHT, A_BUTTON)
+        assertEquals(0x03, word(core, 0x0A1E) ushr 8, "Samus enters a spin jump")
+        assertEquals(60, word(core, FLARE))
+        assertFalse(cannonFlareVisible(), "The cannon flare is hidden on the first spin frame")
+        assertContentEquals(core.readBus(0x9B9400, 32), core.readWram(0xC180, 32),
+            "On spin entry the normal charging tint is suppressed before pseudo-screw activates")
+
+        writeWord(core, 0x0B62, 0) // Select the first pseudo-screw palette frame.
+        frames(core, 1, RIGHT, A_BUTTON)
+        assertEquals(4, word(core, 0x0A6E), "Full charge still enables pseudo-screw contact damage")
+        assertContentEquals(core.readBus(0x9B9C80, 32), core.readWram(0xC180, 32))
+        assertFalse(cannonFlareVisible(), "Pseudo-screw draws without a cannon flare")
+        assertEquals(ammo, word(core, 0x09EC))
+
+        frames(core, 1, AIM_UP)
+        assertEquals(0x02, word(core, 0x0A1E) ushr 8, "Aiming unspins Samus")
+        assertTrue(cannonFlareVisible(), "The stored charge shows its flare again on unspin")
+        frames(core, 1, AIM_UP, X_BUTTON)
+        assertEquals(ammo - 1, word(core, 0x09EC))
+        assertEquals(0x0010, word(core, 0x0C18) and 0x0010, "The stored charge fires after unspinning")
     }
 
     private fun beamTravel(core: LibretroCore, charged: Boolean = false, aimUp: Boolean = false, hyper: Boolean = false): Pair<Int, Int> {
