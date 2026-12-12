@@ -10,11 +10,13 @@ lorom
 !beamAmmoSignature = $B4F804
 !beamAmmoMarker = $B34A
 !flare = $0CD0
+!paletteFrame = $0B62
 !hyper = $0A76
 !pose = $0A1C
 !movementType = $0A1F
 !selection = $09D2
 !chargeThreshold = $90B860    ; native shot release CMP immediate operand
+!cannonDrawingData = $90C7DF  ; 253 pointers, one for each native pose
 
 org $81B2F1
     jsl InitializeAutoCharge
@@ -37,7 +39,12 @@ org $90DCF0
 org $90EB3B
     jsr DrawAutoChargeSamus
 
-; The native pseudo-screw palette branches around this normal charge tint.
+; Keep the suit pulse independent of cannon visibility.
+org $91D750
+    jml HandleAutoChargePalette
+    nop #6
+
+; The native pseudo-screw palette branches around this full-charge tint.
 org $91D76C
     jml DrawAutoChargePalette
     nop #2
@@ -65,7 +72,7 @@ warnpc $84F100
 org $84F100
 DrawAutoChargeFlare:
     php                       ; displaced draw routine prologue
-    jsr CheckAutoChargeSpin
+    jsr CheckAutoChargeCannon
     beq .hide
     sep #$20
     lda.b #$93
@@ -73,31 +80,93 @@ DrawAutoChargeFlare:
 .hide:
     jml $90BC37               ; return without adding a flare or sparks to OAM
 
+HandleAutoChargePalette:
+    lda.w !flare
+    beq .idle
+    cmp.w #$003C              ; original threshold for the full-charge palette
+    bpl .full
+    cmp.w #$8000
+    bcs .idle
+    jsr CheckAutoChargeCannon
+    bne .idle
+    lda.w !paletteFrame
+    and.w #$0002              ; use the two dimmest native frames while building
+    sta.w !paletteFrame
+    bra DrawNativeChargePalette
+.full:
+    jml $91D75A               ; native selection of charge or pseudo-screw colors
+.idle:
+    lda.w !active
+    cmp.w #!enabled
+    bne .nativeIdle
+    lda.w !hyper
+    bne .nativeIdle
+    lda.w !paletteFrame
+    beq .nativeIdle
+    jsl $91DEBA               ; clear the buildup pulse when aiming or firing
+.nativeIdle:
+    jml $91D7B0
+
 DrawAutoChargePalette:
-    jsr CheckAutoChargeSpin
+    lda.w !active
+    cmp.w #!enabled
+    bne DrawNativeChargePalette
+    lda.w !hyper
+    bne DrawNativeChargePalette
+    lda.w !movementType
+    and.w #$00FF
+    cmp.w #$0003              ; spin jump
     beq .hide
+    cmp.w #$0014              ; wall jump
+    bne DrawNativeChargePalette
+.hide:
+    jsl $91DEBA               ; clear the normal tint on entry before pseudo-screw
+    jml $91D7B0               ; resume native visor and special palette handling
+
+DrawNativeChargePalette:
     ldx.w $0A74               ; displaced suit palette index and charge palette table
     lda.w $D7D5,x
     jml $91D772
-.hide:
-    jsl $91DEBA               ; remove the tint carried over from the previous frame
-    jml $91D7B0               ; resume native visor and special palette handling
 
-; Zero is set only for an Auto Charge-owned flare during a spin or wall jump.
-CheckAutoChargeSpin:
+; Zero hides the automatic flare and sparks when the pose has no cannon to draw.
+CheckAutoChargeCannon:
     lda.w !active
     cmp.w #!enabled
     bne .return
     lda.w !hyper
     bne .return
-    lda.w !movementType
-    and.w #$00FF
-    cmp.w #$0003              ; spin jump, including Space Jump and Screw Attack
-    beq .return
-    cmp.w #$0014              ; wall jump
+    jsl CheckAutoChargeRunningDrawPose
+    bcs .visible              ; the drawing wrapper extends the cannon for this pose
+    lda.w !pose
+    cmp.w #$00FD
+    bcs .hidden
+    phx
+    asl
+    tax
+    lda.l !cannonDrawingData,x
+    ; The right-facing neutral takeoff and landing records draw an open cannon
+    ; overlay for other weapons even while the base pose lowers the cannon.
+    cmp.w #$CAD1              ; neutral takeoff
+    beq .transition
+    cmp.w #$CBF9              ; landing from a normal jump
+    beq .transition
+    cmp.w #$CC05              ; landing from a spin jump
+    beq .transition
+    tax
+    lda.l $900001,x           ; drawing mode in the second byte of the pose record
+    plx
+    and.w #$0001              ; mode 1 draws the cannon, modes 0 and 2 do not aim it
 .return:
     rts
-warnpc $84F150
+.transition:
+    plx
+.hidden:
+    lda.w #$0000
+    rts
+.visible:
+    lda.w #$0001
+    rts
+warnpc $84F1D0
 
 org $84F8E0
 InitializeAutoCharge:

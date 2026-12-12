@@ -225,6 +225,8 @@ class LongBeamRuntimeTest {
             val charged = core.serializeState()
             verifyAutoChargeSpinSprites(core)
             core.unserializeState(charged)
+            verifyAutoChargeJumpAndFallSprites(core)
+            core.unserializeState(charged)
             writeWord(core, 0x09EC, 0)
             frames(core, 1)
             assertEquals(0, word(core, FLARE), "An empty pool cancels the live flare immediately")
@@ -479,23 +481,23 @@ class LongBeamRuntimeTest {
         core.unserializeState(ready)
     }
 
-    private fun verifyAutoChargeSpinSprites(core: LibretroCore) {
-        fun cannonFlareVisible(): Boolean {
-            val oam = core.readWram(0x0370, 0x200)
-            return oam.indices.step(4).any { offset ->
-                (oam[offset + 1].toInt() and 0xFF) < 224 &&
-                    (readWord(oam, offset + 2) and 0x3FFF) in 0x2C50..0x2C53
-            }
+    private fun cannonFlareVisible(core: LibretroCore): Boolean {
+        val oam = core.readWram(0x0370, 0x200)
+        return oam.indices.step(4).any { offset ->
+            (oam[offset + 1].toInt() and 0xFF) < 224 &&
+                (readWord(oam, offset + 2) and 0x3FFF) in 0x2C50..0x2C53
         }
+    }
 
+    private fun verifyAutoChargeSpinSprites(core: LibretroCore) {
         val ammo = word(core, 0x09EC)
         frames(core, 1, RIGHT)
-        assertTrue(cannonFlareVisible(), "A charged cannon draws its flare before jumping")
+        assertTrue(cannonFlareVisible(core), "A charged cannon draws its flare before jumping")
 
         frames(core, 1, RIGHT, A_BUTTON)
         assertEquals(0x03, word(core, 0x0A1E) ushr 8, "Samus enters a spin jump")
         assertEquals(60, word(core, FLARE))
-        assertFalse(cannonFlareVisible(), "The cannon flare is hidden on the first spin frame")
+        assertFalse(cannonFlareVisible(core), "The cannon flare is hidden on the first spin frame")
         assertContentEquals(core.readBus(0x9B9400, 32), core.readWram(0xC180, 32),
             "On spin entry the normal charging tint is suppressed before pseudo-screw activates")
 
@@ -503,15 +505,64 @@ class LongBeamRuntimeTest {
         frames(core, 1, RIGHT, A_BUTTON)
         assertEquals(4, word(core, 0x0A6E), "Full charge still enables pseudo-screw contact damage")
         assertContentEquals(core.readBus(0x9B9C80, 32), core.readWram(0xC180, 32))
-        assertFalse(cannonFlareVisible(), "Pseudo-screw draws without a cannon flare")
+        assertFalse(cannonFlareVisible(core), "Pseudo-screw draws without a cannon flare")
         assertEquals(ammo, word(core, 0x09EC))
 
         frames(core, 1, AIM_UP)
         assertEquals(0x02, word(core, 0x0A1E) ushr 8, "Aiming unspins Samus")
-        assertTrue(cannonFlareVisible(), "The stored charge shows its flare again on unspin")
+        assertTrue(cannonFlareVisible(core), "The stored charge shows its flare again on unspin")
         frames(core, 1, AIM_UP, X_BUTTON)
         assertEquals(ammo - 1, word(core, 0x09EC))
         assertEquals(0x0010, word(core, 0x0C18) and 0x0010, "The stored charge fires after unspinning")
+    }
+
+    private fun verifyAutoChargeJumpAndFallSprites(core: LibretroCore) {
+        val standing = core.serializeState()
+        fun assertLoweredCannonFlashes(): Int {
+            val pose = word(core, 0x0A1C).toString(16)
+            assertFalse(cannonFlareVisible(core), "Pose $$pose hides the flare with the cannon lowered")
+            val nextFrame = word(core, 0x0B62)
+            val drawnFrame = if (nextFrame == 0) 10 else nextFrame - 2
+            val palette = readWord(core.readBus(0x91D7DB + drawnFrame, 2), 0)
+            assertContentEquals(core.readBus(0x9B0000 or palette, 32), core.readWram(0xC180, 32),
+                "Pose $$pose draws the native suit charge palette even with the cannon lowered")
+            return drawnFrame
+        }
+
+        val movement = mutableSetOf<Int>()
+        repeat(60) { frame ->
+            val previousY = word(core, SAMUS_Y)
+            if (frame < 16) frames(core, 1, A_BUTTON) else frames(core, 1)
+            val pose = word(core, 0x0A1C)
+            if (pose in 0x4B..0x4E || pose in 0x29..0x2A || pose in 0xA4..0xA7) {
+                assertLoweredCannonFlashes()
+                assertEquals(60, word(core, FLARE), "The charge remains stored")
+                movement.add(word(core, SAMUS_Y).compareTo(previousY))
+            }
+        }
+        assertTrue(movement.containsAll(listOf(-1, 1)), "The neutral jump covers ascent and descent")
+        assertTrue(cannonFlareVisible(core), "Standing again shows the stored charge")
+
+        core.unserializeState(standing)
+        placeSamus(core, word(core, SAMUS_X), word(core, SAMUS_Y) - 96)
+        frames(core, 4)
+        assertTrue(word(core, 0x0A1C) in 0x29..0x2A, "Samus enters the neutral falling pose")
+        assertLoweredCannonFlashes()
+        frames(core, 2, AIM_UP)
+        assertEquals(0x06, word(core, 0x0A1E) ushr 8, "Samus is still falling while aiming")
+        assertTrue(cannonFlareVisible(core), "Aiming while falling brings the flare back")
+
+        core.unserializeState(standing)
+        writeWord(core, FLARE, 20)
+        placeSamus(core, word(core, SAMUS_X), word(core, SAMUS_Y) - 96)
+        frames(core, 4)
+        assertTrue(word(core, FLARE) in 21..59, "Auto Charge is still building during the fall")
+        val buildup = assertLoweredCannonFlashes()
+        frames(core, 1)
+        assertEquals(setOf(0, 2), setOf(buildup, assertLoweredCannonFlashes()), "The buildup pulse uses the dim charge frames")
+        frames(core, 2, AIM_UP)
+        assertTrue(cannonFlareVisible(core), "Raising the cannon shows the buildup flare again")
+        assertContentEquals(core.readBus(0x9B9400, 32), core.readWram(0xC180, 32), "Raising the cannon clears the dim suit pulse")
     }
 
     private fun beamTravel(core: LibretroCore, charged: Boolean = false, aimUp: Boolean = false, hyper: Boolean = false): Pair<Int, Int> {

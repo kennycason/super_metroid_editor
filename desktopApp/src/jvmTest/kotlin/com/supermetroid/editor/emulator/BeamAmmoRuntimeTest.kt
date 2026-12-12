@@ -7,6 +7,7 @@ import com.supermetroid.editor.libretro.LibretroCore
 import com.supermetroid.editor.libretro.LibretroCoreDiscovery
 import com.supermetroid.editor.rom.BeamAmmoPatch
 import com.supermetroid.editor.rom.RomParser
+import com.supermetroid.editor.rom.TileDecoder
 import com.supermetroid.editor.ui.EditorState
 import com.supermetroid.editor.ui.LayoutEditScope
 import com.supermetroid.editor.ui.ProjectFileService
@@ -160,6 +161,9 @@ class BeamAmmoRuntimeTest {
             testPickup(core, species = 0xD27F, health = 20, ammo = 0)
             core.unserializeState(onShip)
             testPickup(core, species = 0xD27F, health = 99, ammo = 3)
+
+            core.unserializeState(onShip)
+            testDropAnimations(core)
 
             core.unserializeState(onShip)
             testGametPickup(core)
@@ -345,33 +349,12 @@ class BeamAmmoRuntimeTest {
     ) {
         writeWord(core, 0x09C2, health)
         writeWord(core, AMMO, ammo)
-        // Seed a death projectile at the native become-pickup instruction. The
-        // game runs selection, drawing, and collection in its regular frame loop.
         val slot = 2
-        val x = word(core, SAMUS_X)
-        val y = word(core, SAMUS_Y)
-        mapOf(
-            0x1997 to 0xF345, 0x19BB to 0, 0x1A03 to 0xEFDF,
-            0x1A4B to x + 46, 0x1A93 to y, 0x1B47 to 0xEE41,
-            0x1B8F to 1, 0x1BB3 to 0x0404, 0x1BD7 to 0x4000, 0xF3C8 to species,
-        ).forEach { (address, value) -> writeWord(core, address + slot, value) }
+        seedDropRoll(core, slot, species, 46)
         frames(core, 3)
         val type = word(core, 0x1AFF + slot) / 2
         if (pickupType != null) {
             assertEquals(pickupType, type)
-            val spriteCounts = List(4) {
-                val spritemap = word(core, 0x1B6B + slot)
-                val address = 0x8D0000 or spritemap
-                val count = core.readBus(address, 1).single().toInt()
-                repeat(count) { sprite ->
-                    val attributes = core.readBus(address + 5 + sprite * 5, 2)
-                    val tile = (attributes[0].toInt() and 0xFF) or ((attributes[1].toInt() and 1) shl 8)
-                    assertEquals(0x47, tile, "Ammo drops draw from their reserved tile")
-                }
-                frames(core, 8)
-                count
-            }
-            assertEquals(if (pickupType == 7) listOf(1, 1, 1, 1) else listOf(4, 4, 4, 1), spriteCounts)
         } else {
             assertTrue(type in 0..5)
         }
@@ -379,6 +362,74 @@ class BeamAmmoRuntimeTest {
         writeWord(core, 0x1A93 + slot, word(core, SAMUS_Y))
         frames(core, 3)
         assertEquals((ammo + refill).coerceAtMost(word(core, CAPACITY)), word(core, AMMO))
+    }
+
+    private fun seedDropRoll(core: LibretroCore, slot: Int, species: Int, xOffset: Int) {
+        // Seed a death projectile at the native become-pickup instruction.
+        mapOf(
+            0x1997 to 0xF345, 0x19BB to 0, 0x1A03 to 0xEFDF,
+            0x1A4B to word(core, SAMUS_X) + xOffset, 0x1A93 to word(core, SAMUS_Y), 0x1B47 to 0xEE41,
+            0x1B8F to 1, 0x1BB3 to 0x0404, 0x1BD7 to 0x4000, 0xF3C8 to species,
+        ).forEach { (address, value) -> writeWord(core, address + slot, value) }
+    }
+
+    private fun testDropAnimations(core: LibretroCore) {
+        writeWord(core, AMMO, 0)
+        seedDropRoll(core, 2, 0xDC3F, 26)
+        seedDropRoll(core, 4, 0xD27F, 46)
+        val healthSlot = 6
+        mapOf(
+            0x1997 to 0xF337, 0x19BB to 0, 0x1A03 to 0xEFE0,
+            0x1A4B to word(core, SAMUS_X) + 66, 0x1A93 to word(core, SAMUS_Y),
+            0x1AFF to 4, 0x1B23 to 0x0190, 0x1B47 to 0xEDA3, 0x1B8F to 1,
+            0x1BB3 to 0x0404, 0x1BD7 to 0,
+        ).forEach { (address, value) -> writeWord(core, address + healthSlot, value) }
+        frames(core, 3)
+        assertEquals(14, word(core, 0x1AFF + 2))
+        assertEquals(16, word(core, 0x1AFF + 4))
+
+        // Sample inside each eight-frame cel, where staged OAM and the last DMA agree.
+        if (word(core, 0x05B6) and 7 == 0) frames(core, 1)
+        val phases = List(4) {
+            val phase = (word(core, 0x05B6) - 1) ushr 3 and 3
+            assertRenderedDropFrame(core, 2, phase, big = false, ammo = true)
+            assertRenderedDropFrame(core, 4, phase, big = true, ammo = true)
+            assertRenderedDropFrame(core, healthSlot, phase, big = true, ammo = false)
+            frames(core, 8)
+            phase
+        }
+        assertEquals(setOf(0, 1, 2, 3), phases.toSet())
+        assertContentEquals(core.readBus(0x9AD900, 0x100), core.readVram(0xC700, 0x100))
+    }
+
+    private fun assertRenderedDropFrame(core: LibretroCore, slot: Int, phase: Int, big: Boolean, ammo: Boolean) {
+        val nativeMap = if (big) listOf(0xC080, 0xC096, 0xC0AC, 0xC0C2) else listOf(0xC064, 0xC06B, 0xC072, 0xC079)
+        val address = 0x8D0000 or nativeMap[phase]
+        val count = core.readBus(address, 1).single().toInt()
+        val entries = core.readBus(address + 2, count * 5).map { it.toInt() and 255 }.chunked(5)
+        val nativeTile = entries.first()[3]
+        val displayTile = when {
+            ammo && big -> 0x46
+            ammo -> 0x45
+            phase == 3 -> 0x42
+            else -> 0x44
+        }
+        val decoder = TileDecoder()
+        val stockPixels = decoder.decode4bppTileIndices(core.readBus(0x9AD200 + 32 * nativeTile, 32))
+        val recolor = mapOf(0 to 0, 1 to 1, 5 to 1, 6 to 15, 7 to 14)
+        val expectedPixels = if (ammo) stockPixels.map(recolor::getValue).toIntArray() else stockPixels
+        val loaded = decoder.decode4bppTileIndices(core.readVram(0xC000 + 32 * displayTile, 32))
+        assertContentEquals(expectedPixels, loaded, "Pickup tile pixels for frame $phase")
+
+        val x = word(core, 0x1A4B + slot) - word(core, 0x0911) // Layer 1 camera X
+        val y = word(core, 0x1A93 + slot) - word(core, 0x0915) // Layer 1 camera Y
+        val oam = core.readWram(0x0370, 0x200).map { it.toInt() and 255 }.chunked(4)
+        val expectedSprites = entries.map { (xOffset, _, yOffset, _, attributes) ->
+            listOf((x + xOffset) and 255, (y + yOffset) and 255, displayTile, attributes)
+        }
+        for (sprite in expectedSprites) {
+            assertTrue(sprite in oam, "Pickup sprite $sprite preserves the native position and flips for frame $phase")
+        }
     }
 
     private data class BossDrop(val speciesId: Int, val routine: Int, val area: Int? = null, val bossBit: Int = 1)

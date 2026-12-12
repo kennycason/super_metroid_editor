@@ -28,6 +28,7 @@ GAME_HOOKS = {
     0x90BBE1: bytes.fromhex("08 E2 20 A9 93"),
     0x90DCF0: bytes.fromhex("AD 1F 0A 29 FF 00"),
     0x90EB3B: bytes.fromhex("20 4B EB"),
+    0x91D750: bytes.fromhex("AD D0 0C F0 5B C9 3C 00 30 56"),
     0x91D76C: bytes.fromhex("AE 74 0A BD D5 D7"),
 }
 PAUSE_HOOKS = {
@@ -116,7 +117,7 @@ def main() -> None:
         parser.error("Use the vanilla Super Metroid (Japan, USA) ROM.")
 
     game = assemble(base, args.asar, "auto_charge", GAME_HOOKS, (
-        (0x84F0C0, 0x40), (0x84F100, 0x50), (0x84F8E0, 0x120), (0x90FFE4, 0x18),
+        (0x84F0C0, 0x40), (0x84F100, 0xD0), (0x84F8E0, 0x120), (0x90FFE4, 0x18),
     ))
     frames = item_frames(base)
     plms = build_morph_item_plms(base, 0xF000, 0xF0C0, 0xFE00, b"\0\0\0")

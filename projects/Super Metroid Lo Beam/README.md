@@ -1,6 +1,6 @@
 # Super Metroid Lo Beam
 
-Open `Super Metroid Lo Beam.smedit` in SMEDIT. The project uses the vanilla Super Metroid (Japan, USA) ROM. If prompted, select your copy of that ROM. Apply `Super Metroid Lo Beam-v0.2.ips` to that ROM to play, or use **Export IPS** to build a patch with the project's current settings and room placements.
+Open `Super Metroid Lo Beam.smedit` in SMEDIT. The project uses the vanilla Super Metroid (Japan, USA) ROM. If prompted, select your copy of that ROM. Apply `Super Metroid Lo Beam-v0.3.ips` to that ROM to play, or use **Export IPS** to build a patch with the project's current settings and room placements.
 
 ## Playtest
 

@@ -9,6 +9,7 @@ lorom
 !maxCapacity = 999
 !beamRefillMessage = $0021
 !gunshipRefilledBeam = $0FAA   ; unused per-enemy word in ShipTop
+!dropTileVram = $6440         ; OBJ tiles $44-$46, normally used by big energy
 
 ; Keep the existing save layout and use words already copied into SRAM.
 org $81B309
@@ -542,6 +543,13 @@ org $86F028
 org $86F08F
     dw CollectPickup
 
+org $8683D6
+    jsr SelectDropSpritemap
+    bcs SkipEnemyProjectileDraw  ; drop tile transfer couldn't fit this frame
+    nop
+org $868426
+SkipEnemyProjectileDraw:
+
 ; Golden Torizo's vanilla death routine passes Bomb Torizo's header.
 org $A0BAFA
     lda.w #$EF7F
@@ -696,12 +704,99 @@ SpawnEscapeReward:
     rtl
 warnpc $86F800
 
-; Unused dust-cloud duplicates of the energy pickup spritemaps.
+; These dust-cloud copies of the native energy pickup maps are unused.
 org $8DB281
 incbin "drop_spritemaps.bin"
 warnpc $8DB2E6
 
-; OBJ tile $47 in the standard gameplay sheet. Pause loads its own tile $47.
-; Leave $38-$3F intact for native projectile trails.
-org $9ADAE0
-incbin "drop_orb.4bpp"
+; Stream one frame of each pickup through the three tiles normally used by
+; big energy. Sharing the visual phase lets both colors keep the exact native
+; frames without borrowing beam, Grapple, or room-specific graphics slots.
+org $86F800
+SelectDropSpritemap:
+    ldy.w $1B6B,x                ; displaced spritemap load
+    cpy.w #$B281
+    bcc .native
+    cpy.w #$B2E6
+    bcc .ammo
+    cpy.w #$C080                 ; native big energy maps
+    bcc .native
+    cpy.w #$C0C9
+    bcs .native
+    jsr QueueDropTiles
+    bcs .return
+    ldy.w #$C080                 ; original layout of the four tile-$44 quarters
+    cmp.w #$0006
+    bne .native
+    ldy.w #$C0C2                 ; vanilla fourth frame uses its own tile $42
+    bra .native
+.ammo:
+    jsr QueueDropTiles
+    bcs .return
+    phx
+    asl                         ; each instruction-list frame is two words
+    tax
+    cpy.w #$B29D
+    bcs .big
+    lda.l SmallAmmoDrop+2,x
+    bra .select
+.big:
+    lda.l BigAmmoDrop+2,x
+.select:
+    tay
+    plx
+.native:
+    lda.w $19BB,x                ; displaced graphics index load
+    clc
+.return:
+    rts
+
+QueueDropTiles:
+    ; Return the phase as a word index in A, or set carry if the queue is full.
+    phx
+    ldx.w $0330
+    cpx.w #$0007
+    bcc .enqueue
+    lda.b $CE,x                  ; VRAM destination of the previous queue entry
+    cmp.w #!dropTileVram
+    beq .queued
+.enqueue:
+    cpx.w #$01FA                 ; seven bytes must fit in the 512-byte queue
+    bcs .full
+    lda.w #$0060
+    sta.b $D0,x
+    jsr DropPhase
+    tax
+    lda.l DropTileSources,x
+    ldx.w $0330
+    sta.b $D2,x
+    lda.w #DropTiles>>16
+    sta.b $D4,x
+    lda.w #!dropTileVram
+    sta.b $D5,x
+    txa
+    clc
+    adc.w #$0007
+    sta.w $0330
+.queued:
+    jsr DropPhase
+    clc
+.full:
+    plx
+    rts
+
+DropPhase:
+    lda.w $05B6                  ; accepted NMI frames, stable while drawing OAM
+    and.w #$0018                ; eight frames per cel, like the native pickups
+    lsr
+    lsr
+    rts
+
+DropTileSources:
+    dw DropTiles,DropTiles+$60,DropTiles+$C0,DropTiles+$120
+warnpc $86F900
+
+org $86F900
+DropTiles:
+    incbin "drop_tiles.4bpp"
+warnpc $86FA80

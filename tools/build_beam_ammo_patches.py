@@ -57,7 +57,7 @@ HOOKS = {
         0x86EF3E: 7, 0x86EF47: 3, 0x86EF51: 3,
         0x86F027: 3, 0x86F08E: 3,
         0xA0BAFA: 3, 0xA6C131: 4, 0xA9B30F: 4,
-        0x8DB281: 0x65, 0x9ADAE0: 0x20,
+        0x8683D6: 6, 0x8DB281: 0x65, 0x86F900: 0x180,
         0x858251: 2, 0x858255: 2, 0x8582F2: 2, 0x8582F7: 2,
         0x85848C: 4,
         0x859C00: 192, 0x859CCA: 2,
@@ -96,19 +96,6 @@ HUD_ORB = (
     "22322322",
     "22233222",
 )
-
-# Blue and white from OBJ palette 5, shared by enemy pickups.
-DROP_ORB = (
-    "000EE000",
-    "00EFFE00",
-    "0EFFEEE0",
-    "EFFE111E",
-    "EFE11EEE",
-    "0EE1EEE0",
-    "00EEEE00",
-    "000EE000",
-)
-
 
 def pc(address: int) -> int:
     return lorom_pc(address >> 16, address & 0xFFFF)
@@ -183,27 +170,30 @@ def write_station_art(tiles: bytes, metatiles: bytes, work: Path) -> None:
     (work / "station_metatiles.bin").write_bytes(entries)
 
 
-def write_drop_art(work: Path) -> None:
-    (work / "drop_orb.4bpp").write_bytes(encode_4bpp_tile(pixels(DROP_ORB)))
-
-    # Keep the four small and four big frame addresses used by the drop lists.
-    # The small orb bobs, and four mirrored copies spread out for the big pulse.
-    frames = [[(-4, -4 - lift, flip)] for lift, flip in ((0, 0), (1, 0x4000), (2, 0xC000), (1, 0x8000))]
-    for spread in (2, 3, 4):
-        frames.append([
-            (-4 - spread, -4 - spread, 0xC000),
-            (-4 + spread, -4 - spread, 0x8000),
-            (-4 - spread, -4 + spread, 0x4000),
-            (-4 + spread, -4 + spread, 0),
-        ])
-    frames.append(frames[0])
-    maps = bytearray()
-    for frame in frames:
-        maps.extend(struct.pack("<H", len(frame)))
-        for x, y, flip in frame:
-            maps.extend(struct.pack("<HbH", x & 0x01FF, y, 0x3A47 | flip))
-    assert len(maps) == 0x65
+def write_drop_art(base: bytes, work: Path) -> None:
+    maps = bytearray(read_bank(base, 0x8D, 0xC064, 0x65))
+    tiles = []
+    offset = 0
+    for frame in range(8):
+        count = struct.unpack_from("<H", maps, offset)[0]
+        offset += 2
+        tile_id = maps[offset + 3]
+        tiles.append(read_bank(base, 0x9A, 0xD200 + tile_id * 32, 32))
+        for _ in range(count):
+            # Preserve the offsets, priority, palette and flips of the vanilla frames.
+            assert maps[offset + 3] == tile_id and not maps[offset + 4] & 1
+            maps[offset + 3] = 0x45 if frame < 4 else 0x46
+            offset += 5
+    assert offset == len(maps)
     (work / "drop_spritemaps.bin").write_bytes(maps)
+
+    # Keep white highlights and map the original shades to the existing
+    # light, bright and dark blue entries in the common sprite palette.
+    colors = {0: 0, 1: 1, 5: 1, 6: 0xF, 7: 0xE}
+    recolored = [encode_4bpp_tile([[colors[pixel] for pixel in row] for row in decode_tile(tile)]) for tile in tiles]
+    (work / "drop_tiles.4bpp").write_bytes(b"".join(
+        tiles[phase + 4] + recolored[phase] + recolored[phase + 4] for phase in range(4)
+    ))
 
 
 def write_graphics(base: bytes, work: Path) -> list[list[int]]:
@@ -227,7 +217,7 @@ def write_graphics(base: bytes, work: Path) -> list[list[int]]:
     table = decode_lz5(base, pc(0xB9A09D)).data
     expansion, bright_frame = expansion_frames(cre, table)
     (work / "expansion.4bpp").write_bytes(split_frame_into_tiles(expansion) + split_frame_into_tiles(bright_frame))
-    write_drop_art(work)
+    write_drop_art(base, work)
     hud_center = [[1] * 8, *([[2] * 8] * 3), *pixels(HUD_ORB), *([[2] * 8] * 3), [1] * 8]
     (work / "beam_hud.2bpp").write_bytes(
         encode_4bpp_tile(hud_center[:8])[:16] + encode_4bpp_tile(hud_center[8:])[:16]

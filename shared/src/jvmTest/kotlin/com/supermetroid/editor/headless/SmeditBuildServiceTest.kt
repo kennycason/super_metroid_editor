@@ -9,6 +9,7 @@ import com.supermetroid.editor.data.ProjectCreditsGroup
 import com.supermetroid.editor.data.SmEditProject
 import com.supermetroid.editor.data.SmPatch
 import com.supermetroid.editor.data.TemperaturePresetSetting
+import com.supermetroid.editor.rom.AutoChargePatch
 import com.supermetroid.editor.rom.EnvironmentalDamagePatch
 import com.supermetroid.editor.rom.EnvironmentalTemperatureMenuPatch
 import com.supermetroid.editor.rom.BabyMetroidPatch
@@ -1476,6 +1477,17 @@ class SmeditBuildServiceTest {
         assertEquals(0x5C, gameplay[0x083816].toInt())
         assertEquals(0, gameplay[hook].toInt())
         assertEquals(0x20, withPause[hook].toInt())
+        val saved = PatchRepository.loadBundledPatches().single { it.id == AutoChargePatch.PATCH_ID }.apply {
+            enabled = true
+            configData = mutableMapOf(AutoChargePatch.SHOW_IN_PAUSE to 1)
+            val index = writes.indexOfFirst { it.offset == 0x027100L }
+            writes[index] = writes[index].copy(bytes = List(0x50) { 0 }) // Older flare and palette helpers.
+        }
+        val rebuilt = ByteArray(gameplay.size)
+        val project = SmEditProject("source.sfc", patches = mutableListOf(saved))
+        applyIps(rebuilt, service.buildPatch(SmeditBuildRequest(), project).ipsPatchBytes)
+        assertContentEquals(withPause, rebuilt)
+
         val claim = SmeditRawWriteRequest(pcOffset = 0x1000, bytes = listOf(1), resources = listOf(
             com.supermetroid.editor.data.PatchResourceClaim("pause_bg_tile", 0x283),
         ))
