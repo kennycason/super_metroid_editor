@@ -1,6 +1,7 @@
 package com.supermetroid.editor.headless
 
 import com.supermetroid.editor.rom.BeamAmmoPatch
+import com.supermetroid.editor.rom.AutoChargePatch
 import com.supermetroid.editor.rom.LongBeamPatch
 
 import com.supermetroid.editor.data.PatchWrite
@@ -1371,6 +1372,7 @@ class SmeditBuildService(
             patch.configValue == null && patch.configData.isNullOrEmpty()) patch.configType else when (patch.configType) {
             BeamAmmoPatch.CONFIG_TYPE -> BeamAmmoPatch.CONFIG_TYPE // Encoded with the bundled writes.
             LongBeamPatch.CONFIG_TYPE -> LongBeamPatch.CONFIG_TYPE
+            AutoChargePatch.CONFIG_TYPE -> AutoChargePatch.CONFIG_TYPE
             CERES_ESCAPE_CONFIG_TYPE -> {
                 val data = patch.configData
                 val totalSecs = (
@@ -1498,7 +1500,7 @@ class SmeditBuildService(
         context: ApplyContext,
     ) {
         val configType = patch.configType ?: return
-        if (configType == BeamAmmoPatch.CONFIG_TYPE || configType == LongBeamPatch.CONFIG_TYPE) return // Validated while encoding bundled writes.
+        if (configType in setOf(BeamAmmoPatch.CONFIG_TYPE, LongBeamPatch.CONFIG_TYPE, AutoChargePatch.CONFIG_TYPE)) return // Validated while encoding bundled writes.
         val data = patch.configData ?: return
         if (data.isEmpty()) return
 
@@ -1936,7 +1938,8 @@ class SmeditBuildService(
 
     private fun claimPatchResources(context: ApplyContext, patch: SmPatch) {
         val owner = "patch:${patch.id}"
-        claimResources(context, owner, patch.name, patch.resources)
+        val resources = if (patch.id == AutoChargePatch.PATCH_ID) AutoChargePatch.resources(patch) else patch.resources
+        claimResources(context, owner, patch.name, resources)
         if (patch.configType == ROOM_NAME_PAUSE_MAP_CONFIG_TYPE) {
             context.writePlan.claimResource(
                 RomResourceClaim(owner, "rom_hook", 0x10D25, 0x10D28, "Pause-map load hook")
@@ -2180,6 +2183,7 @@ class SmeditBuildService(
         val effectiveWrites = when (patch.id) {
             BeamAmmoPatch.PATCH_ID -> BeamAmmoPatch.writes(patch)
             LongBeamPatch.PATCH_ID -> LongBeamPatch.writes(patch)
+            AutoChargePatch.PATCH_ID -> AutoChargePatch.writes(patch)
             else -> patch.writes
         }
         for (write in effectiveWrites) {

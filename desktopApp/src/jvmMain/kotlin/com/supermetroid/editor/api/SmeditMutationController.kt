@@ -47,9 +47,11 @@ import com.supermetroid.editor.rom.SpritePalettes
 import com.supermetroid.editor.rom.NativeLiquidOptions
 import com.supermetroid.editor.rom.MinimapData
 import com.supermetroid.editor.rom.RomParser
+import com.supermetroid.editor.rom.LongBeamPatch
 import com.supermetroid.editor.rom.NspcSequence
 import com.supermetroid.editor.rom.NspcRenderer
 import com.supermetroid.editor.rom.baseSourceStateIndex
+import com.supermetroid.editor.rom.displaySummary
 import com.supermetroid.editor.rom.emptyDefaultFxEntry
 import com.supermetroid.editor.rom.ensureStateManifest
 import com.supermetroid.editor.rom.embeddedLayer2StartOffset
@@ -98,16 +100,20 @@ import java.util.Base64
 import java.util.UUID
 import java.security.MessageDigest
 import kotlin.math.roundToInt
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.put
 
-enum class SmeditMutationPlanKind { ROOM_MUSIC, ROOM_STATE_FIELDS, STATE_GRAPH, ROOM_CREATION, PATCH, ROOM_FX, PALETTE, ITEM, OBJECT, ENEMY, ROOM_SCROLLS, DOOR, ROOM_TILES, MUSIC, ASM_MODULE }
+enum class SmeditMutationPlanKind { ROOM_MUSIC, ROOM_STATE_FIELDS, STATE_GRAPH, ROOM_CREATION, PATCH, ROOM_FX, PALETTE, ITEM, OBJECT, ENEMY, ROOM_SCROLLS, DOOR, ROOM_TILES, ROOM_RESTORE, MUSIC, ASM_MODULE }
 
 @kotlinx.serialization.Serializable
 data class SmeditAsmModuleMutationPreview(
@@ -302,6 +308,23 @@ data class SmeditRoomTilesMutationPlan(
     val changes: List<SmeditRoomTileChangePlan>,
 )
 
+@Serializable
+data class SmeditRoomRestoreState(
+    val stateId: String,
+    val condition: String,
+    val changedBlocks: Int,
+    val itemsRemoved: List<SmeditPlacedItem>,
+    val itemsRestored: List<SmeditPlacedItem>,
+)
+
+@Serializable
+data class SmeditRoomRestoreMutationPlan(
+    val roomId: String,
+    val roomName: String,
+    val content: String,
+    val states: List<SmeditRoomRestoreState>,
+)
+
 data class SmeditMusicMutationPlan(
     val operation: String,
     val sourceTrackId: String? = null,
@@ -359,6 +382,7 @@ data class SmeditMutationPlan(
     val roomScrolls: SmeditRoomScrollsMutationPlan? = null,
     val door: SmeditDoorMutationPlan? = null,
     val roomTiles: SmeditRoomTilesMutationPlan? = null,
+    val roomRestore: SmeditRoomRestoreMutationPlan? = null,
     val music: SmeditMusicMutationPlan? = null,
     val asmModule: SmeditAsmModuleMutationPreview? = null,
 )
@@ -641,16 +665,16 @@ internal class DesktopSmeditMutationController(
         override val projectId: String get() = plan.projectId
     }
 
-    private data class RoomTilesPlan(
+    private data class RoomContentPlan(
         override val presentation: SmeditMutationPlan,
         override val projectId: String,
-        val roomId: Int,
         val before: RoomModelSnapshot,
         val after: RoomModelSnapshot,
+        val sourceRomDigest: String? = null,
     ) : PendingPlan
 
-    private data class AppliedRoomTilesAction(
-        val plan: RoomTilesPlan,
+    private data class AppliedRoomContentAction(
+        val plan: RoomContentPlan,
     ) : AppliedAction {
         override val presentation: SmeditMutationPlan get() = plan.presentation
         override val projectId: String get() = plan.projectId
@@ -702,6 +726,7 @@ internal class DesktopSmeditMutationController(
             SET_ROOM_SCROLLS -> planRoomScrolls(arguments)
             EDIT_ROOM_DOOR -> planDoor(arguments)
             SET_ROOM_TILES -> planRoomTiles(arguments)
+            RESTORE_ROOM_DEFAULTS -> planRoomRestore(arguments)
             CLONE_MUSIC_TRACK -> planCloneMusicTrack(arguments)
             RENAME_MUSIC_TRACK -> planRenameMusicTrack(arguments)
             REPLACE_MUSIC_TRACK -> planReplaceMusicTrack(arguments)
@@ -3156,8 +3181,13 @@ internal class DesktopSmeditMutationController(
             }
             entry
         } else {
-            if (listOf("plm_id", "x", "y", "item_parameter").any(arguments::containsKey)) {
-                return failure("invalid_arguments", "Replacement fields must be omitted for remove.")
+            val identity = mapOf("plm_id" to expectedPlmId, "x" to expectedX, "y" to expectedY, "item_parameter" to expectedParameter)
+            val conflicts = identity.filter { (field, expected) ->
+                val argument = arguments[field]
+                argument != null && argument != JsonNull && (argument as? JsonPrimitive)?.intOrNull != expected
+            }.keys
+            if (conflicts.isNotEmpty()) {
+                return failure("invalid_arguments", "Omit ${conflicts.joinToString()} for remove. Those values conflict with the expected_* identity.")
             }
             null
         }
@@ -4520,7 +4550,7 @@ internal class DesktopSmeditMutationController(
                 changes = changePreview,
             ),
         )
-        pending = RoomTilesPlan(presentation, project.projectId, roomId, before, after)
+        pending = RoomContentPlan(presentation, project.projectId, before, after)
         return SmeditMutationPlanningResult(
             result = SmeditToolResult(buildJsonObject {
                 put("ok", true)
@@ -4531,6 +4561,135 @@ internal class DesktopSmeditMutationController(
                 put("affected_state_count", affectedStates.size)
                 put("changed_block_count", changedBlockCount)
                 put("message", "The exact room-tile changes are waiting for user approval. No project data has changed.")
+            }, isError = false),
+            plan = presentation,
+        )
+    }
+
+    private fun planRoomRestore(arguments: JsonObject): SmeditMutationPlanningResult {
+        if (arguments.keys.any { it != "room_id" && it != "content" }) {
+            return failure("invalid_arguments", "Room reset takes only room_id and content, and targets every state.")
+        }
+        val roomId = arguments.string("room_id")?.let(::parseRoomId)
+            ?: return failure("invalid_room_id", "room_id must be a 16-bit hexadecimal room id.")
+        val content = arguments.string("content")?.takeIf { it in setOf("tiles", "items", "tiles_and_items") }
+            ?: return failure("invalid_arguments", "content must be tiles, items, or tiles_and_items.")
+        val description = if (content == "tiles_and_items") "tiles and items" else content
+        val restoreTiles = content != "items"
+        val restoreItems = content != "tiles"
+        val summary = workspace.workspaceSummary()
+        val source = parser()?.takeIf { summary.projectLoaded }
+            ?: return failure("workspace_unavailable", "Open a project or editable ROM before restoring a room.")
+        if (summary.readOnly) return failure("workspace_read_only", "The current workspace is read-only.")
+        val details = workspace.room(roomId)
+            ?: return failure("room_not_found", "No readable room exists at ${formatRoomId(roomId)}.")
+        val project = editorState.project
+        val before = modelSnapshot(roomId)
+        val saved = before.room
+        val sourceStates = source.parseRoomStatesWithData(roomId)
+        val sourceOwnsLayout = (saved?.asmLayoutSourceVersion ?: 0) != 0
+        val sourceOwnsItems = (saved?.asmPlmSourceVersion ?: 0) != 0 ||
+            sourceStates.any { editorState.asmPlmSourceBridge?.isLinked(it.plmSetPtr) == true }
+        if ((restoreTiles && sourceOwnsLayout) || (restoreItems && sourceOwnsItems)) {
+            return failure("asm_source_unsupported", "The requested room data is owned by ASM source. Use the room's source editor to restore it.")
+        }
+        if (saved == null) return failure("no_changes", "${details.name} has no saved room overrides to restore.")
+        val originalStates = try {
+            RoomEdits(roomId).ensureStateManifest(source)
+        } catch (problem: Exception) {
+            return failure("state_graph_unreadable", problem.message ?: "Could not read the room's original states.")
+        }
+        val current = if (saved.states.isEmpty()) saved.copy(states = originalStates.toMutableList()) else saved
+        val restored = snapshotRoomForResize(current)
+
+        // Stored edits can still reference a pickup from a disabled patch.
+        val customPickupNames = project.patches.flatMap { it.customItems }.flatMap { item ->
+            listOfNotNull(item.visiblePlmId, item.chozoPlmId, item.hiddenPlmId).map { it to item.name }
+        }.toMap()
+        val hasLongBeamPatch = project.patches.any { it.id == LongBeamPatch.PATCH_ID }
+        fun isPickup(plmId: Int): Boolean = RomParser.isItemPlm(plmId) || plmId in customPickupNames ||
+            (hasLongBeamPatch && LongBeamPatch.slotForPlm(plmId) != null)
+
+        editorState.stripRoomContentEdits(restored, restoreTiles, if (restoreItems) ::isPickup else null)
+        for (state in restored.states) {
+            val sourceState = state.baseSourceStateIndex()?.let(originalStates::getOrNull)
+                ?: return failure("state_graph_unreadable", "State ${state.id} has no readable original room state.")
+            if (restoreTiles) {
+                state.resources = state.resources.copy(level = sourceState.resources.level)
+                state.levelResourceChanged = false
+            }
+        }
+        if (current == restored) return failure("no_changes", "${details.name} already has its original $description.")
+
+        val width = details.widthScreens * 16
+        val height = details.heightScreens * 16
+        val preview = try {
+            current.effectiveStates.map { state ->
+                val after = restored.states.single { it.id == state.id }
+                val changedBlocks = if (restoreTiles) {
+                    val oldData = requireNotNull(editorState.effectiveLevelDataForAi(current, state, source))
+                    val newData = requireNotNull(editorState.effectiveLevelDataForAi(restored, after, source))
+                    fun hasLayer2(data: ByteArray) = embeddedLayer2StartOffset(data, width * height) != null
+                    val addedOrRemovedLayer = if (hasLayer2(oldData) != hasLayer2(newData)) width * height else 0
+                    editorState.buildLevelDataDiff(oldData, newData, width, height).size + addedOrRemovedLayer
+                } else 0
+                val originalItems = if (restoreItems) {
+                    val sourceState = sourceStates[requireNotNull(state.baseSourceStateIndex())]
+                    source.parsePlmSet(sourceState.plmSetPtr).filter { isPickup(it.id) }
+                } else emptyList()
+                val changedItems = if (restoreItems) {
+                    val changes = (current.plmChanges + state.plmChanges).filter { isPickup(it.plmId) }
+                    editorState.applyPlmChanges(originalItems, changes)
+                } else emptyList()
+                fun changesBetween(from: List<RomParser.PlmEntry>, to: List<RomParser.PlmEntry>): List<SmeditPlacedItem> {
+                    val remaining = to.toMutableList()
+                    return from.filterNot(remaining::remove).map { entry ->
+                        SmeditPlacedItem(
+                            name = editorState.customItemNameForPlm(entry.id) ?: customPickupNames[entry.id]
+                                ?: LongBeamPatch.slotForPlm(entry.id)?.title ?: RomParser.plmDisplayName(entry.id, entry.param),
+                            plmId = entry.id, plmIdHex = formatWord(entry.id), x = entry.x, y = entry.y,
+                            parameter = entry.param, parameterHex = formatWord(entry.param),
+                        )
+                    }
+                }
+                SmeditRoomRestoreState(
+                    stateId = state.id,
+                    condition = state.effectiveCondition.displaySummary(details.areaIndex),
+                    changedBlocks = changedBlocks,
+                    itemsRemoved = changesBetween(changedItems, originalItems),
+                    itemsRestored = changesBetween(originalItems, changedItems),
+                )
+            }
+        } catch (problem: Exception) {
+            return failure("room_restore_unreadable", "Could not compare ${details.name} with the source ROM. ${problem.message.orEmpty()}")
+        }
+        val presentation = SmeditMutationPlan(
+            id = UUID.randomUUID().toString(),
+            toolName = RESTORE_ROOM_DEFAULTS,
+            title = "Restore original $description in ${details.name}",
+            musicData = 0,
+            musicTrack = 0,
+            affectedRoomCount = 1,
+            affectedStateCount = preview.size,
+            affectedRoomPreview = listOf("${details.name} (${formatRoomId(roomId)})"),
+            excludedRoomIds = emptyList(),
+            excludedAreas = emptyList(),
+            warnings = emptyList(),
+            kind = SmeditMutationPlanKind.ROOM_RESTORE,
+            roomRestore = SmeditRoomRestoreMutationPlan(formatRoomId(roomId), details.name, content, preview),
+        )
+        pending = RoomContentPlan(presentation, project.projectId, before, RoomModelSnapshot(roomId, restored), romDigest(source))
+        return SmeditMutationPlanningResult(
+            result = SmeditToolResult(buildJsonObject {
+                put("ok", true)
+                put("status", "approval_required")
+                put("plan_id", presentation.id)
+                put("tool", RESTORE_ROOM_DEFAULTS)
+                put("room_id", formatRoomId(roomId))
+                put("content", content)
+                put("affected_state_count", preview.size)
+                put("states", Json.encodeToJsonElement(preview))
+                put("message", "The reset to the project's source ROM is waiting for user approval.")
             }, isError = false),
             plan = presentation,
         )
@@ -5676,20 +5835,17 @@ internal class DesktopSmeditMutationController(
                 editorState.recordExternalDoorMutation(plan.roomId)
                 transition(plan.presentation, "Applied")
             }
-            is RoomTilesPlan -> {
+            is RoomContentPlan -> {
                 requireProject(plan.projectId)
-                requireRoomModels(listOf(plan.before), "approval")
-                val rollback = modelSnapshot(plan.roomId)
-                try {
-                    restoreRoomModels(listOf(plan.after))
-                } catch (problem: Throwable) {
-                    restoreRoomModels(listOf(rollback))
-                    throw problem
+                plan.sourceRomDigest?.let { expected ->
+                    require(parser()?.let(::romDigest) == expected) {
+                        "The source ROM changed after the room reset was planned. Stage the reset again."
+                    }
                 }
-                undoStack += AppliedRoomTilesAction(plan)
+                applyRoomContent(plan.before, plan.after, "approval")
+                undoStack += AppliedRoomContentAction(plan)
                 redoStack.clear()
                 pending = null
-                editorState.recordExternalRoomLayoutMutation(plan.roomId)
                 transition(plan.presentation, "Applied")
             }
             is MusicCatalogPlan -> {
@@ -5892,17 +6048,9 @@ internal class DesktopSmeditMutationController(
                 }
                 editorState.recordExternalDoorMutation(plan.roomId)
             }
-            is AppliedRoomTilesAction -> {
+            is AppliedRoomContentAction -> {
                 requireProject(action.projectId)
-                requireRoomModels(listOf(action.plan.after), "undo")
-                val rollback = modelSnapshot(action.plan.roomId)
-                try {
-                    restoreRoomModels(listOf(action.plan.before))
-                } catch (problem: Throwable) {
-                    restoreRoomModels(listOf(rollback))
-                    throw problem
-                }
-                editorState.recordExternalRoomLayoutMutation(action.plan.roomId)
+                applyRoomContent(action.plan.after, action.plan.before, "undo")
             }
             is AppliedMusicCatalogAction -> {
                 requireProject(action.projectId)
@@ -6101,17 +6249,9 @@ internal class DesktopSmeditMutationController(
                 }
                 editorState.recordExternalDoorMutation(plan.roomId)
             }
-            is AppliedRoomTilesAction -> {
+            is AppliedRoomContentAction -> {
                 requireProject(action.projectId)
-                requireRoomModels(listOf(action.plan.before), "redo")
-                val rollback = modelSnapshot(action.plan.roomId)
-                try {
-                    restoreRoomModels(listOf(action.plan.after))
-                } catch (problem: Throwable) {
-                    restoreRoomModels(listOf(rollback))
-                    throw problem
-                }
-                editorState.recordExternalRoomLayoutMutation(action.plan.roomId)
+                applyRoomContent(action.plan.before, action.plan.after, "redo")
             }
             is AppliedMusicCatalogAction -> {
                 requireProject(action.projectId)
@@ -6170,6 +6310,18 @@ internal class DesktopSmeditMutationController(
         roomId,
         editorState.project.rooms[editorState.project.roomKey(roomId)]?.let(::snapshotRoomForResize),
     )
+
+    private fun applyRoomContent(expected: RoomModelSnapshot, target: RoomModelSnapshot, operation: String) {
+        requireRoomModels(listOf(expected), operation)
+        editorState.requireIdleRoomCanvas(target.roomId)
+        try {
+            restoreRoomModels(listOf(target))
+        } catch (problem: Throwable) {
+            restoreRoomModels(listOf(expected))
+            throw problem
+        }
+        editorState.recordExternalRoomLayoutMutation(target.roomId)
+    }
 
     private fun requireRoomModels(expected: List<RoomModelSnapshot>, operation: String) {
         val stale = expected.filter { it != modelSnapshot(it.roomId) }
@@ -6306,6 +6458,8 @@ internal class DesktopSmeditMutationController(
             SmeditMutationPlanKind.DOOR -> "$verb ${plan.title.lowercase()}."
             SmeditMutationPlanKind.ROOM_TILES ->
                 "$verb room tile edits for ${plan.affectedStateCount} state(s)."
+            SmeditMutationPlanKind.ROOM_RESTORE ->
+                "$verb the room reset for ${plan.roomRestore?.roomName} across ${plan.affectedStateCount} state(s)."
             SmeditMutationPlanKind.MUSIC -> "$verb ${plan.title.lowercase()}."
             SmeditMutationPlanKind.ASM_MODULE -> "$verb module change to ${plan.asmModule?.targetId}."
         },
@@ -6514,6 +6668,7 @@ internal class DesktopSmeditMutationController(
         const val SET_ROOM_SCROLLS = "set_room_scrolls"
         const val EDIT_ROOM_DOOR = "edit_room_door"
         const val SET_ROOM_TILES = "set_room_tiles"
+        const val RESTORE_ROOM_DEFAULTS = "restore_room_defaults"
         const val CLONE_MUSIC_TRACK = "clone_music_track"
         const val RENAME_MUSIC_TRACK = "rename_music_track"
         const val REPLACE_MUSIC_TRACK = "replace_music_track"

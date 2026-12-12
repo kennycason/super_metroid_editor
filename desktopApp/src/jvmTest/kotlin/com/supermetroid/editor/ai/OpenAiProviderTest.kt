@@ -10,6 +10,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -162,6 +163,8 @@ class OpenAiProviderTest {
         assertEquals(2, transport.requests.size)
         val firstPayload = Json.parseToJsonElement(transport.requests[0].body!!).jsonObject
         assertEquals("get_room", firstPayload.getValue("tools").jsonArray.single().jsonObject.getValue("name").jsonPrimitive.content)
+        assertEquals(JsonPrimitive(false), firstPayload.getValue("tools").jsonArray.single().jsonObject.getValue("strict"))
+        assertTrue(firstPayload.getValue("instructions").jsonPrimitive.content.contains("use restore_room_defaults"))
         assertTrue(firstPayload.getValue("instructions").jsonPrimitive.content.contains("lossless set_room_tiles donor copies"))
         assertTrue(firstPayload.getValue("instructions").jsonPrimitive.content.contains("all eight expected words"))
         assertTrue(firstPayload.getValue("instructions").jsonPrimitive.content.contains("not scroll-trigger PLM command streams"))

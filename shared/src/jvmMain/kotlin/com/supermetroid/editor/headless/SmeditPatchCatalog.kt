@@ -7,6 +7,7 @@ import com.supermetroid.editor.data.withVanillaHexPatchPreconditions
 import com.supermetroid.editor.rom.EnvironmentalDamagePatch
 import com.supermetroid.editor.rom.BabyMetroidPatch
 import com.supermetroid.editor.rom.BeamAmmoPatch
+import com.supermetroid.editor.rom.AutoChargePatch
 import com.supermetroid.editor.rom.LongBeamPatch
 import com.supermetroid.editor.rom.RoomNamePauseMapPatch
 import com.supermetroid.editor.rom.SaveLoadHeatProtectionPatch
@@ -129,6 +130,7 @@ object SmeditPatchCatalog {
             BabyMetroidPatch.CONFIG_TYPE,
             BeamAmmoPatch.CONFIG_TYPE,
             LongBeamPatch.CONFIG_TYPE,
+            AutoChargePatch.CONFIG_TYPE,
             EnvironmentalDamagePatch.CONFIG_TYPE,
         ) + HEADLESS_BOSS_BEHAVIOR_CONFIG_TYPES
 
@@ -144,6 +146,7 @@ object SmeditPatchCatalog {
             enemyDropsSchema(),
             beamAmmoSchema(),
             longBeamSchema(),
+            autoChargeSchema(),
             enemyVulnerabilitySchema(),
             bossStatsSchema(),
             hyperBeamSchema(),
@@ -787,7 +790,7 @@ object SmeditPatchCatalog {
             configType = LongBeamPatch.CONFIG_TYPE,
             patchId = LongBeamPatch.PATCH_ID,
             name = "Long Beam",
-            description = "Configures starting range and up to three saved upgrades. Use longBeamNames to override pickup names by item ID.",
+            description = "Configures starting range and up to four saved upgrades. Use longBeamNames to override pickup names by item ID.",
             headlessSupported = true,
             supportsPatchOnly = true,
             requiresRom = false,
@@ -810,6 +813,18 @@ object SmeditPatchCatalog {
                         description = "BGR555 color matched to a blend of the shared SNES palette. -1 uses the orb palette preset."),
                 )
             },
+        )
+
+    private fun autoChargeSchema(): SmeditConfigSchema =
+        SmeditConfigSchema(
+            configType = AutoChargePatch.CONFIG_TYPE,
+            patchId = AutoChargePatch.PATCH_ID,
+            name = "Auto Charge",
+            description = "Adds a placeable upgrade that starts charging whenever the beam is selected. Press Shot to fire at the current charge level.",
+            headlessSupported = true,
+            supportsPatchOnly = true,
+            requiresRom = false,
+            fields = listOf(intField(AutoChargePatch.SHOW_IN_PAUSE, "Show Above Charge Beam", 0, 1, 0)),
         )
 
     private fun enemyVulnerabilitySchema(): SmeditConfigSchema =

@@ -11,19 +11,22 @@ import kotlin.test.assertNotEquals
 
 class LongBeamPatchTest {
     @Test
-    fun `all eight ownership states use the highest fixed range or sum bonuses`() {
-        val fixed = settings(Mode.FIXED, listOf(128, 80, 220))
-        val stacking = settings(Mode.STACKING, listOf(30, 50, 70))
-        assertEquals(listOf(96, 128, 96, 128, 220, 220, 220, 220), (0..7).map(fixed::range))
-        assertEquals(listOf(96, 126, 146, 176, 166, 196, 216, 246), (0..7).map(stacking::range))
+    fun `all sixteen ownership states use the highest fixed range or sum bonuses`() {
+        val fixed = settings(Mode.FIXED, listOf(128, 80, 220, 240))
+        val stacking = settings(Mode.STACKING, listOf(30, 50, 70, 20))
+        assertEquals(listOf(96, 128, 96, 128, 220, 220, 220, 220) + List(8) { 240 }, (0..15).map(fixed::range))
+        val firstEight = listOf(96, 126, 146, 176, 166, 196, 216, 246)
+        assertEquals(firstEight + firstEight.map { it + 20 }, (0..15).map(stacking::range))
     }
 
     @Test
     fun `vanilla overrides both modes and disabled upgrades are ignored`() {
         for (mode in Mode.entries) {
-            val settings = settings(mode, listOf(128, 170, 200), mapOf(Slot.LONGER.vanillaKey to 1, Slot.LONGEST.enabledKey to 0))
+            val settings = settings(mode, listOf(128, 170, 200, 255), mapOf(
+                Slot.LONGER.vanillaKey to 1, Slot.LONGEST.enabledKey to 0, Slot.ULTRA.vanillaKey to 1,
+            ))
             val partialRange = if (mode == Mode.FIXED) 128 else 224
-            assertEquals(listOf(96, partialRange, null, null, 96, partialRange, null, null), (0..7).map(settings::range))
+            assertEquals(listOf(96, partialRange, null, null, 96, partialRange, null, null) + List(8) { null }, (0..15).map(settings::range))
         }
     }
 
@@ -46,17 +49,17 @@ class LongBeamPatchTest {
     fun `serialized legacy payloads refresh without losing author settings or compatibility claims`() {
         val bundled = bundle()
         assertEquals(bundled.customItems, LongBeamPatch.settings(bundled).upgrades.map { it.item() })
-        val oldTable = bundled.writes.single { it.offset == 0x027C00L }.let { it.copy(bytes = it.bytes.take(4)) }
+        val oldTable = bundled.writes.single { it.offset == 0x027C00L }.let { it.copy(bytes = it.bytes.take(64)) }
         val legacy = bundled.copy(
             enabled = true,
             writes = mutableListOf(oldTable),
-            customItems = bundled.customItems.take(1).toMutableList(),
+            customItems = bundled.customItems.take(3).toMutableList(),
             configData = mutableMapOf(LongBeamPatch.RANGE_PIXELS to 72),
             compatibleRomHashes = bundled.compatibleRomHashes.toMutableList(),
             resources = mutableListOf(),
         )
         LongBeamPatch.upgradeLegacyBundle(legacy, bundled)
-        assertEquals(3, legacy.customItems.size)
+        assertEquals(4, legacy.customItems.size)
         assertEquals(bundled.resources, legacy.resources)
         assertEquals(bundled.compatibleRomHashes, legacy.compatibleRomHashes)
         assertEquals(true, legacy.enabled)
@@ -67,12 +70,12 @@ class LongBeamPatchTest {
     @Test
     fun `the largest stacked range has a carry word and custom names fit the message tilemap`() {
         val patch = bundle().apply {
-            configData = inputs(Mode.STACKING, listOf(255, 255, 255), mapOf(LongBeamPatch.RANGE_PIXELS to 255))
+            configData = inputs(Mode.STACKING, List(4) { 255 }, mapOf(LongBeamPatch.RANGE_PIXELS to 255))
             longBeamNames = mapOf(Slot.LONGER.id to "Blue Long-Beam")
         }
         val writes = LongBeamPatch.writes(patch)
         val maxRow = writes.single { it.offset == 0x027C00L }.bytes.takeLast(8)
-        assertEquals(listOf(0, 252, 3, 0, 44, 209, 2, 0), maxRow)
+        assertEquals(listOf(0, 251, 4, 0, 119, 133, 3, 0), maxRow)
         val message = writes.single { it.offset == 0x029F00L }.bytes.map(Int::toByte).toByteArray()
         assertEquals("BLUE LONG-BEAM", TextData.decodeUiMessage(message, 0))
         patch.longBeamNames = mapOf(Slot.LONGER.id to "This name is much too long")

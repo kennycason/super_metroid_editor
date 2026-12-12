@@ -3,7 +3,7 @@ lorom
 
 !acquired = $09F2
 !legacyMarker = $4C42
-!marker = $4C50               ; low three bits record the acquired upgrades
+!marker = $4C50               ; low four bits record the acquired upgrades
 !remaining = $0C7C             ; native projectile variables, unused by direct beams
 !remainingHigh = $0CA4         ; native projectile phases, used by special beam attacks
 !direction = $0C04
@@ -31,7 +31,7 @@ CollectLongBeam:
     phy
     jsr ReadOwnedUpgrades
     ora.w $0000,y             ; slot's ownership bit and message ID
-    and.w #$0007
+    and.w #$000F
     ora.w #!marker
     sta.w !acquired
     lda.l $8489C2             ; configured item fanfare duration
@@ -77,11 +77,11 @@ ReadOwnedUpgrades:
     lda.w #$0001              ; a v1 save owns the original Long Beam
     rts
 .checkTag:
-    and.w #$FFF8
+    and.w #$FFF0
     cmp.w #!marker
     bne .empty
     lda.w !acquired
-    and.w #$0007
+    and.w #$000F
     rts
 .empty:
     lda.w #$0000
@@ -177,14 +177,10 @@ warnpc $84FC00
 org $84FC00
 ShotRanges:
 ; Default payload has the original pickup and restores vanilla range on bit 0.
-    dw 96*256,0,96*181,0
-    dw 0,$FFFF,0,$FFFF
-    dw 96*256,0,96*181,0
-    dw 0,$FFFF,0,$FFFF
-    dw 96*256,0,96*181,0
-    dw 0,$FFFF,0,$FFFF
-    dw 96*256,0,96*181,0
-    dw 0,$FFFF,0,$FFFF
+    rep 8 : dw 96*256,0,96*181,0,0,$FFFF,0,$FFFF
+ShotRanges_End:
+assert ShotRanges_End == $84FC80
+
+org $84FEC0
 DiagonalDirection:
     db 0,4,0,4,0,0,4,0,4,0,0
-assert DiagonalDirection == $84FC40

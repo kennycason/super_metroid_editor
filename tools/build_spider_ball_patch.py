@@ -1207,12 +1207,12 @@ def build_pause_label_tiles(text: str) -> bytes:
     return b"".join(tiles)
 
 
-def validate_pause_label_tile_allocation(base: bytes) -> None:
-    label_ids = set(PAUSE_SPIDER_LABEL_TILE_IDS)
-    if len(PAUSE_SPIDER_LABEL_TILE_IDS) != 8 or len(label_ids) != 8:
-        raise ValueError("Spider Ball pause label must own exactly eight distinct tiles")
+def validate_pause_label_tile_allocation(base: bytes, tile_ids: tuple[int, ...] = PAUSE_SPIDER_LABEL_TILE_IDS) -> None:
+    label_ids = set(tile_ids)
+    if len(label_ids) != len(tile_ids):
+        raise ValueError("Pause label must own distinct tiles")
     if any(tile_id not in range(0x0200, 0x0300) for tile_id in label_ids):
-        raise ValueError("Spider Ball pause label must use the pause/menu sprite-sheet tile window")
+        raise ValueError("Pause label must use the pause/menu sprite-sheet tile window")
 
     for label, snes_addr, length in PAUSE_BG_TILEMAP_RANGES:
         data = read_snes(base, snes_addr, length)
@@ -1223,7 +1223,7 @@ def validate_pause_label_tile_allocation(base: bytes) -> None:
         overlap = sorted(label_ids & referenced)
         if overlap:
             formatted = ", ".join(f"${tile_id:03X}" for tile_id in overlap)
-            raise ValueError(f"Spider Ball pause label overlaps {label}: {formatted}")
+            raise ValueError(f"Pause label overlaps {label}: {formatted}")
 
     # BG tiles $0200-$02FF alias the 256 tiles loaded into the pause sprite
     # sheet. Audit all vanilla menu spritemaps, including the full four-tile
@@ -1256,7 +1256,7 @@ def validate_pause_label_tile_allocation(base: bytes) -> None:
     sprite_overlap = sorted(label_sprite_tiles & used_sprite_tiles)
     if sprite_overlap:
         formatted = ", ".join(f"${tile_id:02X}" for tile_id in sprite_overlap)
-        raise ValueError(f"Spider Ball pause label overlaps menu sprite tiles: {formatted}")
+        raise ValueError(f"Pause label overlaps menu sprite tiles: {formatted}")
 
 
 def build_spider_item_gfx(base: bytes) -> bytes:

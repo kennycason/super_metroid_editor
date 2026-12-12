@@ -29,6 +29,7 @@ object LongBeamPatch {
         LONG("long_beam", "Long Beam", "LB", 0xFA00, 128, Palette.VIOLET),
         LONGER("longer_beam", "Longer Beam", "L2", 0xFC80, 192, Palette.GREEN),
         LONGEST("longest_beam", "Longest Beam", "L3", 0xFD40, 255, Palette.BLUE),
+        ULTRA("ultra_long_beam", "Ultra Long Beam", "L4", 0xFE00, 255, Palette.ROSE),
         ;
 
         val enabledKey get() = "${id}_enabled"
@@ -72,7 +73,7 @@ object LongBeamPatch {
     }
 
     private const val CONFIG_PC = 0x027C00L
-    private const val CONFIG_BYTES = 64
+    private const val CONFIG_BYTES = 128
     private const val MESSAGE_PC = 0x029EC0L
     private const val MESSAGE_BYTES = 64
     private const val GRAPHICS_BANK_PC = (0x89 and 0x7F) * 0x8000L

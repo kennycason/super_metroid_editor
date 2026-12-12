@@ -4,6 +4,7 @@ import com.supermetroid.editor.api.SmeditPlacedEnemy
 import com.supermetroid.editor.api.SmeditAsmModuleMutationPreview
 import com.supermetroid.editor.api.SmeditRoomDoor
 import com.supermetroid.editor.api.SmeditRoomObject
+import com.supermetroid.editor.api.SmeditRoomRestoreMutationPlan
 import com.supermetroid.editor.data.ProjectRoomStateCondition
 import java.io.File
 import java.nio.file.Files
@@ -275,6 +276,7 @@ data class StoredAiMutationPlan(
     val roomScrolls: StoredAiRoomScrollsMutationPlan? = null,
     val door: StoredAiDoorMutationPlan? = null,
     val roomTiles: StoredAiRoomTilesMutationPlan? = null,
+    val roomRestore: SmeditRoomRestoreMutationPlan? = null,
     val music: StoredAiMusicMutationPlan? = null,
     val asmModule: SmeditAsmModuleMutationPreview? = null,
 )

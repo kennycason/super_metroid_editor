@@ -731,18 +731,30 @@ class EditorState(
         refreshSelectors()
     }
 
+    internal fun requireIdleRoomCanvas(roomId: Int) {
+        if (currentRoomId != roomId) return
+        require(pendingEdits.isEmpty() && pendingSourcePattern == null && floatingSelection == null &&
+            pendingPlmAdds.isEmpty() && pendingPlmRemoves.isEmpty() && pendingLayoutEditScope == null) {
+            "Finish the active room edit before applying the AI plan."
+        }
+    }
+
     /** Refresh the active canvas after an approved external room-layout transition. */
     internal fun recordExternalRoomLayoutMutation(roomId: Int) {
         recordExternalRoomMutation(listOf(roomId))
         if (currentRoomId != roomId) return
         val parser = currentRomParser ?: return
         val key = project.roomKey(roomId)
-        val hadRoomModel = project.rooms.containsKey(key)
+        val room = project.rooms[key]
+        val hadLegacyManifest = room?.states?.isEmpty() == true
         val stateId = currentStateId
-            ?: project.rooms[key]?.stateEditsForSourceIndex(currentStateIndex)?.id
+            ?: room?.stateEditsForSourceIndex(currentStateIndex)?.id
             ?: return
         switchRoomState(stateId, parser)
-        if (!hadRoomModel && project.rooms[key]?.hasEdits == false) {
+        // Switching states can materialize a manifest for viewing legacy edits.
+        // Keep the models used by AI undo and redo identical to their snapshots.
+        if (hadLegacyManifest) room?.states?.clear()
+        if (room == null && project.rooms[key]?.hasEdits == false) {
             project.rooms.remove(key)
         }
     }
@@ -7927,7 +7939,7 @@ class EditorState(
         return data[offset].toInt() and 0xFF
     }
 
-    private fun buildLevelDataDiff(
+    internal fun buildLevelDataDiff(
         oldData: ByteArray,
         newData: ByteArray,
         blocksWide: Int,
@@ -7965,6 +7977,31 @@ class EditorState(
     private fun stripTileEdits(operations: MutableList<EditOperation>) {
         operations.replaceAll { operation -> operation.copy(edits = emptyList()) }
         operations.removeAll { operation -> !operation.hasNonLayoutChanges() }
+    }
+
+    /** Remove selected overrides from both legacy and state-scoped edit history. */
+    internal fun stripRoomContentEdits(room: RoomEdits, restoreTiles: Boolean, isPickup: ((Int) -> Boolean)?) {
+        val operations = listOf(room.operations) + room.states.map { it.operations } + room.levelResourceOperations.values
+        for (history in operations) {
+            if (restoreTiles) stripTileEdits(history)
+            if (isPickup != null) {
+                history.replaceAll { operation ->
+                    val adds = operation.plmAdds.filterNot { isPickup(it.plmId) }
+                    val removes = operation.plmRemoves.filterNot { isPickup(it.plmId) }
+                    operation.copy(
+                        plmAdds = adds,
+                        plmRemoves = removes,
+                        itemScope = operation.itemScope.takeIf { adds.isNotEmpty() || removes.isNotEmpty() },
+                    )
+                }
+                history.removeAll { it.edits.isEmpty() && !it.hasNonLayoutChanges() }
+            }
+        }
+        room.levelResourceOperations.values.removeAll { it.isEmpty() }
+        if (isPickup != null) {
+            room.plmChanges.removeAll { isPickup(it.plmId) }
+            room.states.forEach { state -> state.plmChanges.removeAll { isPickup(it.plmId) } }
+        }
     }
 
     /**
@@ -8335,7 +8372,7 @@ class EditorState(
     private fun itemFamilyName(plmId: Int): String? =
         LongBeamPatch.slotForPlm(plmId)?.id ?: (customItemNameForPlm(plmId) ?: RomParser.itemNameForPlm(plmId))?.lowercase()
 
-    private fun applyPlmChanges(
+    internal fun applyPlmChanges(
         source: List<RomParser.PlmEntry>,
         changes: List<PlmChange>,
     ): List<RomParser.PlmEntry> {

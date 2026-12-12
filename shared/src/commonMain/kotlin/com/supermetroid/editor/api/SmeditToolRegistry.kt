@@ -1813,7 +1813,7 @@ class SmeditToolRegistry(private val access: SmeditWorkspaceAccess) {
         ),
         SmeditToolDefinition(
             name = "edit_room_item",
-            description = "Stage an exact item move, type/parameter update, or removal for approval. First call list_room_items, then copy the complete expected item identity. all_states requires that exact item in every state and changes them atomically.",
+            description = "Stage an exact item move, type/parameter update, or removal for approval. First call list_room_items, then copy the complete expected item identity into the expected_* fields. For remove, omit plm_id, x, y, and item_parameter. all_states requires that exact item in every state and changes them atomically. To restore the original room pickups, use restore_room_defaults.",
             inputSchema = objectSchema(
                 properties = mapOf(
                     "operation" to enumSchema("Item edit operation.", listOf("update", "remove")),
@@ -2006,6 +2006,18 @@ class SmeditToolRegistry(private val access: SmeditWorkspaceAccess) {
                     "tile_edits" to roomTileEditsSchema(),
                 ),
                 required = listOf("room_id", "state_scope", "tile_edits"),
+            ),
+            effect = SmeditToolEffect.MUTATION,
+        ),
+        SmeditToolDefinition(
+            name = "restore_room_defaults",
+            description = "Stage a reset to the project's source ROM across every state of one room. Use tiles to restore the entire layout (Layer 1, BTS, embedded Layer 2); use items to remove custom pickups and recover original pickups with their original collection parameters; use tiles_and_items to do both in one approval. The editor computes all differences, including floor tiles and item moves or replacements. Use this for requests to undo room-wide tile or pickup edits back to the original. Other room data is outside this tool's scope. ASM-owned layouts and pickups require source editing.",
+            inputSchema = objectSchema(
+                properties = mapOf(
+                    "room_id" to stringSchema("Target room id in hexadecimal from list_rooms or get_room."),
+                    "content" to enumSchema("Which room data to restore in all states.", listOf("tiles", "items", "tiles_and_items")),
+                ),
+                required = listOf("room_id", "content"),
             ),
             effect = SmeditToolEffect.MUTATION,
         ),

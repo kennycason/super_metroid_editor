@@ -1,0 +1,172 @@
+; Auto Charge uses vanilla fire and charge animation handlers. The builder
+; packages the optional pause controls separately from the gameplay hooks.
+lorom
+
+!state = $09F4
+!active = $0A1A
+!enabled = $4143
+!disabled = $4142
+!flare = $0CD0
+!hyper = $0A76
+!pose = $0A1C
+!selection = $09D2
+!chargeThreshold = $90B860    ; native shot release CMP immediate operand
+
+org $81B2F1
+    jsl InitializeAutoCharge
+    nop #2
+
+org $90B816
+    jml AutoChargeBeamInput
+    nop
+
+; After the game handles HUD selection, before it dispatches to the selected
+; weapon or movement handler. Clear only a charge started by this patch.
+org $90DCF0
+    jml CancelAutoChargeWhenUnavailable
+    nop #2
+
+org $90EB3B
+    jsr DrawAutoChargeSamus
+
+org $84F0C0
+CollectAutoCharge:
+    lda.w !state
+    cmp.w #!disabled
+    beq .showMessage          ; a second placement keeps the saved toggle
+    lda.w #!enabled
+    sta.w !state
+.showMessage:
+    phx
+    phy
+    lda.l $8489C2
+    jsl $82E118               ; resume room music after the native fanfare
+    lda.w #$0027
+    jsl $858080
+    ply
+    plx
+    iny #3
+    rts
+warnpc $84F100
+
+org $84F900
+InitializeAutoCharge:
+    stz.w !state
+    stz.w !active
+    stz.w !selection          ; displaced SelectedHUDItem and CollectedBeams initialization
+    stz.w $09A8
+    rtl
+
+AutoChargeBeamInput:
+    lda.w !hyper
+    bne .hyper
+    lda.w !selection
+    bne .native
+    lda.w !state
+    cmp.w #!enabled
+    bne .native
+    sta.w !active
+    lda.w $0B5E               ; pending shot during a pose transition
+    bne .fire
+    lda.b $8F                 ; newly pressed controller 1 buttons
+    bit.w $09B2               ; configured shot binding
+    beq .buildCharge
+.fire:
+    lda.w $0CCC
+    and.w #$00FF
+    bne .buildCharge          ; native projectile cooldown still applies
+    lda.w $0CCE
+    cmp.w #$0005
+    bcs .buildCharge
+    lda.w !flare
+    cmp.l !chargeThreshold
+    bcs .charged
+    jml $90B864               ; vanilla uncharged release clears flare then fires
+.charged:
+    jml $90B86D
+.buildCharge:
+    lda.w !flare
+    cmp.l !chargeThreshold
+    bcs .return
+    inc
+    sta.w !flare
+.return:
+    jml $90B885
+.native:
+    jml $90B81B
+.hyper:
+    jml $90B823
+
+CancelAutoChargeWhenUnavailable:
+    lda.w !active
+    cmp.w #!enabled
+    bne .resume
+    lda.w !hyper
+    bne .forget               ; Hyper Beam owns its own flare state
+    lda.w !state
+    cmp.w #!enabled
+    bne .cancel
+    lda.w !selection
+    bne .cancel
+    lda.w $0A1F               ; detect the morph and spring ball handlers
+    and.w #$00FF
+    cmp.w #$001C
+    bcs .resume
+    tax
+    lda.l MorphMovement,x
+    and.w #$00FF
+    beq .resume
+.cancel:
+    lda.w !flare
+    beq .forget
+    pha
+    stz.w !flare
+    stz.w $0DC0               ; resume charging SFX flag
+    jsl $91DEBA               ; restore the suit palette
+    pla
+    cmp.w #$0010
+    bcc .forget
+    lda.w #$0002
+    jsl $80902B               ; end the charging sound
+.forget:
+    stz.w !active
+.resume:
+    lda.w $0A1F
+    and.w #$00FF
+    jml $90DCF6
+
+MorphMovement:
+    db 0,0,0,0,1,0,0,1,1,1,0,0,0,0,0,0,0,1,1,0,0,0,0,0,0,0,0,0,0
+
+CheckAutoChargeRunningDrawPose:
+    lda.w !active
+    cmp.w #!enabled
+    bne .native
+    lda.w !selection
+    ora.w !hyper
+    bne .native
+    lda.w !pose
+    cmp.w #$0009              ; running right with the cannon lowered
+    beq .raised
+    cmp.w #$000A              ; running left with the cannon lowered
+    beq .raised
+.native:
+    clc
+.raised:
+    rtl                       ; carry set and A = current pose when the sprite should change
+warnpc $84FA00
+
+org $90FFE4                   ; after the directional Spider Ball routine
+DrawAutoChargeSamus:
+    jsl CheckAutoChargeRunningDrawPose
+    bcc .native
+    pha
+    inc #2                    ; native cannon-extended poses $000B/$000C
+    sta.w !pose
+    jsr $EB4B                 ; draw Samus and the flare using the same pose
+    pla
+    sta.w !pose
+    rts
+.native:
+    jmp $EB4B
+warnpc $90FFFF

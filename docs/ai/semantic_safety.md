@@ -240,7 +240,8 @@ AI undo/redo.
 coordinate, and collection parameter. A single-state edit requires the returned
 stable state ID; an all-state edit succeeds only when the exact item is present
 in every target state. This compare-and-set identity prevents a stale request
-from moving or removing a different item.
+from moving or removing a different item. For removal, supply the inspected
+identity through the `expected_*` fields and omit the replacement fields.
 
 ## Room enemies and paired graphics
 
@@ -394,6 +395,12 @@ change accidentally. ASM-source-owned layouts fail closed until the mutation
 can be expressed as a checked source edit. Globally shared metatile-word changes
 remain a separate authoring boundary because a CRE or tileset-table edit can
 affect many rooms.
+
+`restore_room_defaults` restores a room's layout, pickups, or both across all
+states from the project's source ROM. The layout reset covers Layer 1, BTS, and
+embedded Layer 2. The pickup reset restores the original PLMs and collection
+parameters. The approval card shows the tile and pickup differences by state,
+and one undo action reverses the reset. ASM-owned data uses the source editor.
 
 ## Context hierarchy
 

@@ -8,6 +8,7 @@ import com.supermetroid.editor.headless.SmeditBuildService
 import com.supermetroid.editor.headless.SmeditPatchRequest
 import com.supermetroid.editor.libretro.LibretroCore
 import com.supermetroid.editor.libretro.LibretroCoreDiscovery
+import com.supermetroid.editor.rom.AutoChargePatch
 import com.supermetroid.editor.rom.LongBeamOrb
 import com.supermetroid.editor.rom.LongBeamPatch
 import com.supermetroid.editor.rom.LongBeamPatch.Slot
@@ -17,6 +18,7 @@ import com.supermetroid.editor.ui.ProjectFileService
 import java.io.File
 import kotlin.math.abs
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
@@ -99,19 +101,7 @@ class LongBeamRuntimeTest {
                 core.unserializeState(afterPickup)
             }
 
-            placeSamus(core, shipX, shipY)
-            frames(core, 20)
-            writeWord(core, SAMUS_X, shipX) // Center on the hatch after Samus comes to a stop.
-            input(core, DOWN)
-            reach(core, 0xA2AA09)
-            input(core)
-            reach(core, 0xA2AB1F)
-            frames(core, 120)
-            input(core, A_BUTTON)
-            reach(core, 0xA2AB3C)
-            input(core)
-            reach(core, 0xA2AB40)
-            val saveRam = core.readSaveRam()
+            val saveRam = saveAtShip(core, shipX, shipY)
             assertEquals(SAVE_TAG or 7, readWord(saveRam, 0x60))
 
             assertTrue(core.loadGame(rom.path))
@@ -167,6 +157,170 @@ class LongBeamRuntimeTest {
         }
     }
 
+    @Test
+    fun `auto charge and the fourth range upgrade work with Lo Beam and the equipment menu`() {
+        val (base, corePath) = fixtures()
+        val enabled = setOf(LongBeamPatch.PATCH_ID, AutoChargePatch.PATCH_ID, "bundled_beam_ammo", "bundled_beam_ammo_hud",
+            "bundled_spider_ball", "bundled_hyper_beam_item", "bundled_skip_intro", "bundled_fast_pause_menu",
+            "bundled_fix_water_fx_bug")
+        val project = SmEditProject(romPath = base.path, patches = PatchRepository.loadBundledPatches()
+            .filter { it.id in enabled }.onEach { it.enabled = true }.toMutableList())
+        val parser = RomParser(base.readBytes())
+        val editor = EditorState().apply {
+            testMode = true
+            initForProject(File(temporary, "auto-charge.smedit"), project)
+            loadRoom(LANDING_SITE, parser, assertNotNull(parser.readRoomHeader(LANDING_SITE)))
+            setPatchConfigData(AutoChargePatch.PATCH_ID, AutoChargePatch.SHOW_IN_PAUSE, 1)
+            setPatchConfigData(LongBeamPatch.PATCH_ID, LongBeamPatch.RANGE_PIXELS, SHORT_RANGE)
+            setLongBeamUpgradeEnabled(Slot.ULTRA, true)
+            setLongBeamOrbColor(Slot.ULTRA, LongBeamPatch.Palette.ROSE, 0x001F)
+            setPatchConfigData(LongBeamPatch.PATCH_ID, Slot.ULTRA.vanillaKey, 0)
+            setPatchConfigData(LongBeamPatch.PATCH_ID, Slot.ULTRA.pixelsKey, 116)
+            addPlm(0xF000, 76, 76, 0, ItemStateScope.ALL_STATES)
+            addPlm(Slot.ULTRA.plm, 67, 76, 0, ItemStateScope.ALL_STATES)
+        }
+        val logs = mutableListOf<String>()
+        val build = assertNotNull(ProjectFileService.buildRom(editor.project, parser, logs::add, logs::add), logs.joinToString("\n"))
+        val rom = File(temporary, "auto-charge.sfc").apply { writeBytes(build.resultRom) }
+        withGame(rom, corePath) { core ->
+            val shipX = word(core, SAMUS_X)
+            val shipY = word(core, SAMUS_Y)
+            val onShip = core.serializeState()
+            prepareToShoot(core)
+            frames(core, 80)
+            assertEquals(0, word(core, FLARE))
+            assertEquals(SHORT_RANGE, beamTravel(core).first)
+            openEquipment(core)
+            assertEquals(0x3941, word(core, 0x3BC6), "Weapons header stays in place before acquiring Auto Charge")
+
+            core.unserializeState(onShip)
+            collectUpgrade(core, 67, Slot.ULTRA, Slot.ULTRA.title)
+            assertEquals(SAVE_TAG or 8, word(core, ACQUIRED))
+            val withUltra = core.serializeState()
+            prepareToShoot(core)
+            assertEquals(116, beamTravel(core).first)
+            core.unserializeState(withUltra)
+
+            collectPickup(core, 76, "Auto Charge", 0x84F0C0, 0x27)
+            assertEquals(0x4143, word(core, AUTO_CHARGE_OWNED))
+            prepareToShoot(core)
+            assertEquals(0, word(core, 0x09A6) and 0x1000, "Auto Charge is its own upgrade")
+            verifyAutoChargeRunningSprites(core)
+            writeWord(core, FLARE, 0)
+            val ammo = word(core, 0x09EC)
+            frames(core, 1, X_BUTTON)
+            assertEquals(ammo - 1, word(core, 0x09EC))
+            assertEquals(0, word(core, 0x0C18) and 0x0010, "A press at zero charge fires uncharged")
+            frames(core, 80, X_BUTTON)
+            assertEquals(ammo - 1, word(core, 0x09EC), "Holding Shot charges without spending extra rounds")
+            assertEquals(60, word(core, FLARE))
+            frames(core, 1)
+            assertEquals(ammo - 1, word(core, 0x09EC), "Button release doesn't fire an extra shot")
+            frames(core, 1, X_BUTTON)
+            assertEquals(ammo - 2, word(core, 0x09EC))
+            assertEquals(0x0010, word(core, 0x0C18) and 0x0010, "One press fires the completed charge")
+            frames(core, 80)
+
+            val charged = core.serializeState()
+            writeWord(core, 0x09EC, 0)
+            frames(core, 1, X_BUTTON)
+            assertEquals(0, word(core, 0x09EC))
+            assertEquals(0, word(core, 0x0CCE), "An empty Lo Beam pool still blocks a fully charged shot")
+            core.unserializeState(charged)
+
+            for (selection in 1..5) {
+                writeWord(core, 0x09D2, selection)
+                frames(core, 6)
+                assertEquals(0, word(core, FLARE), "Selection $selection must stop automatic charging")
+                writeWord(core, 0x09D2, 0)
+                frames(core, 10)
+                assertTrue(word(core, FLARE) in 1..59)
+            }
+            writeWord(core, 0x09C6, 5)
+            writeWord(core, 0x09C8, 5)
+            writeWord(core, 0x09D2, 1)
+            frames(core, 1, X_BUTTON)
+            assertEquals(4, word(core, 0x09C6))
+            assertEquals(ammo - 2, word(core, 0x09EC))
+            writeWord(core, 0x09D2, 0)
+            frames(core, 30)
+
+            val onlyAutoCharge = core.serializeState()
+            openEquipment(core)
+            assertEquals(AUTO_CHARGE_ROW, word(core, EQUIPMENT_SELECTION), "Auto Charge alone is selectable")
+            assertTrue(core.readWram(0x0370, 0x200).asList().chunked(4).any { (x, y, tile) ->
+                x == 0x1F.toByte() && y == 0x7F.toByte() && tile == 0x5C.toByte()
+            }, "The native beam selection frame is drawn around Auto Charge")
+            frames(core, 2, DOWN)
+            assertEquals(AUTO_CHARGE_ROW, word(core, EQUIPMENT_SELECTION), "Down skips uncollected beams")
+            core.unserializeState(onlyAutoCharge)
+
+            writeWord(core, 0x09A2, 1) // Varia Suit wireframe
+            writeWord(core, 0x09A4, 1)
+            writeWord(core, 0x09A6, 0x1000)
+            writeWord(core, 0x09A8, 0x1000)
+            openEquipment(core)
+            assertEquals(0x3941, word(core, 0x3B86), "Weapons header moves up one row")
+            val label = byteArrayOf(0xFF.toByte(), 0x08, 0x81.toByte(), 0x0A, 0xD8.toByte(), 0x08, 0x82.toByte(), 0x0A, 0x83.toByte(), 0x0A)
+            assertContentEquals(label, core.readVram(0x31E4 * 2, label.size), "A CHRG uses the native Charge Beam glyphs")
+            assertEquals(0x08FF, word(core, 0x3C08), "Charge Beam keeps its native row")
+            assertContentEquals(build.resultRom.copyOfRange(0x1B5020, 0x1B5080), core.readVram(0x5020, 0x60))
+            assertContentEquals(parser.getRomData().copyOfRange(0x1B3C00, 0x1B3D00), core.readVram(0x3C00, 0x100),
+                "The optional label preserves Varia's native wireframe graphics")
+
+            assertEquals(AUTO_CHARGE_ROW, word(core, EQUIPMENT_SELECTION))
+            frames(core, 2, RIGHT)
+            assertEquals(0x0002, word(core, EQUIPMENT_SELECTION), "Right reaches the first suit")
+            frames(core, 2, LEFT, A_BUTTON)
+            assertEquals(AUTO_CHARGE_ROW, word(core, EQUIPMENT_SELECTION), "Left returns from suits")
+            assertEquals(0x4143, word(core, AUTO_CHARGE_OWNED), "A while entering the row does not toggle equipment")
+            assertEquals(1, word(core, 0x09A2), "Varia remains equipped")
+            frames(core, 2, DOWN)
+            assertEquals(0x0001, word(core, EQUIPMENT_SELECTION), "Down selects Charge Beam")
+            frames(core, 2, A_BUTTON)
+            assertEquals(0, word(core, 0x09A6), "A on Charge Beam still disables it")
+            frames(core, 2, UP)
+            assertEquals(AUTO_CHARGE_ROW, word(core, EQUIPMENT_SELECTION), "Up from Charge returns to Auto Charge")
+            frames(core, 2, A_BUTTON)
+            assertEquals(0x4142, word(core, AUTO_CHARGE_OWNED))
+            assertEquals(0x0E81, word(core, 0x3BCA), "Disabled Auto Charge uses the vanilla unequipped palette")
+            assertEquals(0, word(core, 0x09A6), "Toggling Auto Charge leaves the native beam flags alone")
+            frames(core, 1, START)
+            frames(core, 80)
+            assertEquals(0x0008, word(core, 0x0998))
+            assertEquals(0, word(core, FLARE), "Disabling clears Auto Charge's flare and stops charging")
+
+            writeWord(core, 0x09EC, word(core, 0x09EE))
+            val saveRam = saveAtShip(core, shipX, shipY)
+            assertEquals(0x4142, readWord(saveRam, 0x62))
+            assertEquals(SAVE_TAG or 8, readWord(saveRam, 0x60))
+            assertTrue(core.loadGame(rom.path))
+            assertTrue(core.writeSaveRam(saveRam))
+            enterLandingSite(core)
+            assertEquals(0x4142, word(core, AUTO_CHARGE_OWNED))
+            assertEquals(SAVE_TAG or 8, word(core, ACQUIRED))
+            prepareToShoot(core)
+            assertEquals(0, word(core, FLARE))
+            openEquipment(core)
+            assertEquals(AUTO_CHARGE_ROW, word(core, EQUIPMENT_SELECTION))
+            assertEquals(0x0E81, word(core, 0x3BCA), "Reloaded row displays the saved toggle")
+            frames(core, 2, A_BUTTON)
+            assertEquals(0x4143, word(core, AUTO_CHARGE_OWNED))
+            assertEquals(0x0A81, word(core, 0x3BCA), "Enabled Auto Charge uses the equipped palette")
+            frames(core, 1, START)
+            frames(core, 120)
+            assertEquals(60, word(core, FLARE), "Enabling resumes automatic charging")
+        }
+    }
+
+    private fun openEquipment(core: LibretroCore) {
+        frames(core, 1, START)
+        frames(core, 45)
+        input(core, AIM_UP) // R switches from the map to equipment.
+        reach(core, 0x829142)
+        frames(core, 2)
+    }
+
     private fun fixtures(): Pair<File, String> {
         val root = generateSequence(File(System.getProperty("user.dir")).canonicalFile) { it.parentFile }
             .first { File(it, "settings.gradle.kts").isFile }
@@ -192,12 +346,16 @@ class LongBeamRuntimeTest {
     }
 
     private fun collectUpgrade(core: LibretroCore, x: Int, slot: Slot, name: String) {
+        collectPickup(core, x, name, 0x84FAC0, 0x23 + slot.ordinal)
+    }
+
+    private fun collectPickup(core: LibretroCore, x: Int, name: String, instruction: Int, messageId: Int) {
         placeSamus(core, x * 16 - 17, 77 * 16 - 21)
         input(core, RIGHT)
-        reach(core, 0x84FAC0)
+        reach(core, instruction)
         input(core)
         reach(core, 0x85846D)
-        assertEquals(0x23 + slot.ordinal, word(core, 0x1C1F))
+        assertEquals(messageId, word(core, 0x1C1F))
         val message = name.uppercase().padStart(name.length + (19 - name.length) / 2).padEnd(19)
         message.forEachIndexed { index, letter ->
             val tile = if (letter == ' ') 0x4E else 0xE0 + (letter - 'A')
@@ -205,6 +363,22 @@ class LongBeamRuntimeTest {
         }
         frames(core, 420)
         frames(core, 40, A_BUTTON)
+    }
+
+    private fun saveAtShip(core: LibretroCore, shipX: Int, shipY: Int): ByteArray {
+        placeSamus(core, shipX, shipY)
+        frames(core, 20)
+        writeWord(core, SAMUS_X, shipX) // Center on the hatch after Samus comes to a stop.
+        input(core, DOWN)
+        reach(core, 0xA2AA09)
+        input(core)
+        reach(core, 0xA2AB1F)
+        frames(core, 120)
+        input(core, A_BUTTON)
+        reach(core, 0xA2AB3C)
+        input(core)
+        reach(core, 0xA2AB40)
+        return core.readSaveRam()
     }
 
     private fun enterLandingSite(core: LibretroCore) {
@@ -222,6 +396,38 @@ class LongBeamRuntimeTest {
         frames(core, 1, RIGHT)
         placeSamus(core, 79 * 16, 77 * 16 - 21)
         frames(core, 20)
+    }
+
+    private fun verifyAutoChargeRunningSprites(core: LibretroCore) {
+        val ready = core.serializeState()
+        val ammo = word(core, 0x09EC)
+
+        fun assertRunningSprite(pose: Int, topHalfBase: Int) {
+            assertEquals(pose, word(core, 0x0A1C), "Samus keeps her native movement pose")
+            assertEquals(topHalfBase + word(core, 0x0A96), word(core, 0x0AC8), "Rendered running spritemap")
+        }
+
+        frames(core, 12, RIGHT)
+        assertRunningSprite(pose = 0x09, topHalfBase = 0x020D)
+        assertTrue(word(core, FLARE) >= 15, "Auto Charge shows the flare while running")
+        assertEquals(ammo, word(core, 0x09EC), "Raising the cannon spends no ammo")
+
+        writeWord(core, 0x09D2, 1) // Select missiles without stopping.
+        frames(core, 2, RIGHT)
+        assertRunningSprite(pose = 0x09, topHalfBase = 0x01F9)
+        assertEquals(0, word(core, FLARE))
+
+        core.unserializeState(ready)
+        frames(core, 18, LEFT)
+        assertRunningSprite(pose = 0x0A, topHalfBase = 0x0217)
+        frames(core, 1, LEFT, X_BUTTON)
+        assertEquals(ammo - 1, word(core, 0x09EC), "A real Shot press still fires while running")
+
+        core.unserializeState(ready)
+        frames(core, 12, RIGHT, AIM_UP)
+        assertRunningSprite(pose = 0x0F, topHalfBase = 0x0235)
+
+        core.unserializeState(ready)
     }
 
     private fun beamTravel(core: LibretroCore, charged: Boolean = false, aimUp: Boolean = false, hyper: Boolean = false): Pair<Int, Int> {
@@ -283,11 +489,17 @@ class LongBeamRuntimeTest {
         const val LANDING_SITE = 0x91F8
         const val SHORT_RANGE = 56
         const val ACQUIRED = 0x09F2
+        const val AUTO_CHARGE_OWNED = 0x09F4
+        const val EQUIPMENT_SELECTION = 0x0755
+        const val AUTO_CHARGE_ROW = 0x0501
+        const val FLARE = 0x0CD0
         const val SAVE_TAG = 0x4C50
         const val SAMUS_X = 0x0AF6
         const val SAMUS_Y = 0x0AFA
         const val START = 3
+        const val UP = 4
         const val DOWN = 5
+        const val LEFT = 6
         const val RIGHT = 7
         const val A_BUTTON = 8
         const val X_BUTTON = 9

@@ -465,7 +465,7 @@
   {
     "file": "long_beam.ips",
     "name": "Long Beam",
-    "description": "Adds up to three saved beam range upgrades with fixed distances or stacking pixel bonuses.",
+    "description": "Adds up to four saved beam range upgrades with fixed distances or stacking pixel bonuses.",
     "configType": "long_beam",
     "resources": [
       {
@@ -538,7 +538,7 @@
         "namespace": "message_id",
         "start": 35,
         "label": "Long Beam acquisition messages",
-        "endInclusive": 37
+        "endInclusive": 38
       },
       {
         "namespace": "plm_id",
@@ -597,6 +597,20 @@
         "start": 64832,
         "endInclusive": 64840,
         "label": "Longest Beam item PLMs"
+      },
+      {
+        "namespace": "plm_id",
+        "start": 65024,
+        "endInclusive": 65032,
+        "label": "Ultra Long Beam item PLMs"
+      },
+      {
+        "namespace": "rom_region",
+        "start": 171240,
+        "endInclusive": 171241,
+        "label": "Long Beam message end and Auto Charge message pointer",
+        "access": "shared",
+        "sharedGroup": "smedit_auto_charge_message_pointer"
       }
     ],
     "customItems": [
@@ -647,6 +661,162 @@
         "visiblePlmId": 64832,
         "chozoPlmId": 64836,
         "hiddenPlmId": 64840
+      },
+      {
+        "id": "ultra_long_beam",
+        "name": "Ultra Long Beam",
+        "shortLabel": "L4",
+        "description": "Increases beam range.",
+        "source": "patch",
+        "inventoryTracked": false,
+        "itemWordAddress": 0,
+        "bitMask": 0,
+        "iconX": 112,
+        "iconY": 96,
+        "category": "Beam",
+        "visiblePlmId": 65024,
+        "chozoPlmId": 65028,
+        "hiddenPlmId": 65032
+      }
+    ]
+  },
+  {
+    "file": "auto_charge.ips",
+    "name": "Auto Charge",
+    "description": "Adds a placeable upgrade that charges the selected beam automatically and fires on a single Shot press.",
+    "configType": "auto_charge",
+    "resources": [
+      {
+        "namespace": "wram",
+        "start": 2548,
+        "endInclusive": 2549,
+        "label": "Saved Auto Charge acquisition and toggle"
+      },
+      {
+        "namespace": "wram",
+        "start": 2586,
+        "endInclusive": 2587,
+        "label": "Auto Charge ownership of the live flare"
+      },
+      {
+        "namespace": "sram",
+        "start": 7340130,
+        "endInclusive": 7340131,
+        "label": "Auto Charge state in save slot 1"
+      },
+      {
+        "namespace": "sram",
+        "start": 7341758,
+        "endInclusive": 7341759,
+        "label": "Auto Charge state in save slot 2"
+      },
+      {
+        "namespace": "sram",
+        "start": 7343386,
+        "endInclusive": 7343387,
+        "label": "Auto Charge state in save slot 3"
+      },
+      {
+        "namespace": "rom_hook",
+        "start": 45809,
+        "endInclusive": 45814,
+        "label": "Auto Charge reset on new save file"
+      },
+      {
+        "namespace": "rom_hook",
+        "start": 538646,
+        "endInclusive": 538650,
+        "label": "Auto Charge beam input"
+      },
+      {
+        "namespace": "rom_hook",
+        "start": 548080,
+        "endInclusive": 548085,
+        "label": "Cancel Auto Charge after leaving beam mode"
+      },
+      {
+        "namespace": "rom_hook",
+        "start": 551739,
+        "endInclusive": 551741,
+        "label": "Auto Charge running sprite"
+      },
+      {
+        "namespace": "message_id",
+        "start": 39,
+        "endInclusive": 39,
+        "label": "Auto Charge acquisition message"
+      },
+      {
+        "namespace": "plm_id",
+        "start": 61440,
+        "endInclusive": 61448,
+        "label": "Auto Charge item PLMs"
+      },
+      {
+        "namespace": "rom_hook",
+        "start": 164433,
+        "endInclusive": 164434,
+        "label": "Shared custom-item message initial-draw table pointer",
+        "access": "shared",
+        "sharedGroup": "smedit_custom_item_messages_v1"
+      },
+      {
+        "namespace": "rom_hook",
+        "start": 164437,
+        "endInclusive": 164438,
+        "label": "Shared custom-item message setup table pointer",
+        "access": "shared",
+        "sharedGroup": "smedit_custom_item_messages_v1"
+      },
+      {
+        "namespace": "rom_hook",
+        "start": 164594,
+        "endInclusive": 164595,
+        "label": "Shared custom-item message tilemap pointer",
+        "access": "shared",
+        "sharedGroup": "smedit_custom_item_messages_v1"
+      },
+      {
+        "namespace": "rom_hook",
+        "start": 164599,
+        "endInclusive": 164600,
+        "label": "Shared custom-item message length pointer",
+        "access": "shared",
+        "sharedGroup": "smedit_custom_item_messages_v1"
+      },
+      {
+        "namespace": "rom_region",
+        "start": 171008,
+        "endInclusive": 171199,
+        "label": "Shared custom-item message definition table",
+        "access": "shared",
+        "sharedGroup": "smedit_custom_item_messages_v1"
+      },
+      {
+        "namespace": "rom_region",
+        "start": 171240,
+        "endInclusive": 171241,
+        "label": "Long Beam message end and Auto Charge message pointer",
+        "access": "shared",
+        "sharedGroup": "smedit_auto_charge_message_pointer"
+      }
+    ],
+    "customItems": [
+      {
+        "id": "auto_charge",
+        "name": "Auto Charge",
+        "shortLabel": "AC",
+        "description": "Automatically charges the selected beam.",
+        "source": "patch",
+        "inventoryTracked": false,
+        "itemWordAddress": 0,
+        "bitMask": 0,
+        "iconX": 16,
+        "iconY": 128,
+        "category": "Beam",
+        "visiblePlmId": 61440,
+        "chozoPlmId": 61444,
+        "hiddenPlmId": 61448
       }
     ]
   },

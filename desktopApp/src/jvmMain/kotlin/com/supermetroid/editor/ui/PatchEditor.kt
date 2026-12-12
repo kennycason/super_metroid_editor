@@ -76,6 +76,7 @@ import com.supermetroid.editor.data.PatchSortOrder
 import com.supermetroid.editor.data.PatchWrite
 import com.supermetroid.editor.data.RoomRepository
 import com.supermetroid.editor.data.SmPatch
+import com.supermetroid.editor.rom.AutoChargePatch
 import com.supermetroid.editor.rom.BeamAmmoPatch
 import com.supermetroid.editor.rom.EnvironmentalDamagePatch
 import com.supermetroid.editor.rom.LongBeamPatch
@@ -488,6 +489,7 @@ fun PatchEditorCanvas(
             "beam_damage" -> BeamDamageEditor(patch, editorState, romParser, Modifier.weight(1f).fillMaxWidth(), onNavigateToAsm)
             BeamAmmoPatch.CONFIG_TYPE -> BeamAmmoConfig(patch, editorState, Modifier.weight(1f).fillMaxWidth())
             LongBeamPatch.CONFIG_TYPE -> LongBeamConfig(patch, editorState, Modifier.weight(1f).fillMaxWidth())
+            AutoChargePatch.CONFIG_TYPE -> AutoChargeConfig(patch, editorState, Modifier.weight(1f).fillMaxWidth())
             "boss_stats" -> BossStatsEditor(patch, editorState, romParser, Modifier.weight(1f).fillMaxWidth(), onNavigateToAsm)
             "phantoon" -> PhantoonEditor(patch, editorState, romParser, Modifier.weight(1f).fillMaxWidth())
             KRAID_CONFIG_TYPE -> KraidEditor(patch, editorState, romParser, Modifier.weight(1f).fillMaxWidth())
@@ -549,7 +551,7 @@ private fun LongBeamConfig(patch: SmPatch, editor: EditorState, modifier: Modifi
             val slot = upgrade.slot
             Divider()
             FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                LongBeamCheck(
+                PatchSettingCheckbox(
                     slot.title,
                     upgrade.enabled,
                     onChange = { editor.setLongBeamUpgradeEnabled(slot, it) },
@@ -575,7 +577,7 @@ private fun LongBeamConfig(patch: SmPatch, editor: EditorState, modifier: Modifi
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        LongBeamCheck("Vanilla range", upgrade.vanilla, onChange = {
+                        PatchSettingCheckbox("Vanilla range", upgrade.vanilla, onChange = {
                             editor.setPatchConfigData(patch.id, slot.vanillaKey, if (it) 1 else 0)
                         })
                         if (!upgrade.vanilla) {
@@ -593,7 +595,7 @@ private fun LongBeamConfig(patch: SmPatch, editor: EditorState, modifier: Modifi
 }
 
 @Composable
-private fun LongBeamCheck(label: String, checked: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = Modifier) {
+private fun PatchSettingCheckbox(label: String, checked: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = Modifier) {
     Row(
         modifier.heightIn(min = 36.dp).toggleable(checked, role = Role.Checkbox, onValueChange = onChange),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -601,6 +603,16 @@ private fun LongBeamCheck(label: String, checked: Boolean, onChange: (Boolean) -
     ) {
         Checkbox(checked, onCheckedChange = null)
         Text(label, fontSize = LocalEditorTheme.current.fontSize.value.body)
+    }
+}
+
+@Composable
+private fun AutoChargeConfig(patch: SmPatch, editor: EditorState, modifier: Modifier) {
+    Column(modifier.verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        PatchSettingCheckbox("Allow toggling above Charge Beam in the pause menu", AutoChargePatch.showsInPause(patch), onChange = {
+            editor.setPatchConfigData(patch.id, AutoChargePatch.SHOW_IN_PAUSE, if (it) 1 else 0)
+        })
+        Text("Place the Auto Charge item to let Samus charge her selected beam between shots. Press Shot to fire at the current charge level.")
     }
 }
 

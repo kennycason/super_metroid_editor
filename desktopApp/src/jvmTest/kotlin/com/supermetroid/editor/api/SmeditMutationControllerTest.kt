@@ -2,6 +2,8 @@ package com.supermetroid.editor.api
 
 import com.supermetroid.editor.asm.AsmWorkspaceState
 import com.supermetroid.editor.data.ProjectRomBuildMode
+import com.supermetroid.editor.data.CustomItemDef
+import com.supermetroid.editor.data.EditOperation
 import com.supermetroid.editor.data.FxChange
 import com.supermetroid.editor.data.MusicChannelEdit
 import com.supermetroid.editor.data.MusicCommandEdit
@@ -16,14 +18,17 @@ import com.supermetroid.editor.data.RoomStateResourceLinks
 import com.supermetroid.editor.data.SmPatch
 import com.supermetroid.editor.data.SmEditProject
 import com.supermetroid.editor.data.StateDataChange
+import com.supermetroid.editor.data.TileEdit
 import com.supermetroid.editor.rom.EnvironmentalDamagePatch
 import com.supermetroid.editor.rom.LZ5Compressor
 import com.supermetroid.editor.rom.NativeLiquidOptions
 import com.supermetroid.editor.rom.NspcSequence
+import com.supermetroid.editor.rom.ProjectRoomExporter
 import com.supermetroid.editor.rom.RomParser
 import com.supermetroid.editor.rom.SourceEnemyGraphics
 import com.supermetroid.editor.rom.SourceEnemyPopulation
 import com.supermetroid.editor.rom.TestRomHelper
+import com.supermetroid.editor.rom.embeddedLayer2StartOffset
 import com.supermetroid.editor.rom.ensureStateManifest
 import com.supermetroid.editor.rom.projectRoomStateCondition
 import com.supermetroid.editor.asm.objectSourceTestRom
@@ -34,6 +39,7 @@ import com.supermetroid.editor.ui.effectiveMapStationData
 import com.supermetroid.editor.ui.effectiveMinimapData
 import com.supermetroid.editor.ui.findAvailableRoomMapPosition
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
@@ -42,6 +48,7 @@ import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -1797,6 +1804,34 @@ class SmeditMutationControllerTest {
     }
 
     @Test
+    fun `item removal accepts nulls and repeated identity fields while rejecting conflicting values`() {
+        val editor = editor()
+        val parser = RomParser(objectSourceTestRom())
+        val item = SmeditPlacedItem("Missile", 0xEEDB, "0xEEDB", 2, 3, 5, "0x0005")
+        val controller = DesktopSmeditMutationController(
+            editor, FakeWorkspace(placedItemsByRoom = mapOf(0x91F8 to listOf(item))), parser = { parser },
+        )
+        fun remove(x: JsonPrimitive) = controller.plan("edit_room_item", buildJsonObject {
+            put("operation", "remove")
+            put("room_id", "0x91F8")
+            put("state_scope", "all_states")
+            put("expected_plm_id", item.plmId)
+            put("expected_x", item.x)
+            put("expected_y", item.y)
+            put("expected_item_parameter", item.parameter)
+            put("plm_id", JsonNull)
+            put("x", x)
+            put("y", JsonNull)
+            put("item_parameter", JsonNull)
+        })
+
+        assertEquals("invalid_arguments", remove(JsonPrimitive(item.x + 1)).errorCode())
+        val planning = remove(JsonPrimitive(item.x))
+        controller.approve(assertNotNull(planning.plan, planning.result.output.toString()).id)
+        assertEquals(listOf(PlmChange("remove", item.plmId, item.x, item.y, item.parameter)), editor.project.rooms.getValue("91F8").plmChanges)
+    }
+
+    @Test
     fun `generic room object add is state local approval backed and undoable`() {
         val editor = editor()
         val parser = RomParser(objectSourceTestRom())
@@ -2289,6 +2324,141 @@ class SmeditMutationControllerTest {
         assertFalse(editor.project.rooms.containsKey("91F8"))
         controller.redo()
         assertEquals(0x8009, editor.readBlockWord(2, 3))
+    }
+
+    @Test
+    fun `room reset restores every native state layout and original pickups in one undoable plan`() {
+        val parser = TestRomHelper.requireRomParser()
+        val editor = editor()
+        val beam = PlmChange("add", 0xFD44, 3, 6, 0x51)
+        editor.project.patches += SmPatch("test_long_beam", "Long Beam", enabled = true, customItems = mutableListOf(
+            CustomItemDef("test_beam", "Long Beam", "LB", chozoPlmId = beam.plmId),
+        ))
+        val access = DesktopSmeditWorkspaceAccess(editor, AsmWorkspaceState(), { parser }, { parser.roomCatalog.rooms }, { null })
+        val controller = DesktopSmeditMutationController(editor, access, parser = { parser })
+
+        for (roomId in listOf(0xAB3B, 0xCAF6)) {
+            val header = assertNotNull(parser.readRoomHeader(roomId))
+            val originalItems = assertNotNull(access.roomItems(roomId)).states
+            val changedState = originalItems.first { it.items.isNotEmpty() }
+            val pickup = changedState.items.first()
+            val room = editor.project.getOrCreateRoom(roomId)
+            val state = room.ensureStateManifest(parser).single { it.id == changedState.id }
+            val originalLevels = room.states.map { assertNotNull(editor.effectiveLevelDataForAi(room, it, parser)) }
+            val nativeLevel = originalLevels[room.states.indexOf(state)]
+            val width = header.width * 16
+            // Exceed the manual tile tool's 256-edit limit and change BTS and embedded Layer 2 as well.
+            fun word(offset: Int) = (nativeLevel[offset].toInt() and 0xFF) or ((nativeLevel[offset + 1].toInt() and 0xFF) shl 8)
+            val tiles = (0..299).map { index ->
+                val oldWord = word(2 + index * 2)
+                val oldBts = nativeLevel[2 + word(0) + index].toInt() and 0xFF
+                TileEdit(index % width, index / width, oldWord, oldWord xor 1, oldBts, oldBts xor 1)
+            }
+            val layer2 = embeddedLayer2StartOffset(nativeLevel, width * header.height * 16)?.let {
+                listOf(TileEdit(0, 0, word(it), word(it) xor 1, layer = 2))
+            }.orEmpty()
+            room.operations += EditOperation("Legacy floor edits", tiles.take(1))
+            room.levelResourceOperations[state.resources.level] = mutableListOf(EditOperation("Layout edits", tiles.drop(1) + layer2))
+            val removePickup = PlmChange("remove", pickup.plmId, pickup.x, pickup.y, pickup.parameter)
+            state.plmChanges += removePickup
+            state.operations += EditOperation("Mixed edits", plmRemoves = listOf(removePickup), edits = tiles.take(1))
+            room.plmChanges += beam
+            val nonPickup = PlmChange("add", 0xB647, 7, 9)
+            room.plmChanges += nonPickup
+            room.stateDataChange = StateDataChange(musicTrack = 3)
+
+            editor.loadRoom(roomId, parser, header)
+            editor.switchRoomState(state.id, parser)
+            val editedItems = assertNotNull(access.roomItems(roomId)).states
+            val editedLayout = assertNotNull(editor.workingLevelData).copyOf()
+            val args = buildJsonObject { put("room_id", roomId.toString(16)); put("content", "tiles_and_items") }
+            val planning = controller.plan("restore_room_defaults", args)
+            val plan = assertNotNull(planning.plan, planning.result.output.toString())
+            assertEquals(SmeditMutationPlanKind.ROOM_RESTORE, plan.kind)
+            val preview = plan.roomRestore!!.states.single { it.stateId == state.id }
+            assertEquals(300 + layer2.size, preview.changedBlocks)
+            assertEquals(listOf(beam.plmId), preview.itemsRemoved.map { it.plmId })
+            assertEquals(listOf(pickup), preview.itemsRestored)
+            assertEquals(editedItems, access.roomItems(roomId)?.states)
+            assertContentEquals(editedLayout, editor.workingLevelData)
+
+            controller.approve(plan.id)
+            val restored = editor.project.rooms.getValue(editor.project.roomKey(roomId))
+            restored.states.zip(originalLevels).forEach { (target, original) ->
+                assertContentEquals(original, editor.effectiveLevelDataForAi(restored, target, parser))
+            }
+            assertEquals(originalItems, access.roomItems(roomId)?.states)
+            assertContentEquals(nativeLevel, editor.workingLevelData)
+            assertEquals(listOf(nonPickup), restored.plmChanges)
+            assertEquals(StateDataChange(musicTrack = 3), restored.stateDataChange)
+            assertTrue(restored.levelResourceOperations.isEmpty() && restored.operations.isEmpty())
+            assertTrue(restored.states.all { it.plmChanges.isEmpty() && it.operations.isEmpty() })
+            val image = parser.copyRomData()
+            val built = RomParser(image)
+            ProjectRoomExporter(editor.project, built, image).exportRooms()
+            val nativeStates = parser.parseRoomStatesWithData(roomId)
+            built.parseRoomStatesWithData(roomId).zip(nativeStates).forEach { (output, original) ->
+                assertContentEquals(parser.decompressLZ2(original.levelDataPtr), built.decompressLZ2(output.levelDataPtr))
+                val originals = parser.parsePlmSet(original.plmSetPtr)
+                val pickups = built.parsePlmSet(output.plmSetPtr).filter { RomParser.isItemPlm(it.id) || it.id == beam.plmId }
+                assertEquals(originals.filter { RomParser.isItemPlm(it.id) }, pickups)
+            }
+
+            controller.undo()
+            assertContentEquals(editedLayout, editor.workingLevelData)
+            assertEquals(editedItems, access.roomItems(roomId)?.states)
+            controller.redo()
+            assertContentEquals(nativeLevel, editor.workingLevelData)
+            assertEquals(originalItems, access.roomItems(roomId)?.states)
+            assertEquals("no_changes", controller.plan("restore_room_defaults", args).errorCode())
+        }
+    }
+
+    @Test
+    fun `room reset scopes retain the other legacy edits and refuse a stale approval`() {
+        val editor = editor()
+        val parser = RomParser(roomTileTestRom())
+        val roomId = 0x91F8
+        val room = editor.project.getOrCreateRoom(roomId)
+        val pickup = PlmChange("remove", 0xEEDB, 2, 3, 5)
+        val edit = EditOperation("Legacy pickup and tile edit", edits = listOf(TileEdit(2, 3, 0x8003, 0x00FF)), plmRemoves = listOf(pickup))
+        room.operations += edit
+        room.plmChanges += pickup
+        val controller = DesktopSmeditMutationController(editor, FakeWorkspace(), parser = { parser })
+        editor.loadRoom(roomId, parser, assertNotNull(parser.readRoomHeader(roomId)))
+        fun plan(content: String): SmeditMutationPlan {
+            val planning = controller.plan("restore_room_defaults", buildJsonObject {
+                put("room_id", "91F8")
+                put("content", content)
+            })
+            return assertNotNull(planning.plan, planning.result.output.toString())
+        }
+
+        val singleState = controller.plan("restore_room_defaults", buildJsonObject {
+            put("room_id", "91F8")
+            put("content", "tiles")
+            put("state_id", "state-1")
+        })
+        assertEquals("invalid_arguments", singleState.errorCode())
+        val tiles = plan("tiles")
+        room.stateDataChange = StateDataChange(musicTrack = 3)
+        assertFailsWith<IllegalStateException> { controller.approve(tiles.id) }
+        assertEquals(listOf(edit), room.operations)
+        room.stateDataChange = null
+        controller.approve(tiles.id)
+        assertEquals(0x8003, editor.readBlockWord(2, 3))
+        assertEquals(listOf(pickup), editor.project.rooms.getValue("91F8").plmChanges)
+        controller.undo()
+        assertTrue(editor.project.rooms.getValue("91F8").states.isEmpty())
+        controller.redo()
+        controller.undo()
+
+        val items = plan("items")
+        controller.approve(items.id)
+        val result = editor.project.rooms.getValue("91F8")
+        assertTrue(result.plmChanges.isEmpty())
+        assertEquals(listOf(edit.copy(plmRemoves = emptyList())), result.operations)
+        assertEquals(0x00FF, editor.readBlockWord(2, 3))
     }
 
     private fun roomTileTestRom(): ByteArray = objectSourceTestRom().also { rom ->

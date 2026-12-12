@@ -53,6 +53,7 @@ UPGRADES = (
     (0xFA00, "long beam", 0),
     (0xFC80, "longer beam", 2),
     (0xFD40, "longest beam", 3),
+    (0xFE00, "ultra long beam", 1),
 )
 
 # Keep the full hook and config records for precondition and overlap checks.
@@ -71,7 +72,7 @@ MESSAGE_HOOKS = {
 }
 
 
-def build_plms(base: bytes, index: int, anchor: int, palette: int) -> bytes:
+def build_morph_item_plms(base: bytes, anchor: int, pickup: int, graphics: int, pickup_args: bytes) -> bytes:
     headers = bytearray()
     scripts = bytearray()
     for start, end, setup in (
@@ -82,11 +83,10 @@ def build_plms(base: bytes, index: int, anchor: int, palette: int) -> bytes:
         address = anchor + 12 + len(scripts)
         headers += u16(setup) + u16(address)
         scripts += relocate_morph_plm_list(
-            read_bank(base, 0x84, start, end - start), start, address, PICKUP, GRAPHICS + palette * 0x100,
-            bytes((1 << index, 0x23 + index, 0)),
+            read_bank(base, 0x84, start, end - start), start, address, pickup, graphics, pickup_args,
         )
     if len(headers) + len(scripts) > 0xC0:
-        raise ValueError("Long Beam PLMs exceed their reserved space.")
+        raise ValueError("Morph Ball-style PLMs exceed their reserved space.")
     return bytes(headers + scripts)
 
 
@@ -111,7 +111,7 @@ def build_frames(base: bytes, orb_colors: dict[int, int]) -> list[list[list[int]
     return frames
 
 
-def write_icons(base: bytes, frames: list[list[list[list[int]]]]) -> None:
+def write_item_icons(base: bytes, icons: list[tuple[tuple[int, int], list[list[int]]]]) -> None:
     palette_pointer = int.from_bytes(read_bank(base, 0x8F, 0xE6A8, 3), "little")
     palette = struct.unpack_from("<16H", decode_lz5(base, pc(palette_pointer)).data)
     colors = [tuple(((word >> shift) & 31) * 255 // 31 for shift in (0, 5, 10)) + (255,) for word in palette]
@@ -123,12 +123,12 @@ def write_icons(base: bytes, frames: list[list[list[list[int]]]]) -> None:
             raise ValueError("Unexpected item sprite sheet size.")
         sheet = Image.new("RGBA", (128, 144))
         sheet.paste(original.convert("RGBA"))
-    for ((x, y), _), (frame, _) in zip(PALETTES, frames, strict=True):
+    for (x, y), frame in icons:
         icon = Image.new("RGBA", (16, 16))
         icon.putdata([colors[color] for row in frame for color in row])
         cell = sheet.crop((x, y, x + 16, y + 16))
         if cell.getbbox() and cell.tobytes() != icon.tobytes():
-            raise ValueError(f"Long Beam sprite cell ({x}, {y}) is occupied.")
+            raise ValueError(f"Item sprite cell ({x}, {y}) is occupied.")
         sheet.paste(icon, (x, y))
     for path in SHEETS:
         sheet.save(path, optimize=True)
@@ -153,8 +153,8 @@ def build_patch(base: bytes, asar: str, frames: list[list[list[list[int]]]]) -> 
     for address, expected in HOOKS.items():
         record(address, patched[pc(address) : pc(address) + len(expected)], expected)
     record(0x84FAC0, patched[pc(0x84FAC0) : pc(0x84FC00)])
-    record(0x84FC00, patched[pc(0x84FC00) : pc(0x84FC40)])
-    record(0x84FC40, patched[pc(0x84FC40) : pc(0x84FC4B)])
+    record(0x84FC00, patched[pc(0x84FC00) : pc(0x84FC80)])
+    record(0x84FEC0, patched[pc(0x84FEC0) : pc(0x84FECB)])
     verified = bytearray(base)
     apply_ips(verified, make_ips(records))
     if verified != patched:
@@ -167,12 +167,13 @@ def build_patch(base: bytes, asar: str, frames: list[list[list[list[int]]]]) -> 
     record(0x859C00, build_message_box_table(base))
     tilemap = MESSAGE_TILEMAP
     for index, (anchor, name, palette) in enumerate(UPGRADES):
-        record(0x840000 | anchor, build_plms(base, index, anchor, palette))
+        args = bytes((1 << index, 0x23 + index, 0))
+        record(0x840000 | anchor, build_morph_item_plms(base, anchor, PICKUP, GRAPHICS + palette * 0x100, args))
         message = encode_small_message_tilemap(name)
         record(0x859CCC + 6 * index, message_box_entry(tilemap))
         record(0x850000 | tilemap, message)
         tilemap += len(message)
-    record(0x859CE2, u16(tilemap))
+    record(0x859CE8, u16(tilemap))
     return make_ips(sorted(records))
 
 
@@ -188,7 +189,7 @@ def main() -> None:
         parser.error("Use the vanilla Super Metroid (Japan, USA) base ROM.")
     frames = [build_frames(base, colors) for _, colors in PALETTES]
     patch = build_patch(base, args.asar, frames)
-    write_icons(base, frames)
+    write_item_icons(base, [(coords, pair[0]) for (coords, _), pair in zip(PALETTES, frames, strict=True)])
     output = PATCH_DIR / "long_beam.ips"
     output.write_bytes(patch)
     print(f"Wrote {output.relative_to(ROOT)} ({len(patch)} bytes) and the Long Beam editor icon")

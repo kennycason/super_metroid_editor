@@ -651,6 +651,7 @@ class AiWorkspaceState(
                 },
             )
         },
+        roomRestore = roomRestore,
         music = music?.let { music ->
             StoredAiMusicMutationPlan(
                 operation = music.operation,
@@ -897,6 +898,7 @@ class AiWorkspaceState(
                 },
             )
         },
+        roomRestore = roomRestore,
         music = music?.let { music ->
             SmeditMusicMutationPlan(
                 operation = music.operation,
@@ -2451,6 +2453,32 @@ private fun AiMutationApprovalCard(
                     }
                     if (tiles.changes.size > 20) {
                         Text("…and ${tiles.changes.size - 20} more previewed change(s)", fontSize = fs.detail)
+                    }
+                }
+                SmeditMutationPlanKind.ROOM_RESTORE -> plan.roomRestore?.let { restore ->
+                    AiSmartText(
+                        "${restore.roomName} (${restore.roomId}) · All ${restore.states.size} room state(s)",
+                        smartLinkRoomIds,
+                        asmSmartLinksEnabled,
+                        onSmartLink,
+                        fontSize = fs.detail,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text("Restores defaults from the project's source ROM", fontSize = fs.detail)
+                    restore.states.forEach { state ->
+                        Text("${state.condition} (${state.stateId})", fontSize = fs.detail, fontWeight = FontWeight.SemiBold)
+                        if (restore.content != "items") {
+                            Text("${state.changedBlocks} block(s) changed", fontSize = fs.detail)
+                        }
+                        if (restore.content != "tiles" && state.itemsRemoved.isEmpty() && state.itemsRestored.isEmpty()) {
+                            Text("0 pickup changes", fontSize = fs.detail)
+                        }
+                        state.itemsRemoved.forEach { item ->
+                            Text("Remove ${item.name} (${item.x}, ${item.y}) · ${item.parameterHex}", fontSize = fs.detail)
+                        }
+                        state.itemsRestored.forEach { item ->
+                            Text("Restore ${item.name} (${item.x}, ${item.y}) · ${item.parameterHex}", fontSize = fs.detail)
+                        }
                     }
                 }
                 SmeditMutationPlanKind.MUSIC -> plan.music?.let { music ->

@@ -33,7 +33,7 @@ class SmeditToolRegistryTest {
                 "create_room", "clone_room", "set_room_music", "set_room_state_fields", "set_room_state_condition", "add_room_state", "duplicate_room_state", "delete_room_state", "reorder_room_states",
                 "configure_patch", "set_room_fx", "set_palette_colors", "place_item", "edit_room_item",
                 "add_room_object", "edit_room_object", "set_room_scroll_trigger_commands",
-                "add_room_enemy", "edit_room_enemy", "set_room_scrolls", "edit_room_door", "set_room_tiles",
+                "add_room_enemy", "edit_room_enemy", "set_room_scrolls", "edit_room_door", "set_room_tiles", "restore_room_defaults",
                 "clone_music_track", "rename_music_track", "replace_music_track", "edit_music_track", "edit_music_instruments",
             ),
             registry.definitions.mapTo(mutableSetOf(), SmeditToolDefinition::name),
@@ -60,6 +60,7 @@ class SmeditToolRegistryTest {
         assertEquals(SmeditToolEffect.MUTATION, registry.definition("set_room_scrolls")?.effect)
         assertEquals(SmeditToolEffect.MUTATION, registry.definition("edit_room_door")?.effect)
         assertEquals(SmeditToolEffect.MUTATION, registry.definition("set_room_tiles")?.effect)
+        assertEquals(SmeditToolEffect.MUTATION, registry.definition("restore_room_defaults")?.effect)
         assertEquals(SmeditToolEffect.MUTATION, registry.definition("clone_music_track")?.effect)
         assertEquals(SmeditToolEffect.MUTATION, registry.definition("rename_music_track")?.effect)
         assertEquals(SmeditToolEffect.MUTATION, registry.definition("replace_music_track")?.effect)
@@ -112,7 +113,7 @@ class SmeditToolRegistryTest {
                     "create_room", "clone_room", "set_room_music", "set_room_state_fields", "set_room_state_condition", "add_room_state", "duplicate_room_state", "delete_room_state", "reorder_room_states",
                     "configure_patch", "set_room_fx", "set_palette_colors",
                     "place_item", "edit_room_item", "add_room_object", "edit_room_object", "set_room_scroll_trigger_commands",
-                    "add_room_enemy", "edit_room_enemy", "set_room_scrolls", "edit_room_door", "set_room_tiles", "clone_music_track", "rename_music_track", "replace_music_track", "edit_music_track",
+                    "add_room_enemy", "edit_room_enemy", "set_room_scrolls", "edit_room_door", "set_room_tiles", "restore_room_defaults", "clone_music_track", "rename_music_track", "replace_music_track", "edit_music_track",
                     "edit_music_instruments", "write_asm_module", "copy_asm_module",
                 )
             }

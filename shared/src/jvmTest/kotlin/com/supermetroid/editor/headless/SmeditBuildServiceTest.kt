@@ -19,6 +19,7 @@ import com.supermetroid.editor.rom.MinimapData
 import com.supermetroid.editor.rom.PaletteEffects
 import com.supermetroid.editor.rom.RomConstants
 import com.supermetroid.editor.rom.RomParser
+import com.supermetroid.editor.rom.RomResourceConflictException
 import com.supermetroid.editor.rom.RomWriteConflictException
 import com.supermetroid.editor.rom.RomWritePreconditionException
 import com.supermetroid.editor.rom.RoomNamePauseMapPatch
@@ -1457,6 +1458,28 @@ class SmeditBuildServiceTest {
     }
 
     @Test
+    fun `auto charge only installs its audited pause writes and claims when requested`() {
+        val service = SmeditBuildService()
+        fun request(pause: Int) = SmeditBuildRequest(patches = mapOf(
+            "auto_charge" to SmeditPatchRequest(config = mapOf("show_in_pause" to pause)),
+        ))
+        val hook = 0x0121DB
+        val gameplay = ByteArray(0x300000)
+        val withPause = gameplay.copyOf()
+        applyIps(gameplay, service.buildPatch(request(0)).ipsPatchBytes)
+        applyIps(withPause, service.buildPatch(request(1)).ipsPatchBytes)
+        assertEquals(0x5C, gameplay[0x083816].toInt())
+        assertEquals(0, gameplay[hook].toInt())
+        assertEquals(0x20, withPause[hook].toInt())
+        val claim = SmeditRawWriteRequest(pcOffset = 0x1000, bytes = listOf(1), resources = listOf(
+            com.supermetroid.editor.data.PatchResourceClaim("pause_bg_tile", 0x283),
+        ))
+        service.buildPatch(request(0).copy(rawWrites = listOf(claim)))
+        assertFailsWith<RomResourceConflictException> { service.buildPatch(request(1).copy(rawWrites = listOf(claim))) }
+        assertFailsWith<IllegalArgumentException> { service.buildPatch(request(2)) }
+    }
+
+    @Test
     fun `long beam verifies the original movement hook`() {
         val original = TestRomHelper.loadRomBytes() ?: return
         val patches = SmeditPatchCatalog.defaultPatches()
@@ -1468,25 +1491,27 @@ class SmeditBuildServiceTest {
     }
 
     @Test
-    fun `long beam places all forms beside the other bundled item patches`() {
+    fun `all four long beams place beside auto charge and the other bundled item patches`() {
         val original = TestRomHelper.loadRomBytes() ?: return
         val slots = LongBeamPatch.Slot.entries
-        val config = mapOf("range_pixels" to 56, slots[1].enabledKey to 1, slots[2].enabledKey to 1,
+        val config = mapOf("range_pixels" to 56, slots[1].enabledKey to 1, slots[2].enabledKey to 1, slots[3].enabledKey to 1,
             slots[1].paletteKey to LongBeamPatch.Palette.ROSE.ordinal)
         val request = SmeditBuildRequest(
             patches = mapOf("long_beam" to SmeditPatchRequest(config = config, longBeamNames = mapOf(slots[1].id to "Rose Beam"))) +
-                listOf("beam_ammo", "spider_ball", "hyper_beam_item").associateWith { SmeditPatchRequest() },
-            items = listOf("visible", "chozo", "hidden").mapIndexed { index, kind ->
+                listOf("auto_charge", "beam_ammo", "spider_ball", "hyper_beam_item").associateWith { SmeditPatchRequest() },
+            items = listOf("visible", "chozo", "hidden", "visible").mapIndexed { index, kind ->
                 val item = if (index == 1) "Rose Beam" else slots[index].id
                 SmeditItemPlacementRequest(item = item, roomId = 0x91F8, x = 76 + index, y = 76, kind = kind)
-            },
+            } + SmeditItemPlacementRequest(item = "auto_charge", roomId = 0x9B5B, x = 16, y = 8, kind = "chozo"),
         )
         val service = SmeditBuildService()
         val result = service.build(original, request)
         val parser = RomParser(result.romBytes)
         val placements = parser.getAllPlmEntriesForRoom(0x91F8).filter { LongBeamPatch.slotForPlm(it.id) != null }
-        assertEquals(setOf(0xFA00, 0xFC84, 0xFD48), placements.map { it.id }.toSet())
-        assertEquals(3, placements.map { it.param }.distinct().size)
+        assertEquals(setOf(0xFA00, 0xFC84, 0xFD48, 0xFE00), placements.map { it.id }.toSet())
+        val autoCharge = parser.getAllPlmEntriesForRoom(0x9B5B).single { it.id == 0xF004 }
+        assertEquals(5, (placements.map { it.param } + autoCharge.param).distinct().size)
+        assertEquals(0x9FC0, result.romBytes.readWord(parser.snesToPc(0x859CE8)))
         assertEquals(56 * 256, result.romBytes.readWord(parser.snesToPc(0x84FC00)))
         val chozoScript = result.romBytes.readWord(parser.snesToPc(0x84FC86))
         assertEquals(0xF700, result.romBytes.readWord(parser.snesToPc(0x840000 or (chozoScript + 2))))
