@@ -56,9 +56,7 @@ internal class AsmRoomLayoutBridge(
 
     private fun adoptLayouts(room: RoomEdits) {
         fun strip(operations: MutableList<com.supermetroid.editor.data.EditOperation>) {
-            val retained = operations.map { it.copy(edits = emptyList()) }.filter { it.plmAdds.isNotEmpty() || it.plmRemoves.isNotEmpty() ||
-                it.enemyAdds.isNotEmpty() || it.enemyRemoves.isNotEmpty() || it.enemyUpdates.isNotEmpty() || it.scrollEdits.isNotEmpty() ||
-                it.stateDataBefore != null || it.stateDataAfter != null || it.fxBefore != null || it.fxAfter != null }
+            val retained = operations.filter { it.hasNonLayoutChanges() }.map { it.copy(edits = emptyList()) }
             operations.clear(); operations.addAll(retained)
         }
         strip(room.operations); room.states.forEach { strip(it.operations) }

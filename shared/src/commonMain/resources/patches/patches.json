@@ -817,6 +817,14 @@
         "label": "Long Beam message end and Auto Charge message pointer",
         "access": "shared",
         "sharedGroup": "smedit_auto_charge_message_pointer"
+      },
+      {
+        "namespace": "rom_region",
+        "start": 171246,
+        "endInclusive": 171247,
+        "label": "Auto Charge message end and Quick Charge message pointer",
+        "access": "shared",
+        "sharedGroup": "smedit_auto_charge_message_end"
       }
     ],
     "customItems": [
@@ -837,6 +845,392 @@
         "hiddenPlmId": 61448
       }
     ]
+  },
+  {
+    "file": "quick_charge.ips",
+    "name": "Quick Charge",
+    "description": "Adds a placeable upgrade with a configurable time to full beam charge.",
+    "resources": [
+      {
+        "namespace": "wram",
+        "start": 2550,
+        "endInclusive": 2551,
+        "label": "Saved Quick Charge and Overcharge acquisition",
+        "access": "shared",
+        "sharedGroup": "smedit_charge_upgrades"
+      },
+      {
+        "namespace": "sram",
+        "start": 7340132,
+        "endInclusive": 7340133,
+        "label": "Charge upgrades in save slot 1",
+        "access": "shared",
+        "sharedGroup": "smedit_charge_upgrades"
+      },
+      {
+        "namespace": "sram",
+        "start": 7341760,
+        "endInclusive": 7341761,
+        "label": "Charge upgrades in save slot 2",
+        "access": "shared",
+        "sharedGroup": "smedit_charge_upgrades"
+      },
+      {
+        "namespace": "sram",
+        "start": 7343388,
+        "endInclusive": 7343389,
+        "label": "Charge upgrades in save slot 3",
+        "access": "shared",
+        "sharedGroup": "smedit_charge_upgrades"
+      },
+      {
+        "namespace": "rom_hook",
+        "start": 45908,
+        "endInclusive": 45913,
+        "label": "Charge upgrades reset on new save file",
+        "access": "shared",
+        "sharedGroup": "smedit_charge_upgrades"
+      },
+      {
+        "namespace": "rom_hook",
+        "start": 538691,
+        "endInclusive": 538702,
+        "label": "Manual charge progression",
+        "access": "shared",
+        "sharedGroup": "smedit_charge_upgrades"
+      },
+      {
+        "namespace": "rom_region",
+        "start": 119296,
+        "endInclusive": 119551,
+        "label": "Manual and automatic charge progression routines",
+        "access": "shared",
+        "sharedGroup": "smedit_charge_upgrades"
+      },
+      {
+        "namespace": "rom_region",
+        "start": 163536,
+        "endInclusive": 163583,
+        "label": "Charge upgrade collection routine",
+        "access": "shared",
+        "sharedGroup": "smedit_charge_upgrades"
+      },
+      {
+        "namespace": "rom_region",
+        "start": 171242,
+        "endInclusive": 171245,
+        "label": "Quick Charge message definition",
+        "access": "shared",
+        "sharedGroup": "smedit_charge_upgrades"
+      },
+      {
+        "namespace": "rom_region",
+        "start": 171246,
+        "endInclusive": 171247,
+        "label": "Auto Charge message end and Quick Charge message pointer",
+        "access": "shared",
+        "sharedGroup": "smedit_auto_charge_message_end"
+      },
+      {
+        "namespace": "rom_region",
+        "start": 171248,
+        "endInclusive": 171259,
+        "label": "Overcharge definition and message end",
+        "access": "shared",
+        "sharedGroup": "smedit_charge_upgrades"
+      },
+      {
+        "namespace": "rom_hook",
+        "start": 164433,
+        "endInclusive": 164434,
+        "label": "Shared custom-item message initial-draw table pointer",
+        "access": "shared",
+        "sharedGroup": "smedit_custom_item_messages_v1"
+      },
+      {
+        "namespace": "rom_hook",
+        "start": 164437,
+        "endInclusive": 164438,
+        "label": "Shared custom-item message setup table pointer",
+        "access": "shared",
+        "sharedGroup": "smedit_custom_item_messages_v1"
+      },
+      {
+        "namespace": "rom_hook",
+        "start": 164594,
+        "endInclusive": 164595,
+        "label": "Shared custom-item message tilemap pointer",
+        "access": "shared",
+        "sharedGroup": "smedit_custom_item_messages_v1"
+      },
+      {
+        "namespace": "rom_hook",
+        "start": 164599,
+        "endInclusive": 164600,
+        "label": "Shared custom-item message length pointer",
+        "access": "shared",
+        "sharedGroup": "smedit_custom_item_messages_v1"
+      },
+      {
+        "namespace": "rom_region",
+        "start": 171008,
+        "endInclusive": 171199,
+        "label": "Shared custom-item message definition table",
+        "access": "shared",
+        "sharedGroup": "smedit_custom_item_messages_v1"
+      },
+      {
+        "namespace": "message_id",
+        "start": 40,
+        "endInclusive": 40,
+        "label": "Quick Charge acquisition message"
+      },
+      {
+        "namespace": "plm_id",
+        "start": 63440,
+        "endInclusive": 63448,
+        "label": "Quick Charge item PLMs"
+      },
+      {
+        "namespace": "rom_region",
+        "start": 120064,
+        "endInclusive": 120303,
+        "label": "Quick Charge progression table"
+      },
+      {
+        "namespace": "wram",
+        "start": 2712,
+        "endInclusive": 2713,
+        "label": "Quick Charge frame counter"
+      },
+      {
+        "namespace": "rom_hook",
+        "start": 538733,
+        "endInclusive": 538738,
+        "label": "Quick Charge release during cooldown"
+      },
+      {
+        "namespace": "rom_region",
+        "start": 119968,
+        "endInclusive": 120015,
+        "label": "Quick Charge release routine"
+      }
+    ],
+    "customItems": [
+      {
+        "id": "quick_charge",
+        "name": "Quick Charge",
+        "shortLabel": "QC",
+        "description": "Speeds up Charge Beam and Auto Charge buildup.",
+        "source": "patch",
+        "inventoryTracked": false,
+        "itemWordAddress": 0,
+        "bitMask": 0,
+        "iconX": 32,
+        "iconY": 128,
+        "category": "Beam",
+        "visiblePlmId": 63440,
+        "chozoPlmId": 63444,
+        "hiddenPlmId": 63448
+      }
+    ],
+    "configType": "quick_charge"
+  },
+  {
+    "file": "overcharge.ips",
+    "name": "Overcharge",
+    "description": "Adds a placeable upgrade that charges past full, turns the cannon flare silver-white, and boosts damage by a configurable multiplier. With Beam Ammo, the cost defaults to two rounds and can be adjusted.",
+    "resources": [
+      {
+        "namespace": "wram",
+        "start": 2550,
+        "endInclusive": 2551,
+        "label": "Saved Quick Charge and Overcharge acquisition",
+        "access": "shared",
+        "sharedGroup": "smedit_charge_upgrades"
+      },
+      {
+        "namespace": "sram",
+        "start": 7340132,
+        "endInclusive": 7340133,
+        "label": "Charge upgrades in save slot 1",
+        "access": "shared",
+        "sharedGroup": "smedit_charge_upgrades"
+      },
+      {
+        "namespace": "sram",
+        "start": 7341760,
+        "endInclusive": 7341761,
+        "label": "Charge upgrades in save slot 2",
+        "access": "shared",
+        "sharedGroup": "smedit_charge_upgrades"
+      },
+      {
+        "namespace": "sram",
+        "start": 7343388,
+        "endInclusive": 7343389,
+        "label": "Charge upgrades in save slot 3",
+        "access": "shared",
+        "sharedGroup": "smedit_charge_upgrades"
+      },
+      {
+        "namespace": "rom_hook",
+        "start": 45908,
+        "endInclusive": 45913,
+        "label": "Charge upgrades reset on new save file",
+        "access": "shared",
+        "sharedGroup": "smedit_charge_upgrades"
+      },
+      {
+        "namespace": "rom_hook",
+        "start": 538691,
+        "endInclusive": 538702,
+        "label": "Manual charge progression",
+        "access": "shared",
+        "sharedGroup": "smedit_charge_upgrades"
+      },
+      {
+        "namespace": "rom_region",
+        "start": 119296,
+        "endInclusive": 119551,
+        "label": "Manual and automatic charge progression routines",
+        "access": "shared",
+        "sharedGroup": "smedit_charge_upgrades"
+      },
+      {
+        "namespace": "rom_region",
+        "start": 163536,
+        "endInclusive": 163583,
+        "label": "Charge upgrade collection routine",
+        "access": "shared",
+        "sharedGroup": "smedit_charge_upgrades"
+      },
+      {
+        "namespace": "rom_region",
+        "start": 171242,
+        "endInclusive": 171245,
+        "label": "Quick Charge message definition",
+        "access": "shared",
+        "sharedGroup": "smedit_charge_upgrades"
+      },
+      {
+        "namespace": "rom_region",
+        "start": 171246,
+        "endInclusive": 171247,
+        "label": "Auto Charge message end and Quick Charge message pointer",
+        "access": "shared",
+        "sharedGroup": "smedit_auto_charge_message_end"
+      },
+      {
+        "namespace": "rom_region",
+        "start": 171248,
+        "endInclusive": 171259,
+        "label": "Overcharge definition and message end",
+        "access": "shared",
+        "sharedGroup": "smedit_charge_upgrades"
+      },
+      {
+        "namespace": "rom_hook",
+        "start": 164433,
+        "endInclusive": 164434,
+        "label": "Shared custom-item message initial-draw table pointer",
+        "access": "shared",
+        "sharedGroup": "smedit_custom_item_messages_v1"
+      },
+      {
+        "namespace": "rom_hook",
+        "start": 164437,
+        "endInclusive": 164438,
+        "label": "Shared custom-item message setup table pointer",
+        "access": "shared",
+        "sharedGroup": "smedit_custom_item_messages_v1"
+      },
+      {
+        "namespace": "rom_hook",
+        "start": 164594,
+        "endInclusive": 164595,
+        "label": "Shared custom-item message tilemap pointer",
+        "access": "shared",
+        "sharedGroup": "smedit_custom_item_messages_v1"
+      },
+      {
+        "namespace": "rom_hook",
+        "start": 164599,
+        "endInclusive": 164600,
+        "label": "Shared custom-item message length pointer",
+        "access": "shared",
+        "sharedGroup": "smedit_custom_item_messages_v1"
+      },
+      {
+        "namespace": "rom_region",
+        "start": 171008,
+        "endInclusive": 171199,
+        "label": "Shared custom-item message definition table",
+        "access": "shared",
+        "sharedGroup": "smedit_custom_item_messages_v1"
+      },
+      {
+        "namespace": "message_id",
+        "start": 41,
+        "endInclusive": 41,
+        "label": "Overcharge acquisition message"
+      },
+      {
+        "namespace": "plm_id",
+        "start": 65280,
+        "endInclusive": 65288,
+        "label": "Overcharge item PLMs"
+      },
+      {
+        "namespace": "rom_hook",
+        "start": 539106,
+        "endInclusive": 539109,
+        "label": "Overcharge shot damage and ammo cost"
+      },
+      {
+        "namespace": "rom_hook",
+        "start": 539807,
+        "endInclusive": 539810,
+        "label": "Overcharge cannon flare color"
+      },
+      {
+        "namespace": "rom_region",
+        "start": 119552,
+        "endInclusive": 119807,
+        "label": "Overcharge damage and color routines"
+      },
+      {
+        "namespace": "rom_region",
+        "start": 119936,
+        "endInclusive": 119937,
+        "label": "Overcharge damage percentage"
+      },
+      {
+        "namespace": "rom_region",
+        "start": 119938,
+        "endInclusive": 119939,
+        "label": "Overcharge ammo cost"
+      }
+    ],
+    "customItems": [
+      {
+        "id": "overcharge",
+        "name": "Overcharge",
+        "shortLabel": "OC",
+        "description": "Charges past full for a stronger shot and a silver-white cannon flare. An overcharged shot spends two rounds with Beam Ammo.",
+        "source": "patch",
+        "inventoryTracked": false,
+        "itemWordAddress": 0,
+        "bitMask": 0,
+        "iconX": 48,
+        "iconY": 128,
+        "category": "Beam",
+        "visiblePlmId": 65280,
+        "chozoPlmId": 65284,
+        "hiddenPlmId": 65288
+      }
+    ],
+    "configType": "overcharge"
   },
   {
     "file": "beam_ammo.ips",

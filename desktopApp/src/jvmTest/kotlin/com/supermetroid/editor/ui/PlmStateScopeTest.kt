@@ -55,6 +55,7 @@ class PlmStateScopeTest {
     }
     private fun fixture(project: SmEditProject = SmEditProject("test.sfc")): Pair<EditorState, RomParser> {
         val bytes = saveSourceTestRom()
+        bytes.fill(0xFF.toByte(), 0x207000, 0x208000) // Free space for an exported layout that no longer fits at the original pointer.
         val level = ByteArray(2 + 32 * 32 * 3).also { it[1] = 8 }
         LZ5Compressor.compress(level).copyInto(bytes, 0x200000)
         for (pc in listOf(0x791F8 + 18, 0x79300)) {
@@ -94,6 +95,80 @@ class PlmStateScopeTest {
         val built = RomParser(target)
         for (state in built.parseRoomStatesWithData(0x91F8)) assertTrue(built.parsePlmSet(state.plmSetPtr).containsAll(additions))
         assertFalse(editor.project.asmWorkspace.enabled, "ROM authoring must not silently enable ASM")
+    }
+
+    @Test fun `item history stays in order with tile edits when revisiting a room`() {
+        val (editor, parser) = fixture()
+        val roomId = editor.currentRoomId
+        val room = parser.readRoomHeader(roomId)!!
+        val item = RomParser.PlmEntry(0xEEDB, 12, 9, 0x60)
+        editor.setCurrentLayoutEditScope(LayoutEditScope.ALL_SHARING_STATES)
+        editor.setBrushForTest(TileBrush(tiles = listOf(listOf(1)), blockType = 8))
+        editor.beginStroke()
+        assertTrue(editor.paintAt(5, 8))
+        assertTrue(editor.endStroke("Paint first tile"))
+        editor.addPlm(item.id, item.x, item.y, item.param)
+        editor.beginStroke()
+        assertTrue(editor.paintAt(6, 8))
+        assertTrue(editor.endStroke("Paint second tile"))
+        val history = editor.undoStack.map { it.description }
+
+        editor.loadRoom(roomId, parser, room)
+        assertEquals(history, editor.undoStack.map { it.description })
+        assertTrue(editor.undo())
+        assertEquals(0, editor.readBlockWord(6, 8))
+        assertContains(editor.workingPlms, item)
+        assertTrue(editor.undo())
+        assertFalse(item in editor.workingPlms)
+        assertEquals(0x8001, editor.readBlockWord(5, 8))
+        assertTrue(editor.redo())
+        assertContains(editor.workingPlms, item)
+        assertTrue(editor.redo())
+        assertEquals(0x8001, editor.readBlockWord(6, 8))
+    }
+
+    @Test fun `reopened refill station undoes and redoes its layout and object in one step`() {
+        val (editor, _) = fixture()
+        val station = RomParser.BEAM_REFILL_STATION
+        val placement = RomParser.PlmEntry(station.plmId, 8, 8, station.defaultParam)
+        val room = editor.project.rooms.getValue("91F8")
+        val placingStateId = editor.currentPlmStateId()
+        val sibling = room.states.single { it.id != placingStateId }
+        val before = editor.workingLevelData!!.copyOf()
+        editor.setCurrentLayoutEditScope(LayoutEditScope.ALL_SHARING_STATES)
+        editor.placeStation(station, placement.x, placement.y)
+        assertContains(editor.workingPlms, placement)
+        assertTrue(editor.plmStateMembership(placement).allStates)
+        val stamped = editor.workingLevelData!!.copyOf()
+        assertFalse(stamped.contentEquals(before))
+
+        val json = Json { encodeDefaults = true }
+        val reopenedProject = json.decodeFromString<SmEditProject>(json.encodeToString(SmEditProject.serializer(), editor.project))
+        val (reopened, parser) = fixture(reopenedProject)
+        reopened.switchRoomState(sibling.id, parser)
+        assertContains(reopened.workingPlms, placement)
+        assertContentEquals(stamped, reopened.workingLevelData)
+        assertEquals(1, reopened.undoStack.size)
+
+        fun assertExported(placed: Boolean) {
+            val data = parser.getRomData().copyOf()
+            ProjectRoomExporter(reopened.project, parser, data).exportRooms()
+            val built = RomParser(data)
+            for (state in built.parseRoomStatesWithData(reopened.currentRoomId)) {
+                assertEquals(placed, placement in built.parsePlmSet(state.plmSetPtr))
+                assertContentEquals(if (placed) stamped else before, built.decompressLZ2(state.levelDataPtr))
+            }
+        }
+
+        assertTrue(reopened.undo())
+        assertFalse(placement in reopened.workingPlms)
+        assertContentEquals(before, reopened.workingLevelData)
+        assertTrue(reopened.undoStack.isEmpty())
+        assertExported(false)
+        assertTrue(reopened.redo())
+        assertContains(reopened.workingPlms, placement)
+        assertContentEquals(stamped, reopened.workingLevelData)
+        assertExported(true)
     }
 
     @Test fun `private placement stays private on recoloring and default deletion`() {
@@ -176,6 +251,30 @@ class PlmStateScopeTest {
             editor.switchRoomState(state.id, parser)
             assertEquals(edited, editor.scrollCommandsFor(editor.workingPlms.single { it.id == trigger.id }))
         }
+    }
+
+    @Test fun `save spawn edits stay reversible after switching states`() {
+        val (editor, parser) = fixture()
+        val room = editor.project.rooms.getValue("91F8")
+        val sibling = room.states.first { it.id != editor.currentPlmStateId() }
+        editor.addPlm(0xB76F, 8, 8, 0x8000)
+        val station = editor.workingPlms.single { it.id == 0xB76F }
+        val derived = room.saveStationSpawns.single()
+        editor.updateSaveStationSpawnFields(0, station.param and 0xFF, -32, 144, 256, 0, parser)
+        val manual = room.saveStationSpawns.single()
+        assertNotEquals(derived, manual)
+
+        editor.switchRoomState(sibling.id, parser)
+        assertTrue(editor.undo())
+        assertEquals(listOf(derived), room.saveStationSpawns)
+        assertContains(editor.workingPlms, station)
+        assertTrue(editor.undo())
+        assertTrue(room.saveStationSpawns.isEmpty())
+        assertFalse(station in editor.workingPlms)
+        assertTrue(editor.redo())
+        assertTrue(editor.redo())
+        assertEquals(listOf(manual), room.saveStationSpawns)
+        assertContains(editor.workingPlms, station)
     }
 
     @Test fun `scroll placement rejects detached extensions and duplicate screen writes before mutation`() {

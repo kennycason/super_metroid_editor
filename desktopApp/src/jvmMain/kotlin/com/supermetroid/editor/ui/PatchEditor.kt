@@ -54,6 +54,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
@@ -78,6 +79,7 @@ import com.supermetroid.editor.data.RoomRepository
 import com.supermetroid.editor.data.SmPatch
 import com.supermetroid.editor.rom.AutoChargePatch
 import com.supermetroid.editor.rom.BeamAmmoPatch
+import com.supermetroid.editor.rom.ChargeUpgradesPatch
 import com.supermetroid.editor.rom.EnvironmentalDamagePatch
 import com.supermetroid.editor.rom.GtCodePatch
 import com.supermetroid.editor.rom.LongBeamPatch
@@ -491,6 +493,7 @@ fun PatchEditorCanvas(
             BeamAmmoPatch.CONFIG_TYPE -> BeamAmmoConfig(patch, editorState, Modifier.weight(1f).fillMaxWidth())
             LongBeamPatch.CONFIG_TYPE -> LongBeamConfig(patch, editorState, Modifier.weight(1f).fillMaxWidth())
             AutoChargePatch.CONFIG_TYPE -> AutoChargeConfig(patch, editorState, Modifier.weight(1f).fillMaxWidth())
+            in ChargeUpgradesPatch.configTypes -> ChargeUpgradeConfig(patch, editorState, Modifier.weight(1f).fillMaxWidth())
             GtCodePatch.CONFIG_TYPE -> GtCodeConfig(patch, editorState, Modifier.weight(1f).fillMaxWidth())
             "boss_stats" -> BossStatsEditor(patch, editorState, romParser, Modifier.weight(1f).fillMaxWidth(), onNavigateToAsm)
             "phantoon" -> PhantoonEditor(patch, editorState, romParser, Modifier.weight(1f).fillMaxWidth())
@@ -615,6 +618,47 @@ private fun AutoChargeConfig(patch: SmPatch, editor: EditorState, modifier: Modi
             editor.setPatchConfigData(patch.id, AutoChargePatch.SHOW_IN_PAUSE, if (it) 1 else 0)
         })
         Text("Place the Auto Charge item to let Samus charge her selected beam between shots. Press Shot to fire at the current charge level.")
+    }
+}
+
+@Composable
+@OptIn(ExperimentalLayoutApi::class)
+private fun ChargeUpgradeConfig(patch: SmPatch, editor: EditorState, modifier: Modifier) {
+    val upgrade = requireNotNull(ChargeUpgradesPatch.forPatch(patch.id))
+    val quickCharge = upgrade == ChargeUpgradesPatch.Upgrade.QUICK_CHARGE
+    val primary = upgrade.primarySetting
+    val preview = remember(patch.id, editor.patchVersion) { runCatching { ChargeUpgradesPatch.writes(patch) } }
+    Column(modifier) {
+        FlowRow(
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            PatchIntegerField(
+                if (quickCharge) "Frames to full charge" else "Damage multiplier (%)",
+                primary.value(patch), primary.range.first, primary.range.last,
+            ) { editor.setPatchConfigData(patch.id, primary.key, it) }
+            if (!quickCharge) {
+                val cost = ChargeUpgradesPatch.overchargeAmmoCost
+                PatchIntegerField("Beam ammo cost", cost.value(patch), cost.range.first, cost.range.last) {
+                    editor.setPatchConfigData(patch.id, cost.key, it)
+                }
+            }
+            Text(
+                if (quickCharge) "Default 40 frames. Vanilla takes 60 frames. At 600 frames, full charge takes about 10 seconds."
+                else "Defaults to 150% damage and 2 rounds with Beam Ammo. If you have fewer rounds, the shot fires at regular charge.",
+                modifier = Modifier.align(Alignment.CenterVertically),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = LocalEditorTheme.current.fontSize.value.detail,
+            )
+        }
+        Divider()
+        val writes = preview.getOrNull()
+        if (writes != null) {
+            PatchHexEditor(patch, editor, Modifier.weight(1f).fillMaxWidth(), previewWrites = writes)
+        } else {
+            Text(preview.exceptionOrNull()?.message.orEmpty(), Modifier.padding(12.dp), color = MaterialTheme.colorScheme.error)
+        }
     }
 }
 
@@ -769,13 +813,15 @@ private fun PatchIntegerField(
         value = text,
         onValueChange = { input ->
             val amount = input.toIntOrNull()
-            if (input.isEmpty() || input.all { it in '0'..'9' } && amount != null && amount in minimum..maximum) {
+            if (input.isEmpty() || input.all { it in '0'..'9' } && amount != null && amount <= maximum) {
                 text = input
-                amount?.let(onChange)
+                if (amount != null && amount >= minimum) onChange(amount)
             }
         },
         label = if (showLimits) "$label ($minimum–$maximum)" else label,
-        modifier = modifier,
+        modifier = modifier.onFocusChanged {
+            if (!it.hasFocus && (text.toIntOrNull() ?: -1) !in minimum..maximum) text = value.toString()
+        },
         singleLine = true,
     )
 }
@@ -1263,9 +1309,14 @@ private enum class PatchWriteViewMode {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun PatchHexEditor(patch: SmPatch, editorState: EditorState, modifier: Modifier) {
-    var rawText by remember(patch.id, editorState.patchVersion) {
-        mutableStateOf(writesToText(patch.writes))
+private fun PatchHexEditor(
+    patch: SmPatch,
+    editorState: EditorState,
+    modifier: Modifier,
+    previewWrites: List<PatchWrite>? = null,
+) {
+    var rawText by remember(patch.id, editorState.patchVersion, previewWrites) {
+        mutableStateOf(writesToText(previewWrites ?: patch.writes))
     }
     var parseError by remember(patch.id) { mutableStateOf<String?>(null) }
     var viewMode by remember(patch.id) { mutableStateOf(PatchWriteViewMode.ASM) }
@@ -1283,7 +1334,7 @@ private fun PatchHexEditor(patch: SmPatch, editorState: EditorState, modifier: M
     }
 
     Column(modifier = modifier.padding(12.dp)) {
-        if (viewMode == PatchWriteViewMode.HEX) {
+        if (viewMode == PatchWriteViewMode.HEX && previewWrites == null) {
             Text(
                 "Format: one record per line — OFFSET: BB BB BB ...  (hex values, offset is PC file address)",
                 fontSize = LocalEditorTheme.current.fontSize.value.body,
@@ -1295,7 +1346,7 @@ private fun PatchHexEditor(patch: SmPatch, editorState: EditorState, modifier: M
                 fontFamily = FontFamily.Monospace,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-        } else {
+        } else if (viewMode == PatchWriteViewMode.ASM) {
             Text(
                 "Read-only 65816 disassembly generated from the current hex text. Addresses use headerless LoROM mapping.",
                 fontSize = LocalEditorTheme.current.fontSize.value.body,
@@ -1306,6 +1357,12 @@ private fun PatchHexEditor(patch: SmPatch, editorState: EditorState, modifier: M
                 fontSize = LocalEditorTheme.current.fontSize.value.body,
                 fontFamily = FontFamily.Monospace,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        } else {
+            Text(
+                "Generated bytes for the current settings. Offsets are headerless ROM file addresses.",
+                fontSize = LocalEditorTheme.current.fontSize.value.body,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
         Spacer(Modifier.height(8.dp))
@@ -1330,7 +1387,7 @@ private fun PatchHexEditor(patch: SmPatch, editorState: EditorState, modifier: M
 
             Spacer(Modifier.weight(1f))
 
-            if (viewMode == PatchWriteViewMode.HEX) {
+            if (viewMode == PatchWriteViewMode.HEX && previewWrites == null) {
                 Button(
                     onClick = {
                         val result = parseText(rawText)
@@ -1380,12 +1437,12 @@ private fun PatchHexEditor(patch: SmPatch, editorState: EditorState, modifier: M
             BasicTextField(
                 value = if (viewMode == PatchWriteViewMode.HEX) rawText else asmText,
                 onValueChange = {
-                    if (viewMode == PatchWriteViewMode.HEX) {
+                    if (viewMode == PatchWriteViewMode.HEX && previewWrites == null) {
                         rawText = it
                         parseError = null
                     }
                 },
-                readOnly = viewMode == PatchWriteViewMode.ASM,
+                readOnly = viewMode == PatchWriteViewMode.ASM || previewWrites != null,
                 textStyle = TextStyle(
                     fontSize = LocalEditorTheme.current.fontSize.value.heading,
                     fontFamily = FontFamily.Monospace,

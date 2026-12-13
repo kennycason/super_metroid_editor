@@ -8,6 +8,7 @@ import com.supermetroid.editor.rom.EnvironmentalDamagePatch
 import com.supermetroid.editor.rom.BabyMetroidPatch
 import com.supermetroid.editor.rom.BeamAmmoPatch
 import com.supermetroid.editor.rom.AutoChargePatch
+import com.supermetroid.editor.rom.ChargeUpgradesPatch
 import com.supermetroid.editor.rom.GtCodePatch
 import com.supermetroid.editor.rom.LongBeamPatch
 import com.supermetroid.editor.rom.RoomNamePauseMapPatch
@@ -134,7 +135,7 @@ object SmeditPatchCatalog {
             AutoChargePatch.CONFIG_TYPE,
             GtCodePatch.CONFIG_TYPE,
             EnvironmentalDamagePatch.CONFIG_TYPE,
-        ) + HEADLESS_BOSS_BEHAVIOR_CONFIG_TYPES
+        ) + ChargeUpgradesPatch.configTypes + HEADLESS_BOSS_BEHAVIOR_CONFIG_TYPES
 
     fun configSchemas(): List<SmeditConfigSchema> =
         listOf(
@@ -159,7 +160,7 @@ object SmeditPatchCatalog {
             controllerConfigSchema(),
             babyMetroidSchema(),
             environmentalDamageSchema(),
-        ) + HEADLESS_BOSS_BEHAVIOR_DEFINITIONS.map(::bossBehaviorSchema)
+        ) + chargeUpgradeSchemas() + HEADLESS_BOSS_BEHAVIOR_DEFINITIONS.map(::bossBehaviorSchema)
 
     fun configSchema(key: String): SmeditConfigSchema? {
         val resolvedKey = resolvePatchKey(key)
@@ -829,6 +830,36 @@ object SmeditPatchCatalog {
             requiresRom = false,
             fields = listOf(intField(AutoChargePatch.SHOW_IN_PAUSE, "Show Above Charge Beam", 0, 1, 0)),
         )
+
+    private fun chargeUpgradeSchemas(): List<SmeditConfigSchema> = ChargeUpgradesPatch.Upgrade.entries.map { upgrade ->
+        val quickCharge = upgrade == ChargeUpgradesPatch.Upgrade.QUICK_CHARGE
+        val description = if (quickCharge) "Frames to reach full charge after obtaining Quick Charge."
+            else "Overcharged shot damage as a percentage of a regular charged shot."
+        val primary = upgrade.primarySetting
+        val cost = ChargeUpgradesPatch.overchargeAmmoCost
+        SmeditConfigSchema(
+            configType = upgrade.configType,
+            patchId = upgrade.patchId,
+            name = if (quickCharge) "Quick Charge" else "Overcharge",
+            description = description,
+            headlessSupported = true,
+            supportsPatchOnly = true,
+            requiresRom = false,
+            fields = listOf(intField(
+                primary.key,
+                if (quickCharge) "Frames to Full Charge" else "Damage Multiplier",
+                primary.range.first,
+                primary.range.last,
+                primary.defaultValue,
+                description = description,
+                unit = if (quickCharge) "frames" else "%",
+            )) + if (quickCharge) emptyList() else listOf(intField(
+                cost.key, "Beam Ammo Cost", cost.range.first, cost.range.last, cost.defaultValue,
+                description = "Total rounds per overcharged shot when Beam Ammo is enabled. With fewer rounds, firing uses a regular charged shot.",
+                unit = "rounds",
+            )),
+        )
+    }
 
     private fun gtCodeSchema(): SmeditConfigSchema =
         SmeditConfigSchema(

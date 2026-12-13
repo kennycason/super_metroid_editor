@@ -5,6 +5,7 @@ import com.supermetroid.editor.asm.DATA_PATCH_DEFINITIONS
 import com.supermetroid.editor.asm.DATA_PATCH_TYPES
 import com.supermetroid.editor.rom.ControllerBindings
 import com.supermetroid.editor.rom.BabyMetroidPatch
+import com.supermetroid.editor.rom.ChargeUpgradesPatch
 import com.supermetroid.editor.rom.EnvironmentalDamagePatch
 import com.supermetroid.editor.rom.RomParser
 import com.supermetroid.editor.rom.RoomNamePauseMapPatch
@@ -90,6 +91,9 @@ internal fun patchSettingsDifferFromBaseline(patch: SmPatch, parser: RomParser?)
         KRAID_CONFIG_TYPE -> ALL_KRAID_FIELDS.associate { it.key to (readKraidFromRom(parser, it) ?: it.defaultValue) }
         "boss_defeated" -> data.keys.associateWith { 0 }
         RoomNamePauseMapPatch.CONFIG_TYPE -> mapOf(RoomNamePauseMapPatch.CONFIG_ALIGNMENT_KEY to RoomNamePauseMapPatch.RoomNameAlignment.CENTER.configValue)
+        in ChargeUpgradesPatch.configTypes -> ChargeUpgradesPatch.forPatch(patch.id)?.let {
+            it.settings.associate { setting -> setting.key to setting.defaultValue }
+        }.orEmpty()
         "enemy_stats" -> ENEMY_DEFS.flatMap { enemy -> listOf(
             "${enemy.key}_hp" to (word((0xA00000 or enemy.speciesId) + 4) ?: enemy.defaultHp),
             "${enemy.key}_dmg" to (word((0xA00000 or enemy.speciesId) + 6) ?: enemy.defaultDamage)) }.toMap()

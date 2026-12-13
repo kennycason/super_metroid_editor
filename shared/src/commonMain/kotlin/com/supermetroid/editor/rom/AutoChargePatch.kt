@@ -56,6 +56,10 @@ object AutoChargePatch {
 
     fun showsInPause(patch: SmPatch): Boolean = patch.configData?.get(SHOW_IN_PAUSE) == 1
 
+    fun refreshBundleResources(patch: SmPatch, bundle: SmPatch) {
+        if (patch.id == PATCH_ID) patch.resources.addAll(bundle.resources.filterNot(patch.resources::contains))
+    }
+
     fun resources(patch: SmPatch): List<PatchResourceClaim> =
         if (showsInPause(patch)) patch.resources + pauseResources else patch.resources
 

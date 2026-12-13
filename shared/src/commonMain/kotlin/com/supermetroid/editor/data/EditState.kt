@@ -49,6 +49,32 @@ data class EditOperation(
     val fxAfter: FxChange? = null,
     @Transient val doorConnectionReset: DoorConnectionReset? = null,
     @Transient val libraryBackgroundChange: LibraryBackgroundChange? = null,
+    /** Layout and object records from the same gesture share this sequence number. */
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val historyOrder: Long? = null,
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val plmHistory: RoomPlmHistory? = null,
+) {
+    fun hasNonLayoutChanges(): Boolean =
+        plmHistory != null || plmAdds.isNotEmpty() || plmRemoves.isNotEmpty() || enemyAdds.isNotEmpty() ||
+            enemyRemoves.isNotEmpty() || enemyUpdates.isNotEmpty() || scrollEdits.isNotEmpty() ||
+            stateDataBefore != null || stateDataAfter != null || fxBefore != null || fxAfter != null
+}
+
+/** [stateId] identifies the state holding the history record. Room-wide records use null. */
+@Serializable
+data class RoomPlmHistory(val stateId: String?, val before: RoomPlmHistorySnapshot, val after: RoomPlmHistorySnapshot)
+
+/** Only resources changed by the operation are included. Empty lists represent cleared resources. */
+@Serializable
+data class RoomPlmHistorySnapshot(
+    val commonChanges: List<PlmChange>? = null,
+    val stateChanges: Map<String, List<PlmChange>> = emptyMap(),
+    val saveSpawns: List<SaveStationSpawnChange>? = null,
+    val commonScrollCommands: Map<String, List<ScrollCommand>>? = null,
+    val stateScrollCommands: Map<String, Map<String, List<ScrollCommand>>> = emptyMap(),
 )
 
 data class DoorConnectionReset(val roomId: Int, val doorDefPtr: Int, val previousChanges: List<DoorChange>)

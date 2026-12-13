@@ -1,6 +1,7 @@
 ; Auto Charge uses vanilla fire and charge animation handlers. The builder
 ; packages the optional pause controls separately from the gameplay hooks.
 lorom
+incsrc "charge_upgrades.inc"
 
 !state = $09F4
 !active = $0A1A
@@ -168,6 +169,23 @@ CheckAutoChargeCannon:
     rts
 warnpc $84F1D0
 
+org $84F1D0
+BuildAutomaticCharge:
+    lda.l !chargeUpgradeTagAddress
+    cmp.w #!chargeUpgradeHookTag
+    bne .native
+    jsl !advanceAutomaticCharge
+    jml $90B885
+.native:
+    lda.w !flare
+    cmp.l !chargeThreshold
+    bcs .return
+    inc
+    sta.w !flare
+.return:
+    jml $90B885
+warnpc $84F200
+
 org $84F8E0
 InitializeAutoCharge:
     stz.w !state
@@ -207,11 +225,7 @@ AutoChargeBeamInput:
 .charged:
     jml $90B86D
 .buildCharge:
-    lda.w !flare
-    cmp.l !chargeThreshold
-    bcs .return
-    inc
-    sta.w !flare
+    jmp BuildAutomaticCharge
 .return:
     jml $90B885
 .native:

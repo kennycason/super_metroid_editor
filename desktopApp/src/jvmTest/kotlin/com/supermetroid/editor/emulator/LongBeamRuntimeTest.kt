@@ -353,6 +353,201 @@ class LongBeamRuntimeTest {
         }
     }
 
+    @Test
+    fun `quick charge and overcharge stack with manual and automatic beam charging`() {
+        val (base, corePath) = fixtures()
+        val enabled = setOf("bundled_quick_charge", "bundled_overcharge", AutoChargePatch.PATCH_ID, LongBeamPatch.PATCH_ID,
+            "bundled_beam_ammo", "bundled_beam_ammo_hud", "bundled_skip_intro", "bundled_spazer_plasma")
+        val project = SmEditProject(romPath = base.path, patches = PatchRepository.loadBundledPatches()
+            .filter { it.id in enabled }.onEach { it.enabled = true }.toMutableList())
+        val parser = RomParser(base.readBytes())
+        val editor = EditorState().apply {
+            testMode = true
+            initForProject(File(temporary, "charge-upgrades.smedit"), project)
+            loadRoom(LANDING_SITE, parser, assertNotNull(parser.readRoomHeader(LANDING_SITE)))
+            addPlm(0xF7D0, 67, 76, 0, ItemStateScope.ALL_STATES)
+            addPlm(0xFF00, 76, 76, 0, ItemStateScope.ALL_STATES)
+            setPatchConfigData(LongBeamPatch.PATCH_ID, LongBeamPatch.RANGE_PIXELS, SHORT_RANGE)
+        }
+        // Exercise a direct build from a project saved before the newest shared message claim.
+        assertTrue(project.patches.single { it.id == AutoChargePatch.PATCH_ID }.resources.removeAll {
+            it.sharedGroup == "smedit_auto_charge_message_end"
+        })
+        val logs = mutableListOf<String>()
+        val build = assertNotNull(ProjectFileService.buildRom(editor.project, parser, logs::add, logs::add), logs.joinToString("\n"))
+        val rom = File(temporary, "charge-upgrades.sfc").apply { writeBytes(build.resultRom) }
+        withGame(rom, corePath) { core ->
+            assertEquals(0, word(core, CHARGE_UPGRADES))
+            val shipX = word(core, SAMUS_X)
+            val shipY = word(core, SAMUS_Y)
+            collectPickup(core, 76, "Overcharge", 0x84FED0, 0x29)
+            assertEquals(CHARGE_TAG or 2, word(core, CHARGE_UPGRADES))
+            collectPickup(core, 67, "Quick Charge", 0x84FED0, 0x28)
+            assertEquals(CHARGE_TAG or 3, word(core, CHARGE_UPGRADES))
+            prepareToShoot(core)
+            writeWord(core, 0x09A6, 0x1000)
+            writeWord(core, FLARE, 0)
+            val ready = core.serializeState()
+
+            writeWord(core, CHARGE_UPGRADES, CHARGE_TAG or 2)
+            frames(core, 42, X_BUTTON)
+            assertEquals(42, word(core, FLARE), "Overcharge alone keeps the native charge speed")
+
+            core.unserializeState(ready)
+            frames(core, 40, X_BUTTON)
+            assertEquals(60, word(core, FLARE), "Quick Charge reaches full after the default 40 frames")
+            val normalDamage = chargedShotDamage(core)
+            assertEquals(28, word(core, 0x09EC), "The initial and regular charged shots each cost one round")
+
+            core.unserializeState(ready)
+            frames(core, 72, X_BUTTON)
+            assertTrue(word(core, FLARE) >= 100, "Holding Shot reaches overcharge")
+            assertEquals(normalDamage + normalDamage / 2, chargedShotDamage(core))
+            assertEquals(27, word(core, 0x09EC), "The initial shot and overcharged shot cost three rounds total")
+
+            core.unserializeState(ready)
+            writeWord(core, AUTO_CHARGE_OWNED, 0x4143)
+            writeWord(core, 0x09A6, 0) // Auto Charge supplies the charge even without the native item.
+            frames(core, 40)
+            assertEquals(60, word(core, FLARE))
+            assertEquals(0x0C00, chargeFlarePalette(core))
+            frames(core, 35)
+            assertEquals(100, word(core, FLARE), "Auto Charge holds the Overcharge level")
+            assertEquals(0x0000, chargeFlarePalette(core), "Overcharge uses the white flash palette")
+            val overcharged = core.serializeState()
+
+            assertEquals(normalDamage + normalDamage / 2, chargedShotDamage(core, automatic = true))
+            assertEquals(28, word(core, 0x09EC))
+            reach(core, 0x90BA32)
+            assertEquals(SHORT_RANGE, measureProjectileTravel(core).first, "Overcharge uses the configured beam range")
+
+            core.unserializeState(overcharged)
+            writeWord(core, 0x09EC, 1)
+            assertEquals(0x0C00, chargeFlarePalette(core), "The overcharge cue needs two available rounds")
+            assertEquals(normalDamage, chargedShotDamage(core, automatic = true))
+            assertEquals(0, word(core, 0x09EC))
+            frames(core, 90)
+            assertEquals(0, word(core, FLARE))
+
+            core.unserializeState(ready)
+            val saveRam = saveAtShip(core, shipX, shipY)
+            assertEquals(CHARGE_TAG or 3, readWord(saveRam, 0x64))
+            assertTrue(core.loadGame(rom.path))
+            assertTrue(core.writeSaveRam(saveRam))
+            enterLandingSite(core)
+            assertEquals(CHARGE_TAG or 3, word(core, CHARGE_UPGRADES))
+        }
+    }
+
+    @Test
+    fun `minimum quick charge time and a one round Overcharge work in a desktop export`() {
+        withConfiguredChargeUpgrades(chargeFrames = 2, damagePercent = 237, ammoCost = 1) { core ->
+            val ready = core.serializeState()
+            writeWord(core, 0x09A6, 0x1000)
+            frames(core, 1, X_BUTTON)
+            assertEquals(1, word(core, FLARE))
+            frames(core, 1, X_BUTTON)
+            assertEquals(60, word(core, FLARE))
+            assertTrue(word(core, 0x0CCC) and 0xFF > 0, "The initial shot is still cooling down")
+            val normalDamage = chargedShotDamage(core)
+            assertEquals(28, word(core, 0x09EC), "Early release waits for the shot cooldown")
+
+            core.unserializeState(ready)
+            writeWord(core, AUTO_CHARGE_OWNED, 0x4143)
+            frames(core, 2)
+            assertEquals(60, word(core, FLARE))
+            frames(core, 14)
+            assertTrue(word(core, FLARE) in 61..99)
+            frames(core, 1)
+            assertEquals(100, word(core, FLARE))
+            writeWord(core, 0x09EC, 1)
+            assertEquals(0x0000, chargeFlarePalette(core), "One round is enough for the Overcharge cue")
+            assertEquals(normalDamage * 237 / 100, chargedShotDamage(core, automatic = true))
+            assertEquals(0, word(core, 0x09EC))
+        }
+    }
+
+    @Test
+    fun `charge can take ten times as long and deal ten times the damage`() {
+        withConfiguredChargeUpgrades(chargeFrames = 600, damagePercent = 1000, ammoCost = 4) { core ->
+            val ready = core.serializeState()
+            writeWord(core, 0x09A6, 0x1000)
+            frames(core, 599, X_BUTTON)
+            assertEquals(59, word(core, FLARE))
+            frames(core, 1, X_BUTTON)
+            assertEquals(60, word(core, FLARE))
+            val normalDamage = chargedShotDamage(core)
+            assertEquals(28, word(core, 0x09EC), "A slow charge still fires only one initial shot")
+
+            core.unserializeState(ready)
+            writeWord(core, AUTO_CHARGE_OWNED, 0x4143)
+            frames(core, 599)
+            assertEquals(59, word(core, FLARE))
+            frames(core, 1)
+            assertEquals(60, word(core, FLARE))
+            frames(core, 399)
+            assertEquals(99, word(core, FLARE))
+            frames(core, 1)
+            assertEquals(100, word(core, FLARE))
+            val overcharged = core.serializeState()
+
+            writeWord(core, 0x09EC, 3)
+            assertEquals(0x0C00, chargeFlarePalette(core))
+            assertEquals(normalDamage, chargedShotDamage(core, automatic = true))
+            assertEquals(2, word(core, 0x09EC), "Fallback fires a regular charged shot for one round")
+
+            core.unserializeState(overcharged)
+            writeWord(core, 0x09EC, 4)
+            assertEquals(0x0000, chargeFlarePalette(core))
+            assertEquals(normalDamage * 10, chargedShotDamage(core, automatic = true))
+            assertEquals(0, word(core, 0x09EC), "The configured cost includes the round already spent on the shot")
+        }
+    }
+
+    private fun withConfiguredChargeUpgrades(chargeFrames: Int, damagePercent: Int, ammoCost: Int, test: (LibretroCore) -> Unit) {
+        val (base, corePath) = fixtures()
+        val enabled = setOf("bundled_quick_charge", "bundled_overcharge", AutoChargePatch.PATCH_ID, "bundled_beam_ammo", "bundled_skip_intro")
+        val project = SmEditProject(romPath = base.path, patches = PatchRepository.loadBundledPatches()
+            .filter { it.id in enabled }.onEach { it.enabled = true }.toMutableList())
+        val editor = EditorState().apply {
+            testMode = true
+            initForProject(File(temporary, "custom-charge-settings.smedit"), project)
+            setPatchConfigData("bundled_quick_charge", "charge_frames", chargeFrames)
+            setPatchConfigData("bundled_overcharge", "damage_percent", damagePercent)
+            setPatchConfigData("bundled_overcharge", "ammo_cost", ammoCost)
+        }
+        val logs = mutableListOf<String>()
+        val build = assertNotNull(
+            ProjectFileService.buildRom(editor.project, RomParser(base.readBytes()), logs::add, logs::add),
+            logs.joinToString("\n"),
+        )
+        val rom = File(temporary, "custom-charge-settings.sfc").apply { writeBytes(build.resultRom) }
+        withGame(rom, corePath) { core ->
+            prepareToShoot(core)
+            writeWord(core, CHARGE_UPGRADES, CHARGE_TAG or 3)
+            test(core)
+        }
+    }
+
+    private fun chargedShotDamage(core: LibretroCore, automatic: Boolean = false): Int {
+        if (automatic) input(core, X_BUTTON) else input(core)
+        val initialized = core.runUntil(listOf(0x90B9E6), 10_000_000, 60)
+        input(core)
+        assertEquals(DebugHaltReason.BREAKPOINT, initialized.haltReason)
+        return word(core, 0x0C2C + initialized.cpu.x)
+    }
+
+    private fun chargeFlarePalette(core: LibretroCore): Int {
+        repeat(12) {
+            val draw = core.runUntil(listOf(0x90BC9F), 10_000_000, 60)
+            assertEquals(DebugHaltReason.BREAKPOINT, draw.haltReason)
+            val slot = word(core, 0x0590)
+            reach(core, 0x90BCA3)
+            if (draw.cpu.a < 0x001E) return word(core, 0x0372 + slot) and 0x0E00
+        }
+        error("The cannon flare was not drawn")
+    }
+
     private fun openEquipment(core: LibretroCore) {
         frames(core, 1, START)
         frames(core, 45)
@@ -579,6 +774,10 @@ class LongBeamRuntimeTest {
             input(core, X_BUTTON, *aim)
         }
         reach(core, fireHook)
+        return measureProjectileTravel(core)
+    }
+
+    private fun measureProjectileTravel(core: LibretroCore): Pair<Int, Int> {
         val slot = word(core, 0x0DDE)
         val originX = word(core, 0x0B64 + slot)
         val originY = word(core, 0x0B78 + slot)
@@ -625,6 +824,8 @@ class LongBeamRuntimeTest {
         const val SHORT_RANGE = 56
         const val ACQUIRED = 0x09F2
         const val AUTO_CHARGE_OWNED = 0x09F4
+        const val CHARGE_UPGRADES = 0x09F6
+        const val CHARGE_TAG = 0x4350
         const val EQUIPMENT_SELECTION = 0x0755
         const val AUTO_CHARGE_ROW = 0x0501
         const val FLARE = 0x0CD0

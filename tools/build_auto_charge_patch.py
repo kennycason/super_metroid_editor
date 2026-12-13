@@ -117,7 +117,7 @@ def main() -> None:
         parser.error("Use the vanilla Super Metroid (Japan, USA) ROM.")
 
     game = assemble(base, args.asar, "auto_charge", GAME_HOOKS, (
-        (0x84F0C0, 0x40), (0x84F100, 0xD0), (0x84F8E0, 0x120), (0x90FFE4, 0x18),
+        (0x84F0C0, 0x40), (0x84F100, 0xD0), (0x84F1D0, 0x30), (0x84F8E0, 0x120), (0x90FFE4, 0x18),
     ))
     frames = item_frames(base)
     plms = build_morph_item_plms(base, 0xF000, 0xF0C0, 0xFE00, b"\0\0\0")

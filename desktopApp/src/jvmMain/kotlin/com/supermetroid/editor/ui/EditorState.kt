@@ -87,6 +87,8 @@ import com.supermetroid.editor.data.EnemyUpdate
 import com.supermetroid.editor.data.MusicTrackEdit
 import com.supermetroid.editor.data.Room
 import com.supermetroid.editor.data.RoomEdits
+import com.supermetroid.editor.data.RoomPlmHistory
+import com.supermetroid.editor.data.RoomPlmHistorySnapshot
 import com.supermetroid.editor.data.RoomStateEdits
 import com.supermetroid.editor.data.ProjectRoomStateCondition
 import com.supermetroid.editor.data.ProjectRomBuildMode
@@ -462,8 +464,8 @@ private data class ItemScopeSnapshot(
 )
 
 private data class ItemScopeUndo(
-    val before: ItemScopeSnapshot,
-    val after: ItemScopeSnapshot,
+    val before: List<RomParser.PlmEntry>,
+    val after: List<RomParser.PlmEntry>,
 )
 
 class EditorState(
@@ -508,6 +510,7 @@ class EditorState(
 
     val undoStack = mutableListOf<EditOperation>()
     val redoStack = mutableListOf<EditOperation>()
+    private var roomHistoryOrder = 0L
     var undoVersion by mutableStateOf(0)
         private set
     private sealed interface NativeSpriteSourceUndo {
@@ -558,7 +561,8 @@ class EditorState(
     private val pendingPositions = mutableSetOf<Long>()
     private val pendingPlmAdds = mutableListOf<PlmChange>()
     private val pendingPlmRemoves = mutableListOf<PlmChange>()
-    private var pendingAllStateItemBefore: ItemScopeSnapshot? = null
+    private var pendingItemBefore: ItemScopeSnapshot? = null
+    private var pendingItemScope: ItemStateScope? = null
     private var pendingPlmGeometry: ByteArray? = null
     private data class SourcePatternStroke(
         val owner: SmEditProject,
@@ -7354,6 +7358,10 @@ class EditorState(
     }
 
     private fun resetForLoadedProject(seedPatches: Boolean) {
+        roomHistoryOrder = project.rooms.values.asSequence().flatMap { room ->
+            room.operations.asSequence() + room.states.asSequence().flatMap { it.operations.asSequence() } +
+                room.levelResourceOperations.values.asSequence().flatten()
+        }.mapNotNull { it.historyOrder }.maxOrNull() ?: 0L
         fastDoorsBridge = null
         armedSharedDoors.clear()
         asmPlmSourceBridge = null
@@ -7430,7 +7438,8 @@ class EditorState(
         pendingPositions.clear()
         pendingPlmAdds.clear()
         pendingPlmRemoves.clear()
-        pendingAllStateItemBefore = null
+        pendingItemBefore = null
+        pendingItemScope = null
         pendingPlmGeometry = null
         pendingSourcePattern = null
         itemScopeSnapshots.clear()
@@ -7614,7 +7623,8 @@ class EditorState(
         undoVersion++
         pendingEdits.clear()
         pendingPositions.clear()
-        pendingAllStateItemBefore = null
+        pendingItemBefore = null
+        pendingItemScope = null
         pendingPlmGeometry = null
         pendingSourcePattern = null
         itemScopeSnapshots.clear()
@@ -7785,15 +7795,11 @@ class EditorState(
         return roomEdits.levelResourceOperations.getOrPut(state.resources.level) { mutableListOf() }
     }
 
-    private fun EditOperation.hasNonLayoutChanges(): Boolean =
-        plmAdds.isNotEmpty() || plmRemoves.isNotEmpty() || enemyAdds.isNotEmpty() ||
-            enemyRemoves.isNotEmpty() || enemyUpdates.isNotEmpty() || scrollEdits.isNotEmpty() ||
-            stateDataBefore != null || stateDataAfter != null || fxBefore != null || fxAfter != null
-
     private fun EditOperation.tileOnly(): EditOperation = copy(
         plmAdds = emptyList(),
         plmRemoves = emptyList(),
         itemScope = null,
+        plmHistory = null,
         enemyAdds = emptyList(),
         enemyRemoves = emptyList(),
         enemyUpdates = emptyList(),
@@ -7806,6 +7812,11 @@ class EditorState(
 
     private fun EditOperation.nonLayoutOnly(): EditOperation = copy(edits = emptyList())
 
+    private fun historyOperations(room: RoomEdits, state: RoomStateEdits?, operation: EditOperation): MutableList<EditOperation> =
+        operation.plmHistory?.let { history ->
+            history.stateId?.let(room::stateEditsForId)?.operations ?: room.operations
+        } ?: (state?.operations ?: room.operations)
+
     /** Keep resource-owned tile edits separate from state-owned objects/effects in mixed actions. */
     private fun recordOperationForCurrentScope(operation: EditOperation) {
         val roomEdits = project.getOrCreateRoom(currentRoomId)
@@ -7814,9 +7825,9 @@ class EditorState(
             roomEdits.levelResourceOperations
                 .getOrPut(state.resources.level) { mutableListOf() }
                 .add(operation.tileOnly())
-            if (operation.hasNonLayoutChanges()) state.operations.add(operation.nonLayoutOnly())
+            if (operation.hasNonLayoutChanges()) historyOperations(roomEdits, state, operation).add(operation.nonLayoutOnly())
         } else {
-            (state?.operations ?: roomEdits.operations).add(operation)
+            historyOperations(roomEdits, state, operation).add(operation)
         }
     }
 
@@ -7831,11 +7842,13 @@ class EditorState(
                     roomEdits.levelResourceOperations.remove(state.resources.level)
                 }
             }
-            if (operation.hasNonLayoutChanges() && state.operations.lastOrNull() == operation.nonLayoutOnly()) {
-                state.operations.removeAt(state.operations.lastIndex)
+            if (operation.hasNonLayoutChanges()) {
+                val operations = historyOperations(roomEdits, state, operation)
+                val index = operations.indexOfLast { it == operation.nonLayoutOnly() }
+                if (index >= 0) operations.removeAt(index)
             }
         } else {
-            val operations = state?.operations ?: roomEdits.operations
+            val operations = historyOperations(roomEdits, state, operation)
             val index = operations.indexOfLast { it == operation }
             if (index >= 0) operations.removeAt(index)
         }
@@ -7988,10 +8001,23 @@ class EditorState(
                 history.replaceAll { operation ->
                     val adds = operation.plmAdds.filterNot { isPickup(it.plmId) }
                     val removes = operation.plmRemoves.filterNot { isPickup(it.plmId) }
+                    val plmHistory = operation.plmHistory?.let { recorded ->
+                        fun RoomPlmHistorySnapshot.withoutPickups() = copy(
+                            commonChanges = commonChanges?.filterNot { isPickup(it.plmId) },
+                            stateChanges = stateChanges.mapValues { (_, changes) -> changes.filterNot { isPickup(it.plmId) } },
+                        )
+                        val before = recorded.before.withoutPickups()
+                        val after = recorded.after.withoutPickups()
+                        if (before == after) null else recorded.copy(
+                            before = before.onlyChangedResources(after),
+                            after = after.onlyChangedResources(before),
+                        )
+                    }
                     operation.copy(
                         plmAdds = adds,
                         plmRemoves = removes,
-                        itemScope = operation.itemScope.takeIf { adds.isNotEmpty() || removes.isNotEmpty() },
+                        itemScope = operation.itemScope.takeIf { plmHistory != null || adds.isNotEmpty() || removes.isNotEmpty() },
+                        plmHistory = plmHistory,
                     )
                 }
                 history.removeAll { it.edits.isEmpty() && !it.hasNonLayoutChanges() }
@@ -8369,6 +8395,72 @@ class EditorState(
         }
     }
 
+    private fun ItemScopeSnapshot.historySnapshot() = RoomPlmHistorySnapshot(
+        commonChanges, stateChanges, saveSpawns, commonScrollCommands, stateScrollCommands,
+    )
+
+    private fun RoomPlmHistorySnapshot.onlyChangedResources(other: RoomPlmHistorySnapshot): RoomPlmHistorySnapshot {
+        fun <T> changedStates(values: Map<String, T>, prior: Map<String, T>, empty: T): Map<String, T> =
+            (values.keys + prior.keys).filter { (values[it] ?: empty) != (prior[it] ?: empty) }
+                .associateWith { values[it] ?: empty }
+
+        return RoomPlmHistorySnapshot(
+            commonChanges.takeIf { it != other.commonChanges },
+            changedStates(stateChanges, other.stateChanges, emptyList()),
+            saveSpawns.takeIf { it != other.saveSpawns },
+            commonScrollCommands.takeIf { it != other.commonScrollCommands },
+            changedStates(stateScrollCommands, other.stateScrollCommands, emptyMap()),
+        )
+    }
+
+    private fun recordPlmOperation(operation: EditOperation, before: ItemScopeSnapshot): Boolean {
+        val after = itemScopeSnapshot()
+        val previous = before.historySnapshot()
+        val current = after.historySnapshot()
+        val changed = current.onlyChangedResources(previous)
+        if (changed == RoomPlmHistorySnapshot()) {
+            return operation.edits.isNotEmpty() && pushEditOperation(operation.tileOnly())
+        }
+        val stateId = if (operation.edits.isNotEmpty() || operation.itemScope != ItemStateScope.ALL_STATES) currentStateEdits()?.id else null
+        val history = RoomPlmHistory(stateId, previous.onlyChangedResources(current), changed)
+        return pushEditOperation(operation.copy(plmHistory = history), ItemScopeUndo(before.workingPlms, after.workingPlms))
+    }
+
+    private fun canRestorePlmHistory(operation: EditOperation, undo: Boolean): Boolean {
+        val history = operation.plmHistory ?: return true
+        val expected = if (undo) history.after else history.before
+        val room = project.rooms[project.roomKey(currentRoomId)] ?: return false
+        val matches = (history.stateId?.let { room.stateEditsForId(it) != null } != false) &&
+            (expected.commonChanges == null || expected.commonChanges == room.plmChanges) &&
+            expected.stateChanges.all { (id, changes) -> room.stateEditsForId(id)?.plmChanges == changes } &&
+            (expected.saveSpawns == null || expected.saveSpawns == room.saveStationSpawns) &&
+            (expected.commonScrollCommands == null || expected.commonScrollCommands == room.customScrollCommands) &&
+            expected.stateScrollCommands.all { (id, commands) -> room.stateEditsForId(id)?.customScrollCommands == commands }
+        if (!matches) postStatus("Room objects changed after this edit. Review the newer object changes first.")
+        return matches
+    }
+
+    private fun restorePlmHistory(snapshot: RoomPlmHistorySnapshot, workingPlms: List<RomParser.PlmEntry>?) {
+        val room = project.getOrCreateRoom(currentRoomId)
+        fun <T> replace(target: MutableList<T>, contents: List<T>) {
+            target.clear()
+            target.addAll(contents)
+        }
+        fun replaceCommands(target: MutableMap<String, MutableList<ScrollCommand>>, commands: Map<String, List<ScrollCommand>>) {
+            target.clear()
+            target.putAll(commands.mapValues { it.value.toMutableList() })
+        }
+        snapshot.commonChanges?.let { replace(room.plmChanges, it) }
+        snapshot.stateChanges.forEach { (id, changes) -> replace(requireNotNull(room.stateEditsForId(id)).plmChanges, changes) }
+        snapshot.saveSpawns?.let { replace(room.saveStationSpawns, it) }
+        snapshot.commonScrollCommands?.let { replaceCommands(room.customScrollCommands, it) }
+        snapshot.stateScrollCommands.forEach { (id, commands) ->
+            replaceCommands(requireNotNull(room.stateEditsForId(id)).customScrollCommands, commands)
+        }
+        val visible = workingPlms ?: currentRomParser?.let(::effectiveCurrentStatePlms)
+        if (visible != null) replace(_workingPlms, visible)
+    }
+
     private fun itemFamilyName(plmId: Int): String? =
         LongBeamPatch.slotForPlm(plmId)?.id ?: (customItemNameForPlm(plmId) ?: RomParser.itemNameForPlm(plmId))?.lowercase()
 
@@ -8487,12 +8579,7 @@ class EditorState(
             plmRemoves = removedChanges,
             itemScope = ItemStateScope.ALL_STATES,
         )
-        undoStack.add(operation)
-        itemScopeSnapshots[operation] = ItemScopeUndo(before, itemScopeSnapshot())
-        redoStack.clear()
-        undoVersion++
-        dirty = true
-        editVersion++
+        recordPlmOperation(operation, before)
         postStatus("Restored the ROM's door cap for every room state at tile (${plm.x + 1}, ${plm.y + 1}).")
         return true
     }
@@ -8796,7 +8883,8 @@ class EditorState(
                 }
             }
         }
-        selectedStateEdits(savedRoom)?.let { stateEdits ->
+        val selectedState = selectedStateEdits(savedRoom)
+        selectedState?.let { stateEdits ->
             savedRoom.levelResourceOperations[stateEdits.resources.level]?.let { resourceOperations ->
                 var resourceTileCount = 0
                 for (operation in resourceOperations) {
@@ -8815,6 +8903,26 @@ class EditorState(
                 }
             }
             replayStateEdits(stateEdits, effectiveWidth, roomKey)
+        }
+        restoreRoomHistoryOrder(savedRoom, selectedState)
+    }
+
+    private fun restoreRoomHistoryOrder(room: RoomEdits, state: RoomStateEdits?) {
+        val ordered = undoStack.filter { it.historyOrder != null }
+        if (ordered.isEmpty()) return
+        val layoutOrders = ordered.filter { it.edits.isNotEmpty() }.mapNotNull { it.historyOrder }.toSet()
+        // A shared layout can carry a station placed from a sibling state.
+        val siblingObjects = room.states.asSequence().filter { it.id != state?.id }
+            .flatMap { it.operations.asSequence() }
+            .filter { it.plmHistory != null && it.historyOrder in layoutOrders }
+        val transactions = (ordered.asSequence() + siblingObjects).groupBy { requireNotNull(it.historyOrder) }
+        undoStack.removeAll { it.historyOrder != null }
+        for (parts in transactions.toSortedMap().values) {
+            val layout = parts.firstOrNull { it.edits.isNotEmpty() }
+            val objects = parts.firstOrNull { it.hasNonLayoutChanges() }
+            // After source adoption, a mixed operation still owns layout edits that cannot be undone on their own.
+            if (room.asmPlmSourceVersion != 0 && objects?.plmHistory != null && layout == null) continue
+            undoStack.add(if (objects != null && layout != null) objects.copy(edits = layout.edits) else parts.first())
         }
     }
 
@@ -8914,7 +9022,8 @@ class EditorState(
         pendingPositions.clear()
         pendingPlmAdds.clear()
         pendingPlmRemoves.clear()
-        pendingAllStateItemBefore = null
+        pendingItemBefore = null
+        pendingItemScope = null
         pendingPlmGeometry = null
         pendingSourcePattern = null
         itemScopeSnapshots.clear()
@@ -9188,7 +9297,8 @@ class EditorState(
         pendingPositions.clear()
         pendingPlmAdds.clear()
         pendingPlmRemoves.clear()
-        pendingAllStateItemBefore = null
+        pendingItemBefore = null
+        pendingItemScope = null
         refreshLayoutSource()
         pendingPlmGeometry = workingLevelData?.copyOf()
     }
@@ -9258,7 +9368,8 @@ class EditorState(
         val plmRemoveCheckpoint = pendingPlmRemoves.size
         val sourceStampCheckpoint = pendingSourcePattern?.stamps?.size ?: 0
         val positionsBefore = pendingPositions.toSet()
-        val pendingAllStateBeforeCheckpoint = pendingAllStateItemBefore
+        val pendingItemBeforeCheckpoint = pendingItemBefore
+        val pendingItemScopeCheckpoint = pendingItemScope
         val workingPlmsBefore = _workingPlms.toList()
         val roomKey = project.roomKey(currentRoomId)
         val existingRoomEdits = project.rooms[roomKey]
@@ -9280,7 +9391,8 @@ class EditorState(
             pendingSourcePattern?.stamps?.let { it.subList(sourceStampCheckpoint, it.size).clear() }
             pendingPositions.clear()
             pendingPositions.addAll(positionsBefore)
-            pendingAllStateItemBefore = pendingAllStateBeforeCheckpoint
+            pendingItemBefore = pendingItemBeforeCheckpoint
+            pendingItemScope = pendingItemScopeCheckpoint
             _workingPlms.clear()
             _workingPlms.addAll(workingPlmsBefore)
             if (existingRoomEdits == null) {
@@ -9396,8 +9508,9 @@ class EditorState(
                         }
                         continue
                     }
+                    if (pendingItemBefore == null) pendingItemBefore = plmScopeBefore
+                    if (pendingItemScope == null || scope == ItemStateScope.ALL_STATES) pendingItemScope = scope
                     if (scope == ItemStateScope.ALL_STATES) {
-                        if (pendingAllStateItemBefore == null) pendingAllStateItemBefore = plmScopeBefore
                         if (companion != null) {
                             pendingPlmRemoves.addAll(addItemToAllStates(companion.id, tx, ty, companion.param))
                             pendingPlmAdds.add(PlmChange("add", companion.id, tx, ty, companion.param))
@@ -9542,7 +9655,7 @@ class EditorState(
             lastOp.edits[0].blockX == bx && lastOp.edits[0].blockY == by &&
             lastOp.description.startsWith("Properties")) {
             val origEdit = lastOp.edits[0]
-            val merged = EditOperation("Properties ($bx,$by)", listOf(
+            val merged = lastOp.copy(edits = listOf(
                 TileEdit(bx, by, origEdit.oldBlockWord, newWord, origEdit.oldBts, bts)
             ))
             undoStack[undoStack.lastIndex] = merged
@@ -9550,7 +9663,7 @@ class EditorState(
         } else {
             val op = EditOperation("Properties ($bx,$by)", listOf(
                 TileEdit(bx, by, oldWord, newWord, oldBts, bts)
-            ))
+            ), historyOrder = ++roomHistoryOrder)
             undoStack.add(op)
             roomOps.add(op)
         }
@@ -9944,7 +10057,7 @@ class EditorState(
         )
     }
 
-    private fun upsertSaveStationSpawn(change: SaveStationSpawnChange) {
+    private fun upsertSaveStationSpawn(change: SaveStationSpawnChange, recordHistory: Boolean = true) {
         if (hasManagedPlms()) {
             editManagedPlms("Edit save spawn · ASM") { bridge, _ ->
                 val existing = bridge.saveSpawn(currentRoomId, change.area, change.saveIndex)
@@ -9956,10 +10069,16 @@ class EditorState(
             return
         }
         val roomEdits = project.getOrCreateRoom(currentRoomId)
+        if (roomEdits.saveStationSpawns.singleOrNull { it.area == change.area && it.saveIndex == change.saveIndex } == change) return
+        val before = if (recordHistory) itemScopeSnapshot() else null
         roomEdits.saveStationSpawns.removeAll { it.area == change.area && it.saveIndex == change.saveIndex }
         roomEdits.saveStationSpawns.add(change)
-        dirty = true
-        editVersion++
+        if (before != null) {
+            recordPlmOperation(EditOperation("Edit save station spawn", itemScope = ItemStateScope.ALL_STATES), before)
+        } else {
+            dirty = true
+            editVersion++
+        }
     }
 
     private fun roomSaveResource(roomId: Int, area: Int, slot: Int, words: List<Int>,
@@ -9982,7 +10101,7 @@ class EditorState(
     private fun ensureAutoSaveStationSpawn(x: Int, y: Int, saveIndex: Int) {
         val existing = saveSpawnOverride(currentArea, saveIndex)
         if (existing != null && !existing.autoDerived) return
-        upsertSaveStationSpawn(deriveSaveStationSpawn(x, y, saveIndex))
+        upsertSaveStationSpawn(deriveSaveStationSpawn(x, y, saveIndex), recordHistory = false)
     }
 
     private fun cleanupSaveStationSpawnIfUnreferenced(saveIndex: Int) {
@@ -10281,12 +10400,7 @@ class EditorState(
                 plmRemoves = removedChanges,
                 itemScope = ItemStateScope.ALL_STATES,
             )
-            undoStack.add(operation)
-            itemScopeSnapshots[operation] = ItemScopeUndo(before, itemScopeSnapshot())
-            redoStack.clear()
-            undoVersion++
-            dirty = true
-            editVersion++
+            recordPlmOperation(operation, before)
             postStatus("$name now appears in all current and future room states.")
             return
         }
@@ -10316,12 +10430,7 @@ class EditorState(
             plmRemoves = removedChanges,
             itemScope = ItemStateScope.THIS_STATE,
         )
-        undoStack.add(op)
-        itemScopeSnapshots[op] = ItemScopeUndo(before, itemScopeSnapshot())
-        redoStack.clear()
-        undoVersion++
-        dirty = true
-        editVersion++
+        recordPlmOperation(op, before)
         if (doorPlacement?.snappedToDoorway == true) {
             postStatus(
                 "$name anchored to nearby ${doorPlacement.direction.lowercase()} doorway at " +
@@ -10362,10 +10471,7 @@ class EditorState(
             _workingPlms[index] = entry
         }
         val operation = EditOperation("Edit ${RomParser.plmDisplayName(original.id)}", plmAdds = listOf(added), plmRemoves = listOf(removed), itemScope = scope)
-        undoStack.add(operation)
-        itemScopeSnapshots[operation] = ItemScopeUndo(before, itemScopeSnapshot())
-        redoStack.clear(); undoVersion++
-        dirty = true; editVersion++
+        recordPlmOperation(operation, before)
     }
 
     internal fun updateGreyDoorUnlock(cap: RomParser.PlmEntry, unlock: GreyDoorUnlock?): Boolean {
@@ -10417,12 +10523,7 @@ class EditorState(
             plmRemoves = removed,
             itemScope = scope,
         )
-        undoStack.add(operation)
-        itemScopeSnapshots[operation] = ItemScopeUndo(before, itemScopeSnapshot())
-        redoStack.clear()
-        undoVersion++
-        dirty = true
-        editVersion++
+        recordPlmOperation(operation, before)
         return true
     }
 
@@ -10517,12 +10618,7 @@ class EditorState(
                 currentPlmChanges().add(PlmChange("add", 0xB703, x, y, customParam))
             }
         val operation = EditOperation("Edit scroll trigger", plmAdds = listOf(PlmChange("add", 0xB703, x, y, customParam)), plmRemoves = removed, itemScope = scope)
-        undoStack.add(operation)
-        itemScopeSnapshots[operation] = ItemScopeUndo(before, itemScopeSnapshot())
-        redoStack.clear()
-        undoVersion++
-        dirty = true
-        editVersion++
+        recordPlmOperation(operation, before)
     }
 
     fun applyItemToAllStates(plm: RomParser.PlmEntry) {
@@ -10583,12 +10679,7 @@ class EditorState(
                 plmRemoves = changes,
                 itemScope = ItemStateScope.ALL_STATES,
             )
-            undoStack.add(operation)
-            itemScopeSnapshots[operation] = ItemScopeUndo(before, itemScopeSnapshot())
-            redoStack.clear()
-            undoVersion++
-            dirty = true
-            editVersion++
+            recordPlmOperation(operation, before)
             postStatus("$name removed from all current and future room states.")
             return
         }
@@ -10605,12 +10696,7 @@ class EditorState(
             plmRemoves = changes,
             itemScope = ItemStateScope.THIS_STATE,
         )
-        undoStack.add(op)
-        itemScopeSnapshots[op] = ItemScopeUndo(before, itemScopeSnapshot())
-        redoStack.clear()
-        undoVersion++
-        dirty = true
-        editVersion++
+        recordPlmOperation(op, before)
     }
 
     // ─── Enemy editing ────────────────────────────────────────
@@ -12458,19 +12544,17 @@ class EditorState(
             desc, pendingEdits.toList(),
             plmAdds = pendingPlmAdds.toList(),
             plmRemoves = pendingPlmRemoves.toList(),
-            itemScope = if (pendingAllStateItemBefore != null) ItemStateScope.ALL_STATES else null,
+            itemScope = pendingItemScope,
         )
         if (pendingSourcePattern?.stamps?.isNotEmpty() == true) return commitSourcePattern(operation)
         pendingSourcePattern = null
-        val applied = pushEditOperation(operation)
-        pendingAllStateItemBefore?.takeIf { applied }?.let { before ->
-            itemScopeSnapshots[operation] = ItemScopeUndo(before, itemScopeSnapshot())
-        }
+        val applied = pendingItemBefore?.let { recordPlmOperation(operation, it) } ?: pushEditOperation(operation)
         pendingEdits.clear()
         pendingPositions.clear()
         pendingPlmAdds.clear()
         pendingPlmRemoves.clear()
-        pendingAllStateItemBefore = null
+        pendingItemBefore = null
+        pendingItemScope = null
         refreshLayoutSource()
         return applied
     }
@@ -12508,7 +12592,8 @@ class EditorState(
             pendingPositions.clear()
             pendingPlmAdds.clear()
             pendingPlmRemoves.clear()
-            pendingAllStateItemBefore = null
+            pendingItemBefore = null
+            pendingItemScope = null
             refreshLinkedPlms()
             true
         }.getOrElse {
@@ -13756,7 +13841,7 @@ class EditorState(
         true
     }.getOrElse { postStatus("Theme blocked: ${it.message ?: "No changes applied."}"); false }
 
-    private fun pushEditOperation(op: EditOperation): Boolean {
+    private fun pushEditOperation(op: EditOperation, itemUndo: ItemScopeUndo? = null): Boolean {
         if (hasManagedLayouts() && op.edits.isNotEmpty()) {
             return runCatching {
                 require(!op.hasNonLayoutChanges()) { "This combined operation needs one source-aware transaction." }
@@ -13781,10 +13866,12 @@ class EditorState(
                 false
             }
         }
-        undoStack.add(op)
+        val recorded = op.copy(historyOrder = ++roomHistoryOrder)
+        undoStack.add(recorded)
+        if (itemUndo != null) itemScopeSnapshots[recorded] = itemUndo
         redoStack.clear()
         undoVersion++
-        recordOperationForCurrentScope(op)
+        recordOperationForCurrentScope(recorded)
         dirty = true
         editVersion++
         return true
@@ -13910,11 +13997,13 @@ class EditorState(
                 true
             }.getOrElse { postStatus(it.message ?: "ASM source changed; use Undo in ASM to follow its current history."); false }
         }
-        if ((pending.plmAdds.isNotEmpty() || pending.plmRemoves.isNotEmpty()) &&
+        if ((pending.plmHistory != null || pending.plmAdds.isNotEmpty() || pending.plmRemoves.isNotEmpty()) &&
             blockLinkedPlmMutation(pending.itemScope == ItemStateScope.ALL_STATES)) return false
+        if (!canRestorePlmHistory(pending, undo = true)) return false
         val op = undoStack.removeAt(undoStack.lastIndex)
         val scopedItemUndo = itemScopeSnapshots[op]
-        val plmChanges = currentPlmChanges()
+        val plmHistory = op.plmHistory
+        val plmChanges = if (op.itemScope == ItemStateScope.ALL_STATES) project.getOrCreateRoom(currentRoomId).plmChanges else currentPlmChanges()
         val enemyChanges = currentEnemyChanges()
         val scrollChanges = currentScrollChanges()
 
@@ -13922,10 +14011,10 @@ class EditorState(
         for (edit in op.edits.reversed()) {
             applyTileEdit(edit, useNew = false)
         }
-        if (op.edits.isNotEmpty() || scopedItemUndo == null) removeRecordedOperationForCurrentScope(op)
+        removeRecordedOperationForCurrentScope(op)
 
-        if (scopedItemUndo != null) {
-            restoreItemScopeSnapshot(scopedItemUndo.before)
+        if (plmHistory != null) {
+            restorePlmHistory(plmHistory.before, scopedItemUndo?.before)
         } else {
             // Undo PLM adds (reverse = remove them)
             for (plm in op.plmAdds) {
@@ -14008,11 +14097,13 @@ class EditorState(
                 true
             }.getOrElse { postStatus(it.message ?: "ASM source changed; use Redo in ASM to follow its current history."); false }
         }
-        if ((pending.plmAdds.isNotEmpty() || pending.plmRemoves.isNotEmpty()) &&
+        if ((pending.plmHistory != null || pending.plmAdds.isNotEmpty() || pending.plmRemoves.isNotEmpty()) &&
             blockLinkedPlmMutation(pending.itemScope == ItemStateScope.ALL_STATES)) return false
+        if (!canRestorePlmHistory(pending, undo = false)) return false
         val op = redoStack.removeAt(redoStack.lastIndex)
         val scopedItemUndo = itemScopeSnapshots[op]
-        val plmChanges = currentPlmChanges()
+        val plmHistory = op.plmHistory
+        val plmChanges = if (op.itemScope == ItemStateScope.ALL_STATES) project.getOrCreateRoom(currentRoomId).plmChanges else currentPlmChanges()
         val enemyChanges = currentEnemyChanges()
         val scrollChanges = currentScrollChanges()
 
@@ -14020,24 +14111,23 @@ class EditorState(
         for (edit in op.edits) {
             applyTileEdit(edit, useNew = true)
         }
-        if (op.edits.isNotEmpty() || (op.hasNonLayoutChanges() && scopedItemUndo == null)) {
+        if (op.edits.isNotEmpty() || op.hasNonLayoutChanges()) {
             recordOperationForCurrentScope(op)
         }
 
-        if (scopedItemUndo != null) {
-            restoreItemScopeSnapshot(scopedItemUndo.after)
+        if (plmHistory != null) {
+            restorePlmHistory(plmHistory.after, scopedItemUndo?.after)
         } else {
-            // Redo PLM adds
-            for (plm in op.plmAdds) {
-                _workingPlms.add(plm.toRomPlmEntry())
-                plmChanges.add(plm.copy(action = "add"))
-                if (plm.plmId == 0xB76F) ensureAutoSaveStationSpawn(plm.x, plm.y, plm.param and 0xFF)
-            }
             // Redo PLM removes
             for (plm in op.plmRemoves) {
                 _workingPlms.removeAll { it.id == plm.plmId && it.x == plm.x && it.y == plm.y && it.param == plm.param }
                 plmChanges.add(PlmChange("remove", plm.plmId, plm.x, plm.y, plm.param))
                 if (plm.plmId == 0xB76F) cleanupSaveStationSpawnIfUnreferenced(plm.param and 0xFF)
+            }
+            for (plm in op.plmAdds) {
+                _workingPlms.add(plm.toRomPlmEntry())
+                plmChanges.add(plm.copy(action = "add"))
+                if (plm.plmId == 0xB76F) ensureAutoSaveStationSpawn(plm.x, plm.y, plm.param and 0xFF)
             }
         }
 

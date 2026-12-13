@@ -202,7 +202,9 @@ internal fun buildRoomRuntimeSnapshot(
             RoomRuntimeResourceKind.LAYOUT,
             "Layout / BTS / Layer 2",
             runtimeOwnership(edits?.asmLayoutSourceVersion != 0,
-                edits?.levelResourceOperations?.values?.any { it.isNotEmpty() } == true || edits.anyState { it.operations.isNotEmpty() }),
+                edits?.levelResourceOperations?.values?.any { it.isNotEmpty() } == true ||
+                    edits?.operations?.any { it.edits.isNotEmpty() } == true ||
+                    edits.anyState { state -> state.operations.any { it.edits.isNotEmpty() } }),
             "${editorState.workingBlocksWide}×${editorState.workingBlocksTall} blocks",
             selectedState?.let { sharedScope { state -> state.resources.level } } ?: "ROM state",
             runtimeHealth(editorState.layoutPreviewProblem),

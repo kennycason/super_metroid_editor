@@ -1497,6 +1497,78 @@ class SmeditBuildServiceTest {
     }
 
     @Test
+    fun `charge upgrades export configured values and refresh older project snapshots`() {
+        val service = SmeditBuildService()
+        val bundled = PatchRepository.loadBundledPatches().filter { it.id in setOf("bundled_quick_charge", "bundled_overcharge") }
+        val project = SmEditProject("base.sfc", patches = bundled.map { patch ->
+            val oldTable = patch.resources.singleOrNull { it.label == "Quick Charge progression table" }
+                ?.copy(start = 0x1D400, endInclusive = 0x1D477)
+            patch.copy(enabled = true, configType = null, writes = mutableListOf(), resources = listOfNotNull(oldTable).toMutableList())
+        }.toMutableList())
+        val ammoField = SmeditPatchCatalog.configSchema("overcharge")!!.fields.single { it.key == "ammo_cost" }
+        assertEquals(2, ammoField.defaultValue)
+        assertEquals(1, ammoField.min)
+        assertEquals(999, ammoField.max)
+        fun request(frames: Int, damage: Int, ammoCost: Int? = null) = SmeditBuildRequest(patches = mapOf(
+            "quick_charge" to SmeditPatchRequest(config = mapOf("charge_frames" to frames)),
+            "overcharge" to SmeditPatchRequest(config = buildMap {
+                put("damage_percent", damage)
+                ammoCost?.let { put("ammo_cost", it) }
+            }),
+            "auto_charge" to SmeditPatchRequest(),
+        ))
+        fun exported(frames: Int, damage: Int, ammoCost: Int? = null) = ByteArray(0x300000).also {
+            val export = service.buildPatch(request(frames, damage, ammoCost), project)
+            val claims = export.report.writePlan?.resources.orEmpty()
+            assertEquals(listOf(0x1D500), claims.filter { claim -> claim.label == "Quick Charge progression table" }.map { claim -> claim.start })
+            assertEquals(0x1D482, claims.single { claim -> claim.label == "Overcharge ammo cost" }.start)
+            applyIps(it, export.ipsPatchBytes)
+        }
+
+        val table = 0x1D500
+        fun framesBetween(rom: ByteArray, start: Int, end: Int): Int {
+            var counter = start
+            var frames = 0
+            while (counter < end) {
+                frames += rom[table + counter * 2 + 1].toInt()
+                val next = rom[table + counter * 2].toInt()
+                assertTrue(next in counter + 1..end)
+                counter = next
+            }
+            return frames
+        }
+        val defaultSettings = exported(40, 150)
+        val quickBundle = bundled.single { it.id == "bundled_quick_charge" }
+        assertContentEquals(
+            quickBundle.writes.single { it.offset == table.toLong() }.bytes.map(Int::toByte).toByteArray(),
+            defaultSettings.copyOfRange(table, table + 240),
+        )
+        assertEquals(150, defaultSettings.readWord(0x1D480))
+        assertEquals(2, defaultSettings.readWord(0x1D482))
+
+        val custom = exported(2, 237, ammoCost = 1)
+        assertEquals(1, custom[table].toInt())
+        assertEquals(60, custom[table + 2].toInt())
+        assertEquals(237, custom.readWord(0x1D480))
+        assertEquals(1, custom.readWord(0x1D482))
+        val intermediate = exported(17, 400)
+        assertEquals(17, framesBetween(intermediate, 0, 60))
+        assertEquals(400, intermediate.readWord(0x1D480))
+        val slowest = exported(600, 1000, ammoCost = 999)
+        assertEquals(600, framesBetween(slowest, 0, 60))
+        assertEquals(400, framesBetween(slowest, 60, 100))
+        assertEquals(1000, slowest.readWord(0x1D480))
+        assertEquals(999, slowest.readWord(0x1D482))
+
+        assertFailsWith<IllegalArgumentException> { service.buildPatch(request(1, 150)) }
+        assertFailsWith<IllegalArgumentException> { service.buildPatch(request(601, 150)) }
+        assertFailsWith<IllegalArgumentException> { service.buildPatch(request(40, 99)) }
+        assertFailsWith<IllegalArgumentException> { service.buildPatch(request(40, 1001)) }
+        assertFailsWith<IllegalArgumentException> { service.buildPatch(request(40, 150, ammoCost = 0)) }
+        assertFailsWith<IllegalArgumentException> { service.buildPatch(request(40, 150, ammoCost = 1000)) }
+    }
+
+    @Test
     fun `long beam verifies the original movement hook`() {
         val original = TestRomHelper.loadRomBytes() ?: return
         val patches = SmeditPatchCatalog.defaultPatches()
@@ -1508,18 +1580,23 @@ class SmeditBuildServiceTest {
     }
 
     @Test
-    fun `all four long beams place beside auto charge and the other bundled item patches`() {
+    fun `all four long beams place beside the charge upgrades and other bundled item patches`() {
         val original = TestRomHelper.loadRomBytes() ?: return
         val slots = LongBeamPatch.Slot.entries
         val config = mapOf("range_pixels" to 56, slots[1].enabledKey to 1, slots[2].enabledKey to 1, slots[3].enabledKey to 1,
             slots[1].paletteKey to LongBeamPatch.Palette.ROSE.ordinal)
         val request = SmeditBuildRequest(
             patches = mapOf("long_beam" to SmeditPatchRequest(config = config, longBeamNames = mapOf(slots[1].id to "Rose Beam"))) +
-                listOf("auto_charge", "beam_ammo", "spider_ball", "hyper_beam_item").associateWith { SmeditPatchRequest() },
+                listOf("overcharge", "quick_charge", "auto_charge", "beam_ammo", "spider_ball", "hyper_beam_item")
+                    .associateWith { SmeditPatchRequest() },
             items = listOf("visible", "chozo", "hidden", "visible").mapIndexed { index, kind ->
                 val item = if (index == 1) "Rose Beam" else slots[index].id
                 SmeditItemPlacementRequest(item = item, roomId = 0x91F8, x = 76 + index, y = 76, kind = kind)
-            } + SmeditItemPlacementRequest(item = "auto_charge", roomId = 0x9B5B, x = 16, y = 8, kind = "chozo"),
+            } + listOf(
+                SmeditItemPlacementRequest(item = "auto_charge", roomId = 0x9B5B, x = 16, y = 8, kind = "chozo"),
+                SmeditItemPlacementRequest(item = "quick_charge", roomId = 0x91F8, x = 80, y = 76, kind = "chozo"),
+                SmeditItemPlacementRequest(item = "overcharge", roomId = 0x91F8, x = 81, y = 76, kind = "hidden"),
+            ),
         )
         val service = SmeditBuildService()
         val result = service.build(original, request)
@@ -1527,8 +1604,12 @@ class SmeditBuildServiceTest {
         val placements = parser.getAllPlmEntriesForRoom(0x91F8).filter { LongBeamPatch.slotForPlm(it.id) != null }
         assertEquals(setOf(0xFA00, 0xFC84, 0xFD48, 0xFE00), placements.map { it.id }.toSet())
         val autoCharge = parser.getAllPlmEntriesForRoom(0x9B5B).single { it.id == 0xF004 }
-        assertEquals(5, (placements.map { it.param } + autoCharge.param).distinct().size)
+        val chargeUpgrades = parser.getAllPlmEntriesForRoom(0x91F8).filter { it.id in setOf(0xF7D4, 0xFF08) }
+        assertEquals(setOf(0xF7D4, 0xFF08), chargeUpgrades.map { it.id }.toSet())
+        assertEquals(7, ((placements + chargeUpgrades).map { it.param } + autoCharge.param).distinct().size)
         assertEquals(0x9FC0, result.romBytes.readWord(parser.snesToPc(0x859CE8)))
+        assertEquals(0xA000, result.romBytes.readWord(parser.snesToPc(0x859CEE)))
+        assertEquals(0xA040, result.romBytes.readWord(parser.snesToPc(0x859CF4)))
         assertEquals(56 * 256, result.romBytes.readWord(parser.snesToPc(0x84FC00)))
         val chozoScript = result.romBytes.readWord(parser.snesToPc(0x84FC86))
         assertEquals(0xF700, result.romBytes.readWord(parser.snesToPc(0x840000 or (chozoScript + 2))))
