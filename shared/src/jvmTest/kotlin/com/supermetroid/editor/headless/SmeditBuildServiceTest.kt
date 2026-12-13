@@ -1497,6 +1497,35 @@ class SmeditBuildServiceTest {
     }
 
     @Test
+    fun `beam inventory is composed once from the visible enabled patches and tiers`() {
+        val service = SmeditBuildService()
+        val visible = SmeditPatchRequest(config = mapOf("show_in_pause" to 1))
+        val patches = linkedMapOf(
+            "overcharge" to visible,
+            "long_beam" to visible.copy(config = visible.config + mapOf("longer_beam_enabled" to 1, "ultra_long_beam_enabled" to 1)),
+            "quick_charge" to visible,
+            "auto_charge" to visible.copy(enabled = false),
+        )
+        for (key in patches.keys) {
+            assertEquals(0, SmeditPatchCatalog.configSchema(key)?.fields?.single { it.key == "show_in_pause" }?.defaultValue)
+        }
+        fun export(patches: Map<String, SmeditPatchRequest>): ByteArray {
+            val result = service.buildPatch(SmeditBuildRequest(patches = patches))
+            assertEquals(1, result.report.applied.count { it.identifier == "generated_beam_inventory" })
+            return ByteArray(0x300000).also { applyIps(it, result.ipsPatchBytes) }
+        }
+        val all = export(patches)
+        assertEquals(0b1011110, all.readWord(0x1D600))
+        assertContentEquals(all, export(patches.entries.reversed().associate { it.toPair() }))
+        assertEquals(2, export(mapOf("quick_charge" to visible)).readWord(0x1D600))
+        assertEquals(4, export(mapOf("overcharge" to visible)).readWord(0x1D600))
+        assertEquals(8, export(mapOf("long_beam" to visible)).readWord(0x1D600))
+        assertFailsWith<IllegalArgumentException> {
+            service.buildPatch(SmeditBuildRequest(patches = mapOf("quick_charge" to SmeditPatchRequest(config = mapOf("show_in_pause" to 2)))))
+        }
+    }
+
+    @Test
     fun `charge upgrades export configured values and refresh older project snapshots`() {
         val service = SmeditBuildService()
         val bundled = PatchRepository.loadBundledPatches().filter { it.id in setOf("bundled_quick_charge", "bundled_overcharge") }

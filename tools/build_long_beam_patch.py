@@ -155,6 +155,7 @@ def build_patch(base: bytes, asar: str, frames: list[list[list[list[int]]]]) -> 
     record(0x84FAC0, patched[pc(0x84FAC0) : pc(0x84FC00)])
     record(0x84FC00, patched[pc(0x84FC00) : pc(0x84FC80)])
     record(0x84FEC0, patched[pc(0x84FEC0) : pc(0x84FECB)])
+    record(0x83DC00, patched[pc(0x83DC00) : pc(0x83DC20)])
     verified = bytearray(base)
     apply_ips(verified, make_ips(records))
     if verified != patched:

@@ -79,6 +79,7 @@ import com.supermetroid.editor.data.RoomRepository
 import com.supermetroid.editor.data.SmPatch
 import com.supermetroid.editor.rom.AutoChargePatch
 import com.supermetroid.editor.rom.BeamAmmoPatch
+import com.supermetroid.editor.rom.BeamInventoryPatch
 import com.supermetroid.editor.rom.ChargeUpgradesPatch
 import com.supermetroid.editor.rom.EnvironmentalDamagePatch
 import com.supermetroid.editor.rom.GtCodePatch
@@ -545,6 +546,7 @@ private fun LongBeamConfig(patch: SmPatch, editor: EditorState, modifier: Modifi
                     )
                 }
             }
+            ShowBeamInInventory(patch, editor, Modifier.align(Alignment.CenterVertically))
         }
         Text(
             if (settings.mode == LongBeamPatch.Mode.FIXED) "Highest unlocked range wins. The last enabled tier defaults to vanilla."
@@ -612,11 +614,19 @@ private fun PatchSettingCheckbox(label: String, checked: Boolean, onChange: (Boo
 }
 
 @Composable
+private fun ShowBeamInInventory(patch: SmPatch, editor: EditorState, modifier: Modifier = Modifier) {
+    PatchSettingCheckbox(
+        "Show in inventory",
+        BeamInventoryPatch.showsInPause(patch),
+        onChange = { editor.setPatchConfigData(patch.id, BeamInventoryPatch.SHOW_IN_PAUSE, if (it) 1 else 0) },
+        modifier = modifier,
+    )
+}
+
+@Composable
 private fun AutoChargeConfig(patch: SmPatch, editor: EditorState, modifier: Modifier) {
     Column(modifier.verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        PatchSettingCheckbox("Allow toggling above Charge Beam in the pause menu", AutoChargePatch.showsInPause(patch), onChange = {
-            editor.setPatchConfigData(patch.id, AutoChargePatch.SHOW_IN_PAUSE, if (it) 1 else 0)
-        })
+        ShowBeamInInventory(patch, editor)
         Text("Place the Auto Charge item to let Samus charge her selected beam between shots. Press Shot to fire at the current charge level.")
     }
 }
@@ -644,6 +654,7 @@ private fun ChargeUpgradeConfig(patch: SmPatch, editor: EditorState, modifier: M
                     editor.setPatchConfigData(patch.id, cost.key, it)
                 }
             }
+            ShowBeamInInventory(patch, editor, Modifier.align(Alignment.CenterVertically))
             Text(
                 if (quickCharge) "Default 40 frames. Vanilla takes 60 frames. At 600 frames, full charge takes about 10 seconds."
                 else "Defaults to 150% damage and 2 rounds with Beam Ammo. If you have fewer rounds, the shot fires at regular charge.",

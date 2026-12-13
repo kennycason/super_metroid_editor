@@ -55,10 +55,11 @@ object ChargeUpgradesPatch {
     fun writes(patch: SmPatch): List<PatchWrite> {
         val upgrade = requireNotNull(forPatch(patch.id))
         val settings = upgrade.settings
-        val keys = settings.map(Setting::key)
+        val keys = settings.map(Setting::key) + BeamInventoryPatch.SHOW_IN_PAUSE
         require(patch.configValue == null && patch.configData.orEmpty().keys.all { it in keys }) {
             "${patch.name} accepts only ${keys.joinToString { "'$it'" }} as named settings."
         }
+        BeamInventoryPatch.validateVisibility(patch)
         for (setting in settings) {
             require(setting.value(patch) in setting.range) {
                 "${patch.name} requires '${setting.key}' in ${setting.range.first}–${setting.range.last}."

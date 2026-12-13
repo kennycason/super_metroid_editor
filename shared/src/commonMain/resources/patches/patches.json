@@ -535,6 +535,12 @@
         "label": "Charged beam range initialization"
       },
       {
+        "namespace": "rom_region",
+        "start": 121856,
+        "endInclusive": 121887,
+        "label": "Long Beam equipment filter"
+      },
+      {
         "namespace": "message_id",
         "start": 35,
         "label": "Long Beam acquisition messages",

@@ -1,6 +1,7 @@
 package com.supermetroid.editor.headless
 
 import com.supermetroid.editor.rom.BeamAmmoPatch
+import com.supermetroid.editor.rom.BeamInventoryPatch
 import com.supermetroid.editor.rom.AutoChargePatch
 import com.supermetroid.editor.rom.ChargeUpgradesPatch
 import com.supermetroid.editor.rom.GtCodePatch
@@ -200,7 +201,8 @@ class SmeditBuildService(
             it.patch.enabled && it.patch.configType == ROOM_NAME_PAUSE_MAP_CONFIG_TYPE
         }
 
-        for (entry in patchEntries) {
+        val beamInventory = BeamInventoryPatch.build(patchEntries.map { it.patch })
+        for (entry in patchEntries + listOfNotNull(beamInventory?.let { PatchEntry(it, "generated") })) {
             val patch = entry.patch
             if (!patch.enabled) continue
 
@@ -1947,8 +1949,7 @@ class SmeditBuildService(
 
     private fun claimPatchResources(context: ApplyContext, patch: SmPatch) {
         val owner = "patch:${patch.id}"
-        val resources = if (patch.id == AutoChargePatch.PATCH_ID) AutoChargePatch.resources(patch) else patch.resources
-        claimResources(context, owner, patch.name, resources)
+        claimResources(context, owner, patch.name, BeamInventoryPatch.resourcesFor(patch))
         if (patch.configType == ROOM_NAME_PAUSE_MAP_CONFIG_TYPE) {
             context.writePlan.claimResource(
                 RomResourceClaim(owner, "rom_hook", 0x10D25, 0x10D28, "Pause-map load hook")

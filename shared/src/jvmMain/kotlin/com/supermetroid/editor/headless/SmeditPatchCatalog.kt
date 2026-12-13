@@ -9,6 +9,7 @@ import com.supermetroid.editor.rom.BabyMetroidPatch
 import com.supermetroid.editor.rom.BeamAmmoPatch
 import com.supermetroid.editor.rom.AutoChargePatch
 import com.supermetroid.editor.rom.ChargeUpgradesPatch
+import com.supermetroid.editor.rom.BeamInventoryPatch
 import com.supermetroid.editor.rom.GtCodePatch
 import com.supermetroid.editor.rom.LongBeamPatch
 import com.supermetroid.editor.rom.RoomNamePauseMapPatch
@@ -800,6 +801,7 @@ object SmeditPatchCatalog {
             requiresRom = false,
             fields = listOf(
                 intField(LongBeamPatch.RANGE_PIXELS, "Starting Beam Range (px)", LongBeamPatch.MIN_RANGE, LongBeamPatch.MAX_RANGE, LongBeamPatch.DEFAULT_RANGE),
+                showBeamInInventory(),
                 intField(LongBeamPatch.MODE_KEY, "Upgrade Mode", 0, 1, 0).copy(choices = listOf(
                     SmeditConfigChoiceSchema("Fixed range", LongBeamPatch.Mode.FIXED.ordinal),
                     SmeditConfigChoiceSchema("Stacking bonuses", LongBeamPatch.Mode.STACKING.ordinal),
@@ -828,7 +830,7 @@ object SmeditPatchCatalog {
             headlessSupported = true,
             supportsPatchOnly = true,
             requiresRom = false,
-            fields = listOf(intField(AutoChargePatch.SHOW_IN_PAUSE, "Show Above Charge Beam", 0, 1, 0)),
+            fields = listOf(showBeamInInventory()),
         )
 
     private fun chargeUpgradeSchemas(): List<SmeditConfigSchema> = ChargeUpgradesPatch.Upgrade.entries.map { upgrade ->
@@ -845,7 +847,7 @@ object SmeditPatchCatalog {
             headlessSupported = true,
             supportsPatchOnly = true,
             requiresRom = false,
-            fields = listOf(intField(
+            fields = listOf(showBeamInInventory(), intField(
                 primary.key,
                 if (quickCharge) "Frames to Full Charge" else "Damage Multiplier",
                 primary.range.first,
@@ -860,6 +862,11 @@ object SmeditPatchCatalog {
             )),
         )
     }
+
+    private fun showBeamInInventory() = intField(
+        BeamInventoryPatch.SHOW_IN_PAUSE, "Show in Inventory", 0, 1, 0,
+        description = "Show collected upgrades from this patch in the Weapons list.",
+    )
 
     private fun gtCodeSchema(): SmeditConfigSchema =
         SmeditConfigSchema(

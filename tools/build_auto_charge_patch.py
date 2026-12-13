@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build Auto Charge, its editor icon, and the optional pause controls."""
+"""Build Auto Charge and its editor icon."""
 
 from __future__ import annotations
 
@@ -12,16 +12,13 @@ import tempfile
 
 from build_beam_ammo_patches import EXPECTED_SHA256, PATCH_DIR, SOURCE_DIR, decode_tile, pc
 from build_hyper_beam_item_patch import (
-    BASE_ROM, apply_ips, build_message_box_table, encode_4bpp_tile, encode_small_message_tilemap,
+    BASE_ROM, apply_ips, build_message_box_table, encode_small_message_tilemap,
     make_ips, message_box_entry, read_bank, split_frame_into_tiles, u16,
 )
 from build_long_beam_patch import MESSAGE_HOOKS, build_morph_item_plms, write_item_icons
-from build_spider_ball_patch import (
-    PAUSE_SPIDER_LABEL_TILE_IDS, build_spider_item_gfx, validate_pause_label_tile_allocation,
-)
+from build_spider_ball_patch import build_spider_item_gfx
 
 
-TILE_IDS = tuple(range(0x281, 0x284))
 GAME_HOOKS = {
     0x81B2F1: bytes.fromhex("9C D2 09 9C A8 09"),
     0x90B816: bytes.fromhex("AD 76 0A D0 08"),
@@ -31,18 +28,6 @@ GAME_HOOKS = {
     0x91D750: bytes.fromhex("AD D0 0C F0 5B C9 3C 00 30 56"),
     0x91D76C: bytes.fromhex("AE 74 0A BD D5 D7"),
 }
-PAUSE_HOOKS = {
-    0x82A1DB: bytes.fromhex("A0 00 00"),
-    0x82AC15: bytes.fromhex("AD D6 09"),
-    0x82AC6A: bytes.fromhex("BE AF"),
-    0x82B034: bytes.fromhex("A2 00 00 20 3F B4"),
-    0x82B267: bytes.fromhex("08 C2 30"),
-    0x82B459: bytes.fromhex("AD 76 0A D0 0F"),
-    0x82B49D: bytes.fromhex("A9 FF FF"),
-    0x82B56B: bytes.fromhex("A5 8F 89 80 00"),
-}
-WEAPONS_HEADER = bytes.fromhex("41 39 43 39 F9 38 FA 38 FB 38 43 79 41 79")
-
 
 def checked_record(base: bytes, address: int, data: bytes, expected: bytes | None = None) -> tuple[int, bytes]:
     original = read_bank(base, address >> 16, address & 0xFFFF, len(data))
@@ -89,22 +74,6 @@ def item_frames(base: bytes) -> list[list[list[int]]]:
     return frames
 
 
-def pause_label(base: bytes) -> bytes:
-    # Repack the original CHARGE glyphs as A CHRG, with the same left padding,
-    # baseline, and one-pixel letter spacing. The tilemap reuses $0D8 for CH.
-    charge_tiles = [
-        decode_tile(read_bank(base, 0xB6, 0x8000 + tile_id * 32, 32))
-        for tile_id in (0x0D8, 0x0D9, 0x0DA, 0x0E7)
-    ]
-    charge = [[pixel for tile in charge_tiles for pixel in tile[y]] for y in range(8)]
-    background = 0x0B
-    first_tile = [[background] + row[11:15] + [background] * 3 for row in charge]
-    last_two_tiles = [row[8:11] + row[16:25] + [background] * 4 for row in charge]
-    return encode_4bpp_tile(first_tile) + b"".join(
-        encode_4bpp_tile([row[x : x + 8] for row in last_two_tiles]) for x in (0, 8)
-    )
-
-
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--rom", type=Path, default=BASE_ROM)
@@ -133,21 +102,10 @@ def main() -> None:
         checked_record(base, 0x859FC0, encode_small_message_tilemap("auto charge")),
     ))
 
-    validate_pause_label_tile_allocation(base, TILE_IDS)
-    if set(TILE_IDS) & set(PAUSE_SPIDER_LABEL_TILE_IDS):
-        raise ValueError("Auto Charge and Spider Ball pause labels overlap.")
-    if read_bank(base, 0xB6, 0xEB86, 14) != bytes(14) or read_bank(base, 0xB6, 0xEBC6, 14) != WEAPONS_HEADER:
-        raise ValueError("The Auto Charge pause row no longer fits above Charge Beam.")
-    pause = assemble(base, args.asar, "auto_charge_pause", PAUSE_HOOKS, ((0x82F900, 0x180),))
-    gfx_addr = 0xB68000 + TILE_IDS[0] * 32
-    original_tiles = read_bank(base, 0xB6, gfx_addr & 0xFFFF, len(TILE_IDS) * 32)
-    pause.append(checked_record(base, gfx_addr, pause_label(base), original_tiles))
-
     write_item_icons(base, [((16, 128), frames[0])])
-    for name, records in (("auto_charge", game), ("auto_charge_pause", pause)):
-        output = PATCH_DIR / f"{name}.ips"
-        output.write_bytes(make_ips(sorted(records)))
-        print(f"Wrote {output.name}")
+    output = PATCH_DIR / "auto_charge.ips"
+    output.write_bytes(make_ips(sorted(game)))
+    print(f"Wrote {output.name}")
 
 
 if __name__ == "__main__":

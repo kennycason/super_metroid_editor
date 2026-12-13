@@ -74,6 +74,8 @@ object LongBeamPatch {
 
     private const val CONFIG_PC = 0x027C00L
     private const val CONFIG_BYTES = 128
+    private const val RANGE_ROUTINES_PC = 0x027AC0L
+    private const val EQUIPMENT_FILTER_PC = 0x01DC00L
     private const val MESSAGE_PC = 0x029EC0L
     private const val MESSAGE_BYTES = 64
     private const val GRAPHICS_BANK_PC = (0x89 and 0x7F) * 0x8000L
@@ -116,7 +118,16 @@ object LongBeamPatch {
     fun validName(name: String): Boolean = name.length <= MAX_NAME && name.all { it in 'A'..'Z' || it in 'a'..'z' || it in " .-" }
 
     fun upgradeLegacyBundle(patch: SmPatch, bundled: SmPatch) {
-        if (patch.id != PATCH_ID || patch.writes.any { it.offset == CONFIG_PC && it.bytes.size == CONFIG_BYTES }) return
+        if (patch.id != PATCH_ID) return
+        if (patch.writes.any { it.offset == CONFIG_PC && it.bytes.size == CONFIG_BYTES }) {
+            val runtimeOffsets = setOf(RANGE_ROUTINES_PC, EQUIPMENT_FILTER_PC)
+            for (write in bundled.writes.filter { it.offset in runtimeOffsets }) {
+                val index = patch.writes.indexOfFirst { it.offset == write.offset }
+                if (index < 0) patch.writes.add(write) else patch.writes[index] = write
+            }
+            patch.resources.addAll(bundled.resources.filterNot(patch.resources::contains))
+            return
+        }
         patch.configType = bundled.configType
         patch.writes.clear()
         patch.writes.addAll(bundled.writes)
@@ -138,6 +149,7 @@ object LongBeamPatch {
         val limits = buildMap {
             put(RANGE_PIXELS, MIN_RANGE..MAX_RANGE)
             put(MODE_KEY, Mode.entries.indices)
+            put(BeamInventoryPatch.SHOW_IN_PAUSE, 0..1)
             for (slot in Slot.entries) {
                 put(slot.enabledKey, 0..1)
                 put(slot.vanillaKey, 0..1)

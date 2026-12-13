@@ -1,5 +1,6 @@
 ; Long Beam for the vanilla NTSC base. Built by tools/build_long_beam_patch.py.
 lorom
+incsrc "beam_equipment.inc"
 
 !acquired = $09F2
 !legacyMarker = $4C42
@@ -50,6 +51,7 @@ InitializeLongBeam:
     stz.w $09DA               ; displaced in-game timer initialization
     stz.w $09DC
     stz.w !acquired           ; native SRAM copies this word on save and load
+    stz.w !beamDisabled
     rtl
 
 InitializeLimitedShot:
@@ -60,6 +62,7 @@ InitializeLimitedShot:
     and.w #$00FF
     sta.b $12                 ; offset within an ownership row (0 or 4)
     jsr ReadOwnedUpgrades
+    jsl FilterEquippedLongBeams
     asl #3                    ; eight bytes per ownership row
     ora.b $12
     tax
@@ -184,3 +187,9 @@ assert ShotRanges_End == $84FC80
 org $84FEC0
 DiagonalDirection:
     db 0,4,0,4,0,0,4,0,4,0,0
+
+org $83DC00
+FilterEquippedLongBeams:
+    %maskDisabledBeamUpgrades(2)
+    rtl
+warnpc $83DC20

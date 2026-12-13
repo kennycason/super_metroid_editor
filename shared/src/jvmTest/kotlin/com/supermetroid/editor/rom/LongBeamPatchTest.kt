@@ -8,6 +8,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotEquals
+import kotlin.test.assertTrue
 
 class LongBeamPatchTest {
     @Test
@@ -65,6 +66,24 @@ class LongBeamPatchTest {
         assertEquals(true, legacy.enabled)
         assertEquals(72, LongBeamPatch.settings(legacy).startingPixels)
         assertEquals(listOf(0, 72, 0, 0), LongBeamPatch.writes(legacy).single { it.offset == 0x027C00L }.bytes.take(4))
+    }
+
+    @Test
+    fun `existing four tier projects refresh equipment code and keep their settings`() {
+        val bundled = bundle()
+        val old = bundled.copy(
+            writes = bundled.writes.filter { it.offset != 0x01DC00L }.map { write ->
+                if (write.offset == 0x027AC0L) write.copy(bytes = List(write.bytes.size) { 0 }) else write
+            }.toMutableList(),
+            configData = mutableMapOf(LongBeamPatch.RANGE_PIXELS to 72, "show_in_pause" to 1),
+            longBeamNames = mapOf(Slot.LONG.id to "Blue Beam"),
+        )
+        LongBeamPatch.upgradeLegacyBundle(old, bundled)
+        assertEquals(bundled.writes.single { it.offset == 0x027AC0L }, old.writes.single { it.offset == 0x027AC0L })
+        assertEquals(bundled.writes.single { it.offset == 0x01DC00L }, old.writes.single { it.offset == 0x01DC00L })
+        assertEquals("Blue Beam", LongBeamPatch.settings(old).upgrades.first().name)
+        assertEquals(72, LongBeamPatch.settings(old).startingPixels)
+        assertTrue(BeamInventoryPatch.showsInPause(old))
     }
 
     @Test

@@ -267,7 +267,7 @@ class LongBeamRuntimeTest {
             openEquipment(core)
             assertEquals(AUTO_CHARGE_ROW, word(core, EQUIPMENT_SELECTION), "Auto Charge alone is selectable")
             assertTrue(core.readWram(0x0370, 0x200).asList().chunked(4).any { (x, y, tile) ->
-                x == 0x1F.toByte() && y == 0x7F.toByte() && tile == 0x5C.toByte()
+                x == 0x1F.toByte() && y == 0xAF.toByte() && tile == 0x5C.toByte()
             }, "The native beam selection frame is drawn around Auto Charge")
             frames(core, 2, DOWN)
             assertEquals(AUTO_CHARGE_ROW, word(core, EQUIPMENT_SELECTION), "Down skips uncollected beams")
@@ -278,30 +278,29 @@ class LongBeamRuntimeTest {
             writeWord(core, 0x09A6, 0x1000)
             writeWord(core, 0x09A8, 0x1000)
             openEquipment(core)
-            assertEquals(0x3941, word(core, 0x3B86), "Weapons header moves up one row")
+            assertEquals(0x3941, word(core, 0x3BC6), "Weapons grows downward for a single extra row")
             val label = byteArrayOf(0xFF.toByte(), 0x08, 0x81.toByte(), 0x0A, 0xD8.toByte(), 0x08, 0x82.toByte(), 0x0A, 0x83.toByte(), 0x0A)
-            assertContentEquals(label, core.readVram(0x31E4 * 2, label.size), "A CHRG uses the native Charge Beam glyphs")
+            assertContentEquals(label, core.readVram(0x32A4 * 2, label.size), "A CHRG uses the native Charge Beam glyphs")
             assertEquals(0x08FF, word(core, 0x3C08), "Charge Beam keeps its native row")
             assertContentEquals(build.resultRom.copyOfRange(0x1B5020, 0x1B5080), core.readVram(0x5020, 0x60))
             assertContentEquals(parser.getRomData().copyOfRange(0x1B3C00, 0x1B3D00), core.readVram(0x3C00, 0x100),
                 "The optional label preserves Varia's native wireframe graphics")
 
-            assertEquals(AUTO_CHARGE_ROW, word(core, EQUIPMENT_SELECTION))
+            assertEquals(0x0001, word(core, EQUIPMENT_SELECTION))
+            frames(core, 2, DOWN)
+            assertEquals(AUTO_CHARGE_ROW, word(core, EQUIPMENT_SELECTION), "Auto Charge follows the native beams")
             frames(core, 2, RIGHT)
             assertEquals(0x0002, word(core, EQUIPMENT_SELECTION), "Right reaches the first suit")
-            frames(core, 2, LEFT, A_BUTTON)
-            assertEquals(AUTO_CHARGE_ROW, word(core, EQUIPMENT_SELECTION), "Left returns from suits")
-            assertEquals(0x4143, word(core, AUTO_CHARGE_OWNED), "A while entering the row does not toggle equipment")
+            frames(core, 2, LEFT)
+            assertEquals(0x0001, word(core, EQUIPMENT_SELECTION), "Left from suits returns to the first collected beam")
             assertEquals(1, word(core, 0x09A2), "Varia remains equipped")
-            frames(core, 2, DOWN)
-            assertEquals(0x0001, word(core, EQUIPMENT_SELECTION), "Down selects Charge Beam")
             frames(core, 2, A_BUTTON)
             assertEquals(0, word(core, 0x09A6), "A on Charge Beam still disables it")
-            frames(core, 2, UP)
-            assertEquals(AUTO_CHARGE_ROW, word(core, EQUIPMENT_SELECTION), "Up from Charge returns to Auto Charge")
+            frames(core, 2, DOWN)
+            assertEquals(AUTO_CHARGE_ROW, word(core, EQUIPMENT_SELECTION))
             frames(core, 2, A_BUTTON)
             assertEquals(0x4142, word(core, AUTO_CHARGE_OWNED))
-            assertEquals(0x0E81, word(core, 0x3BCA), "Disabled Auto Charge uses the vanilla unequipped palette")
+            assertEquals(0x0E81, word(core, 0x3D4A), "Disabled Auto Charge uses the vanilla unequipped palette")
             assertEquals(0, word(core, 0x09A6), "Toggling Auto Charge leaves the native beam flags alone")
             frames(core, 1, START)
             frames(core, 80)
@@ -320,14 +319,176 @@ class LongBeamRuntimeTest {
             prepareToShoot(core)
             assertEquals(0, word(core, FLARE))
             openEquipment(core)
+            frames(core, 2, DOWN)
             assertEquals(AUTO_CHARGE_ROW, word(core, EQUIPMENT_SELECTION))
-            assertEquals(0x0E81, word(core, 0x3BCA), "Reloaded row displays the saved toggle")
+            assertEquals(0x0E81, word(core, 0x3D4A), "Reloaded row displays the saved toggle")
             frames(core, 2, A_BUTTON)
             assertEquals(0x4143, word(core, AUTO_CHARGE_OWNED))
-            assertEquals(0x0A81, word(core, 0x3BCA), "Enabled Auto Charge uses the equipped palette")
+            assertEquals(0x0A81, word(core, 0x3D4A), "Enabled Auto Charge uses the equipped palette")
             frames(core, 1, START)
             frames(core, 120)
             assertEquals(60, word(core, FLARE), "Enabling resumes automatic charging")
+        }
+    }
+
+    @Test
+    fun `one weapons menu fits all seven collected upgrades and keeps native beam selection working`() {
+        val (base, corePath) = fixtures()
+        val visible = SmeditPatchRequest(config = mapOf("show_in_pause" to 1))
+        val request = SmeditBuildRequest(patches = mapOf(
+            "quick_charge" to visible,
+            "overcharge" to visible,
+            "auto_charge" to visible,
+            "long_beam" to visible.copy(config = visible.config + Slot.entries.associate { it.enabledKey to 1 }),
+            "skip_intro" to SmeditPatchRequest(),
+        ))
+        val built = SmeditBuildService().build(base.readBytes(), request).romBytes
+        val rom = File(temporary, "beam-inventory.sfc").apply { writeBytes(built) }
+        fun label(row: Int) = 0x3808 + row * 64
+        withGame(rom, corePath) { core ->
+            val landed = core.serializeState()
+            writeWord(core, ACQUIRED, 0x4C42)
+            openEquipment(core)
+            assertEquals(0x0801, word(core, EQUIPMENT_SELECTION), "An old Long Beam save selects its collected row")
+            assertEquals(0x3941, word(core, label(15) - 2))
+            assertContentEquals(built.copyOfRange(0x1DB1E, 0x1DB28), core.readWram(label(21), 10))
+            assertEquals(0xB941, word(core, label(22) - 2))
+
+            core.unserializeState(landed)
+            writeWord(core, 0x09A2, 0x0100)
+            writeWord(core, 0x09A4, 0x0100) // Hi-Jump Boots for cross-column navigation
+            writeWord(core, 0x09A6, 0x1004) // Charge and Spazer selected
+            writeWord(core, 0x09A8, 0x100F) // All five native beams collected
+            writeWord(core, ACQUIRED, SAVE_TAG or 15)
+            writeWord(core, AUTO_CHARGE_OWNED, 0x4143)
+            writeWord(core, CHARGE_UPGRADES, CHARGE_TAG or 3)
+            openEquipment(core)
+            assertEquals(0x3941, word(core, label(10) - 2), "The header only moves up after using the two lower rows")
+            assertEquals(0xB941, word(core, label(23) - 2))
+            assertEquals(0x08D8, word(core, label(11) + 2), "Charge remains first")
+            for (offset in 0..6) {
+                val tiles = 0x1DB00 + offset * 10
+                assertContentEquals(built.copyOfRange(tiles, tiles + 10), core.readWram(label(16 + offset), 10))
+                assertContentEquals(built.copyOfRange(tiles, tiles + 10), core.readVram(label(16 + offset) - 0x3800 + 0x6000, 10))
+            }
+            assertEquals(0x0001, word(core, EQUIPMENT_SELECTION))
+            for (index in 1..11) {
+                frames(core, 1)
+                frames(core, 1, DOWN)
+                assertEquals((index shl 8) or 1, word(core, EQUIPMENT_SELECTION))
+                if (index == 4) {
+                    frames(core, 2, A_BUTTON)
+                    assertEquals(0x1008, word(core, 0x09A6), "Plasma still disables Spazer in vanilla")
+                    assertEquals(0x0CE8, word(core, label(14) + 2))
+                    assertEquals(0x08EC, word(core, label(15) + 2))
+                }
+                if (index in 6..11) {
+                    frames(core, 2, A_BUTTON)
+                    assertEquals(0x0CFF, word(core, label(11 + index)), "Unequipped upgrade remains visible in gray")
+                }
+            }
+            assertEquals(EQUIPMENT_TAG or 0x3F, word(core, BEAM_EQUIPMENT))
+            assertEquals(SAVE_TAG or 15, word(core, ACQUIRED), "Toggling preserves all Long Beam pickups")
+            frames(core, 2, RIGHT)
+            assertEquals(0x0003, word(core, EQUIPMENT_SELECTION))
+            frames(core, 2, LEFT, A_BUTTON)
+            assertEquals(0x0B01, word(core, EQUIPMENT_SELECTION), "Left from boots reaches the last visible tier")
+            assertEquals(0x0100, word(core, 0x09A2) and 0x0100, "The cross-column move preserves equipped boots")
+            assertEquals(EQUIPMENT_TAG or 0x3F, word(core, BEAM_EQUIPMENT), "Entering the row with A held leaves it unequipped")
+            for (index in 10 downTo 5) {
+                frames(core, 1)
+                frames(core, 1, UP)
+                assertEquals((index shl 8) or 1, word(core, EQUIPMENT_SELECTION))
+            }
+            frames(core, 2, A_BUTTON)
+            assertEquals(0x4142, word(core, AUTO_CHARGE_OWNED))
+            assertEquals(0x0E81, word(core, label(16) + 2))
+            assertEquals(CHARGE_TAG or 3, word(core, CHARGE_UPGRADES))
+        }
+    }
+
+    @Test
+    fun `weapons toggles save independently of pickups and change charge timing damage and range`() {
+        val (base, corePath) = fixtures()
+        val visible = mapOf("show_in_pause" to 1)
+        val request = SmeditBuildRequest(patches = mapOf(
+            "quick_charge" to SmeditPatchRequest(config = visible + ("charge_frames" to 2)),
+            "overcharge" to SmeditPatchRequest(config = visible + ("damage_percent" to 200)),
+            "auto_charge" to SmeditPatchRequest(config = visible),
+            "long_beam" to SmeditPatchRequest(config = visible + mapOf(
+                LongBeamPatch.MODE_KEY to LongBeamPatch.Mode.STACKING.ordinal,
+                LongBeamPatch.RANGE_PIXELS to 32,
+                Slot.LONG.pixelsKey to 16,
+                Slot.LONGER.enabledKey to 1,
+                Slot.LONGER.pixelsKey to 24,
+            )),
+            "beam_ammo" to SmeditPatchRequest(),
+            "skip_intro" to SmeditPatchRequest(),
+        ))
+        val rom = File(temporary, "beam-toggle-save.sfc").apply {
+            writeBytes(SmeditBuildService().build(base.readBytes(), request).romBytes)
+        }
+        withGame(rom, corePath) { core ->
+            val shipX = word(core, SAMUS_X)
+            val shipY = word(core, SAMUS_Y)
+            writeWord(core, AUTO_CHARGE_OWNED, 0x4143)
+            writeWord(core, CHARGE_UPGRADES, CHARGE_TAG or 3)
+            writeWord(core, ACQUIRED, SAVE_TAG or 3)
+
+            fun toggleQuickOverAndFirstLongBeam() {
+                assertEquals(AUTO_CHARGE_ROW, word(core, EQUIPMENT_SELECTION))
+                for (index in 6..8) {
+                    frames(core, 1, DOWN)
+                    assertEquals((index shl 8) or 1, word(core, EQUIPMENT_SELECTION))
+                    frames(core, 1, A_BUTTON)
+                }
+                input(core, START)
+                reach(core, 0x82A5C2) // Native pause menu accepts Start after the held-input delay.
+                input(core)
+                reach(core, 0x8293BB) // Fade-in completed, just before returning to gameplay.
+                frames(core, 1)
+                assertEquals(8, word(core, 0x0998))
+                prepareToShoot(core)
+                writeWord(core, FLARE, 0)
+            }
+
+            openEquipment(core)
+            assertEquals(0, word(core, BEAM_EQUIPMENT), "Existing saves start with collected upgrades equipped")
+            toggleQuickOverAndFirstLongBeam()
+            assertEquals(EQUIPMENT_TAG or 7, word(core, BEAM_EQUIPMENT))
+            frames(core, 42)
+            assertEquals(42, word(core, FLARE), "Unequipped Quick Charge restores native speed")
+            frames(core, 80)
+            assertEquals(60, word(core, FLARE), "Unequipped Overcharge stops Auto Charge at full")
+            assertEquals(0x0C00, chargeFlarePalette(core))
+            val normalDamage = chargedShotDamage(core, automatic = true)
+            assertEquals(29, word(core, 0x09EC))
+            reach(core, 0x90BA32)
+            assertEquals(56, measureProjectileTravel(core).first, "Only the second Long Beam tier adds range")
+
+            writeWord(core, 0x09EC, word(core, 0x09EE)) // Go directly to the save prompt.
+            val save = saveAtShip(core, shipX, shipY)
+            assertEquals(EQUIPMENT_TAG or 7, readWord(save, 0x66))
+            assertTrue(core.loadGame(rom.path))
+            assertTrue(core.writeSaveRam(save))
+            enterLandingSite(core)
+            assertEquals(CHARGE_TAG or 3, word(core, CHARGE_UPGRADES))
+            assertEquals(SAVE_TAG or 3, word(core, ACQUIRED))
+            assertEquals(EQUIPMENT_TAG or 7, word(core, BEAM_EQUIPMENT))
+
+            openEquipment(core)
+            toggleQuickOverAndFirstLongBeam()
+            assertEquals(EQUIPMENT_TAG, word(core, BEAM_EQUIPMENT))
+            frames(core, 2)
+            assertEquals(60, word(core, FLARE), "Re-equipping Quick Charge restores configured speed")
+            frames(core, 15)
+            assertEquals(100, word(core, FLARE))
+            assertEquals(0x0000, chargeFlarePalette(core))
+            val ammo = word(core, 0x09EC)
+            assertEquals(normalDamage * 2, chargedShotDamage(core, automatic = true))
+            assertEquals(ammo - 2, word(core, 0x09EC))
+            reach(core, 0x90BA32)
+            assertEquals(72, measureProjectileTravel(core).first, "Both equipped Long Beam tiers stack")
         }
     }
 
@@ -826,6 +987,8 @@ class LongBeamRuntimeTest {
         const val AUTO_CHARGE_OWNED = 0x09F4
         const val CHARGE_UPGRADES = 0x09F6
         const val CHARGE_TAG = 0x4350
+        const val BEAM_EQUIPMENT = 0x09F8
+        const val EQUIPMENT_TAG = 0x4540
         const val EQUIPMENT_SELECTION = 0x0755
         const val AUTO_CHARGE_ROW = 0x0501
         const val FLARE = 0x0CD0

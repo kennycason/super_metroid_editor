@@ -1,5 +1,6 @@
 lorom
 incsrc "charge_upgrades.inc"
+incsrc "beam_equipment.inc"
 
 !ownership = $09F6
 !ownershipTag = $4350
@@ -43,7 +44,7 @@ org $84FED0
 CollectChargeUpgrade:
     phx
     phy
-    jsl ReadChargeUpgrades
+    jsl ReadOwnedChargeUpgrades
     ora.w $0000,y               ; ownership bit followed by message ID
     and.w #$0003
     ora.w #!ownershipTag
@@ -69,12 +70,12 @@ AdvanceAutomaticCharge:
     lda.w !flare
     cmp.l !normalCharge
     bcc .advance
-    jsl ReadChargeUpgrades
+    jsl ReadEquippedChargeUpgrades
     bit.w #!overBit
-    beq .done
+    beq .normalMaximum
     lda.l !overPlm
     cmp.w #$EE64
-    bne .done
+    bne .normalMaximum
     lda.w !flare
     cmp.w #!overCharge
     bcs .done
@@ -83,14 +84,19 @@ AdvanceAutomaticCharge:
     sta.w !flare
 .done:
     rtl
+.normalMaximum:
+    lda.l !normalCharge        ; a pause-menu toggle may have disabled Overcharge mid-charge
+    sta.w !flare
+    rtl
 
 InitializeChargeUpgrades:
     stz.w $09DE
     stz.w $09E0
     stz.w !ownership
+    stz.w !beamDisabled
     rtl
 
-ReadChargeUpgrades:
+ReadOwnedChargeUpgrades:
     lda.w !ownership
     and.w #$FFFC
     cmp.w #!ownershipTag
@@ -100,6 +106,11 @@ ReadChargeUpgrades:
     rtl
 .empty:
     lda.w #$0000
+    rtl
+
+ReadEquippedChargeUpgrades:
+    jsl ReadOwnedChargeUpgrades
+    %maskDisabledBeamUpgrades(0)
     rtl
 
 AdvanceManualCharge:
@@ -116,7 +127,7 @@ IncrementCharge:
     pha
     lda.w !selection
     bne .normal                ; keep the native timing with Power Bombs selected
-    jsl ReadChargeUpgrades
+    jsl ReadEquippedChargeUpgrades
     bit.w #!quickBit
     beq .normal
     lda.l !quickPlm
@@ -258,7 +269,7 @@ IsOvercharged:
     lda.w !selection
     ora.w !hyper
     bne .no
-    jsl ReadChargeUpgrades
+    jsl ReadEquippedChargeUpgrades
     lsr #2
     rts
 .no:
@@ -284,7 +295,7 @@ ReleaseQuickCharge:
     lda.w $0CCC
     and.w #$00FF
     beq .fire
-    jsl ReadChargeUpgrades
+    jsl ReadEquippedChargeUpgrades
     bit.w #!quickBit
     beq .fire
     jml $90B885                ; retry while Shot is released and the first shot cools down

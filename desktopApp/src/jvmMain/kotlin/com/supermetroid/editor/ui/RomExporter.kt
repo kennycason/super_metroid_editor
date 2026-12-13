@@ -28,6 +28,7 @@ import com.supermetroid.editor.rom.RomSegmentKind
 import com.supermetroid.editor.rom.RomSegmentAllocationRegistry
 import com.supermetroid.editor.rom.RomParser
 import com.supermetroid.editor.rom.BeamAmmoPatch
+import com.supermetroid.editor.rom.BeamInventoryPatch
 import com.supermetroid.editor.rom.AutoChargePatch
 import com.supermetroid.editor.rom.ChargeUpgradesPatch
 import com.supermetroid.editor.rom.GtCodePatch
@@ -998,8 +999,9 @@ internal class RomExporter(
                 "Patches '${first.name}' and '${second.name}' are incompatible. Disable one before building."
             )
         }
-        val enabledCount = project.patches.count { it.enabled }
-        val disabledCount = project.patches.size - enabledCount
+        val patches = project.patches + listOfNotNull(BeamInventoryPatch.build(project.patches))
+        val enabledCount = patches.count { it.enabled }
+        val disabledCount = patches.size - enabledCount
         val deferredGeneratedPatches = mutableListOf<SmPatch>()
         fun validateConfigKeys(data: Map<String, Int>?, allowed: Set<String>, patch: SmPatch) {
             if (data == null) return
@@ -1021,8 +1023,8 @@ internal class RomExporter(
             }
             return value
         }
-        onLog("[EXPORT] Patches: $enabledCount enabled, $disabledCount disabled (${project.patches.size} total)")
-        for (patch in project.patches) {
+        onLog("[EXPORT] Patches: $enabledCount enabled, $disabledCount disabled (${patches.size} total)")
+        for (patch in patches) {
             if (!patch.enabled) continue
             onLog("[EXPORT] Applying patch: '${patch.name}' [${patch.id}] configType=${patch.configType ?: "hex"}")
             claimPatchResources(writePlan, patch)
@@ -1835,8 +1837,7 @@ internal class RomExporter(
 
     private fun claimPatchResources(writePlan: RomWritePlan, patch: SmPatch) {
         val owner = "patch:${patch.id}"
-        val resources = if (patch.id == AutoChargePatch.PATCH_ID) AutoChargePatch.resources(patch) else patch.resources
-        for (resource in resources) {
+        for (resource in BeamInventoryPatch.resourcesFor(patch)) {
             writePlan.claimResource(
                 RomResourceClaim(
                     owner = owner,
