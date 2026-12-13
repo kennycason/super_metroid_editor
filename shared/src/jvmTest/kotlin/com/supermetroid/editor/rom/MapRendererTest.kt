@@ -6,6 +6,7 @@ import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.TestInstance
+import kotlin.test.assertContentEquals
 import java.io.File
 
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
@@ -53,6 +54,34 @@ class MapRendererTest {
             doorOut = 0,
             tileset = tileset,
         )
+
+    @Test
+    fun `beam refill station replaces the two lens blocks in the room preview`() {
+        val parser = romParser ?: return
+        val room = loadRoom(0xDD2E)!!
+        val graphics = TileGraphics(parser)
+        val renderer = MapRenderer(parser, graphics)
+        val level = parser.decompressLZ2(room.levelDataPtr)
+        val nativePlms = parser.parsePlmSet(room.plmSetPtr)
+        val beamPlms = nativePlms + RomParser.PlmEntry(BeamAmmoPatch.STATION_PLM, 8, 10, 0)
+        val vanilla = requireNotNull(renderer.renderRoomFromLevelData(room, level, nativePlms))
+        val beam = requireNotNull(renderer.renderRoomFromLevelData(room, level, beamPlms))
+        val art = requireNotNull(BeamAmmoPatch.renderStationPreview(graphics))
+
+        fun blockPixels(render: RoomRenderData, x: Int, y: Int): IntArray = IntArray(256) { index ->
+            render.pixels[(y * 16 + index / 16) * render.width + x * 16 + index % 16]
+        }
+        for ((y, pixels) in listOf(9 to art.upper, 10 to art.center)) {
+            val expected = IntArray(256) { if (pixels[it] == 0) RomConstants.ROM_BG_COLOR else pixels[it] }
+            assertContentEquals(expected, blockPixels(beam, 8, y))
+            assertFalse(blockPixels(vanilla, 8, y).contentEquals(expected))
+            assertContentEquals(blockPixels(vanilla, 6, y), blockPixels(beam, 6, y))
+        }
+        assertContentEquals(vanilla.blockTypes, beam.blockTypes)
+        assertContentEquals(vanilla.btsData, beam.btsData)
+        val rerender = requireNotNull(renderer.renderRoomFromLevelData(room, level, nativePlms))
+        assertContentEquals(vanilla.pixels, rerender.pixels)
+    }
 
     // ── Basic room rendering ─────────────────────────────────────
 

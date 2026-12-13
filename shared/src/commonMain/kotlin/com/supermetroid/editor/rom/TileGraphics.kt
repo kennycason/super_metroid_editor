@@ -267,12 +267,18 @@ class TileGraphics(private val romParser: RomParser) {
         return renderMetatileWords(metas[metatileIndex])
     }
 
-    fun renderMetatileWords(words: IntArray): IntArray? {
+    fun renderMetatileWords(words: IntArray): IntArray? = renderMetatileWords(words, emptyMap())
+
+    internal fun renderMetatileWords(words: IntArray, tileColorIndices: Map<Int, IntArray>): IntArray? {
         val pal = cachedPalette ?: return null
-        return renderMetatileWords(words, pal)
+        return renderMetatileWords(words, pal, tileColorIndices)
     }
 
-    private fun renderMetatileWords(words: IntArray, pal: Array<IntArray>): IntArray? {
+    private fun renderMetatileWords(
+        words: IntArray,
+        pal: Array<IntArray>,
+        tileColorIndices: Map<Int, IntArray> = emptyMap(),
+    ): IntArray? {
         if (rawTileData == null || words.size != 4) return null
 
         val pixels = IntArray(16 * 16)
@@ -291,7 +297,10 @@ class TileGraphics(private val romParser: RomParser) {
             val baseY = if (quadrant < 2) 0 else 8
 
             // Decode this 8x8 tile with its specific palette
-            val subTilePixels = decode4bppTileWithPalette(tileNum, pal, paletteIdx)
+            val subTilePixels = tileColorIndices[tileNum]?.let { indices ->
+                val colors = pal[paletteIdx]
+                IntArray(64) { if (indices[it] == 0) 0 else colors[indices[it]] }
+            } ?: decode4bppTileWithPalette(tileNum, pal, paletteIdx)
 
             for (py in 0 until 8) {
                 for (px in 0 until 8) {

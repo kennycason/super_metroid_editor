@@ -1951,6 +1951,8 @@ class RomParser(
         }
 
         fun isStationPlm(plmId: Int): Boolean = stationNameForPlm(plmId) != null
+        fun isRefillStationPlm(plmId: Int): Boolean =
+            plmId == 0xB6DF || plmId == 0xB6EB || plmId == BeamAmmoPatch.STATION_PLM
         fun isGatePlm(plmId: Int): Boolean = plmId in listOf(0xC826, 0xC82A, 0xC82E, 0xC832, 0xC836, 0xC83A)
         fun isDoorCapPlm(plmId: Int): Boolean = doorCapColor(plmId) != null
         fun isScrollPlm(plmId: Int): Boolean =

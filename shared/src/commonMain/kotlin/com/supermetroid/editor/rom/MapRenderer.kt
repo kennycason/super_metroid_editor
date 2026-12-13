@@ -118,6 +118,7 @@ class MapRenderer(private val romParser: RomParser, customTileGraphics: TileGrap
         // Use the active state's PLMs for gate graphics, door cap colors, and item positions.
         val plms = plmOverrides ?: romParser.parsePlmSet(room.plmSetPtr)
         val gateBlocks = if (hasTileGraphics && mode7Pixels == null) gateBlockWords(plms) else emptyMap()
+        val stationBlocks = if (hasTileGraphics && mode7Pixels == null) beamStationBlocks(plms) else emptyMap()
         // Build map: block (x,y) → door cap ARGB color
         val doorCapColors = mutableMapOf<Long, Int>()
         for (plm in plms) {
@@ -151,15 +152,16 @@ class MapRenderer(private val romParser: RomParser, customTileGraphics: TileGrap
             val px = bx * BLOCK_SIZE
             val py = by * BLOCK_SIZE
             
-            val shouldUseTileGraphics = hasTileGraphics && !tileGraphics.isPlaceholderMetatile(metatileIndex)
+            val stationPixels = stationBlocks[key]
+            val shouldUseTileGraphics = stationPixels != null || (hasTileGraphics && !tileGraphics.isPlaceholderMetatile(metatileIndex))
             if (shouldUseTileGraphics) {
-                val metatilePixels = tileGraphics.renderMetatile(metatileIndex)
+                val metatilePixels = stationPixels ?: tileGraphics.renderMetatile(metatileIndex)
                 if (metatilePixels != null) {
                     if (metatilePixels.any { it != 0 }) {
                         for (ty in 0 until 16) {
                             for (tx in 0 until 16) {
-                                val sx = if (hFlip != 0) 15 - tx else tx
-                                val sy = if (vFlip != 0) 15 - ty else ty
+                                val sx = if (stationPixels == null && hFlip != 0) 15 - tx else tx
+                                val sy = if (stationPixels == null && vFlip != 0) 15 - ty else ty
                                 val argb = metatilePixels[sy * 16 + sx]
                                 if (argb != 0) {
                                     setPixel(pixels, pixelWidth, pixelHeight, px + tx, py + ty, argb)
@@ -216,6 +218,20 @@ class MapRenderer(private val romParser: RomParser, customTileGraphics: TileGrap
 
         return RoomRenderData(pixelWidth, pixelHeight, pixels, blocksWide, blocksTall, blockTypes, btsBytes,
             hFlipFlags = hFlipFlags, itemBlocks = itemBlockSet, plmEntries = plms, enemyEntries = enemies)
+    }
+
+    /** The station PLM draws the lens over the room's preloaded center and upper blocks. */
+    private fun beamStationBlocks(plms: List<RomParser.PlmEntry>): Map<Long, IntArray> {
+        if (plms.none { it.id == BeamAmmoPatch.STATION_PLM }) return emptyMap()
+        val preview = BeamAmmoPatch.renderStationPreview(tileGraphics) ?: return emptyMap()
+        val stations = plms.filter { RomParser.isRefillStationPlm(it.id) }.associateBy { packXY(it.x, it.y) }
+        return buildMap {
+            for ((anchor, plm) in stations) {
+                if (plm.id != BeamAmmoPatch.STATION_PLM) continue
+                put(anchor, preview.center)
+                put(packXY(plm.x, plm.y - 1), preview.upper)
+            }
+        }
     }
 
     /** Initial gate draw instructions in bank $84 ($A517–$A675). */

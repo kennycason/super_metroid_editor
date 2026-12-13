@@ -46,6 +46,8 @@ class BeamAmmoRuntimeTest {
         for (boss in bossDrops) beamPatch.configData!![BeamAmmoPatch.dropKey(boss.speciesId, 2)] = 255
         val parser = RomParser(base.readBytes())
         project.getOrCreateRoom(0x91F8).plmChanges.add(PlmChange("add", 0xF500, 76, 76, 0xE0))
+        // Legacy project edits can add a station over a native one without a removal.
+        project.getOrCreateRoom(0xDD2E).plmChanges.add(PlmChange("add", BeamAmmoPatch.STATION_PLM, 8, 10, 0))
         val editor = EditorState().apply {
             testMode = true
             initForProject(File(temporary, "beam-ammo.smedit"), project)
@@ -66,6 +68,10 @@ class BeamAmmoRuntimeTest {
         assertTrue(editor.redo())
         val logs = mutableListOf<String>()
         val build = assertNotNull(ProjectFileService.buildRom(editor.project, parser, logs::add, logs::add), logs.joinToString("\n"))
+        val exported = RomParser(build.resultRom)
+        val tourianPlms = exported.parsePlmSet(assertNotNull(exported.readRoomHeader(0xDD2E)).plmSetPtr)
+        assertEquals(listOf(BeamAmmoPatch.STATION_PLM), tourianPlms.filter { it.x == 8 && it.y == 10 }.map { it.id })
+        assertEquals(listOf(0xB6DF), tourianPlms.filter { it.x == 6 && it.y == 10 }.map { it.id })
         val rom = File(temporary, "beam-ammo.sfc").apply {
             writeBytes(build.resultRom.copyOf().also(::addDropTestInstructions))
         }
@@ -145,6 +151,7 @@ class BeamAmmoRuntimeTest {
                 setInput(core, direction)
                 assertEquals(DebugHaltReason.BREAKPOINT, core.runUntil(listOf(0x84B146), 10_000_000, 70).haltReason)
                 setInput(core, -1)
+                assertStationAnimation(core, 67, 75)
                 assertRefillMessage(core)
                 assertEquals(3, word(core, AMMO))
             }
@@ -302,6 +309,21 @@ class BeamAmmoRuntimeTest {
             frames(core, 24)
         }
         assertContentEquals(expectedSave, savedAmmo())
+    }
+
+    private fun assertStationAnimation(core: LibretroCore, x: Int, y: Int) {
+        val width = word(core, 0x07A5)
+        val center = 0x10002 + 2 * (x + y * width)
+        val seen = mutableSetOf<Int>()
+        repeat(12) {
+            frames(core, 1)
+            seen += word(core, center)
+            assertEquals(0x10F3, word(core, center - 2 * width), "Refill station upper lens")
+        }
+        assertEquals(setOf(0x80F0, 0x80F1, 0x80F2), seen, "Beam station cycles through all three lens frames")
+        for ((index, tile) in listOf(0x28D, 0x29D, 0x2E6, 0x2E7).withIndex()) {
+            assertContentEquals(core.readBus(0x83D120 + index * 32, 32), core.readVram(tile * 32, 32))
+        }
     }
 
     private fun assertRefillMessage(core: LibretroCore) {

@@ -1043,7 +1043,7 @@ class ProjectRoomExporter(
                     }
                 }
             }
-            val finalPlms = dedupeItemPlmsByPosition(modifiedPlms)
+            val finalPlms = dedupePlmsByPosition(modifiedPlms)
             if (finalPlms == originalPlms) continue
             plmSets.add(
                 PlmSetData(
@@ -3119,15 +3119,15 @@ class ProjectRoomExporter(
             .any { it.visiblePlmId == plmId || it.chozoPlmId == plmId || it.hiddenPlmId == plmId }
     }
 
-    private fun dedupeItemPlmsByPosition(plms: List<RomParser.PlmEntry>): List<RomParser.PlmEntry> {
+    private fun dedupePlmsByPosition(plms: List<RomParser.PlmEntry>): List<RomParser.PlmEntry> {
         val seenItemPositions = mutableSetOf<Long>()
+        val seenRefillPositions = mutableSetOf<Long>()
         val deduped = mutableListOf<RomParser.PlmEntry>()
         for (plm in plms.asReversed()) {
             val key = (plm.x.toLong() shl 16) or plm.y.toLong()
-            if (isEditorItemPlm(plm.id)) {
-                if (key in seenItemPositions) continue
-                seenItemPositions.add(key)
-            }
+            // Refill stations share an anchor and overwrite the same draw blocks and access triggers.
+            if (RomParser.isRefillStationPlm(plm.id) && !seenRefillPositions.add(key)) continue
+            if (isEditorItemPlm(plm.id) && !seenItemPositions.add(key)) continue
             deduped.add(plm)
         }
         deduped.reverse()

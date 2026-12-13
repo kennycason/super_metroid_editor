@@ -8434,11 +8434,8 @@ class EditorState(
     fun configuredItemScope(plm: RomParser.PlmEntry): ItemStateScope? =
         if (isEditorItemPlm(plm.id)) plmStateMembership(plm).editScope else null
 
-    private fun isRefillStationPlm(plmId: Int): Boolean =
-        plmId == 0xB6DF || plmId == 0xB6EB || plmId == BeamAmmoPatch.STATION_PLM
-
     private fun samePlmFamily(first: Int, second: Int): Boolean = first == second ||
-        (isRefillStationPlm(first) && isRefillStationPlm(second)) ||
+        (RomParser.isRefillStationPlm(first) && RomParser.isRefillStationPlm(second)) ||
         (itemFamilyName(first)?.let { it == itemFamilyName(second) } == true) ||
         (RomParser.isDoorCapPlm(first) && RomParser.isDoorCapPlm(second)) ||
         (first in setOf(0xC826, 0xC82A) && second in setOf(0xC826, 0xC82A)) ||
@@ -9336,7 +9333,7 @@ class EditorState(
                     val existing = _workingPlms.filter {
                         it.x == tx && it.y == ty &&
                             (it.id == plmId || (family != null && itemFamilyName(it.id) == family) ||
-                                (isRefillStationPlm(it.id) && isRefillStationPlm(plmId)))
+                                (RomParser.isRefillStationPlm(it.id) && RomParser.isRefillStationPlm(plmId)))
                     }
                     // Repainting an existing save-station pattern must retain its
                     // AreaSave index. Older builds treated the pattern's 0x8000

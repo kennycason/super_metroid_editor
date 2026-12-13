@@ -53,6 +53,7 @@ HOOKS = {
         0x90B88F: 3, 0x90B8BD: 3, 0x90B986: 3, 0x90B9B4: 3, 0x90BCD1: 3, 0x90BCEB: 3,
         0x9491D5: 4,
         0x82E41D: 7, 0x82E7A8: 4, 0x82E845: 7, 0x82EAF5: 7,
+        0x83D100: 0xA0,
         0x86EEB1: 3, 0x86EEB6: 3, 0x86EEC0: 3,
         0x86EF3E: 7, 0x86EF47: 3, 0x86EF51: 3,
         0x86F027: 3, 0x86F08E: 3,
@@ -262,13 +263,13 @@ def make_patch(asar: Path, base: bytes, work: Path, name: str) -> bytes:
     if len(patched) != len(base):
         raise ValueError(f"{name} changed the ROM size.")
     hook_offsets = {offset for address, size in HOOKS[name].items() for offset in range(pc(address), pc(address) + size)}
-    # Preserve the shared table as a record distinct from Beam Ammo's private entries.
-    shared_table_end = pc(0x859CC0) if name == "beam_ammo" else None
+    # Preserve the shared message table and editor station art as distinct records.
+    record_boundaries = {pc(address) for address in (0x859CC0, 0x83D100, 0x83D1A0)} if name == "beam_ammo" else set()
     records = []
     start = None
     for offset, (before, after) in enumerate(zip(base, patched)):
         changed = before != after or offset in hook_offsets
-        if start is not None and (not changed or offset == shared_table_end):
+        if start is not None and (not changed or offset in record_boundaries):
             records.append((start, patched[start:offset]))
             start = None
         if changed and start is None:

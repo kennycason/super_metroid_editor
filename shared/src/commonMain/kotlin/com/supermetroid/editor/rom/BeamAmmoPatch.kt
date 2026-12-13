@@ -23,6 +23,9 @@ object BeamAmmoPatch {
     const val CONFIG_PC = 0x1A7800
     const val PLACEMENT_DEPENDENCY = "Enable Beam Ammo or remove the placed Beam Ammo expansions and refill stations before building."
 
+    private const val STATION_ART_PC = 0x1D100
+    private const val STATION_METATILE_BYTES = 4 * 8
+    private const val STATION_ART_SIZE = STATION_METATILE_BYTES + 4 * RomConstants.BYTES_PER_4BPP_TILE
     private const val MAX_DROP_RECORDS = 192
     private const val DROP_WEIGHTS_OFFSET = 6
     private const val SMALL_DROP_AMOUNT_OFFSET = DROP_WEIGHTS_OFFSET + MAX_DROP_RECORDS * 4 + 2
@@ -33,6 +36,29 @@ object BeamAmmoPatch {
     private val bundledWrites by lazy {
         val ips = checkNotNull(loadResource("patches/beam_ammo.ips")) { "The bundled Beam Ammo patch is missing." }
         PatchRepository.parseIps(ips.use { it.readBytes() })
+    }
+    private val stationArt by lazy {
+        val write = checkNotNull(bundledWrites.singleOrNull { it.offset == STATION_ART_PC.toLong() && it.bytes.size == STATION_ART_SIZE }) {
+            "The Beam Ammo patch is missing its refill station graphics."
+        }
+        ByteArray(write.bytes.size) { write.bytes[it].toByte() }
+    }
+    private val stationMetatiles by lazy {
+        Array(4) { frame -> IntArray(4) { quadrant -> readU16(stationArt, frame * 8 + quadrant * 2) } }
+    }
+    private val stationTiles by lazy {
+        val decoder = TileDecoder()
+        listOf(0x28D, 0x29D, 0x2E6, 0x2E7).mapIndexed { index, tile ->
+            tile to decoder.decode4bppTileIndices(stationArt, STATION_METATILE_BYTES + index * RomConstants.BYTES_PER_4BPP_TILE)
+        }.toMap()
+    }
+
+    internal data class StationPreview(val center: IntArray, val upper: IntArray)
+
+    internal fun renderStationPreview(graphics: TileGraphics): StationPreview? {
+        val center = graphics.renderMetatileWords(stationMetatiles[0], stationTiles) ?: return null
+        val upper = graphics.renderMetatileWords(stationMetatiles[3], stationTiles) ?: return null
+        return StationPreview(center, upper)
     }
 
     fun enabled(patches: List<SmPatch>): SmPatch? = patches.firstOrNull { it.id == PATCH_ID && it.enabled }

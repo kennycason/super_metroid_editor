@@ -493,6 +493,9 @@ LoadBlueStationMetatiles:
     plp
     rtl
 
+warnpc $83D100
+; The editor reads this contiguous asset from the bundled IPS for the room preview.
+org $83D100
 StationMetatiles:
 incbin "station_metatiles.bin"
 StationTile0:
