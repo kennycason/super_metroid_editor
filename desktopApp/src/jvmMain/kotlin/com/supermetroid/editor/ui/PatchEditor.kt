@@ -78,6 +78,7 @@ import com.supermetroid.editor.data.PatchWrite
 import com.supermetroid.editor.data.RoomRepository
 import com.supermetroid.editor.data.SmPatch
 import com.supermetroid.editor.rom.AutoChargePatch
+import com.supermetroid.editor.rom.SteadyShotPatch
 import com.supermetroid.editor.rom.BeamAmmoPatch
 import com.supermetroid.editor.rom.BeamInventoryPatch
 import com.supermetroid.editor.rom.ChargeUpgradesPatch
@@ -494,6 +495,7 @@ fun PatchEditorCanvas(
             BeamAmmoPatch.CONFIG_TYPE -> BeamAmmoConfig(patch, editorState, Modifier.weight(1f).fillMaxWidth())
             LongBeamPatch.CONFIG_TYPE -> LongBeamConfig(patch, editorState, Modifier.weight(1f).fillMaxWidth())
             AutoChargePatch.CONFIG_TYPE -> AutoChargeConfig(patch, editorState, Modifier.weight(1f).fillMaxWidth())
+            SteadyShotPatch.CONFIG_TYPE -> SteadyShotConfig(patch, editorState, Modifier.weight(1f).fillMaxWidth())
             in ChargeUpgradesPatch.configTypes -> ChargeUpgradeConfig(patch, editorState, Modifier.weight(1f).fillMaxWidth())
             GtCodePatch.CONFIG_TYPE -> GtCodeConfig(patch, editorState, Modifier.weight(1f).fillMaxWidth())
             "boss_stats" -> BossStatsEditor(patch, editorState, romParser, Modifier.weight(1f).fillMaxWidth(), onNavigateToAsm)
@@ -628,6 +630,15 @@ private fun AutoChargeConfig(patch: SmPatch, editor: EditorState, modifier: Modi
     Column(modifier.verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         ShowBeamInInventory(patch, editor)
         Text("Place the Auto Charge item to let Samus charge her selected beam between shots. Press Shot to fire at the current charge level.")
+    }
+}
+
+@Composable
+private fun SteadyShotConfig(patch: SmPatch, editor: EditorState, modifier: Modifier) {
+    Column(modifier) {
+        ShowBeamInInventory(patch, editor, Modifier.padding(horizontal = 12.dp))
+        Divider()
+        PatchHexEditor(patch, editor, Modifier.weight(1f).fillMaxWidth(), previewWrites = patch.writes)
     }
 }
 

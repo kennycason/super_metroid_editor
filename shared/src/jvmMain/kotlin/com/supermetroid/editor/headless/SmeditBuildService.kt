@@ -3,6 +3,7 @@ package com.supermetroid.editor.headless
 import com.supermetroid.editor.rom.BeamAmmoPatch
 import com.supermetroid.editor.rom.BeamInventoryPatch
 import com.supermetroid.editor.rom.AutoChargePatch
+import com.supermetroid.editor.rom.SteadyShotPatch
 import com.supermetroid.editor.rom.ChargeUpgradesPatch
 import com.supermetroid.editor.rom.GtCodePatch
 import com.supermetroid.editor.rom.LongBeamPatch
@@ -1381,6 +1382,7 @@ class SmeditBuildService(
             BeamAmmoPatch.CONFIG_TYPE -> BeamAmmoPatch.CONFIG_TYPE // Encoded with the bundled writes.
             LongBeamPatch.CONFIG_TYPE -> LongBeamPatch.CONFIG_TYPE
             AutoChargePatch.CONFIG_TYPE -> AutoChargePatch.CONFIG_TYPE
+            SteadyShotPatch.CONFIG_TYPE -> SteadyShotPatch.CONFIG_TYPE
             in ChargeUpgradesPatch.configTypes -> patch.configType
             GtCodePatch.CONFIG_TYPE -> GtCodePatch.CONFIG_TYPE
             CERES_ESCAPE_CONFIG_TYPE -> {
@@ -1510,8 +1512,10 @@ class SmeditBuildService(
         context: ApplyContext,
     ) {
         val configType = patch.configType ?: return
-        if (configType in ChargeUpgradesPatch.configTypes ||
-            configType in setOf(BeamAmmoPatch.CONFIG_TYPE, LongBeamPatch.CONFIG_TYPE, AutoChargePatch.CONFIG_TYPE, GtCodePatch.CONFIG_TYPE)) return // Validated while encoding bundled writes.
+        if (configType in ChargeUpgradesPatch.configTypes || configType in setOf(
+                BeamAmmoPatch.CONFIG_TYPE, LongBeamPatch.CONFIG_TYPE, AutoChargePatch.CONFIG_TYPE,
+                SteadyShotPatch.CONFIG_TYPE, GtCodePatch.CONFIG_TYPE,
+            )) return // Validated while encoding bundled writes.
         val data = patch.configData ?: return
         if (data.isEmpty()) return
 
@@ -2194,6 +2198,7 @@ class SmeditBuildService(
             BeamAmmoPatch.PATCH_ID -> BeamAmmoPatch.writes(patch)
             LongBeamPatch.PATCH_ID -> LongBeamPatch.writes(patch)
             AutoChargePatch.PATCH_ID -> AutoChargePatch.writes(patch)
+            SteadyShotPatch.PATCH_ID -> SteadyShotPatch.writes(patch)
             in ChargeUpgradesPatch.patchIds -> ChargeUpgradesPatch.writes(patch)
             GtCodePatch.PATCH_ID -> GtCodePatch.writes(patch)
             else -> patch.writes

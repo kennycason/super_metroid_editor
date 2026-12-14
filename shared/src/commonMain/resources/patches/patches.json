@@ -1239,6 +1239,181 @@
     "configType": "overcharge"
   },
   {
+    "file": "steady_shot.ips",
+    "name": "Steady Shot",
+    "description": "Adds a placeable beam upgrade. Normal and charged beam shots deal 25% more damage when Samus fires while stationary on the ground.",
+    "configType": "steady_shot",
+    "compatibleRomHashes": [
+      "12b77c4bc9c1832cee8881244659065ee1d84c70c3d29e6eaf92e6798cc2ca72"
+    ],
+    "resources": [
+      {
+        "namespace": "wram",
+        "start": 2554,
+        "endInclusive": 2555,
+        "label": "Saved Steady Shot acquisition and toggle"
+      },
+      {
+        "namespace": "sram",
+        "start": 7340136,
+        "endInclusive": 7340137,
+        "label": "Steady Shot in save slot 1"
+      },
+      {
+        "namespace": "sram",
+        "start": 7341764,
+        "endInclusive": 7341765,
+        "label": "Steady Shot in save slot 2"
+      },
+      {
+        "namespace": "sram",
+        "start": 7343392,
+        "endInclusive": 7343393,
+        "label": "Steady Shot in save slot 3"
+      },
+      {
+        "namespace": "rom_hook",
+        "start": 46003,
+        "endInclusive": 46008,
+        "label": "Steady Shot reset on new save file"
+      },
+      {
+        "namespace": "rom_hook",
+        "start": 164601,
+        "endInclusive": 164605,
+        "label": "Steady Shot acquisition message length"
+      },
+      {
+        "namespace": "rom_hook",
+        "start": 538856,
+        "endInclusive": 538859,
+        "label": "Steady Shot uncharged beam damage"
+      },
+      {
+        "namespace": "rom_hook",
+        "start": 539110,
+        "endInclusive": 539113,
+        "label": "Steady Shot charged beam damage"
+      },
+      {
+        "namespace": "rom_region",
+        "start": 653312,
+        "endInclusive": 653451,
+        "label": "Steady Shot damage and pickup routines"
+      },
+      {
+        "namespace": "rom_region",
+        "start": 160816,
+        "endInclusive": 160895,
+        "label": "Steady Shot hidden item script and pickup instruction"
+      },
+      {
+        "namespace": "rom_region",
+        "start": 160906,
+        "endInclusive": 161023,
+        "label": "Steady Shot item headers and visible and Chozo scripts"
+      },
+      {
+        "namespace": "rom_region",
+        "start": 324864,
+        "endInclusive": 325119,
+        "label": "Steady Shot item graphics"
+      },
+      {
+        "namespace": "rom_region",
+        "start": 171254,
+        "endInclusive": 171257,
+        "label": "Steady Shot message definition",
+        "access": "shared",
+        "sharedGroup": "smedit_charge_upgrades"
+      },
+      {
+        "namespace": "rom_region",
+        "start": 171258,
+        "endInclusive": 171259,
+        "label": "Overcharge message end and Steady Shot message pointer",
+        "access": "shared",
+        "sharedGroup": "smedit_charge_upgrades"
+      },
+      {
+        "namespace": "rom_region",
+        "start": 172160,
+        "endInclusive": 172223,
+        "label": "Steady Shot message tilemap"
+      },
+      {
+        "namespace": "rom_hook",
+        "start": 164433,
+        "endInclusive": 164434,
+        "label": "Shared custom-item message initial-draw table pointer",
+        "access": "shared",
+        "sharedGroup": "smedit_custom_item_messages_v1"
+      },
+      {
+        "namespace": "rom_hook",
+        "start": 164437,
+        "endInclusive": 164438,
+        "label": "Shared custom-item message setup table pointer",
+        "access": "shared",
+        "sharedGroup": "smedit_custom_item_messages_v1"
+      },
+      {
+        "namespace": "rom_hook",
+        "start": 164594,
+        "endInclusive": 164595,
+        "label": "Shared custom-item message tilemap pointer",
+        "access": "shared",
+        "sharedGroup": "smedit_custom_item_messages_v1"
+      },
+      {
+        "namespace": "rom_hook",
+        "start": 164599,
+        "endInclusive": 164600,
+        "label": "Shared custom-item message length pointer",
+        "access": "shared",
+        "sharedGroup": "smedit_custom_item_messages_v1"
+      },
+      {
+        "namespace": "rom_region",
+        "start": 171008,
+        "endInclusive": 171199,
+        "label": "Shared custom-item message definition table",
+        "access": "shared",
+        "sharedGroup": "smedit_custom_item_messages_v1"
+      },
+      {
+        "namespace": "message_id",
+        "start": 42,
+        "endInclusive": 42,
+        "label": "Steady Shot acquisition message"
+      },
+      {
+        "namespace": "plm_id",
+        "start": 62602,
+        "endInclusive": 62610,
+        "label": "Steady Shot item PLMs"
+      }
+    ],
+    "customItems": [
+      {
+        "id": "steady_shot",
+        "name": "Steady Shot",
+        "shortLabel": "SS",
+        "description": "Adds 25% beam damage when firing while standing or crouching in place.",
+        "source": "patch",
+        "inventoryTracked": false,
+        "itemWordAddress": 0,
+        "bitMask": 0,
+        "iconX": 64,
+        "iconY": 128,
+        "category": "Beam",
+        "visiblePlmId": 62602,
+        "chozoPlmId": 62606,
+        "hiddenPlmId": 62610
+      }
+    ]
+  },
+  {
     "file": "beam_ammo.ips",
     "name": "Beam Ammo",
     "description": "Adds a shared, saved beam ammo pool, placeable expansions, blue refill stations, and beam ammo enemy drops.",

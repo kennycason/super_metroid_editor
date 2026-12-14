@@ -5,6 +5,7 @@ import com.supermetroid.editor.asm.DATA_PATCH_DEFINITIONS
 import com.supermetroid.editor.asm.DATA_PATCH_TYPES
 import com.supermetroid.editor.rom.ControllerBindings
 import com.supermetroid.editor.rom.AutoChargePatch
+import com.supermetroid.editor.rom.SteadyShotPatch
 import com.supermetroid.editor.rom.BabyMetroidPatch
 import com.supermetroid.editor.rom.BeamInventoryPatch
 import com.supermetroid.editor.rom.ChargeUpgradesPatch
@@ -92,7 +93,7 @@ internal fun patchSettingsDifferFromBaseline(patch: SmPatch, parser: RomParser?)
         "phantoon" -> ALL_PHANTOON_FIELDS.associate { it.key to (readPhantoonFromRom(parser, it) ?: it.defaultValue) }
         KRAID_CONFIG_TYPE -> ALL_KRAID_FIELDS.associate { it.key to (readKraidFromRom(parser, it) ?: it.defaultValue) }
         "boss_defeated" -> data.keys.associateWith { 0 }
-        AutoChargePatch.CONFIG_TYPE -> mapOf(BeamInventoryPatch.SHOW_IN_PAUSE to 0)
+        AutoChargePatch.CONFIG_TYPE, SteadyShotPatch.CONFIG_TYPE -> mapOf(BeamInventoryPatch.SHOW_IN_PAUSE to 0)
         RoomNamePauseMapPatch.CONFIG_TYPE -> mapOf(RoomNamePauseMapPatch.CONFIG_ALIGNMENT_KEY to RoomNamePauseMapPatch.RoomNameAlignment.CENTER.configValue)
         in ChargeUpgradesPatch.configTypes -> ChargeUpgradesPatch.forPatch(patch.id)?.let {
             it.settings.associate { setting -> setting.key to setting.defaultValue } + (BeamInventoryPatch.SHOW_IN_PAUSE to 0)

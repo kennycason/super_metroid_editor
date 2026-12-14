@@ -105,7 +105,7 @@ $A1:8000 → PC 0x108000    $B4:8000 → PC 0x1A0000
 | File                                       | Contents                                                                                          |
 |--------------------------------------------|---------------------------------------------------------------------------------------------------|
 | [`project/plan.md`](project/plan.md)                 | SMILE feature parity gap analysis and implementation phases.                                      |
-| [`project/roadmap.md`](project/roadmap.md)           | Feature roadmap: boss/enemy stats editors, patches, sprite export, scroll editor, FX editor, etc. |
+| [`project/roadmap.md`](project/roadmap.md)           | Feature roadmap, including the beam patch backlog. Consult when planning or adding bundled patches. |
 | [`project/smile_parity.md`](project/smile_parity.md) | Complete SMILE vs SMEDIT feature comparison matrix with priority tiers and implementation notes.   |
 | [`project/room_model.md`](project/room_model.md) | Current room/state model, verified runtime behavior, export invariants, and explicitly deferred extensions. |
 | [`project/project_format.md`](project/project_format.md) | Native `.smedit` boundary, project-root layout, NEW/OPEN and missing-ROM recovery, `tools/migrate_project.sh` backup/preview migration, internal schema marker, ROM-compatibility separation, and foreign-import rules. |

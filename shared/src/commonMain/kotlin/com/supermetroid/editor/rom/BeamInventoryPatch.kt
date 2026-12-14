@@ -61,9 +61,9 @@ object BeamInventoryPatch {
                 listOf(region)
             }
         }
-        claims + (10..23).map { row ->
+        claims + (9..23).map { row ->
             PatchResourceClaim("vram", 0x3003 + row * 32, 0x3009 + row * 32, "Expandable Weapons list")
-        } + PatchResourceClaim("wram", 0x3FE0, 0x3FFB, "Weapons menu row positions")
+        } + PatchResourceClaim("wram", 0x3FDE, 0x3FFB, "Weapons menu row positions")
     }
 
     fun build(patches: List<SmPatch>): SmPatch? {
@@ -77,6 +77,7 @@ object BeamInventoryPatch {
                 if (upgrade.enabled) mask = mask or (upgrade.slot.ownershipBit shl 3)
             }
         }
+        if (SteadyShotPatch.PATCH_ID in visible) mask = mask or 0x80
         if (mask == 0) return null
         check(bundledWrites.count { it.offset == CONFIG_PC && it.bytes.size == 2 } == 1)
         return SmPatch(

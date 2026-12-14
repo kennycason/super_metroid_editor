@@ -4,7 +4,7 @@
 **See also:** `plan.md` for detailed implementation notes per feature.
 **See also:** `room_model.md` for the current state model and delivery chunks, and
 `project_format.md` for the native `.smedit` boundary.
-**Last updated:** 2026-11-03
+**Last updated:** 2026-12-14
 
 ---
 
@@ -40,6 +40,10 @@
 - Mapshot / Save as PNG — Export button on canvas toolbar
 - Room JSON Export — Self-contained room data with PNG/JSON dropdown
 - Custom ASM Embedding — Hex bytes → free space + auto-link pointer
+
+### Beam Patches
+
+- **Steady Shot** — A placeable, saved upgrade that boosts normal, charged, and overcharged beam damage by 25% when Samus fires while standing or crouching in place. The optional Weapons entry lets players toggle the bonus.
 
 ### Infrastructure
 - Enemy-AI enrichment — Frozen, explicitly upgradable baselines include block/line explanations for Zoomer/shared crawlers and Waver movement/animation. Complete-scope guards, compiled tables, source-reference identities and full-ROM parity protect the documentation pass; authored names and existing comments remain intact.
@@ -128,6 +132,11 @@ build authority. Source/Assets expose direct layout editing, not an enable promp
 - Fast Doors curated ASM module — The bundled behavior patch has an editable, retained project module with a reciprocal on/off gate, source Undo, ASM/Visual Editor links and module-browser toggle integration. Checked symbolic native hooks and helper placements follow relocation; a gated-off safety compilation rejects collisions with other authored ASM. Complete-byte ownership, IPS parity, cold/headered builds and omission guards cover the first code-patch migration. Other QoL patches still require individual audits.
 
 ## Remaining — Prioritized
+
+### Beam patch ideas
+
+- **Emergency Cell** — A placeable Beam Ammo upgrade that restores one round after Samus spends five seconds at zero beam ammo.
+- **Ammo Recycler** — A placeable Beam Ammo upgrade that adds one round to each small and large blue ammo pickup. With the default refill amounts, pickups restore 3 and 4 rounds respectively.
 
 ### Tier 1: High Impact, Next Up
 

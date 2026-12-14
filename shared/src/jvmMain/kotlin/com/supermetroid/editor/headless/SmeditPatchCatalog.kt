@@ -8,6 +8,7 @@ import com.supermetroid.editor.rom.EnvironmentalDamagePatch
 import com.supermetroid.editor.rom.BabyMetroidPatch
 import com.supermetroid.editor.rom.BeamAmmoPatch
 import com.supermetroid.editor.rom.AutoChargePatch
+import com.supermetroid.editor.rom.SteadyShotPatch
 import com.supermetroid.editor.rom.ChargeUpgradesPatch
 import com.supermetroid.editor.rom.BeamInventoryPatch
 import com.supermetroid.editor.rom.GtCodePatch
@@ -134,6 +135,7 @@ object SmeditPatchCatalog {
             BeamAmmoPatch.CONFIG_TYPE,
             LongBeamPatch.CONFIG_TYPE,
             AutoChargePatch.CONFIG_TYPE,
+            SteadyShotPatch.CONFIG_TYPE,
             GtCodePatch.CONFIG_TYPE,
             EnvironmentalDamagePatch.CONFIG_TYPE,
         ) + ChargeUpgradesPatch.configTypes + HEADLESS_BOSS_BEHAVIOR_CONFIG_TYPES
@@ -151,6 +153,7 @@ object SmeditPatchCatalog {
             beamAmmoSchema(),
             longBeamSchema(),
             autoChargeSchema(),
+            steadyShotSchema(),
             gtCodeSchema(),
             enemyVulnerabilitySchema(),
             bossStatsSchema(),
@@ -827,6 +830,18 @@ object SmeditPatchCatalog {
             patchId = AutoChargePatch.PATCH_ID,
             name = "Auto Charge",
             description = "Adds a placeable upgrade that starts charging whenever the beam is selected. Press Shot to fire at the current charge level.",
+            headlessSupported = true,
+            supportsPatchOnly = true,
+            requiresRom = false,
+            fields = listOf(showBeamInInventory()),
+        )
+
+    private fun steadyShotSchema(): SmeditConfigSchema =
+        SmeditConfigSchema(
+            configType = SteadyShotPatch.CONFIG_TYPE,
+            patchId = SteadyShotPatch.PATCH_ID,
+            name = "Steady Shot",
+            description = "Adds a placeable upgrade that boosts beam damage by 25% while firing in place on the ground.",
             headlessSupported = true,
             supportsPatchOnly = true,
             requiresRom = false,

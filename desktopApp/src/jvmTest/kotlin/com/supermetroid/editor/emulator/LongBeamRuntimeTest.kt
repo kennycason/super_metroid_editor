@@ -13,6 +13,7 @@ import com.supermetroid.editor.rom.LongBeamOrb
 import com.supermetroid.editor.rom.LongBeamPatch
 import com.supermetroid.editor.rom.LongBeamPatch.Slot
 import com.supermetroid.editor.rom.RomParser
+import com.supermetroid.editor.rom.SteadyShotPatch
 import com.supermetroid.editor.ui.EditorState
 import com.supermetroid.editor.ui.ProjectFileService
 import java.io.File
@@ -332,7 +333,7 @@ class LongBeamRuntimeTest {
     }
 
     @Test
-    fun `one weapons menu fits all seven collected upgrades and keeps native beam selection working`() {
+    fun `one weapons menu fits all eight collected upgrades and keeps native beam selection working`() {
         val (base, corePath) = fixtures()
         val visible = SmeditPatchRequest(config = mapOf("show_in_pause" to 1))
         val request = SmeditBuildRequest(patches = mapOf(
@@ -340,6 +341,7 @@ class LongBeamRuntimeTest {
             "overcharge" to visible,
             "auto_charge" to visible,
             "long_beam" to visible.copy(config = visible.config + Slot.entries.associate { it.enabledKey to 1 }),
+            "steady_shot" to visible,
             "skip_intro" to SmeditPatchRequest(),
         ))
         val built = SmeditBuildService().build(base.readBytes(), request).romBytes
@@ -362,48 +364,72 @@ class LongBeamRuntimeTest {
             writeWord(core, ACQUIRED, SAVE_TAG or 15)
             writeWord(core, AUTO_CHARGE_OWNED, 0x4143)
             writeWord(core, CHARGE_UPGRADES, CHARGE_TAG or 3)
+            writeWord(core, STEADY_SHOT, STEADY_SHOT_TAG)
             openEquipment(core)
-            assertEquals(0x3941, word(core, label(10) - 2), "The header only moves up after using the two lower rows")
+            assertEquals(0x3941, word(core, label(9) - 2), "The header only moves up after using the two lower rows")
             assertEquals(0xB941, word(core, label(23) - 2))
-            assertEquals(0x08D8, word(core, label(11) + 2), "Charge remains first")
-            for (offset in 0..6) {
+            assertEquals(0x08D8, word(core, label(10) + 2), "Charge remains first")
+            for (offset in 0..7) {
                 val tiles = 0x1DB00 + offset * 10
-                assertContentEquals(built.copyOfRange(tiles, tiles + 10), core.readWram(label(16 + offset), 10))
-                assertContentEquals(built.copyOfRange(tiles, tiles + 10), core.readVram(label(16 + offset) - 0x3800 + 0x6000, 10))
+                assertContentEquals(built.copyOfRange(tiles, tiles + 10), core.readWram(label(15 + offset), 10))
+                assertContentEquals(built.copyOfRange(tiles, tiles + 10), core.readVram(label(15 + offset) - 0x3800 + 0x6000, 10))
             }
             assertEquals(0x0001, word(core, EQUIPMENT_SELECTION))
-            for (index in 1..11) {
+            for (index in 1..12) {
                 frames(core, 1)
                 frames(core, 1, DOWN)
                 assertEquals((index shl 8) or 1, word(core, EQUIPMENT_SELECTION))
                 if (index == 4) {
                     frames(core, 2, A_BUTTON)
                     assertEquals(0x1008, word(core, 0x09A6), "Plasma still disables Spazer in vanilla")
-                    assertEquals(0x0CE8, word(core, label(14) + 2))
-                    assertEquals(0x08EC, word(core, label(15) + 2))
+                    assertEquals(0x0CE8, word(core, label(13) + 2))
+                    assertEquals(0x08EC, word(core, label(14) + 2))
                 }
-                if (index in 6..11) {
+                if (index in 6..12) {
                     frames(core, 2, A_BUTTON)
-                    assertEquals(0x0CFF, word(core, label(11 + index)), "Unequipped upgrade remains visible in gray")
+                    assertEquals(0x0CFF, word(core, label(10 + index)), "Unequipped upgrade remains visible in gray")
                 }
             }
             assertEquals(EQUIPMENT_TAG or 0x3F, word(core, BEAM_EQUIPMENT))
+            assertEquals(STEADY_SHOT_TAG or 1, word(core, STEADY_SHOT))
             assertEquals(SAVE_TAG or 15, word(core, ACQUIRED), "Toggling preserves all Long Beam pickups")
             frames(core, 2, RIGHT)
             assertEquals(0x0003, word(core, EQUIPMENT_SELECTION))
             frames(core, 2, LEFT, A_BUTTON)
-            assertEquals(0x0B01, word(core, EQUIPMENT_SELECTION), "Left from boots reaches the last visible tier")
+            assertEquals(0x0C01, word(core, EQUIPMENT_SELECTION), "Left from boots reaches the last visible upgrade")
             assertEquals(0x0100, word(core, 0x09A2) and 0x0100, "The cross-column move preserves equipped boots")
-            assertEquals(EQUIPMENT_TAG or 0x3F, word(core, BEAM_EQUIPMENT), "Entering the row with A held leaves it unequipped")
-            for (index in 10 downTo 5) {
+            assertEquals(STEADY_SHOT_TAG or 1, word(core, STEADY_SHOT), "Entering the row with A held leaves it unequipped")
+            for (index in 11 downTo 5) {
                 frames(core, 1)
                 frames(core, 1, UP)
                 assertEquals((index shl 8) or 1, word(core, EQUIPMENT_SELECTION))
             }
             frames(core, 2, A_BUTTON)
             assertEquals(0x4142, word(core, AUTO_CHARGE_OWNED))
-            assertEquals(0x0E81, word(core, label(16) + 2))
+            assertEquals(0x0E81, word(core, label(15) + 2))
             assertEquals(CHARGE_TAG or 3, word(core, CHARGE_UPGRADES))
+
+            val customEquipment = core.readWram(ACQUIRED, 10)
+            closeEquipment(core)
+            writeWord(core, 0x09A4, 0x0101) // Varia Suit and Hi-Jump Boots
+            writeWord(core, 0x09A6, 0x1009) // Equipped beams set by Mother Brain's Hyper Beam handoff
+            writeWord(core, 0x0A76, 0x8000)
+            openEquipment(core)
+            assertContentEquals(ByteArray(30), core.readWram(0x3FDE, 30), "Hyper Beam clears the expanded Weapons layout")
+            val hyperLabel = built.copyOfRange(0x14008, 0x14012)
+            assertContentEquals(hyperLabel, core.readVram(label(18) - 0x3800 + 0x6000, 10))
+            for (row in listOf(16, 17, 19, 20)) {
+                assertContentEquals(ByteArray(10), core.readWram(label(row), 10), "Only Hyper Beam is shown in Weapons")
+            }
+            assertEquals(0x0002, word(core, EQUIPMENT_SELECTION), "Hyper Beam leaves the native suit selection active")
+            frames(core, 2, LEFT)
+            assertEquals(0x0002, word(core, EQUIPMENT_SELECTION), "The cursor skips Weapons in Hyper Beam mode")
+
+            closeEquipment(core)
+            writeWord(core, 0x0A76, 0)
+            openEquipment(core)
+            assertEquals(8, word(core, 0x3FF8), "Normal mode restores all collected custom rows")
+            assertContentEquals(customEquipment, core.readWram(ACQUIRED, 10))
         }
     }
 
@@ -442,12 +468,7 @@ class LongBeamRuntimeTest {
                     assertEquals((index shl 8) or 1, word(core, EQUIPMENT_SELECTION))
                     frames(core, 1, A_BUTTON)
                 }
-                input(core, START)
-                reach(core, 0x82A5C2) // Native pause menu accepts Start after the held-input delay.
-                input(core)
-                reach(core, 0x8293BB) // Fade-in completed, just before returning to gameplay.
-                frames(core, 1)
-                assertEquals(8, word(core, 0x0998))
+                closeEquipment(core)
                 prepareToShoot(core)
                 writeWord(core, FLARE, 0)
             }
@@ -601,6 +622,94 @@ class LongBeamRuntimeTest {
     }
 
     @Test
+    fun `steady shot stacks with charge upgrades only while stationary on the ground`() {
+        val (base, corePath) = fixtures()
+        val enabled = setOf(
+            SteadyShotPatch.PATCH_ID, "bundled_quick_charge", "bundled_overcharge", AutoChargePatch.PATCH_ID,
+            LongBeamPatch.PATCH_ID, "bundled_beam_ammo", "bundled_spider_ball", "bundled_hyper_beam_item",
+            "bundled_enable_moonwalk", "bundled_etank_refill_full", "bundled_skip_intro",
+        )
+        val project = SmEditProject(romPath = base.path, patches = PatchRepository.loadBundledPatches()
+            .filter { it.id in enabled }.onEach { it.enabled = true }.toMutableList())
+        val parser = RomParser(base.readBytes())
+        val editor = EditorState().apply {
+            testMode = true
+            initForProject(File(temporary, "steady-shot.smedit"), project)
+            loadRoom(LANDING_SITE, parser, assertNotNull(parser.readRoomHeader(LANDING_SITE)))
+            val item = enabledCustomItems().single { it.id == "steady_shot" }
+            setPatchConfigData(SteadyShotPatch.PATCH_ID, "show_in_pause", 1)
+            addPlm(assertNotNull(item.visiblePlmId), 76, 76, 0, ItemStateScope.ALL_STATES)
+        }
+        val logs = mutableListOf<String>()
+        val build = assertNotNull(ProjectFileService.buildRom(editor.project, parser, logs::add, logs::add), logs.joinToString("\n"))
+        val rom = File(temporary, "steady-shot.sfc").apply { writeBytes(build.resultRom) }
+        withGame(rom, corePath) { core ->
+            assertEquals(0, word(core, STEADY_SHOT))
+            val shipX = word(core, SAMUS_X)
+            val shipY = word(core, SAMUS_Y)
+            val onShip = core.serializeState()
+
+            fun unchargedDamage(vararg buttons: Int): Int {
+                input(core, X_BUTTON, *buttons)
+                val shot = core.runUntil(listOf(0x90B8EC), 10_000_000, 60)
+                input(core)
+                assertEquals(DebugHaltReason.BREAKPOINT, shot.haltReason)
+                return word(core, 0x0C2C + shot.cpu.x)
+            }
+
+            prepareToShoot(core)
+            val normal = unchargedDamage()
+            core.unserializeState(onShip)
+            collectPickup(core, 76, "Steady Shot", 0x84F474, 0x2A)
+            assertEquals(STEADY_SHOT_TAG, word(core, STEADY_SHOT))
+            prepareToShoot(core)
+            val ready = core.serializeState()
+            assertEquals(normal + normal / 4, unchargedDamage())
+
+            core.unserializeState(ready)
+            frames(core, 8, DOWN)
+            assertEquals(normal + normal / 4, unchargedDamage(), "Stationary crouching receives the bonus")
+            core.unserializeState(ready)
+            frames(core, 8, RIGHT)
+            assertEquals(normal, unchargedDamage(RIGHT), "Running receives base damage")
+            core.unserializeState(ready)
+            frames(core, 8, A_BUTTON)
+            assertTrue(word(core, SAMUS_Y) < 77 * 16 - 21)
+            assertEquals(normal, unchargedDamage(), "Jumping receives base damage")
+
+            for ((chargeFrames, target) in listOf(40 to 60, 75 to 100)) {
+                fun automaticDamage(steadyShot: Int): Int {
+                    core.unserializeState(ready)
+                    writeWord(core, STEADY_SHOT, steadyShot)
+                    writeWord(core, AUTO_CHARGE_OWNED, 0x4143)
+                    writeWord(core, CHARGE_UPGRADES, CHARGE_TAG or 3)
+                    frames(core, chargeFrames)
+                    assertEquals(target, word(core, FLARE))
+                    return chargedShotDamage(core, automatic = true, afterSteadyShot = true)
+                }
+                val baseDamage = automaticDamage(STEADY_SHOT_TAG or 1)
+                assertEquals(baseDamage + baseDamage / 4, automaticDamage(STEADY_SHOT_TAG))
+                assertEquals(if (target == 100) 28 else 29, word(core, 0x09EC))
+            }
+
+            core.unserializeState(ready)
+            openEquipment(core)
+            assertEquals(0x0C01, word(core, EQUIPMENT_SELECTION))
+            frames(core, 2, A_BUTTON)
+            assertEquals(STEADY_SHOT_TAG or 1, word(core, STEADY_SHOT))
+            closeEquipment(core)
+            val saveRam = saveAtShip(core, shipX, shipY)
+            assertEquals(STEADY_SHOT_TAG or 1, readWord(saveRam, 0x68))
+            assertTrue(core.loadGame(rom.path))
+            assertTrue(core.writeSaveRam(saveRam))
+            enterLandingSite(core)
+            assertEquals(STEADY_SHOT_TAG or 1, word(core, STEADY_SHOT))
+            prepareToShoot(core)
+            assertEquals(normal, unchargedDamage(), "The saved toggle disables the bonus")
+        }
+    }
+
+    @Test
     fun `minimum quick charge time and a one round Overcharge work in a desktop export`() {
         withConfiguredChargeUpgrades(chargeFrames = 2, damagePercent = 237, ammoCost = 1) { core ->
             val ready = core.serializeState()
@@ -690,9 +799,9 @@ class LongBeamRuntimeTest {
         }
     }
 
-    private fun chargedShotDamage(core: LibretroCore, automatic: Boolean = false): Int {
+    private fun chargedShotDamage(core: LibretroCore, automatic: Boolean = false, afterSteadyShot: Boolean = false): Int {
         if (automatic) input(core, X_BUTTON) else input(core)
-        val initialized = core.runUntil(listOf(0x90B9E6), 10_000_000, 60)
+        val initialized = core.runUntil(listOf(if (afterSteadyShot) 0x90B9EA else 0x90B9E6), 10_000_000, 60)
         input(core)
         assertEquals(DebugHaltReason.BREAKPOINT, initialized.haltReason)
         return word(core, 0x0C2C + initialized.cpu.x)
@@ -715,6 +824,15 @@ class LongBeamRuntimeTest {
         input(core, AIM_UP) // R switches from the map to equipment.
         reach(core, 0x829142)
         frames(core, 2)
+    }
+
+    private fun closeEquipment(core: LibretroCore) {
+        input(core, START)
+        reach(core, 0x82A5C2) // Native pause menu accepts Start after the held-input delay.
+        input(core)
+        reach(core, 0x8293BB) // Fade-in completed, just before returning to gameplay.
+        frames(core, 1)
+        assertEquals(8, word(core, 0x0998))
     }
 
     private fun fixtures(): Pair<File, String> {
@@ -988,6 +1106,8 @@ class LongBeamRuntimeTest {
         const val CHARGE_UPGRADES = 0x09F6
         const val CHARGE_TAG = 0x4350
         const val BEAM_EQUIPMENT = 0x09F8
+        const val STEADY_SHOT = 0x09FA
+        const val STEADY_SHOT_TAG = 0x5354
         const val EQUIPMENT_TAG = 0x4540
         const val EQUIPMENT_SELECTION = 0x0755
         const val AUTO_CHARGE_ROW = 0x0501

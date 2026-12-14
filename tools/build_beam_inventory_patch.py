@@ -24,7 +24,7 @@ HOOKS = {
     0x82B56B: bytes.fromhex("A5 8F 89 80 00"),
     0x82B595: bytes.fromhex("A8 B9 00 00 85 00"),
 }
-FREE_RANGES = ((0x82F900, 0x180), (0x83D600, 2), (0x83D602, 0x4FE), (0x83DB00, 0x46))
+FREE_RANGES = ((0x82FE80, 0x180), (0x83D600, 2), (0x83D602, 0x4FE), (0x83DB00, 0x50))
 AUTO_LABEL_TILES = (0x281, 0x282, 0x283)
 LABEL_TILES = (0x20C, 0x20F, 0x21C, 0x21D, 0x21F, 0x22F, 0x234, 0x250, 0x25F, 0x260,
                0x261, 0x262, 0x270, 0x273, 0x275, 0x27F, 0x284, 0x285, 0x298, 0x299)
@@ -95,7 +95,7 @@ def build_labels(base):
     for prefix in ("Q", "O"):
         leading_tile = tile_word([([BACKGROUND] + row + [BACKGROUND] * 8)[:8] for row in glyphs[prefix]])
         labels.append(b"".join(map(u16, (0x08FF, leading_tile, *charge))))
-    for name in ("L BEAM", "L2 BEAM", "L3 BEAM", "L4 BEAM"):
+    for name in ("L BEAM", "L2 BEAM", "L3 BEAM", "L4 BEAM", "S SHOT"):
         rows = [[BACKGROUND] * 32 for _ in range(8)]
         x = 1
         for letter in name:

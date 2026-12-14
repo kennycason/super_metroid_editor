@@ -2,14 +2,17 @@
 ; indices match the bits in MenuConfig and the order of CustomLabels.
 lorom
 incsrc "beam_equipment.inc"
+incsrc "steady_shot.inc"
 
 !cursor = $0755
 !newButtons = $8F
+!hyper = $0A76
 !autoCharge = $09F4
 !autoChargeRow = $0501
+!steadyShotIndex = $0018     ; cursor index times two
 
 ; Offscreen row 31 of the equipment BG1 buffer. Rebuilt on each pause.
-!rows = $7E3FE0             ; tilemap offset of each selectable beam, or zero
+!rows = $7E3FDE             ; 13 tilemap offsets, one per selectable beam
 !count = $7E3FF8            ; visible custom rows
 !shift = $7E3FFA            ; bytes moved up from the native beam rows
 !tilemap = $7E3800
@@ -37,7 +40,9 @@ org $82B595
     jsr SetToggleDestination
     nop #3
 
-org $82F900
+; The temperature menu uses the lower free space in bank $82. Fast Reload's
+; entry at $82:FE7C ends immediately before these bank-local helpers.
+org $82FE80
 PrepareWeapons:
     jsl BuildWeaponRows
     ldy.w #$0000             ; displaced suit/misc tilemap setup
@@ -121,7 +126,7 @@ MoveLower:
     bcc .cancel
     jmp $B474
 .native:
-    lda.w $0A76
+    lda.w !hyper
     bne .cancel
     jmp $B45E
 .cancel:
@@ -134,12 +139,12 @@ MoveHigher:
     and.w #$00FF
     cmp.w #$0001
     beq +
-    ldx.w #$0016             ; from boots, start at the bottom of Weapons
+    ldx.w #!steadyShotIndex  ; from boots, start at the bottom of Weapons
 +   jsl FindHigher
     bcc .cancel
     jmp $B4A2
 .native:
-    lda.w $0A76
+    lda.w !hyper
     bne .cancel
     jmp $B491
 .cancel:
@@ -213,23 +218,25 @@ WeaponIndex:
     asl
     tax
     rts
-warnpc $82FA80               ; Fix Water FX uses the next free-space block
+warnpc $82FFFF
 
 org $83D600
 MenuConfig:
-    dw $0000                 ; Auto, Quick, Overcharge, and the four Long Beam tiers
+    dw $0000                 ; Auto, Quick, Overcharge, four Long Beam tiers, Steady Shot
 
 BuildWeaponRows:
     phx
     phy
     lda.w #$0000
-    ldx.w #$001A
+    ldx.w #$001C
 .clear:
     sta.l !rows,x
     dex #2
     bpl .clear
     sta.b $18
 
+    lda.w !hyper
+    bne .nativeOnly          ; the game has already drawn the Hyper Beam tilemap
     lda.w !autoCharge
     and.w #$FFFE
     cmp.w #$4142
@@ -258,9 +265,17 @@ BuildWeaponRows:
     asl #3
     tsb.b $18
 .filter:
+    lda.w !steadyShotState
+    and.w #!steadyShotOwnedMask
+    cmp.w #!steadyShotEquipped
+    bne +
+    lda.w #$0080
+    tsb.b $18
++
     lda.b $18
     and.l MenuConfig
     bne .visible
+.nativeOnly:
     ply
     plx
     rtl
@@ -307,8 +322,6 @@ BuildWeaponRows:
 
     stz.b $1E                ; native index, times two
 .nativeRow:
-    lda.w $0A76
-    bne .copyNative
     ldx.b $1E
     lda.l $82C04C,x          ; native Collected Beams mask
     bit.w $09A8
@@ -355,7 +368,7 @@ BuildWeaponRows:
     clc
     adc.w #$000A
     sta.b $20
-    cmp.w #$0046
+    cmp.w #$0050
     bcc .customRow
     ldx.b $1C
     lda.w #$B941
@@ -394,7 +407,14 @@ PaintCustomLabel:
     stz.b $22
     ldx.b $1E
     cpx.w #$000A
+    beq .autoCharge
+    cpx.w #!steadyShotIndex
     bne .upgrade
+    lda.w !steadyShotState
+    bit.w #$0001
+    beq .paint
+    bra .disabled
+.autoCharge:
     lda.w !autoCharge
     bit.w #$0001
     bne .paint
@@ -435,7 +455,14 @@ ToggleCustomBeam:
     sta.b $1C
     stx.b $1E
     cpx.w #$000A
+    beq .autoCharge
+    cpx.w #!steadyShotIndex
     bne .upgrade
+    lda.w !steadyShotState
+    eor.w #$0001
+    sta.w !steadyShotState
+    bra .repaint
+.autoCharge:
     lda.w !autoCharge
     eor.w #$0001
     sta.w !autoCharge
@@ -471,7 +498,7 @@ DisabledBits:
     dw $0000,$0001,$0002,$0004,$0008,$0010,$0020
 
 FindLower:
-    cpx.w #$0018
+    cpx.w #!steadyShotIndex+2
     bcs NotFound
     lda.l !rows,x
     bne Found
@@ -501,4 +528,4 @@ org $83DB00
 CustomLabels:
     ; Replaced with native-font tilemaps by the patch builder.
     fillbyte $FF
-    fill $46
+    fill $50

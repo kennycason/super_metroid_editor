@@ -64,16 +64,16 @@ def default_quick_charge_steps() -> bytes:
     return bytes(value for step in steps for value in (step, 1))
 
 
-def item_frames(base: bytes, upgrade: Upgrade) -> list[list[list[int]]]:
+def item_frames(base: bytes, colors: dict[int, int], letter: tuple[str, ...]) -> list[list[list[int]]]:
     original = build_spider_item_gfx(base)
     frames = []
     for offset in (0, 128):
         tiles = [decode_tile(original[i : i + 32]) for i in range(offset, offset + 128, 32)]
         frame = [
-            [upgrade.colors.get(color, color) for color in tiles[y // 8 * 2][y % 8] + tiles[y // 8 * 2 + 1][y % 8]]
+            [colors.get(color, color) for color in tiles[y // 8 * 2][y % 8] + tiles[y // 8 * 2 + 1][y % 8]]
             for y in range(16)
         ]
-        for y, row in enumerate(upgrade.letter, start=4):
+        for y, row in enumerate(letter, start=4):
             for x, pixel in enumerate(row, start=7):
                 if pixel == "#":
                     frame[y][x] = 10
@@ -121,7 +121,7 @@ def main() -> None:
 
     icons = []
     for index, upgrade in enumerate(UPGRADES):
-        frames = item_frames(base, upgrade)
+        frames = item_frames(base, upgrade.colors, upgrade.letter)
         icons.append(((upgrade.icon_x, 128), frames[0]))
         plms = build_morph_item_plms(base, upgrade.plm, 0xFED0, upgrade.graphics,
                                    bytes((1 << index, upgrade.message_id, 0)))

@@ -2,10 +2,13 @@ package com.supermetroid.editor.ui
 
 import com.supermetroid.editor.asm.AsmRomPreview
 import com.supermetroid.editor.data.ItemStateScope
+import com.supermetroid.editor.data.PatchRepository
 import com.supermetroid.editor.data.PlmChange
+import com.supermetroid.editor.rom.BeamInventoryPatch
 import com.supermetroid.editor.rom.ProjectRoomExporter
 import com.supermetroid.editor.rom.RomParser
 import com.supermetroid.editor.rom.SaveLoadHeatProtectionPatch
+import com.supermetroid.editor.rom.SteadyShotPatch
 import com.supermetroid.editor.rom.TestRomHelper
 import com.supermetroid.editor.rom.words
 import java.io.File
@@ -49,7 +52,7 @@ class RomWritePlanIntegrationTest {
     }
 
     @Test
-    fun `super norfair exports with save-load heat protection`() {
+    fun `super norfair exports with save-load heat protection and steady shot`() {
         val projectFile = findWorkspaceFile(
             "projects/Super Norfair/Super Norfair.smedit"
         ) ?: return
@@ -63,6 +66,11 @@ class RomWritePlanIntegrationTest {
             it.id == SaveLoadHeatProtectionPatch.PATCH_ID
         })
         assertTrue(patch.enabled)
+        val steadyShot = PatchRepository.loadBundledPatches().single { it.id == SteadyShotPatch.PATCH_ID }
+        steadyShot.enabled = true
+        steadyShot.configData = mutableMapOf(BeamInventoryPatch.SHOW_IN_PAUSE to 1)
+        project.patches.removeAll { it.id == steadyShot.id }
+        project.patches.add(steadyShot)
 
         val logs = mutableListOf<String>()
         val preview = RomExporter(
@@ -73,6 +81,8 @@ class RomWritePlanIntegrationTest {
         ).build()
 
         assertNotNull(preview, logs.joinToString("\n"))
+        assertEquals(0x22, preview.resultRom[0x00B3B3].toInt()) // Steady Shot new-save reset
+        assertTrue(preview.resultRom[0x01D600].toInt() and 0x80 != 0) // Steady Shot in Weapons
         SaveLoadHeatProtectionPatch.HEAT_PREINSTRUCTION_POINTER_PCS.forEach { pc ->
             assertEquals(
                 listOf(0xF1, 0xFF),

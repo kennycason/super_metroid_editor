@@ -30,6 +30,7 @@ import com.supermetroid.editor.rom.RomParser
 import com.supermetroid.editor.rom.BeamAmmoPatch
 import com.supermetroid.editor.rom.BeamInventoryPatch
 import com.supermetroid.editor.rom.AutoChargePatch
+import com.supermetroid.editor.rom.SteadyShotPatch
 import com.supermetroid.editor.rom.ChargeUpgradesPatch
 import com.supermetroid.editor.rom.GtCodePatch
 import com.supermetroid.editor.rom.LongBeamPatch
@@ -1042,8 +1043,10 @@ internal class RomExporter(
                 continue
             }
             val chargeUpgrade = ChargeUpgradesPatch.forPatch(patch.id)
-            if (patch.configType == null || chargeUpgrade != null ||
-                patch.id in setOf(BeamAmmoPatch.PATCH_ID, LongBeamPatch.PATCH_ID, AutoChargePatch.PATCH_ID, GtCodePatch.PATCH_ID)) {
+            if (patch.configType == null || chargeUpgrade != null || patch.id in setOf(
+                    BeamAmmoPatch.PATCH_ID, LongBeamPatch.PATCH_ID, AutoChargePatch.PATCH_ID,
+                    SteadyShotPatch.PATCH_ID, GtCodePatch.PATCH_ID,
+                )) {
                 if (patch.id == "bundled_infinite_blue_suit") {
                     onLog("[EXPORT]   (deferred to combined per-frame hook; legacy standalone hook suppressed)")
                     patchesApplied++
@@ -1063,6 +1066,8 @@ internal class RomExporter(
                     LongBeamPatch.writes(patch)
                 } else if (patch.id == AutoChargePatch.PATCH_ID) {
                     AutoChargePatch.writes(patch)
+                } else if (patch.id == SteadyShotPatch.PATCH_ID) {
+                    SteadyShotPatch.writes(patch)
                 } else if (chargeUpgrade != null) {
                     ChargeUpgradesPatch.writes(patch)
                 } else if (patch.id == GtCodePatch.PATCH_ID) {

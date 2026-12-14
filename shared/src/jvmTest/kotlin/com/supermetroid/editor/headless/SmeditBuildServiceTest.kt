@@ -455,7 +455,7 @@ class SmeditBuildServiceTest {
     }
 
     @Test
-    fun `temperature menu requires a ROM and installs checked managed code`() {
+    fun `temperature menu requires a ROM and composes with Steady Shot`() {
         val config = mapOf(
             EnvironmentalDamagePatch.PER_AREA_RATES_KEY to 1,
             EnvironmentalDamagePatch.TEMPERATURE_MENU_ENABLED_KEY to 1,
@@ -481,6 +481,7 @@ class SmeditBuildServiceTest {
                     temperaturePresetOrder = order,
                     temperatureDefaultPreset = "VANILLA",
                 ),
+                "steady_shot" to SmeditPatchRequest(config = mapOf("show_in_pause" to 1)),
             ),
         )
         val patchOnlyError = assertFailsWith<IllegalArgumentException> {
@@ -518,6 +519,7 @@ class SmeditBuildServiceTest {
         assertTrue(result.report.writePlan!!.resources.any {
             it.namespace == "wram" && it.start == EnvironmentalTemperatureMenuPatch.TEMPERATURE_WORD
         })
+        assertEquals(0x80, result.romBytes.readWord(0x1D600))
     }
 
     @Test
@@ -1505,6 +1507,7 @@ class SmeditBuildServiceTest {
             "long_beam" to visible.copy(config = visible.config + mapOf("longer_beam_enabled" to 1, "ultra_long_beam_enabled" to 1)),
             "quick_charge" to visible,
             "auto_charge" to visible.copy(enabled = false),
+            "steady_shot" to visible,
         )
         for (key in patches.keys) {
             assertEquals(0, SmeditPatchCatalog.configSchema(key)?.fields?.single { it.key == "show_in_pause" }?.defaultValue)
@@ -1515,13 +1518,17 @@ class SmeditBuildServiceTest {
             return ByteArray(0x300000).also { applyIps(it, result.ipsPatchBytes) }
         }
         val all = export(patches)
-        assertEquals(0b1011110, all.readWord(0x1D600))
+        assertEquals(0b11011110, all.readWord(0x1D600))
         assertContentEquals(all, export(patches.entries.reversed().associate { it.toPair() }))
         assertEquals(2, export(mapOf("quick_charge" to visible)).readWord(0x1D600))
         assertEquals(4, export(mapOf("overcharge" to visible)).readWord(0x1D600))
         assertEquals(8, export(mapOf("long_beam" to visible)).readWord(0x1D600))
+        assertEquals(0x80, export(mapOf("steady_shot" to visible)).readWord(0x1D600))
         assertFailsWith<IllegalArgumentException> {
             service.buildPatch(SmeditBuildRequest(patches = mapOf("quick_charge" to SmeditPatchRequest(config = mapOf("show_in_pause" to 2)))))
+        }
+        assertFailsWith<IllegalArgumentException> {
+            service.buildPatch(SmeditBuildRequest(patches = mapOf("steady_shot" to SmeditPatchRequest(config = mapOf("show_in_pause" to 2)))))
         }
     }
 
