@@ -167,7 +167,23 @@ data class SaveStationSpawnChange(
     val autoDerived: Boolean = false,
     /** True when this override intentionally releases an old load-station slot. */
     val clearSlot: Boolean = false,
-)
+) {
+    companion object {
+        /** Match the unused save records in the base ROM. */
+        fun cleared(area: Int, saveIndex: Int) = SaveStationSpawnChange(
+            area = area,
+            saveIndex = saveIndex,
+            roomId = 0,
+            doorPtr = 0,
+            scrollX = 0x0400,
+            scrollY = 0x0400,
+            samusY = 0x00B0,
+            samusX = 0,
+            autoDerived = true,
+            clearSlot = true,
+        )
+    }
+}
 
 /**
  * A door property change: modify one field of a door entry.

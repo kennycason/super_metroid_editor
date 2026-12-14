@@ -83,7 +83,7 @@ private val BEAM_DROP_COLUMN_WIDTH = 68.dp
 
 private val ENEMY_NAME_WIDTH = 260.dp
 private val NORMAL_WEIGHT_WIDTH = 48.dp
-private val NORMAL_SUM_WIDTH = 56.dp
+private val NORMAL_SUM_WIDTH = 76.dp
 private val BEAM_RESULT_WIDTH = 78.dp
 
 private val dropSpecies = EnemyDropCatalog.species.sortedWith(
@@ -294,8 +294,11 @@ private fun DropRow(
                 enabled = nativeEditable)
         }
         val normalSum = normalWeights.sum()
-        DropTableCell("$normalSum/255", NORMAL_SUM_WIDTH,
-            if (normalSum in 254..256) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error)
+        DropTableCell(
+            "$normalSum/255", NORMAL_SUM_WIDTH,
+            color = if (normalSum in 254..256) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
+            softWrap = false,
+        )
         if (beamAmmo != null) {
             val weights = BEAM_DROP_SLOTS.map { beamAmmo.configData?.get(BeamAmmoPatch.dropKey(enemy.speciesId, it.index)) ?: 0 }
             for ((index, slot) in BEAM_DROP_SLOTS.withIndex()) {
@@ -320,8 +323,9 @@ private fun DropTableCell(
     width: Dp,
     color: Color = MaterialTheme.colorScheme.onSurfaceVariant,
     alignment: TextAlign = TextAlign.Center,
+    softWrap: Boolean = true,
 ) {
-    Text(value, color = color, modifier = Modifier.width(width), textAlign = alignment,
+    Text(value, color = color, modifier = Modifier.width(width), textAlign = alignment, softWrap = softWrap,
         fontSize = LocalEditorTheme.current.fontSize.value.detail, fontWeight = FontWeight.Medium)
 }
 

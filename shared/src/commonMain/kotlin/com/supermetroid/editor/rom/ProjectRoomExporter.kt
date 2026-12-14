@@ -1649,18 +1649,19 @@ class ProjectRoomExporter(
 
         val newEntries = gfxEntries.toMutableList()
         for (speciesId in neededSpecies) {
-            if (newEntries.size >= 4) {
-                failExport(
-                    "Room 0x$roomKey needs enemy species 0x${speciesId.toString(16)} in its GFX set, " +
-                        "but the SNES hardware limit is four species entries"
-                )
-            }
             val speciesPc = romParser.snesToPc(RomConstants.BANK_ENEMY_AI or speciesId)
             val speciesHp = if (speciesPc + 6 < romData.size) readU16(romData, speciesPc + 4) else 0
             if (speciesHp == 0) {
                 failExport(
                     "Room 0x$roomKey enemy species 0x${speciesId.toString(16)} has HP=0 or an invalid " +
                         "species header and cannot be added safely"
+                )
+            }
+            if ((readU16(romData, speciesPc) and 0x7FFF) == 0) continue
+            if (newEntries.size >= 4) {
+                failExport(
+                    "Room 0x$roomKey needs enemy species 0x${speciesId.toString(16)} in its GFX set, " +
+                        "but the SNES hardware limit is four species entries"
                 )
             }
             val vramDestination = selectEnemyGfxVramDestination(
@@ -1677,6 +1678,12 @@ class ProjectRoomExporter(
             onLog("Room 0x$roomKey: added species 0x${speciesId.toString(16)} to GFX set (vramDst=0x${vramDestination.toString(16)})")
         }
         if (newEntries.size == gfxEntries.size) return false
+
+        try {
+            validateEnemyGraphicsTransfers(romParser, SourceEnemyGraphics("Room 0x$roomKey enemy GFX", newEntries))
+        } catch (invalid: IllegalArgumentException) {
+            failExport(invalid.message ?: "Room 0x$roomKey has an unsafe enemy graphics transfer")
+        }
 
         val gfxPc = romParser.snesToPc(RomConstants.BANK_ENEMY_GFX or enemyGfxPtr)
         val originalGfxSize = gfxEntries.size * 4 + 2

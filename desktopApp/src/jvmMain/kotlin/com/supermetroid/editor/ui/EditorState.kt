@@ -10005,6 +10005,7 @@ class EditorState(
             }
         }
         val override = saveSpawnOverride(area, saveIndex)
+        if (override?.clearSlot == true) return null
         val romEntry = romParser.readSaveEntry(area, saveIndex)
         if (override != null) {
             return EffectiveSaveStationSpawn(
@@ -10116,10 +10117,9 @@ class EditorState(
         }
         // Removing the final original station must not resurrect its native checkpoint on export.
         val native = currentAreaRomSaveEntries[saveIndex]
-        if (native?.roomId == currentRoomId) roomEdits.saveStationSpawns.add(
-            SaveStationSpawnChange(currentArea, saveIndex, currentRoomId, native.doorPtr,
-                native.scrollX, native.scrollY, native.samusY, native.samusX, clearSlot = true),
-        )
+        if (native?.roomId == currentRoomId) {
+            roomEdits.saveStationSpawns.add(SaveStationSpawnChange.cleared(currentArea, saveIndex))
+        }
     }
 
     fun resetSaveStationSpawnToAuto(plm: RomParser.PlmEntry) {
@@ -11720,20 +11720,7 @@ class EditorState(
         val overrides = buildList {
             for ((sourceIndex, sourceSlot) in sourceSlots) {
                 if (sourceIndex in sourceIndicesToClear) {
-                    add(
-                        SaveStationSpawnChange(
-                            area = sourceArea,
-                            saveIndex = sourceIndex,
-                            roomId = 0,
-                            doorPtr = 0,
-                            scrollX = 0x0400,
-                            scrollY = 0x0400,
-                            samusY = 0x00B0,
-                            samusX = 0,
-                            autoDerived = true,
-                            clearSlot = true,
-                        ),
-                    )
+                    add(SaveStationSpawnChange.cleared(sourceArea, sourceIndex))
                 }
                 add(
                     sourceSlot.copy(

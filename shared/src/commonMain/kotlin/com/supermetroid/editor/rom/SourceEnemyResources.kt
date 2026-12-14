@@ -151,7 +151,9 @@ fun validateEnemyGraphicsTransfers(parser: RomParser, graphics: SourceEnemyGraph
         val size = word and 0x7FFF
         val offset = if (word and 0x8000 != 0) (entry.paletteIndex and 0x3000) ushr 3 else cursor
         require(size > 0 && size % 8 == 0 && offset + size <= 0x2800) {
-            "${graphics.identity}: GFX transfer size/offset is unsafe for the native staging buffer; zero-sized entries are not valid transfers."
+            "${graphics.identity}: enemy \$${entry.speciesId.toString(16).uppercase()} requests " +
+                "${size} bytes at buffer offset \$${offset.toString(16).uppercase()}. " +
+                "Enemy graphics transfers must be nonempty, aligned to eight bytes, and fit in the \$2800-byte staging buffer."
         }
         if (declaredWord == null) {
             validateEnemyGfxSource(parser, graphics.identity, pc, size)

@@ -32,6 +32,30 @@ class SmEditProjectFormatTest {
         assertEquals(project, SmEditProjectFormat.decode(SmEditProjectFormat.encode(project)))
     }
 
+    @Test fun `loading an older save station deletion repairs the spawn and its undo history`() {
+        val project = SmEditProject("base.smc")
+        val room = project.getOrCreateRoom(0xDE23)
+        val active = SaveStationSpawnChange(5, 0, room.roomId, 0xAABC, 0, 0, 0x98, 0xFFE0)
+        val legacyClear = active.copy(clearSlot = true)
+        room.saveStationSpawns += legacyClear
+        room.operations += EditOperation(
+            description = "Remove save station",
+            plmHistory = RoomPlmHistory(
+                stateId = null,
+                before = RoomPlmHistorySnapshot(saveSpawns = listOf(active)),
+                after = RoomPlmHistorySnapshot(saveSpawns = listOf(legacyClear)),
+            ),
+        )
+
+        val reopened = SmEditProjectFormat.decode(SmEditProjectFormat.encode(project))
+        val reopenedRoom = reopened.rooms.getValue("DE23")
+        val history = assertNotNull(reopenedRoom.operations.single().plmHistory)
+        assertEquals(listOf(SaveStationSpawnChange.cleared(5, 0)), reopenedRoom.saveStationSpawns)
+        assertEquals(reopenedRoom.saveStationSpawns, history.after.saveSpawns)
+        assertEquals(listOf(active), history.before.saveSpawns)
+        assertEquals(reopened, SmEditProjectFormat.decode(SmEditProjectFormat.encode(reopened)))
+    }
+
     @Test fun `managed intro scene text images and playback settings round trip`() {
         val project = SmEditProject("base.smc")
         project.introSequence.scenes.single().apply {

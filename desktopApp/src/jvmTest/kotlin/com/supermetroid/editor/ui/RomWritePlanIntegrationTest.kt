@@ -1,11 +1,13 @@
 package com.supermetroid.editor.ui
 
 import com.supermetroid.editor.asm.AsmRomPreview
+import com.supermetroid.editor.data.ItemStateScope
 import com.supermetroid.editor.data.PlmChange
 import com.supermetroid.editor.rom.ProjectRoomExporter
 import com.supermetroid.editor.rom.RomParser
 import com.supermetroid.editor.rom.SaveLoadHeatProtectionPatch
 import com.supermetroid.editor.rom.TestRomHelper
+import com.supermetroid.editor.rom.words
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.Test
@@ -16,6 +18,36 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 class RomWritePlanIntegrationTest {
+    @Test
+    fun `removing the Lower Tourian save station exports an empty checkpoint and is undoable`() {
+        val parser = TestRomHelper.requireRomParser()
+        val room = assertNotNull(parser.readRoomHeader(0xDE23))
+        val editor = EditorState().also {
+            it.testMode = true
+            it.initForRom("/tmp/lower-tourian-save-test.smc")
+            it.loadRoom(room.roomId, parser, room)
+        }
+        val station = editor.workingPlms.single { it.id == 0xB76F }
+        val slot = station.param and 0xFF
+
+        editor.removePlm(station.x, station.y, station.id, ItemStateScope.ALL_STATES)
+        assertTrue(editor.undo())
+        assertTrue(station in editor.workingPlms)
+        assertEquals(room.roomId, editor.effectiveSaveStationSpawn(room.area, slot, parser)?.roomId)
+        assertTrue(editor.redo())
+        assertFalse(station in editor.workingPlms)
+        assertEquals(null, editor.effectiveSaveStationSpawn(room.area, slot, parser))
+
+        val logs = mutableListOf<String>()
+        val preview = assertNotNull(RomExporter(editor.project, parser, onLog = logs::add).build(), logs.joinToString("\n"))
+        val exported = RomParser(preview.resultRom)
+        assertTrue(exported.getAllPlmEntriesForRoom(room.roomId).none { it.id == station.id })
+        val emptySlot = assertNotNull(parser.readSaveEntry(room.area, 2))
+        assertEquals(0, emptySlot.roomId)
+        assertEquals(emptySlot.words(), exported.readSaveEntry(room.area, slot)?.words())
+        assertEquals(parser.readSaveEntry(room.area, 1), exported.readSaveEntry(room.area, 1))
+    }
+
     @Test
     fun `super norfair exports with save-load heat protection`() {
         val projectFile = findWorkspaceFile(

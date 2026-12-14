@@ -21,12 +21,47 @@ object SmEditProjectFormat {
             val value = root[key] as? JsonPrimitive
             require(value?.isString == true && value.content.isNotBlank()) { "$key must be an explicit nonblank string." }
         }
-        return json.decodeFromJsonElement(SmEditProject.serializer(), root).also(::validate)
+        return json.decodeFromJsonElement(SmEditProject.serializer(), root).also { project ->
+            validate(project)
+            project.rooms.values.forEach(::repairClearedSaveSpawns)
+        }
     }
 
     fun encode(project: SmEditProject): String {
         validate(project)
         return json.encodeToString(SmEditProject.serializer(), project)
+    }
+
+    private fun repairClearedSaveSpawns(room: RoomEdits) {
+        // Earlier builds marked the original spawn as cleared but kept its room ID and coordinates.
+        fun repair(spawn: SaveStationSpawnChange): SaveStationSpawnChange =
+            if (spawn.clearSlot && spawn.roomId != 0 && spawn.roomId == room.roomId) {
+                SaveStationSpawnChange.cleared(spawn.area, spawn.saveIndex)
+            } else spawn
+
+        for (index in room.saveStationSpawns.indices) {
+            room.saveStationSpawns[index] = repair(room.saveStationSpawns[index])
+        }
+
+        fun repairSnapshot(snapshot: RoomPlmHistorySnapshot): RoomPlmHistorySnapshot {
+            val spawns = snapshot.saveSpawns ?: return snapshot
+            return snapshot.copy(saveSpawns = spawns.map(::repair))
+        }
+
+        fun repairHistory(operations: MutableList<EditOperation>) {
+            for (index in operations.indices) {
+                val operation = operations[index]
+                val history = operation.plmHistory ?: continue
+                val before = repairSnapshot(history.before)
+                val after = repairSnapshot(history.after)
+                if (before != history.before || after != history.after) {
+                    operations[index] = operation.copy(plmHistory = history.copy(before = before, after = after))
+                }
+            }
+        }
+
+        repairHistory(room.operations)
+        room.states.forEach { repairHistory(it.operations) }
     }
 
     private fun validate(project: SmEditProject) {

@@ -1,5 +1,6 @@
 package com.supermetroid.editor.rom
 
+import com.supermetroid.editor.data.EnemyChange
 import com.supermetroid.editor.data.RoomHeaderChange
 import com.supermetroid.editor.data.RoomRepository
 import com.supermetroid.editor.data.SaveStationSpawnChange
@@ -224,6 +225,31 @@ class ProjectRoomExporterTest {
         }
 
         assertTrue(failure.message.orEmpty().contains("avoid corrupting adjacent data"))
+    }
+
+    @Test
+    fun `enemy graphics export rejects the fixed roach variant before a Metroid transfer`() {
+        val base = TestRomHelper.requireRomBytes()
+        val project = SmEditProject(romPath = "base.smc")
+        val room = project.getOrCreateRoom(0xDE23)
+        room.enemyChanges += EnemyChange("add", 0xD87F, 64, 160)
+        room.enemyChanges += EnemyChange("add", 0xD8BF, 128, 176)
+        room.enemyChanges += EnemyChange("add", 0xDD7F, 0, 0)
+
+        val unsafe = base.copyOf()
+        val failure = assertFailsWith<ProjectRoomExportException> {
+            ProjectRoomExporter(project, RomParser(unsafe), unsafe).exportRooms()
+        }
+        assertTrue(failure.message.orEmpty().contains("enemy \$DD7F requests 4096 bytes at buffer offset \$8C00"))
+
+        room.enemyChanges[1] = room.enemyChanges[1].copy(enemyId = 0xD87F)
+        room.enemyChanges += EnemyChange("add", 0xE27F, 232, 128) // Zebetite uses no enemy tile transfer.
+        val output = base.copyOf()
+        ProjectRoomExporter(project, RomParser(output), output).exportRooms()
+        val exported = RomParser(output)
+        val exportedRoom = requireNotNull(exported.readRoomHeader(room.roomId))
+        assertEquals(listOf(0xD87F, 0xDD7F), exported.parseEnemyGfxSet(exportedRoom.enemyGfxPtr).map { it.speciesId })
+        assertEquals(listOf(0xD87F, 0xD87F, 0xDD7F, 0xE27F), exported.parseEnemyPopulation(exportedRoom.enemySetPtr).map { it.id })
     }
 
     @Test
