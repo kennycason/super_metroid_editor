@@ -17,11 +17,14 @@ import org.jetbrains.skiko.MainUIDispatcher
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
+private const val DEFAULT_FRAMES_PER_RENDER = 12
+
 @OptIn(ExperimentalComposeUiApi::class)
 internal suspend fun withHeadlessComposeScene(
     constraints: Constraints,
     content: @Composable () -> Unit,
     afterTest: (Surface) -> Unit = {},
+    framesPerRender: Int = DEFAULT_FRAMES_PER_RENDER,
     test: suspend (ComposeScene, suspend () -> Unit) -> Unit,
 ) = withContext(MainUIDispatcher) {
     // Compose Desktop delivers global snapshot notifications on this dispatcher.
@@ -32,15 +35,15 @@ internal suspend fun withHeadlessComposeScene(
         scene.constraints = constraints
         scene.setContent(content)
         var frameTime = System.nanoTime()
-        suspend fun render() {
-            repeat(12) {
+        suspend fun render(frames: Int) {
+            repeat(frames) {
                 frameTime += 16_666_667
                 scene.render(surface.canvas, frameTime)
                 yield()
             }
         }
-        render()
-        test(scene, ::render)
+        render(DEFAULT_FRAMES_PER_RENDER)
+        test(scene) { render(framesPerRender) }
         afterTest(surface)
     } finally {
         scene.close()

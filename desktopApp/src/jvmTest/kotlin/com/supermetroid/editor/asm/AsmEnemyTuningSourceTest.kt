@@ -28,8 +28,6 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Constraints
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
@@ -122,6 +120,8 @@ class AsmEnemyTuningSourceTest {
                         surface.makeImageSnapshot().use { snapshot -> snapshot.encodeToData()!!.use { output.writeBytes(it.bytes) } }
                     }
                 },
+                // Check for the expected state between frames on the large vulnerability chart.
+                framesPerRender = 1,
             ) { scene, render ->
                 check(scene, render, opened)
             }
@@ -141,10 +141,6 @@ class AsmEnemyTuningSourceTest {
         scene.sendPointerEvent(PointerEventType.Press, point, button = PointerButton.Primary)
         scene.sendPointerEvent(PointerEventType.Release, point, button = PointerButton.Primary)
     }
-    private suspend fun awaitFrame(render: suspend () -> Unit, condition: () -> Boolean) = withTimeout(2000) {
-        while (!condition()) { render(); delay(1) }
-    }
-
     private suspend fun chartFixture(): Fixture {
         val extra = ENEMY_DEFS.filter { it.speciesId !in setOf(0xDCFF, 0xD47F) }
         val allHeaders = headers + extra.joinToString("\n") { enemy ->
@@ -164,31 +160,40 @@ class AsmEnemyTuningSourceTest {
         withVulnerabilityEditor(f, captureName = "vulnerability-shared-focus") { scene, render, _ ->
             val model = Json.encodeToString(SmEditProject.serializer(), f.project)
             val dirty = f.editor.dirty
-            fun selected(key: String) = tagged(scene, "enemy-vulnerability-row-$key").config[SemanticsProperties.Selected]
+            val rowTagPrefix = "enemy-vulnerability-row-"
+            fun highlightedRows(): Set<String> = nodes(scene).mapNotNull { node ->
+                val tag = node.config.getOrNull(SemanticsProperties.TestTag)
+                tag?.takeIf { it.startsWith(rowTagPrefix) && node.config.getOrNull(SemanticsProperties.Selected) == true }
+                    ?.removePrefix(rowTagPrefix)
+            }.toSet()
+            suspend fun awaitHighlights(vararg expected: String) {
+                val rows = expected.toSet()
+                awaitComposeValue(render, "Expected only these rows to be highlighted: ${rows.joinToString()}") {
+                    Unit.takeIf { highlightedRows() == rows }
+                }
+            }
             suspend fun focus(key: String) {
                 assertTrue(input(scene, key).config[SemanticsActions.RequestFocus].action!!.invoke())
-                awaitFrame(render) { selected(key.substringBeforeLast('_')) }
-                render()
+                awaitComposeValue(render, "Expected $key to receive focus") {
+                    Unit.takeIf { input(scene, key).config.getOrNull(SemanticsProperties.Focused) == true }
+                }
             }
-            assertFalse(selected("zoomer")); assertFalse(selected("ripper"))
+            assertEquals(emptySet(), highlightedRows())
             clickInput(scene, "zoomer_vuln1")
-            awaitFrame(render) { selected("zoomer") }
-            assertTrue(selected("zoomer")); assertTrue(selected("ripper")); assertFalse(selected("geemer_horiz"))
+            awaitHighlights("zoomer", "ripper")
             assertTrue(nodes(scene).none { node -> node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text.startsWith("Shared table:") } })
             assertEquals(model, Json.encodeToString(SmEditProject.serializer(), f.project))
             assertEquals(dirty, f.editor.dirty)
             assertEquals(before, f.b()); assertEquals(a, f.a()); assertEquals(revision, f.workspace.sourceBufferRevision)
             focus("geemer_horiz_vuln1")
-            assertTrue(selected("geemer_horiz")); assertFalse(selected("zoomer")); assertFalse(selected("ripper"))
+            awaitHighlights("geemer_horiz")
             focus("ripper_vuln1")
-            assertTrue(selected("zoomer")); assertTrue(selected("ripper")); assertFalse(selected("geemer_horiz"))
+            awaitHighlights("zoomer", "ripper")
             focus("zoomer_vuln1")
             // Rebinding ASM while focused must update peer highlighting, not retain a stale group.
             assertTrue(f.workspace.updateSourceEditText(ENEMY_HEADER_SOURCE_FILE,
                 a.replace("%vulnerabilities(EnemyVulnerabilities_Test)", "%vulnerabilities(EnemyVulnerabilities_geemer_horiz)")))
-            awaitFrame(render) { selected("geemer_horiz") && !selected("ripper") }
-            render()
-            assertTrue(selected("zoomer")); assertTrue(selected("geemer_horiz")); assertFalse(selected("ripper"))
+            awaitHighlights("zoomer", "geemer_horiz")
         }
     }
 
@@ -203,12 +208,15 @@ class AsmEnemyTuningSourceTest {
         val patch = f.editor.findOrCreateConfigPatch("enemy_vuln")
         val before = f.b(); val revision = f.workspace.sourceBufferRevision
         withVulnerabilityEditor(f) { scene, render, _ ->
-            clickInput(scene, "zoomer_vuln1"); render()
-            awaitFrame(render) { tagged(scene, "enemy-vulnerability-row-ripper").config[SemanticsProperties.Selected] }
-            assertTrue(tagged(scene, "enemy-vulnerability-row-ripper").config[SemanticsProperties.Selected])
+            clickInput(scene, "zoomer_vuln1")
+            awaitComposeValue(render, "Expected the shared Ripper row to be highlighted") {
+                Unit.takeIf { tagged(scene, "enemy-vulnerability-row-ripper").config[SemanticsProperties.Selected] }
+            }
             assertFalse(tagged(scene, "enemy-vulnerability-row-geemer_horiz").config[SemanticsProperties.Selected])
-            assertTrue(input(scene, "zoomer_vuln1").config[SemanticsActions.SetText].action!!.invoke(AnnotatedString("255"))); render()
-            assertEquals("255", inputText(scene, "ripper_vuln1"))
+            assertTrue(input(scene, "zoomer_vuln1").config[SemanticsActions.SetText].action!!.invoke(AnnotatedString("255")))
+            awaitComposeValue(render, "Expected the shared Ripper cell to show the edited value") {
+                Unit.takeIf { inputText(scene, "ripper_vuln1") == "255" }
+            }
             assertEquals(255, patch.configData!!["ripper_vuln1"])
             assertNull(patch.configData!!["geemer_horiz_vuln1"])
             assertEquals(before, f.b()); assertEquals(revision, f.workspace.sourceBufferRevision)
@@ -242,11 +250,11 @@ class AsmEnemyTuningSourceTest {
             val end = Offset(bar.right - 3f, bar.center.y)
             scene.sendPointerEvent(PointerEventType.Press, start, button = PointerButton.Primary)
             scene.sendPointerEvent(PointerEventType.Move, end); render()
-            scene.sendPointerEvent(PointerEventType.Release, end, button = PointerButton.Primary); render()
-            val scrolled = tagged(scene, "enemy-vulnerability-horizontal-viewport").config[SemanticsProperties.HorizontalScrollAxisRange]
-            assertTrue(scrolled.value() >= scrolled.maxValue() - 2f, "$font dragging to the right reaches the end")
-            val last = input(scene, "zoomer_vuln21").boundsInRoot
-            assertTrue(last.width > 30f && last.right <= viewport.boundsInRoot.right + 1f, "$font final column is visible")
+            scene.sendPointerEvent(PointerEventType.Release, end, button = PointerButton.Primary)
+            awaitComposeValue(render, "$font dragging to the right must reveal the final column") {
+                val last = input(scene, "zoomer_vuln21").boundsInRoot
+                Unit.takeIf { range.value() >= range.maxValue() - 2f && last.width > 30f && last.right <= viewport.boundsInRoot.right + 1f }
+            }
             assertEquals(0, f.bridge.view("zoomer_vuln21").value)
             assertTrue(f.project.asmWorkspace.enemyTuningSourceKeys.isEmpty())
         }
@@ -268,17 +276,19 @@ class AsmEnemyTuningSourceTest {
 
             assertTrue(input(scene, "zoomer_vuln1").config[SemanticsActions.SetText].action!!.invoke(AnnotatedString("255")))
             assertEquals(255, f.bridge.view("zoomer_vuln1").value)
-            awaitFrame(render) { inputText(scene, "ripper_vuln1") == "255" }
-            assertEquals("255", inputText(scene, "ripper_vuln1"))
+            awaitComposeValue(render, "Expected the shared Ripper cell to show the source edit") {
+                Unit.takeIf { inputText(scene, "ripper_vuln1") == "255" }
+            }
             assertNull(patch.configData)
             val raw = f.bridge.catalog.edit("zoomer_vuln1", 130, f.a(), f.b()).second
             assertTrue(f.workspace.updateSourceEditText(ENEMY_DROP_SOURCE_FILE, raw))
-            awaitFrame(render) { inputText(scene, "zoomer_vuln1") == "130" && inputText(scene, "ripper_vuln1") == "130" }
-            assertEquals("130", inputText(scene, "zoomer_vuln1"))
-            assertEquals("130", inputText(scene, "ripper_vuln1"))
+            awaitComposeValue(render, "Expected both cells to show the updated ASM value") {
+                Unit.takeIf { inputText(scene, "zoomer_vuln1") == "130" && inputText(scene, "ripper_vuln1") == "130" }
+            }
             assertTrue(f.workspace.undoSourceEdit(ENEMY_DROP_SOURCE_FILE), f.workspace.error)
-            awaitFrame(render) { inputText(scene, "zoomer_vuln1") == "255" }
-            assertEquals("255", inputText(scene, "zoomer_vuln1"))
+            awaitComposeValue(render, "Expected undo to restore the previous values in both cells") {
+                Unit.takeIf { inputText(scene, "zoomer_vuln1") == "255" && inputText(scene, "ripper_vuln1") == "255" }
+            }
         }
     }
 
@@ -317,8 +327,9 @@ class AsmEnemyTuningSourceTest {
         withVulnerabilityEditor(f) { scene, render, opened ->
             assertTrue(nodes(scene).none { it.config.getOrNull(SemanticsProperties.TestTag)?.startsWith("enemy-vulnerability-source-") == true })
             assertTrue(input(scene, "zoomer_vuln1").config[SemanticsActions.SetText].action!!.invoke(AnnotatedString("255")))
-            render()
-            assertEquals("255", inputText(scene, "zoomer_vuln1"))
+            awaitComposeValue(render, "Expected the ROM-mode cell to show the edited value") {
+                Unit.takeIf { inputText(scene, "zoomer_vuln1") == "255" }
+            }
             assertEquals(255, patch.configData!!["zoomer_vuln1"])
             assertTrue(opened.isEmpty())
             assertTrue(f.project.asmWorkspace.enemyTuningSourceKeys.isEmpty())
