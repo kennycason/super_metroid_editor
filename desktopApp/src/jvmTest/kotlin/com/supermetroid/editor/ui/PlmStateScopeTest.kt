@@ -253,6 +253,72 @@ class PlmStateScopeTest {
         }
     }
 
+    @Test fun `removing the last custom scroll trigger still exports after reopen and undo restores it`() {
+        val (editor, parser) = fixture()
+        val commands = listOf(ScrollCommand(0, 1))
+        editor.addScrollTriggerWithCommands(8, 8, commands)
+        val trigger = editor.workingPlms.single { it.id == 0xB703 }
+        editor.removePlm(trigger.x, trigger.y, trigger.id, ItemStateScope.THIS_STATE)
+        assertEquals(commands, editor.project.rooms.getValue("91F8").customScrollCommands.values.single())
+        assertTrue(editor.undo())
+        editor.removePlm(trigger.x, trigger.y, trigger.id, ItemStateScope.ALL_STATES)
+
+        val json = Json { encodeDefaults = true }
+        val saved = json.decodeFromString<SmEditProject>(json.encodeToString(SmEditProject.serializer(), editor.project))
+        val (reopened, reopenedParser) = fixture(saved)
+        val target = reopenedParser.getRomData().copyOf()
+        ProjectRoomExporter(reopened.project, reopenedParser, target).exportRooms()
+        assertFalse(trigger in reopened.workingPlms)
+        assertTrue(saved.rooms.getValue("91F8").customScrollCommands.isEmpty())
+
+        assertTrue(editor.undo())
+        assertContains(editor.workingPlms, trigger)
+        assertEquals(commands, editor.scrollCommandsFor(trigger))
+        ProjectRoomExporter(editor.project, parser, parser.getRomData().copyOf()).exportRooms()
+        assertTrue(editor.redo())
+        assertTrue(editor.project.rooms.getValue("91F8").customScrollCommands.isEmpty())
+    }
+
+    @Test fun `editing a trigger preserves the old command until its other trigger is removed`() {
+        val (editor, parser) = fixture()
+        val room = editor.project.rooms.getValue("91F8")
+        val commands = listOf(ScrollCommand(0, 1))
+        editor.addScrollTriggerWithCommands(8, 8, commands)
+        val first = editor.workingPlms.single { it.id == 0xB703 }
+        editor.addPlm(first.id, 12, 8, first.param, ItemStateScope.ALL_STATES)
+        val other = editor.workingPlms.single { it.id == first.id && it.x == 12 }
+        assertEquals(first.param, other.param)
+        val replacement = listOf(ScrollCommand(1, 2))
+        assertTrue(editor.updateScrollTriggerCommands(first, replacement))
+        assertEquals(commands, editor.scrollCommandsFor(other))
+        assertEquals(2, room.customScrollCommands.size)
+
+        editor.removePlm(other.x, other.y, other.id)
+        assertEquals(listOf(replacement), room.customScrollCommands.values.toList())
+        val remaining = editor.workingPlms.single { it.id == first.id }
+        assertTrue(editor.updateScrollTriggerCommands(remaining, commands))
+        assertEquals(listOf(commands), room.customScrollCommands.values.toList())
+        ProjectRoomExporter(editor.project, parser, parser.getRomData().copyOf()).exportRooms()
+    }
+
+    @Test fun `promoting a private trigger releases only its state command`() {
+        val (editor, parser) = fixture()
+        val room = editor.project.rooms.getValue("91F8")
+        val active = room.states.single { it.id == editor.currentPlmStateId() }
+        val sibling = room.states.single { it.id != active.id }
+        val commands = listOf(ScrollCommand(0, 1))
+        editor.addScrollTriggerWithCommands(8, 8, commands, ItemStateScope.THIS_STATE)
+        val local = editor.workingPlms.single { it.id == 0xB703 }
+        editor.switchRoomState(sibling.id, parser)
+        editor.addScrollTriggerWithCommands(12, 8, listOf(ScrollCommand(1, 2)), ItemStateScope.THIS_STATE)
+        editor.switchRoomState(active.id, parser)
+        editor.applyPlmToAllStates(local)
+        assertTrue(active.customScrollCommands.isEmpty())
+        assertEquals(listOf(ScrollCommand(1, 2)), sibling.customScrollCommands.values.single())
+        assertEquals(commands, room.customScrollCommands.values.single())
+        ProjectRoomExporter(editor.project, parser, parser.getRomData().copyOf()).exportRooms()
+    }
+
     @Test fun `save spawn edits stay reversible after switching states`() {
         val (editor, parser) = fixture()
         val room = editor.project.rooms.getValue("91F8")

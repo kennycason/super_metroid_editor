@@ -8413,7 +8413,35 @@ class EditorState(
         )
     }
 
+    /** Release only commands whose last authored reference was removed by this edit. */
+    private fun releaseUnreferencedScrollCommands(before: ItemScopeSnapshot) {
+        val room = project.getOrCreateRoom(currentRoomId)
+        if (room.customScrollCommands.isEmpty() && room.states.all { it.customScrollCommands.isEmpty() }) return
+
+        // Custom IDs are authored PLM params; native scroll pointers are not part of this replay.
+        fun commandIds(plms: List<RomParser.PlmEntry>): Set<String> = plms.mapNotNullTo(mutableSetOf()) {
+            if (it.id == 0xB703 && (it.param and 0xFF00) == 0xCC00) "cmd_${it.param and 0xFF}" else null
+        }
+
+        val oldCommonPlms = applyPlmChanges(emptyList(), before.commonChanges)
+        val newCommonPlms = applyPlmChanges(emptyList(), room.plmChanges)
+        val oldCommonIds = commandIds(oldCommonPlms).toMutableSet()
+        val newCommonIds = commandIds(newCommonPlms).toMutableSet()
+        // Room-wide objects still apply to future states, even if every current state masks one.
+        for (state in room.states) {
+            val oldIds = commandIds(applyPlmChanges(oldCommonPlms, before.stateChanges[state.id].orEmpty()))
+            val newIds = commandIds(applyPlmChanges(newCommonPlms, state.plmChanges))
+            oldCommonIds += oldIds - before.stateScrollCommands[state.id].orEmpty().keys
+            newCommonIds += newIds - state.customScrollCommands.keys
+            state.customScrollCommands.keys.removeAll(oldIds - newIds)
+        }
+        room.customScrollCommands.keys.removeAll(oldCommonIds - newCommonIds)
+    }
+
     private fun recordPlmOperation(operation: EditOperation, before: ItemScopeSnapshot): Boolean {
+        if (operation.plmAdds.any { it.plmId == 0xB703 } || operation.plmRemoves.any { it.plmId == 0xB703 }) {
+            releaseUnreferencedScrollCommands(before)
+        }
         val after = itemScopeSnapshot()
         val previous = before.historySnapshot()
         val current = after.historySnapshot()
