@@ -203,15 +203,18 @@ class SmeditBuildServiceTest {
     }
 
     @Test
-    fun `save-load heat protection uses checked preinstruction pointers and verified bank 8D free space`() {
+    fun `save and load heat protection checks the heat and save station hooks`() {
         val patch = SmeditPatchCatalog.defaultPatches().single {
             it.id == SaveLoadHeatProtectionPatch.PATCH_ID
         }
         val writes = patch.writes.associateBy { it.offset.toInt() }
 
         assertEquals(
-            SaveLoadHeatProtectionPatch.HEAT_PREINSTRUCTION_POINTER_PCS.toSet() +
+            SaveLoadHeatProtectionPatch.HEAT_PREINSTRUCTION_POINTER_PCS.toSet() + setOf(
                 SaveLoadHeatProtectionPatch.WRAPPER_PC,
+                SaveLoadHeatProtectionPatch.SAVE_ANIMATION_HOOK_PC,
+                SaveLoadHeatProtectionPatch.HELPER_PC,
+            ),
             writes.keys,
         )
         SaveLoadHeatProtectionPatch.HEAT_PREINSTRUCTION_POINTER_PCS.forEach { pc ->
@@ -229,6 +232,10 @@ class SmeditBuildServiceTest {
         assertEquals(
             "no_heat_damage_during_save_load_intro",
             SmeditPatchCatalog.publicPatchId(patch),
+        )
+        assertEquals(
+            listOf(0x22, 0xF6, 0xE3, 0x91),
+            writes.getValue(SaveLoadHeatProtectionPatch.SAVE_ANIMATION_HOOK_PC).expectedBytes,
         )
 
         val original = TestRomHelper.loadRomBytes() ?: return
@@ -260,15 +267,7 @@ class SmeditBuildServiceTest {
     }
 
     @Test
-    fun `save-load heat protection is limited to Samus appearance and composes with environmental and suit patches`() {
-        assertTrue(
-            SaveLoadHeatProtectionPatch.suppressesHeatDamage(
-                SaveLoadHeatProtectionPatch.SAMUS_APPEARANCE_HANDLER,
-            )
-        )
-        assertTrue(!SaveLoadHeatProtectionPatch.suppressesHeatDamage(0xE695))
-        assertTrue(!SaveLoadHeatProtectionPatch.suppressesHeatDamage(0x0000))
-
+    fun `save and load heat protection composes with environmental, suit and fast save patches`() {
         val original = TestRomHelper.loadRomBytes() ?: return
         val config = mapOf(
             EnvironmentalDamagePatch.PER_AREA_RATES_KEY to 1,
@@ -283,12 +282,14 @@ class SmeditBuildServiceTest {
                 patches = mapOf(
                     "no_heat_damage_during_save_load_intro" to SmeditPatchRequest(),
                     "gravity_no_heat_protect" to SmeditPatchRequest(),
+                    "fast_saves" to SmeditPatchRequest(),
                     EnvironmentalDamagePatch.CONFIG_TYPE to SmeditPatchRequest(config = config),
                 ),
             ),
         )
 
         assertEquals(0x01, result.romBytes[0x06E37D].toInt() and 0xFF)
+        assertEquals(0x02, result.romBytes[0x022FF9].toInt() and 0xFF) // Fast Saves animation count
         SaveLoadHeatProtectionPatch.HEAT_PREINSTRUCTION_POINTER_PCS.forEach { pc ->
             assertEquals(
                 listOf(0xF1, 0xFF),

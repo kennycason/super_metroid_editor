@@ -5,9 +5,13 @@ import com.supermetroid.editor.data.PatchRepository
 import com.supermetroid.editor.data.PlmChange
 import com.supermetroid.editor.data.ProjectRoomStateConditionKind.*
 import com.supermetroid.editor.data.SmEditProject
+import com.supermetroid.editor.data.WramComparison
+import com.supermetroid.editor.data.WramReadWidth
 import com.supermetroid.editor.libretro.LibretroCore
 import com.supermetroid.editor.libretro.LibretroCoreDiscovery
 import com.supermetroid.editor.rom.RomParser
+import com.supermetroid.editor.rom.SaveLoadHeatProtectionPatch
+import com.supermetroid.editor.rom.SmEditGreyDoors
 import com.supermetroid.editor.rom.TestRomHelper
 import com.supermetroid.editor.rom.ensureStateManifest
 import com.supermetroid.editor.rom.projectRoomStateCondition
@@ -18,6 +22,7 @@ import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -41,7 +46,8 @@ class GreyDoorUnlockRuntimeTest {
             switchRoomState(escapeState.id, parser)
         }
         val cap = editor.workingPlms.single { it.id == 0xC842 && it.y == 0x16 }
-        val unlock = GreyDoorUnlock(projectRoomStateCondition(BOSS_DEFEATED, 0x0301))
+        val unlock = GreyDoorUnlock(projectRoomStateCondition(WRAM_EQUALS, negated = true,
+            wramComparison = WramComparison(0x7ED822, WramReadWidth.BYTE, 0x10, 0x10)))
         assertTrue(editor.updateGreyDoorUnlock(cap, unlock), editor.statusMessage)
         assertEquals(unlock, editor.workingPlms.single { it.x == cap.x && it.y == cap.y }.greyDoorUnlock)
         assertTrue(editor.undo())
@@ -62,24 +68,35 @@ class GreyDoorUnlockRuntimeTest {
         val base = File(System.getenv("SMEDIT_TEST_ROM") ?: File(root, "test-resources/Super Metroid (JU) [!].smc").path)
         assumeTrue(base.isFile, "Vanilla NTSC test ROM required")
         val parser = RomParser(base.readBytes())
-        val patches = PatchRepository.loadBundledPatches().filter { it.id == "bundled_skip_intro" }.toMutableList()
-        patches.single().enabled = true
+        val heatPatch = SaveLoadHeatProtectionPatch.definitions().single()
+        val patches = mutableListOf(PatchRepository.loadBundledPatches().single { it.id == "bundled_skip_intro" }, heatPatch)
+        patches.forEach { it.enabled = true }
         val project = SmEditProject(romPath = base.path, patches = patches)
         val boss = projectRoomStateCondition(BOSS_DEFEATED, 0x0101)
+        val maskedByte = projectRoomStateCondition(WRAM_EQUALS,
+            wramComparison = WramComparison(0x7ED823, WramReadWidth.BYTE, 0x40, 0x50))
+        val fullWord = projectRoomStateCondition(WRAM_EQUALS,
+            wramComparison = WramComparison(0x7FFFF0, WramReadWidth.WORD, 0xAB34))
         val shoot = GreyDoorUnlock(projectRoomStateCondition(ALL_OF, children = listOf(
-            boss, projectRoomStateCondition(ROOM_ENEMY_QUOTA_MET),
+            boss, projectRoomStateCondition(ROOM_ENEMY_QUOTA_MET), maskedByte, fullWord,
         )))
-        val auto = GreyDoorUnlock(boss, openAutomatically = true)
+        val auto = GreyDoorUnlock(projectRoomStateCondition(ALL_OF, children = listOf(
+            boss, projectRoomStateCondition(EVENT_SET, 0x14, negated = true),
+        )), openAutomatically = true)
         val edits = project.getOrCreateRoom(0x91F8).plmChanges
         for ((y, unlock) in listOf(0x16 to shoot, 0x46 to auto)) {
             for (cap in RomParser.DOOR_CAP_PLMS.filter { it.direction == "Left" }) {
                 edits.add(PlmChange("remove", cap.plmId, 0x8E, y))
             }
-            edits.add(PlmChange("add", 0xC842, 0x8E, y, if (y == 0x16) 0x01F0 else 0x01F1, unlock))
+            edits.add(PlmChange("add", 0xC842, 0x8E, y, if (y == 0x16) 0x01F0 else SmEditGreyDoors.NEW_CAP_PARAMETER, unlock))
         }
         val logs = mutableListOf<String>()
         val build = assertNotNull(ProjectFileService.buildRom(project, parser, logs::add, logs::add), logs.joinToString("\n"))
         val exported = RomParser(build.resultRom)
+        val heatHelper = heatPatch.writes.single { it.offset == SaveLoadHeatProtectionPatch.HELPER_PC.toLong() }
+        val heatStart = exported.snesToPc(0x84FFC0)
+        assertContentEquals(heatHelper.bytes.map(Int::toByte).toByteArray(),
+            build.resultRom.copyOfRange(heatStart, heatStart + heatHelper.bytes.size))
         val state = assertNotNull(exported.readRoomHeader(0x91F8))
         val raw = exported.parsePlmSet(state.plmSetPtr, decodeGreyDoors = false)
         val shootId = raw.single { it.x == 0x8E && it.y == 0x16 }.id
@@ -107,6 +124,7 @@ class GreyDoorUnlockRuntimeTest {
             val shootSlot = (0 until 0x50 step 2).single { word(core, 0x1C37 + it) == shootId }
             val autoSlot = (0 until 0x50 step 2).single { word(core, 0x1C37 + it) == autoId }
             val locked = word(core, 0x1CD7 + shootSlot)
+            val doorFlags = core.readWram(0xD8B0, 0x40)
             // The enemy quota is room-local and can remain incomplete after the boss flag changes.
             writeWord(core, 0x0E50, 1)
             writeWord(core, 0x0E52, 2)
@@ -116,19 +134,34 @@ class GreyDoorUnlockRuntimeTest {
             assertEquals(autoId, word(core, 0x1C37 + autoSlot))
 
             core.writeWram(0xD829, byteArrayOf(1)) // Kraid's Brinstar boss flag.
+            core.writeWram(0xD822, byteArrayOf(0x10)) // Baby defeated.
+            frames(core, 8)
+            assertEquals(autoId, word(core, 0x1C37 + autoSlot), "Baby's event keeps the cap locked")
+            core.writeWram(0xD822, byteArrayOf(0))
             frames(core, 30)
             assertEquals(0, word(core, 0x1C37 + autoSlot), "Auto-opening runs the native opening animation")
             assertEquals(locked, word(core, 0x1CD7 + shootSlot))
-            assertEquals(2, word(core, 0xD8EE) and 3, "Only the auto-opening cap saved its door flag")
+            assertContentEquals(doorFlags, core.readWram(0xD8B0, 0x40), "The new cap leaves the saved door flags untouched")
 
             writeWord(core, 0x0E50, 2)
+            writeWord(core, 0x1FFF0, 0xAB34)
+            core.writeWram(0xD823, byteArrayOf(0x51))
+            frames(core, 8)
+            assertEquals(locked, word(core, 0x1CD7 + shootSlot), "The masked byte must match")
+
+            core.writeWram(0xD823, byteArrayOf(0x41))
+            writeWord(core, 0x1FFF0, 0x1234)
+            frames(core, 8)
+            assertEquals(locked, word(core, 0x1CD7 + shootSlot), "The high byte of the word must also match")
+
+            writeWord(core, 0x1FFF0, 0xAB34)
             frames(core, 8)
             assertEquals(0xBD0F, word(core, 0x1CD7 + shootSlot), "The unlocked cap flashes and accepts a shot")
             assertEquals(shootId, word(core, 0x1C37 + shootSlot))
             writeWord(core, 0x1D77 + shootSlot, 0x0100)
             frames(core, 30)
             assertEquals(0, word(core, 0x1C37 + shootSlot))
-            assertEquals(3, word(core, 0xD8EE) and 3, "Both native door flags are now recorded")
+            assertEquals(1, word(core, 0xD8EE) and 3, "The shoot-to-open cap saved its door flag")
         } finally {
             core.close()
         }

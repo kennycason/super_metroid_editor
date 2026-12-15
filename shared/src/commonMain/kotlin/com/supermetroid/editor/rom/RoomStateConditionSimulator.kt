@@ -81,6 +81,7 @@ fun ProjectRoomStateCondition.matches(context: RoomStateSimulationContext): Bool
         ProjectRoomStateConditionKind.CHOZO_BLOCK_DESTROYED -> argumentValue in context.destroyedChozoBlockIds
         ProjectRoomStateConditionKind.ESCAPE_ACTIVE -> 0x0E in context.events
         ProjectRoomStateConditionKind.ROOM_ENEMY_QUOTA_MET -> context.roomEnemyQuotaMet
+        ProjectRoomStateConditionKind.WRAM_EQUALS -> error("The room state simulator has no WRAM snapshot.")
         ProjectRoomStateConditionKind.ALL_OF -> children.isNotEmpty() && children.all { it.matches(context) }
         ProjectRoomStateConditionKind.ANY_OF -> children.any { it.matches(context) }
     }

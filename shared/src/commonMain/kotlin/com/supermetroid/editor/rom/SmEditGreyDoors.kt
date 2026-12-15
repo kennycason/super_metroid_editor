@@ -32,7 +32,16 @@ object SmEditGreyDoors {
     val conditionKinds: Set<ProjectRoomStateConditionKind> =
         setOf(BOSS_DEFEATED, EVENT_SET, ITEM_PICKUP_COLLECTED, EQUIPMENT_COLLECTED, BEAM_COLLECTED,
             MORPH_BALL_COLLECTED, POWER_BOMBS_COLLECTED, SPEED_BOOSTER_COLLECTED,
-            ROOM_ENEMY_QUOTA_MET, ESCAPE_ACTIVE, NEVER, ALL_OF, ANY_OF)
+            ROOM_ENEMY_QUOTA_MET, WRAM_EQUALS, ESCAPE_ACTIVE, NEVER, ALL_OF, ANY_OF)
+
+    /** Vanilla PLM padding. Check the unpatched input before using it as an allocation envelope. */
+    fun verifiedVanillaFreeRange(source: RomParser): RomVerifiedFreeRange? {
+        val start = source.snesToPc(0x84EFD3)
+        val end = source.snesToPc(0x84FFFF) + 1
+        if (start !in 0 until end || end > source.romData.size ||
+            (start until end).any { source.romData[it] != 0xFF.toByte() }) return null
+        return RomVerifiedFreeRange(BANK, start, end, 0xFF, "Vanilla bank \$84 padding")
+    }
 
     fun isGreyCap(id: Int): Boolean = id in nativeCaps
 
@@ -55,7 +64,7 @@ object SmEditGreyDoors {
         for (node in condition.flattened()) {
             require(node.kind in conditionKinds && node.sourceDoor == null) { "Unsupported grey door condition: ${node.kind}." }
             val argument = node.argument
-            val canonical = projectRoomStateCondition(node.kind, argument, node.negated, node.children)
+            val canonical = projectRoomStateCondition(node.kind, argument, node.negated, node.children, wramComparison = node.wramComparison)
             require(canonical.argument == argument && canonical.argumentKind == node.argumentKind) {
                 "Invalid argument for grey door condition ${node.kind}."
             }

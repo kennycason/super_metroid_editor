@@ -144,6 +144,7 @@ import com.supermetroid.editor.rom.RomRoomCatalog
 import com.supermetroid.editor.rom.RomValidator
 import com.supermetroid.editor.rom.ProjectNewRoomMaterializer
 import com.supermetroid.editor.rom.RoomNamePauseMapPatch
+import com.supermetroid.editor.rom.SaveLoadHeatProtectionPatch
 import com.supermetroid.editor.rom.SuitPatches
 import com.supermetroid.editor.rom.ensureStateManifest
 import com.supermetroid.editor.rom.embeddedLayer2StartOffset
@@ -6216,6 +6217,9 @@ class EditorState(
                     if (SuitPatches.upgradeLegacyWrites(existing, def)) {
                         refreshed++
                     }
+                    if (SaveLoadHeatProtectionPatch.upgradeLegacyWrites(existing, def)) {
+                        refreshed++
+                    }
                     if (existing.exclusiveGroup != def.exclusiveGroup) {
                         existing.exclusiveGroup = def.exclusiveGroup
                         refreshed++
@@ -11526,17 +11530,12 @@ class EditorState(
                 requireNotNull(view.document).entries
             }.distinct()
         }
-        val snapshot = com.supermetroid.editor.asm.snapshotRoomForResize(room ?: RoomEdits(roomId)).also { it.ensureStateManifest(romParser) }
+        val states = room?.states?.takeIf { it.isNotEmpty() } ?: RoomEdits(roomId).ensureStateManifest(romParser)
+        val commonChanges = room?.plmChanges.orEmpty()
         val runtime = romParser.parseRoomStatesWithData(roomId)
-        return snapshot.states.flatMap { state ->
-            val effective = romParser.parsePlmSet(runtime[requireNotNull(state.baseSourceStateIndex())].plmSetPtr).toMutableList()
-            for (change in snapshot.plmChanges + state.plmChanges) {
-                when (change.action) {
-                    "add" -> effective.add(change.toRomPlmEntry())
-                    "remove" -> effective.removeAll { it.id == change.plmId && it.x == change.x && it.y == change.y }
-                }
-            }
-            effective
+        return states.flatMap { state ->
+            val source = romParser.parsePlmSet(runtime[requireNotNull(state.baseSourceStateIndex())].plmSetPtr)
+            applyPlmChanges(source, commonChanges + state.plmChanges)
         }.distinct()
     }
 

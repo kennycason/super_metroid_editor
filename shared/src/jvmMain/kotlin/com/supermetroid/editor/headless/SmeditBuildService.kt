@@ -21,6 +21,7 @@ import com.supermetroid.editor.data.enabledPatchIncompatibilities
 import com.supermetroid.editor.rom.EnvironmentalDamagePatch
 import com.supermetroid.editor.rom.EnvironmentalTemperatureMenuPatch
 import com.supermetroid.editor.rom.BabyMetroidPatch
+import com.supermetroid.editor.rom.SaveLoadHeatProtectionPatch
 import com.supermetroid.editor.rom.SuitPatches
 import com.supermetroid.editor.rom.LZ5Compressor
 import com.supermetroid.editor.rom.PaletteEffects
@@ -37,7 +38,9 @@ import com.supermetroid.editor.rom.RomWritePlanReport as CoreRomWritePlanReport
 import com.supermetroid.editor.rom.RomResourceAccess
 import com.supermetroid.editor.rom.RomResourceClaim
 import com.supermetroid.editor.rom.RomSegmentKind
+import com.supermetroid.editor.rom.RomVerifiedFreeRange
 import com.supermetroid.editor.rom.RoomNamePauseMapPatch
+import com.supermetroid.editor.rom.SmEditGreyDoors
 import com.supermetroid.editor.rom.SpritePalettes
 import com.supermetroid.editor.rom.TileGraphics
 import com.supermetroid.editor.rom.readU16
@@ -69,6 +72,7 @@ class SmeditBuildService(
             strictConfigValidation = request.strictConfigValidation,
             writePlan = writePlan,
             inputRomHash = inputRom.headerlessRomBytes().sha256(),
+            bank84FreeRange = SmEditGreyDoors.verifiedVanillaFreeRange(RomParser(inputRom)),
         )
         val validationRoomIds = RoomRepository().getAllRooms().map { it.getRoomIdAsInt() }
         val baselineIssues = RomValidator.validate(
@@ -455,6 +459,7 @@ class SmeditBuildService(
             target.resources.addAll(catalogPatch.resources.map { it.copy() })
         }
         SuitPatches.upgradeLegacyWrites(target, catalogPatch)
+        SaveLoadHeatProtectionPatch.upgradeLegacyWrites(target, catalogPatch)
         if (target.compatibleRomHashes.isEmpty()) {
             target.compatibleRomHashes.addAll(catalogPatch.compatibleRomHashes)
         }
@@ -2349,6 +2354,7 @@ class SmeditBuildService(
         val strictConfigValidation: Boolean,
         val writePlan: RomWritePlan,
         val inputRomHash: String?,
+        val bank84FreeRange: RomVerifiedFreeRange? = null,
         val patchWrites: MutableList<PatchWrite> = mutableListOf(),
         var appliedWriteCount: Int = 0,
         var currentOwner: String = "headless",
@@ -2361,6 +2367,10 @@ class SmeditBuildService(
                     snesToPc = parser::snesToPc,
                     pcToSnes = parser::pcToSnes,
                     guardBytes = 2,
+                    pcAlignmentOrigin = romHeaderOffset,
+                    verifiedFreeRanges = listOfNotNull(bank84FreeRange),
+                    restrictToVerifiedRanges = false,
+                    isVerifiedByteClaimed = writePlan::isFileOffsetClaimed,
                 )
             } else {
                 null

@@ -152,6 +152,9 @@ class RomWritePlan(
         intent.copy(bytes = intent.bytes.toList(), expectedBefore = intent.expectedBefore?.toList())
     }.toMutableList()
 
+    /** Includes staged writes whose value matches the original ROM byte. */
+    fun isFileOffsetClaimed(fileOffset: Int): Boolean = claimedByWriteIndex[fileOffset - headerSize] != UNCLAIMED
+
     init {
         require(headerSize >= 0 && headerSize <= baseRom.size) {
             "invalid ROM header size $headerSize for ${baseRom.size}-byte ROM"

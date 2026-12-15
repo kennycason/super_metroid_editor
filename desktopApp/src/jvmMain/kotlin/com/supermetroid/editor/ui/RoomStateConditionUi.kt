@@ -37,6 +37,8 @@ import androidx.compose.ui.unit.dp
 import com.supermetroid.editor.data.ProjectRoomStateCondition
 import com.supermetroid.editor.data.ProjectRoomStateConditionArgumentKind
 import com.supermetroid.editor.data.ProjectRoomStateConditionKind
+import com.supermetroid.editor.data.WramComparison
+import com.supermetroid.editor.data.WramReadWidth
 import com.supermetroid.editor.rom.RoomStateCondition
 import com.supermetroid.editor.rom.RomParser
 import com.supermetroid.editor.rom.RoomStateSimulationContext
@@ -80,51 +82,40 @@ internal data class ItemPickupConditionOption(
 
 @Composable
 internal fun rememberItemPickupConditionOptions(editorState: EditorState, romParser: RomParser): List<ItemPickupConditionOption> {
-    val rooms = remember(romParser, editorState.editVersion) {
-        (romParser.roomCatalog.rooms + editorState.projectRoomInfos()).distinctBy { it.getRoomIdAsInt() }
-    }
-    val roomNames = remember(rooms) { rooms.associate { it.getRoomIdAsInt() to it.name } }
-    val romItemPickupOptions = remember(romParser) {
-        romParser.scanAllItemPlms(rooms.map { it.getRoomIdAsInt() }).map { item ->
-            val itemName = RomParser.itemNameForPlm(item.plm.id) ?: "Item"
-            ItemPickupConditionOption(
-                id = item.plm.param,
-                label = "$itemName — ${roomNames[item.roomId] ?: "Room ${item.roomId.toString(16)}"} " +
-                    "(${item.plm.x}, ${item.plm.y}) — ID \$${item.plm.param.toString(16).uppercase().padStart(3, '0')}",
-            )
+    val basePlms = remember(romParser) {
+        romParser.roomCatalog.rooms.associate { room ->
+            val id = room.getRoomIdAsInt()
+            id to romParser.parseRoomStatesWithData(id).distinctBy { it.plmSetPtr }
+                .flatMap { romParser.parsePlmSet(it.plmSetPtr, decodeGreyDoors = false) }
         }
     }
-    val projectItemPickupOptions = remember(editorState.editVersion) {
-        editorState.project.rooms.flatMap { (roomKey, edits) ->
-            if (edits.asmPlmSourceVersion != 0) {
-                return@flatMap editorState.effectivePlmsForRoom(edits.roomId, romParser)
-                    .filter { RomParser.isItemPlm(it.id) }.map { item ->
-                        val name = RomParser.itemNameForPlm(item.id) ?: "Item"
-                        ItemPickupConditionOption(item.param, "$name — ${roomNames[edits.roomId] ?: "Room $roomKey"} (${item.x}, ${item.y})")
-                    }
-            }
-            val changes = edits.plmChanges + edits.states.flatMap { it.plmChanges }
-            changes.asSequence()
-                .filter { it.action == "add" && RomParser.isItemPlm(it.plmId) }
-                .map { change ->
-                    val roomId = roomKey.toIntOrNull(16)
-                    val itemName = RomParser.itemNameForPlm(change.plmId) ?: "Item"
-                    ItemPickupConditionOption(
-                        id = change.param,
-                        label = "$itemName — ${roomId?.let(roomNames::get) ?: "Room $roomKey"} " +
-                            "(${change.x}, ${change.y}) — ID \$${change.param.toString(16).uppercase().padStart(3, '0')}",
-                    )
-                }.toList()
+    return remember(romParser, editorState, editorState.editVersion, editorState.patchVersion, editorState.asmPlmSourceBridge) {
+        itemPickupConditionOptions(editorState, romParser, basePlms)
+    }
+}
+
+internal fun itemPickupConditionOptions(
+    editorState: EditorState,
+    romParser: RomParser,
+    basePlms: Map<Int, List<RomParser.PlmEntry>>,
+): List<ItemPickupConditionOption> {
+    val customNames = editorState.enabledCustomItemPlms().associate { it.plmId to it.item.name }
+    val projectRooms = editorState.projectRoomInfos()
+    return (projectRooms + romParser.roomCatalog.rooms).distinctBy { it.getRoomIdAsInt() }.flatMap { room ->
+        val roomId = room.getRoomIdAsInt()
+        val edits = editorState.project.rooms[editorState.project.roomKey(roomId)]
+        val plms = if (edits == null && roomId in basePlms) basePlms.getValue(roomId) else {
+            // A temporarily invalid ASM draft has no effective placements to offer.
+            runCatching { editorState.effectivePlmsForRoom(roomId, romParser, allStates = true) }.getOrDefault(emptyList())
         }
-    }
-    return remember(romItemPickupOptions, projectItemPickupOptions) {
-        (projectItemPickupOptions + romItemPickupOptions)
-            .filter { it.id in 0..0x1FF }
-            .distinctBy { it.id }
-            // Missile tanks are the most common exact-pickup condition; keep
-            // them together at the top while still exposing every item ID.
-            .sortedWith(compareBy<ItemPickupConditionOption>({ !it.label.startsWith("Missile ") }, { it.id }))
-    }
+        plms.mapNotNull { item ->
+            val name = customNames[item.id] ?: RomParser.itemNameForPlm(item.id) ?: return@mapNotNull null
+            if (item.param !in 0..0x1FF) return@mapNotNull null
+            val id = item.param.toString(16).uppercase().padStart(3, '0')
+            ItemPickupConditionOption(item.param, "$name — ${room.name} (${item.x}, ${item.y}) — ID \$$id")
+        }
+    }.distinctBy { it.id }
+        .sortedWith(compareBy<ItemPickupConditionOption>({ !it.label.startsWith("Missile ") }, { it.id }))
 }
 
 internal data class IncomingDoorConditionOption(
@@ -245,6 +236,7 @@ internal fun stateConditionKindPickerLabel(kind: ProjectRoomStateConditionKind):
     ProjectRoomStateConditionKind.CHOZO_BLOCK_DESTROYED -> "Chozo block destroyed"
     ProjectRoomStateConditionKind.ESCAPE_ACTIVE -> "Escape active"
     ProjectRoomStateConditionKind.ROOM_ENEMY_QUOTA_MET -> "Room enemy quota met"
+    ProjectRoomStateConditionKind.WRAM_EQUALS -> "WRAM comparison"
     ProjectRoomStateConditionKind.ALL_OF -> "All conditions (AND)"
     ProjectRoomStateConditionKind.ANY_OF -> "Any condition (OR)"
 }
@@ -591,7 +583,8 @@ internal fun StateConditionEditor(
     }
     val groups = if (forGreyDoor) {
         listOf(StateConditionKindPickerGroup("Room", listOf(ProjectRoomStateConditionKind.ROOM_ENEMY_QUOTA_MET))) +
-            STATE_CONDITION_KIND_PICKER_GROUPS
+            STATE_CONDITION_KIND_PICKER_GROUPS +
+            StateConditionKindPickerGroup("Memory", listOf(ProjectRoomStateConditionKind.WRAM_EQUALS))
     } else STATE_CONDITION_KIND_PICKER_GROUPS
     val availableGroups = groups.mapNotNull { group ->
         val kinds = group.kinds.filter { kind ->
@@ -667,9 +660,14 @@ internal fun StateConditionEditor(
                             }
                             else -> null
                         }
-                        val option = if (kind == ProjectRoomStateConditionKind.INCOMING_DOOR) {
-                            if (condition.kind == kind) condition else incomingDoors.first().condition()
-                        } else projectRoomStateCondition(kind, argument)
+                        val option = when (kind) {
+                            ProjectRoomStateConditionKind.INCOMING_DOOR ->
+                                if (condition.kind == kind) condition else incomingDoors.first().condition()
+                            ProjectRoomStateConditionKind.WRAM_EQUALS -> if (condition.kind == kind) condition else {
+                                projectRoomStateCondition(kind, wramComparison = WramComparison(0x7E0000, WramReadWidth.BYTE, 0))
+                            }
+                            else -> projectRoomStateCondition(kind, argument)
+                        }
                         DropdownMenuItem(
                             text = { Text(stateConditionKindPickerLabel(kind), fontSize = ROOM_INFO_BODY_FONT_SIZE) },
                             onClick = { kindExpanded = false; onChange(option) },
@@ -835,9 +833,34 @@ internal fun StateConditionEditor(
         )
     }
 
+    condition.wramComparison?.let { comparison ->
+        fun update(updated: WramComparison) = onChange(condition.copy(wramComparison = updated))
+        EditableHexRow("WRAM address", comparison.address, byteCount = 3) { update(comparison.copy(address = it)) }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Spacer(Modifier.width(100.dp))
+            Checkbox(
+                checked = comparison.width == WramReadWidth.WORD,
+                onCheckedChange = { word ->
+                    val width = if (word) WramReadWidth.WORD else WramReadWidth.BYTE
+                    val mask = if (comparison.mask == comparison.width.fullMask) width.fullMask else comparison.mask
+                    update(comparison.copy(width = width, mask = mask))
+                },
+                modifier = Modifier.size(24.dp),
+            )
+            Text("Read a 16-bit word", fontSize = ROOM_INFO_BODY_FONT_SIZE)
+        }
+        EditableHexRow("Mask", comparison.mask, comparison.width.byteCount,
+            suffix = if (comparison.mask == comparison.width.fullMask) " (all bits)" else "",
+        ) { update(comparison.copy(mask = it)) }
+        EditableHexRow("Value", comparison.value, comparison.width.byteCount) { update(comparison.copy(value = it)) }
+        comparison.validationError()?.let { message ->
+            Text(message, fontSize = ROOM_INFO_CAPTION_FONT_SIZE, color = MaterialTheme.colorScheme.error)
+        }
+    }
+
     if (condition.kind == ProjectRoomStateConditionKind.ITEM_PICKUP_COLLECTED) {
         Text(
-            "Checks that exact pickup's save bit; it does not compare ammo capacity.",
+            "Checks the save bit for this pickup.",
             fontSize = ROOM_INFO_CAPTION_FONT_SIZE,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(start = 100.dp, top = 1.dp),
@@ -873,6 +896,7 @@ internal fun StateConditionEditor(
             ProjectRoomStateConditionKind.CHOZO_BLOCK_DESTROYED -> "Block is still intact"
             ProjectRoomStateConditionKind.ESCAPE_ACTIVE -> "Escape is not active"
             ProjectRoomStateConditionKind.ROOM_ENEMY_QUOTA_MET -> "Room enemy quota is incomplete"
+            ProjectRoomStateConditionKind.WRAM_EQUALS -> "Value does not match"
             else -> if (condition.argumentKind == ProjectRoomStateConditionArgumentKind.CAPACITY) {
                 "Below this value instead"
             } else {
@@ -887,7 +911,10 @@ internal fun StateConditionEditor(
             Checkbox(
                 checked = condition.negated,
                 onCheckedChange = { inverted ->
-                    onChange(projectRoomStateCondition(condition.kind, condition.argument, inverted, sourceDoor = condition.sourceDoor))
+                    onChange(projectRoomStateCondition(
+                        condition.kind, condition.argument, inverted,
+                        sourceDoor = condition.sourceDoor, wramComparison = condition.wramComparison,
+                    ))
                 },
                 modifier = Modifier.size(24.dp),
             )

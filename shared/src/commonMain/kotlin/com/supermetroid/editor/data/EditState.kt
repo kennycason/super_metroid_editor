@@ -421,7 +421,31 @@ data class ProjectRoomStateCondition(
     val children: List<ProjectRoomStateCondition> = emptyList(),
     /** Stable authored DoorDef identity, mutually exclusive with a numeric [argument]. */
     val sourceDoor: ProjectSourceDoorReference? = null,
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val wramComparison: WramComparison? = null,
 )
+
+@Serializable
+enum class WramReadWidth(val byteCount: Int, val fullMask: Int) {
+    BYTE(1, 0xFF),
+    WORD(2, 0xFFFF),
+}
+
+@Serializable
+data class WramComparison(
+    val address: Int,
+    val width: WramReadWidth,
+    val value: Int,
+    val mask: Int = width.fullMask,
+) {
+    fun validationError(): String? = when {
+        address !in 0x7E0000..0x7FFFFF -> "Use a WRAM address from \$7E0000 through \$7FFFFF."
+        width == WramReadWidth.WORD && address and 0xFFFF == 0xFFFF -> "A word must fit within one WRAM bank."
+        value !in 0..width.fullMask || mask !in 0..width.fullMask -> "The mask and value must fit the read width."
+        else -> null
+    }
+}
 
 /** A declaration identity, NOT the door's current BTS index or allocated ROM pointer. */
 @Serializable
@@ -485,9 +509,10 @@ enum class ProjectRoomStateConditionKind {
     ESCAPE_ACTIVE,
     ALL_OF,
     ANY_OF,
-    ROOM_ENEMY_QUOTA_MET;
+    ROOM_ENEMY_QUOTA_MET,
+    WRAM_EQUALS;
 
-    val isRoomSelectorKind: Boolean get() = this != ROOM_ENEMY_QUOTA_MET
+    val isRoomSelectorKind: Boolean get() = this != ROOM_ENEMY_QUOTA_MET && this != WRAM_EQUALS
 }
 
 @Serializable

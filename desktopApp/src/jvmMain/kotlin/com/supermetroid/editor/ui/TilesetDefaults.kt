@@ -4,6 +4,7 @@ import com.supermetroid.editor.data.PatchWrite
 import com.supermetroid.editor.data.SmPatch
 import com.supermetroid.editor.rom.BabyMetroidPatch
 import com.supermetroid.editor.rom.EnvironmentalDamagePatch
+import com.supermetroid.editor.rom.SaveLoadHeatProtectionPatch
 import com.supermetroid.editor.rom.SuitPatches
 
 // ─── Tileset defaults: metatile → (block type, BTS) ─────────────
@@ -232,7 +233,7 @@ val HARDCODED_PATCHES: List<SmPatch> = listOf(
     SmPatch(id = "hex_supers_dont_open_reds", name = "Supers Don't Open Red Doors",
         description = "Super missiles no longer open red/missile doors or eye doors (0x23D58: NOP×5).",
         enabled = false, writes = mutableListOf(PatchWrite(0x23D58, listOf(0xEA, 0xEA, 0xEA, 0xEA, 0xEA)))),
-) + SuitPatches.definitions()
+) + SuitPatches.definitions() + SaveLoadHeatProtectionPatch.definitions()
 
 /**
  * Ceres escape timer LDA operand at $80:9E0D.

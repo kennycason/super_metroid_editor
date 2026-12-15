@@ -2,9 +2,11 @@ package com.supermetroid.editor.asm
 
 import com.supermetroid.editor.data.GreyDoorUnlock
 import com.supermetroid.editor.data.ProjectRomBuildMode
-import com.supermetroid.editor.data.ProjectRoomStateConditionKind.BOSS_DEFEATED
 import com.supermetroid.editor.data.ProjectRoomStateConditionKind.DEFAULT
+import com.supermetroid.editor.data.ProjectRoomStateConditionKind.WRAM_EQUALS
 import com.supermetroid.editor.data.SmEditProject
+import com.supermetroid.editor.data.WramComparison
+import com.supermetroid.editor.data.WramReadWidth
 import com.supermetroid.editor.rom.RomParser
 import com.supermetroid.editor.rom.SmEditGreyDoors
 import com.supermetroid.editor.rom.projectRoomStateCondition
@@ -35,7 +37,8 @@ class AsmGreyDoorCompilerTest {
         room.states.addAll(migration.states)
         room.asmPlmSourceVersion = 1
         val state = room.states.single { it.condition.kind == DEFAULT }.id
-        val typed = GreyDoorUnlock(projectRoomStateCondition(BOSS_DEFEATED, 0x0101))
+        val typed = GreyDoorUnlock(projectRoomStateCondition(WRAM_EQUALS, negated = true,
+            wramComparison = WramComparison(0x7ED822, WramReadWidth.BYTE, 0x10, 0x10)))
         val raw = GreyDoorUnlock(null, true, "SmeditGreyDoorPredicate_LandingSite_Unlock")
         val routine = """
             macro SmeditGreyDoorPredicate_LandingSite()

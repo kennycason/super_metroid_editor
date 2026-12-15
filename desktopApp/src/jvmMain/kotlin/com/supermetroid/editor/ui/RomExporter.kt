@@ -16,6 +16,7 @@ import com.supermetroid.editor.rom.BabyMetroidPatch
 import com.supermetroid.editor.rom.CommunitySamusSourceCodec
 import com.supermetroid.editor.rom.EnvironmentalDamagePatch
 import com.supermetroid.editor.rom.EnvironmentalTemperatureMenuPatch
+import com.supermetroid.editor.rom.SaveLoadHeatProtectionPatch
 import com.supermetroid.editor.rom.SuitPatches
 import com.supermetroid.editor.rom.LZ5Compressor
 import com.supermetroid.editor.rom.ProjectRoomExportException
@@ -501,6 +502,9 @@ internal class RomExporter(
         } else buildBase
         val buildBaseParser = RomParser(validationBase)
         val allocationParser = RomParser(romData)
+        val asmFreeRanges = compiledAsmBase?.verifiedFreeRanges.orEmpty().map { range ->
+            range.copy(pcStart = headerSize + range.pcStart, pcEndExclusive = headerSize + range.pcEndExclusive)
+        }
         val freeSpaceAllocator = RomFreeSpaceAllocator(
             romData = romData,
             snesToPc = allocationParser::snesToPc,
@@ -513,12 +517,11 @@ internal class RomExporter(
             excludedRanges = compiledAsmBase?.sourceOwnedRanges.orEmpty().map {
                 (headerSize + it.pcOffset) until (headerSize + it.pcOffset + it.length)
             },
-            verifiedFreeRanges = compiledAsmBase?.verifiedFreeRanges.orEmpty().map { range ->
-                range.copy(
-                    pcStart = headerSize + range.pcStart,
-                    pcEndExclusive = headerSize + range.pcEndExclusive,
-                )
+            verifiedFreeRanges = asmFreeRanges.ifEmpty {
+                listOfNotNull(com.supermetroid.editor.rom.SmEditGreyDoors.verifiedVanillaFreeRange(buildBaseParser))
             },
+            restrictToVerifiedRanges = asmFreeRanges.isNotEmpty(),
+            isVerifiedByteClaimed = writePlan::isFileOffsetClaimed,
         )
         val segmentRegistry = RomSegmentAllocationRegistry(freeSpaceAllocator)
         compiledAsmBase?.segmentPlacements.orEmpty().forEach { placement ->
@@ -949,6 +952,7 @@ internal class RomExporter(
             AutoChargePatch.refreshBundleResources(target, source)
             ChargeUpgradesPatch.refreshBundleMetadata(target, source)
             SuitPatches.upgradeLegacyWrites(target, source)
+            SaveLoadHeatProtectionPatch.upgradeLegacyWrites(target, source)
             if (target.compatibleRomHashes.isEmpty()) {
                 target.compatibleRomHashes.addAll(source.compatibleRomHashes)
             }

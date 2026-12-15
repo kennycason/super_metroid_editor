@@ -52,7 +52,7 @@ class RomWritePlanIntegrationTest {
     }
 
     @Test
-    fun `super norfair exports with save-load heat protection and steady shot`() {
+    fun `super norfair upgrades save and load heat protection when exporting with steady shot`() {
         val projectFile = findWorkspaceFile(
             "projects/Super Norfair/Super Norfair.smedit"
         ) ?: return
@@ -83,19 +83,13 @@ class RomWritePlanIntegrationTest {
         assertNotNull(preview, logs.joinToString("\n"))
         assertEquals(0x22, preview.resultRom[0x00B3B3].toInt()) // Steady Shot new-save reset
         assertTrue(preview.resultRom[0x01D600].toInt() and 0x80 != 0) // Steady Shot in Weapons
-        SaveLoadHeatProtectionPatch.HEAT_PREINSTRUCTION_POINTER_PCS.forEach { pc ->
+        SaveLoadHeatProtectionPatch.definitions().single().writes.forEach { write ->
+            val pc = write.offset.toInt()
             assertEquals(
-                listOf(0xF1, 0xFF),
-                preview.resultRom.copyOfRange(pc, pc + 2).map { it.toInt() and 0xFF },
+                write.bytes,
+                preview.resultRom.copyOfRange(pc, pc + write.bytes.size).map { it.toInt() and 0xFF },
             )
         }
-        assertContentEquals(
-            SaveLoadHeatProtectionPatch.WRAPPER_BYTES.map { it.toByte() }.toByteArray(),
-            preview.resultRom.copyOfRange(
-                SaveLoadHeatProtectionPatch.WRAPPER_PC,
-                SaveLoadHeatProtectionPatch.WRAPPER_PC + SaveLoadHeatProtectionPatch.WRAPPER_BYTES.size,
-            ),
-        )
         assertTrue(logs.none { it.contains("failed safely", ignoreCase = true) })
     }
 

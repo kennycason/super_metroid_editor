@@ -19,9 +19,11 @@ class RomFreeSpaceAllocator(
     private val pcAlignmentOrigin: Int = 0,
     /** Full live source ranges, including bytes which happen to equal erased fill. */
     private val excludedRanges: List<IntRange> = emptyList(),
-    /** Audited interior ranges. When present for a bank, allocation is limited
-     * to these ranges instead of guessing from the bank's trailing bytes. */
+    /** Audited ranges that remain usable when a fixed write splits an erased bank tail. */
     private val verifiedFreeRanges: List<RomVerifiedFreeRange> = emptyList(),
+    /** Full ASM catalogs prohibit trailing-space allocation in unlisted banks. */
+    private val restrictToVerifiedRanges: Boolean = verifiedFreeRanges.isNotEmpty(),
+    private val isVerifiedByteClaimed: (Int) -> Boolean = { false },
 ) {
     private class SessionState {
         val nextFreeByBank = mutableMapOf<Int, Int>()
@@ -57,7 +59,8 @@ class RomFreeSpaceAllocator(
 
     private var sessionState = SessionState()
     private var segmentScope: SegmentScope? = null
-    private val verifiedCatalogActive: Boolean get() = verifiedFreeRanges.isNotEmpty()
+    private fun usesVerifiedRanges(bank: Int): Boolean =
+        restrictToVerifiedRanges || verifiedFreeRanges.any { it.bank == bank }
 
     private constructor(
         romData: ByteArray,
@@ -70,10 +73,12 @@ class RomFreeSpaceAllocator(
         sessionState: SessionState,
         excludedRanges: List<IntRange>,
         verifiedFreeRanges: List<RomVerifiedFreeRange>,
+        restrictToVerifiedRanges: Boolean,
+        isVerifiedByteClaimed: (Int) -> Boolean,
         segmentScope: SegmentScope?,
     ) : this(
         romData, snesToPc, pcToSnes, guardBytes, freeFillByteForBank, onReserve, pcAlignmentOrigin,
-        excludedRanges, verifiedFreeRanges,
+        excludedRanges, verifiedFreeRanges, restrictToVerifiedRanges, isVerifiedByteClaimed,
     ) {
         this.sessionState = sessionState
         this.segmentScope = segmentScope
@@ -112,6 +117,8 @@ class RomFreeSpaceAllocator(
             sessionState = sessionState,
             excludedRanges = excludedRanges,
             verifiedFreeRanges = verifiedFreeRanges,
+            restrictToVerifiedRanges = restrictToVerifiedRanges,
+            isVerifiedByteClaimed = isVerifiedByteClaimed,
             segmentScope = segmentScope,
         )
 
@@ -136,6 +143,8 @@ class RomFreeSpaceAllocator(
             pcAlignmentOrigin = pcAlignmentOrigin,
             excludedRanges = excludedRanges,
             verifiedFreeRanges = verifiedFreeRanges,
+            restrictToVerifiedRanges = restrictToVerifiedRanges,
+            isVerifiedByteClaimed = isVerifiedByteClaimed,
         )
         fork.sessionState.protectedRanges += sessionState.protectedRanges
         sessionState.reservations.forEach(fork::adopt)
@@ -185,6 +194,8 @@ class RomFreeSpaceAllocator(
             sessionState = sessionState,
             excludedRanges = excludedRanges,
             verifiedFreeRanges = verifiedFreeRanges,
+            restrictToVerifiedRanges = restrictToVerifiedRanges,
+            isVerifiedByteClaimed = isVerifiedByteClaimed,
             segmentScope = SegmentScope(owner, kind, idPrefix, constraint),
         )
     }
@@ -303,12 +314,13 @@ class RomFreeSpaceAllocator(
         require(sessionState.reservations.none { prior ->
             allocation.pcOffset < prior.pcOffset + prior.size && prior.pcOffset < allocation.pcOffset + allocation.size
         }) { "${request.id} overlaps another adopted or planned ROM segment" }
-        if (verifiedCatalogActive) require(verifiedFreeRanges.any { range ->
+        val verified = usesVerifiedRanges(allocation.bank)
+        if (verified) require(verifiedFreeRanges.any { range ->
             range.bank == allocation.bank && allocation.pcOffset >= range.pcStart &&
                 allocation.pcOffset + allocation.size <= range.pcEndExclusive
         }) { "${request.id} is outside verified ROM space" }
         sessionState.reservations += allocation
-        if (!verifiedCatalogActive) {
+        if (!verified) {
             sessionState.nextFreeByBank[allocation.bank] = maxOf(
                 sessionState.nextFreeByBank[allocation.bank] ?: allocation.pcOffset,
                 allocation.pcOffset + allocation.size,
@@ -387,7 +399,7 @@ class RomFreeSpaceAllocator(
                 ranges = ranges,
             )
         }
-        if (verifiedCatalogActive) {
+        if (restrictToVerifiedRanges) {
             val fillByte = freeFillByteForBank(bank).also {
                 require(it in 0..0xFF) { "free-space fill byte for bank must be 0..255, got $it" }
             }
@@ -442,7 +454,7 @@ class RomFreeSpaceAllocator(
         alignment: Int,
         request: RomSegmentRequest?,
     ): RomAllocation? {
-        if (verifiedCatalogActive) {
+        if (usesVerifiedRanges(bank)) {
             val segment = verifiedSegments(bank).firstOrNull { range ->
                 val start = alignUp(range.pcStart, alignment)
                 start + size <= range.pcEndExclusive
@@ -533,11 +545,14 @@ class RomFreeSpaceAllocator(
         fillByte: Int,
         blockers: List<IntRange>,
         beforeReservations: Boolean,
-    ): Boolean = ((romData[pc].toInt() and 0xFF) == fillByte || beforeReservations &&
-        sessionState.reservations.any { allocation ->
+    ): Boolean {
+        if (blockers.any { pc in it }) return false
+        if (beforeReservations && sessionState.reservations.any { allocation ->
             pc in allocation.pcOffset until allocation.pcOffset + allocation.size &&
                 (allocation.fillByte ?: fillByte) == fillByte
-        }) && blockers.none { pc in it }
+        }) return true
+        return (romData[pc].toInt() and 0xFF) == fillByte && !isVerifiedByteClaimed(pc)
+    }
 
     private fun scanTrailingFreeStart(bankStart: Int, bankEndExclusive: Int, freeFillByte: Int): Int {
         var firstTrailingFree = bankEndExclusive

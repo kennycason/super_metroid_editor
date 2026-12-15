@@ -6,6 +6,7 @@ import com.supermetroid.editor.data.ProjectRoomStateConditionKind
 import com.supermetroid.editor.data.RoomEdits
 import com.supermetroid.editor.data.RoomStateEdits
 import com.supermetroid.editor.data.RoomStateResourceLinks
+import com.supermetroid.editor.data.WramComparison
 
 /**
  * Materialize the ROM's ordered state graph into stable project identities.
@@ -79,11 +80,18 @@ fun RoomStateEdits.baseSourceStateIndex(): Int? = sourceStateIndex ?: templateSo
  */
 fun ProjectRoomStateCondition.displaySummary(area: Int): String = when {
     sourceDoor != null -> (if (negated) "Not entered through " else "Entered through ") + sourceDoor.caption
-    children.any { child -> child.flattened().any { it.sourceDoor != null } } -> {
+    kind == ProjectRoomStateConditionKind.WRAM_EQUALS -> wramComparison?.let { comparison ->
+        fun hex(value: Int, digits: Int) = "\$${value.toString(16).uppercase().padStart(digits, '0')}"
+        val digits = comparison.width.byteCount * 2
+        val read = "${hex(comparison.address, 6)} (${comparison.width.name.lowercase()})"
+        val operand = if (comparison.mask == comparison.width.fullMask) read else "($read & ${hex(comparison.mask, digits)})"
+        "$operand ${if (negated) "≠" else "="} ${hex(comparison.value, digits)}"
+    } ?: "Missing WRAM comparison"
+    kind == ProjectRoomStateConditionKind.ALL_OF || kind == ProjectRoomStateConditionKind.ANY_OF -> {
         val group = children.joinToString(if (kind == ProjectRoomStateConditionKind.ALL_OF) " AND " else " OR ") {
             val text = it.displaySummary(area)
-            if (it.kind in setOf(ProjectRoomStateConditionKind.ALL_OF, ProjectRoomStateConditionKind.ANY_OF)) "($text)" else text
-        }
+            if (it.kind == ProjectRoomStateConditionKind.ALL_OF || it.kind == ProjectRoomStateConditionKind.ANY_OF) "($text)" else text
+        }.ifBlank { "Empty group" }
         if (negated) "NOT ($group)" else group
     }
     else -> asRuntimeCondition().shortSummary(area)
@@ -140,6 +148,7 @@ fun ProjectRoomStateCondition.requiresCompiledExpression(): Boolean =
         ProjectRoomStateConditionKind.CHOZO_BLOCK_DESTROYED,
         ProjectRoomStateConditionKind.ESCAPE_ACTIVE,
         ProjectRoomStateConditionKind.ROOM_ENEMY_QUOTA_MET,
+        ProjectRoomStateConditionKind.WRAM_EQUALS,
     ) || (negated && !kind.isSmEditGeneratedPredicate()) || children.isNotEmpty()
 
 fun ProjectRoomStateCondition.usesSmEditRuntime(): Boolean =
@@ -154,9 +163,13 @@ fun projectRoomStateCondition(
     negated: Boolean = false,
     children: List<ProjectRoomStateCondition> = emptyList(),
     sourceDoor: com.supermetroid.editor.data.ProjectSourceDoorReference? = null,
+    wramComparison: WramComparison? = null,
 ): ProjectRoomStateCondition {
     require(sourceDoor == null || kind == ProjectRoomStateConditionKind.INCOMING_DOOR && argument == null) {
         "A symbolic DoorDef is only valid for an incoming-door condition, without a numeric argument."
+    }
+    require(if (kind == ProjectRoomStateConditionKind.WRAM_EQUALS) wramComparison != null && argument == null else wramComparison == null) {
+        "WRAM equality requires a WRAM comparison instead of a numeric argument."
     }
     val base = when (kind) {
     ProjectRoomStateConditionKind.DEFAULT -> ProjectRoomStateCondition(
@@ -237,6 +250,7 @@ fun projectRoomStateCondition(
         kind, ProjectRoomStateConditionArgumentKind.CHOZO_BLOCK_BIT_INDEX, argument ?: 0, 0,
     )
     ProjectRoomStateConditionKind.ESCAPE_ACTIVE,
+    ProjectRoomStateConditionKind.WRAM_EQUALS,
     ProjectRoomStateConditionKind.ROOM_ENEMY_QUOTA_MET -> ProjectRoomStateCondition(
         kind, ProjectRoomStateConditionArgumentKind.NONE, null, 0,
     )
@@ -245,25 +259,11 @@ fun projectRoomStateCondition(
         kind, ProjectRoomStateConditionArgumentKind.CHILDREN, null, 0,
     )
     }
-    val compiled = kind in setOf(
-        ProjectRoomStateConditionKind.ALL_OF,
-        ProjectRoomStateConditionKind.ANY_OF,
-        ProjectRoomStateConditionKind.EQUIPMENT_EQUIPPED,
-        ProjectRoomStateConditionKind.BEAM_EQUIPPED,
-        ProjectRoomStateConditionKind.CURRENT_ENERGY_AT_LEAST,
-        ProjectRoomStateConditionKind.CURRENT_MISSILES_AT_LEAST,
-        ProjectRoomStateConditionKind.CURRENT_SUPER_MISSILES_AT_LEAST,
-        ProjectRoomStateConditionKind.CURRENT_POWER_BOMBS_AT_LEAST,
-        ProjectRoomStateConditionKind.CURRENT_RESERVE_ENERGY_AT_LEAST,
-        ProjectRoomStateConditionKind.DOOR_BIT_SET,
-        ProjectRoomStateConditionKind.CHOZO_BLOCK_DESTROYED,
-        ProjectRoomStateConditionKind.ESCAPE_ACTIVE,
-        ProjectRoomStateConditionKind.ROOM_ENEMY_QUOTA_MET,
-    ) || children.isNotEmpty() || (negated && !kind.isSmEditGeneratedPredicate())
-    return base.copy(
-        routineCode = if (compiled) 0 else base.routineCode,
+    val condition = base.copy(
         negated = negated,
         children = children,
         sourceDoor = sourceDoor,
+        wramComparison = wramComparison,
     )
+    return if (condition.requiresCompiledExpression()) condition.copy(routineCode = 0) else condition
 }

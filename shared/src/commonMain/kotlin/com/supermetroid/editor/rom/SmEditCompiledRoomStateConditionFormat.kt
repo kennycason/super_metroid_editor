@@ -2,6 +2,8 @@ package com.supermetroid.editor.rom
 
 import com.supermetroid.editor.data.ProjectRoomStateCondition
 import com.supermetroid.editor.data.ProjectRoomStateConditionKind
+import com.supermetroid.editor.data.WramComparison
+import com.supermetroid.editor.data.WramReadWidth
 
 /** Postfix condition bytecode plus the shared bank-$8F interpreter that evaluates it. */
 object SmEditCompiledRoomStateConditionFormat {
@@ -38,6 +40,10 @@ object SmEditCompiledRoomStateConditionFormat {
     private const val OP_CHOZO_BLOCK = 0x1B
     private const val OP_ESCAPE_ACTIVE = 0x1C
     private const val OP_ROOM_ENEMY_QUOTA = 0x1D
+    private const val OP_WRAM_BYTE_7E = 0x1E
+    private const val OP_WRAM_BYTE_7F = 0x1F
+    private const val OP_WRAM_WORD_7E = 0x20
+    private const val OP_WRAM_WORD_7F = 0x21
 
     private const val OP_ALL = 0xF0
     private const val OP_ANY = 0xF1
@@ -67,6 +73,7 @@ object SmEditCompiledRoomStateConditionFormat {
 
         fun encode(node: ProjectRoomStateCondition, depth: Int) {
             require(node.sourceDoor == null) { "Resolve symbolic DoorDefs before compiling condition bytecode." }
+            require(forGreyDoor || node.kind.isRoomSelectorKind) { "${node.kind} is only available for grey doors." }
             require(depth <= MAX_DEPTH) { "Condition nesting exceeds $MAX_DEPTH levels" }
             nodeCount++
             require(nodeCount <= MAX_NODES) { "Condition contains more than $MAX_NODES nodes" }
@@ -82,10 +89,17 @@ object SmEditCompiledRoomStateConditionFormat {
                 }
                 ProjectRoomStateConditionKind.DEFAULT ->
                     error("The mandatory default branch cannot be nested in a condition")
+                ProjectRoomStateConditionKind.WRAM_EQUALS -> {
+                    val comparison = requireNotNull(node.wramComparison)
+                    val problem = comparison.validationError()
+                    require(problem == null) { problem.orEmpty() }
+                    val firstOpcode = if (comparison.width == WramReadWidth.BYTE) OP_WRAM_BYTE_7E else OP_WRAM_WORD_7E
+                    bytecode += firstOpcode + ((comparison.address ushr 16) and 1)
+                    emitWord(comparison.address)
+                    emitWord(comparison.mask)
+                    emitWord(comparison.value)
+                }
                 else -> {
-                    require(forGreyDoor || node.kind != ProjectRoomStateConditionKind.ROOM_ENEMY_QUOTA_MET) {
-                        "The room enemy quota is only available for grey doors."
-                    }
                     val (opcode, value) = encodedLeaf(node, area)
                     emitLeaf(opcode, value)
                 }
@@ -112,15 +126,29 @@ object SmEditCompiledRoomStateConditionFormat {
         if (length == 0 || end > romData.size) return null
         val stack = mutableListOf<ProjectRoomStateCondition>()
         var cursor = start
+        fun readWord(): Int {
+            val low = romData[cursor++].toInt() and 0xFF
+            val high = romData[cursor++].toInt() and 0xFF
+            return low or (high shl 8)
+        }
         while (cursor < end) {
             val opcode = romData[cursor++].toInt() and 0xFF
             when {
                 opcode in 1..(if (forGreyDoor) OP_ROOM_ENEMY_QUOTA else OP_ESCAPE_ACTIVE) -> {
                     if (cursor + 2 > end) return null
-                    val value = (romData[cursor].toInt() and 0xFF) or
-                        ((romData[cursor + 1].toInt() and 0xFF) shl 8)
-                    cursor += 2
-                    stack += decodedLeaf(opcode, value) ?: return null
+                    stack += decodedLeaf(opcode, readWord()) ?: return null
+                }
+                forGreyDoor && opcode in OP_WRAM_BYTE_7E..OP_WRAM_WORD_7F -> {
+                    if (cursor + 6 > end) return null
+                    val bank = 0x7E + (opcode and 1)
+                    val address = (bank shl 16) or readWord()
+                    val mask = readWord()
+                    val value = readWord()
+                    val width = if (opcode < OP_WRAM_WORD_7E) WramReadWidth.BYTE else WramReadWidth.WORD
+                    stack += projectRoomStateCondition(
+                        ProjectRoomStateConditionKind.WRAM_EQUALS,
+                        wramComparison = WramComparison(address, width, value, mask),
+                    )
                 }
                 opcode == OP_ALL || opcode == OP_ANY -> {
                     if (stack.size < 2) return null
@@ -164,9 +192,12 @@ object SmEditCompiledRoomStateConditionFormat {
         fun visit(node: ProjectRoomStateCondition, depth: Int): Boolean {
             nodes++
             if (nodes > MAX_NODES || depth > MAX_DEPTH) return false
+            if (!forGreyDoor && !node.kind.isRoomSelectorKind) return false
+            if ((node.wramComparison != null) != (node.kind == ProjectRoomStateConditionKind.WRAM_EQUALS)) return false
             return when (node.kind) {
                 ProjectRoomStateConditionKind.DEFAULT -> false
-                ProjectRoomStateConditionKind.ROOM_ENEMY_QUOTA_MET -> forGreyDoor && node.children.isEmpty()
+                ProjectRoomStateConditionKind.WRAM_EQUALS -> node.children.isEmpty() && node.argument == null &&
+                    node.wramComparison?.validationError() == null
                 ProjectRoomStateConditionKind.ALL_OF,
                 ProjectRoomStateConditionKind.ANY_OF ->
                     node.argument == null && node.children.size >= 2 && node.children.all { visit(it, depth + 1) }
@@ -208,6 +239,7 @@ object SmEditCompiledRoomStateConditionFormat {
         ProjectRoomStateConditionKind.ESCAPE_ACTIVE -> OP_ESCAPE_ACTIVE to 0x000E
         ProjectRoomStateConditionKind.ROOM_ENEMY_QUOTA_MET -> OP_ROOM_ENEMY_QUOTA to 0
         ProjectRoomStateConditionKind.DEFAULT,
+        ProjectRoomStateConditionKind.WRAM_EQUALS,
         ProjectRoomStateConditionKind.ALL_OF,
         ProjectRoomStateConditionKind.ANY_OF -> error("${condition.kind} is not a condition leaf")
     }
@@ -329,7 +361,10 @@ object SmEditCompiledRoomStateConditionFormat {
             OP_CHOZO_BLOCK to "chozoBlock",
             OP_ESCAPE_ACTIVE to "event",
         )
-        if (forGreyDoor) handlers[OP_ROOM_ENEMY_QUOTA] = "roomEnemyQuota"
+        if (forGreyDoor) {
+            handlers[OP_ROOM_ENEMY_QUOTA] = "roomEnemyQuota"
+            for (opcode in OP_WRAM_BYTE_7E..OP_WRAM_WORD_7F) handlers[opcode] = "wram$opcode"
+        }
         for ((opcode, handler) in handlers) {
             emit(0xC9, opcode, 0x00)
             val next = "leafNext$opcode"
@@ -401,6 +436,31 @@ object SmEditCompiledRoomStateConditionFormat {
             branch8(0xB0, "roomEnemyQuotaMet")
             branch16("rawFalse")
             label("roomEnemyQuotaMet")
+            branch16("rawTrue")
+
+            for (opcode in OP_WRAM_BYTE_7E..OP_WRAM_WORD_7F) {
+                label("wram$opcode")
+                val byteRead = opcode < OP_WRAM_WORD_7E
+                val bank = 0x7E + (opcode and 1)
+                readArgument() // Low word of address, with bank and width encoded in the opcode.
+                emit(0xDA, 0xAA) // PHX; TAX
+                if (byteRead) emit(0xE2, 0x20) // SEP #$20
+                emit(0xBF, 0x00, 0x00, bank) // LDA.l bank:0000,X
+                if (byteRead) emit(0xC2, 0x20, 0x29, 0xFF, 0x00) // REP #$20; AND #$00FF
+                emit(0xFA) // PLX restores the expression cursor.
+                if (opcode != OP_WRAM_WORD_7F) branch16("compareWram")
+            }
+            label("compareWram")
+            emit(0x48) // PHA: keep the WRAM value on the stack.
+            readArgument() // Mask
+            emit(0x23, 0x01, 0x83, 0x01) // AND $01,S; STA $01,S
+            readArgument() // Expected value
+            emit(0xC3, 0x01) // CMP $01,S
+            branch8(0xF0, "wramEquals")
+            emit(0x68) // PLA: discard the temporary value before pushing a boolean.
+            branch16("rawFalse")
+            label("wramEquals")
+            emit(0x68)
             branch16("rawTrue")
         }
 
