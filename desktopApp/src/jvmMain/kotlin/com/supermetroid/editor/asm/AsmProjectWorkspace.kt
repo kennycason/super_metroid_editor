@@ -839,6 +839,13 @@ internal class AsmProjectWorkspaceRepository(
         AsmManagedAssets.load(root).assets
     }
 
+    /** Read the authored revision without creating a workspace or synchronizing generated mirrors. */
+    internal fun savedRoomSource(path: String): String? = withSourceLock(path) {
+        val root = projectRoot(path) ?: return@withSourceLock null
+        val override = resolveManagedSource(File(root, "$OVERRIDES_DIRECTORY/src"), PLM_SOURCE_FILE)
+        override.takeIf { it.isFile }?.readText()
+    }
+
     fun rootFor(projectFilePath: String): File? = projectRoot(projectFilePath)
 
     fun cacheFor(projectFilePath: String): File? = projectRoot(projectFilePath)?.let(::cacheRoot)

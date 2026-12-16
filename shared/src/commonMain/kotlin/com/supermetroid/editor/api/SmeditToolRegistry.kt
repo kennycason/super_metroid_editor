@@ -1107,6 +1107,7 @@ interface SmeditWorkspaceAccess {
     fun roomEnemies(roomId: Int): SmeditRoomEnemiesDetails? = null
     fun roomScrolls(roomId: Int): SmeditRoomScrollsDetails? = null
     fun roomDoors(roomId: Int): SmeditRoomDoorsDetails? = null
+    fun explainTileBuild(roomId: Int, stateId: String?, x: Int, y: Int, layer: Int): SmeditTileBuildExplanation? = null
     fun roomTiles(
         roomId: Int,
         stateId: String?,
@@ -1342,6 +1343,21 @@ class SmeditToolRegistry(private val access: SmeditWorkspaceAccess) {
             inputSchema = objectSchema(
                 properties = mapOf("room_id" to stringSchema("Room id in hexadecimal, such as 91F8, 0x91F8, or $91F8.")),
                 required = listOf("room_id"),
+            ),
+            effect = SmeditToolEffect.READ_ONLY,
+        ),
+        SmeditToolDefinition(
+            name = "explain_tile_build",
+            description = "Compare one room block in working, saved and last built data. Includes layout ownership, source line (one-based), shared states, target exclusions, freshness, and compressed level location. Read only. Never starts a build.",
+            inputSchema = objectSchema(
+                properties = mapOf(
+                    "room_id" to stringSchema("Room id in hexadecimal."),
+                    "state_id" to stringSchema("Stable state id. Omit for the default state."),
+                    "x" to integerSchema("Zero-based block column.", 0, 255),
+                    "y" to integerSchema("Zero-based block row.", 0, 255),
+                    "layer" to integerSchema("Layer 1 (default) or embedded Layer 2.", 1, 2),
+                ),
+                required = listOf("room_id", "x", "y"),
             ),
             effect = SmeditToolEffect.READ_ONLY,
         ),
@@ -2303,6 +2319,23 @@ class SmeditToolRegistry(private val access: SmeditWorkspaceAccess) {
                     val details = access.roomDoors(roomId)
                         ?: return failure("room_doors_unavailable", "Door connections for ${formatRoomId(roomId)} are not safely readable.")
                     success(json.encodeToJsonElement(SmeditRoomDoorsDetails.serializer(), details))
+                }
+                "explain_tile_build" -> {
+                    val roomId = arguments.string("room_id")?.let(::parseRoomId)
+                        ?: return failure("invalid_room_id", "Supply a hexadecimal room_id.")
+                    val x = arguments.optionalInt("x")
+                    val y = arguments.optionalInt("y")
+                    val layer = arguments.boundedInt("layer", 1, 1, 2)
+                    if (x == null || x !in 0..255 || y == null || y !in 0..255 || layer == null) {
+                        return failure("invalid_arguments", "Use x and y from 0 to 255 and layer 1 or 2.")
+                    }
+                    val stateId = arguments.string("state_id")?.trim()?.takeIf(String::isNotEmpty)
+                    if ("state_id" in arguments && stateId == null) {
+                        return failure("invalid_arguments", "Supply a stable state_id or omit it for the default.")
+                    }
+                    val result = access.explainTileBuild(roomId, stateId, x, y, layer)
+                        ?: return failure("tile_unavailable", "Select a readable room, state and in-bounds block.")
+                    success(json.encodeToJsonElement(SmeditTileBuildExplanation.serializer(), result))
                 }
                 "inspect_room_tiles" -> {
                     val rawId = arguments.string("room_id")

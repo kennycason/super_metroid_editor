@@ -2473,6 +2473,9 @@ internal class AsmWorkspaceState(
         return replacementCount
     }
 
+    /** Inspection must never open a file, seed an undo stack or adopt an automatic draft. */
+    internal fun bufferedProjectText(fileId: String): String? = sourceBuffers[fileId]
+
     fun hasUnsavedSourceChanges(fileId: String): Boolean = fileId in dirtySourceFileIds
 
     /** A reciprocal asset transaction may durably replace one declaration

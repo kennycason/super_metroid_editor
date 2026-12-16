@@ -5,6 +5,7 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.text.TextRange
@@ -14,9 +15,12 @@ import com.supermetroid.editor.data.PatchRepository
 import com.supermetroid.editor.data.ProjectRomBuildMode
 import com.supermetroid.editor.data.SmEditProject
 import com.supermetroid.editor.rom.RomParser
+import com.supermetroid.editor.util.StagedOutputs
 import java.awt.Canvas
+import java.awt.event.InputEvent
 import java.awt.event.KeyEvent as AwtKeyEvent
 import java.io.File
+import java.nio.file.AccessDeniedException
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.io.TempDir
 import kotlin.test.*
@@ -75,15 +79,51 @@ class LayoutBuildRoundTripTest {
             assertTrue(workspace.redoSourceEdit(PLM_SOURCE_FILE), workspace.error)
             render()
             assertTrue(expected == workspace.projectSourceText(PLM_SOURCE_FILE))
+
+            // Complete a real symbol in the same bank. The completed file must still
+            // contain exactly one changed layout digit, with address tags preserved.
+            val symbol = "Spawn_Hardcoded_PLM"
+            val symbolAt = expected.indexOf("JSL.L $symbol").also { assertTrue(it >= 0) } + "JSL.L ".length
+            val caret = symbolAt + symbol.length - 2
+            val partial = expected.removeRange(caret, caret + 2)
+            workspace.replaceProjectSource(PLM_SOURCE_FILE, expected, partial)
+            workspace.selectSourceEditorMatch(PLM_SOURCE_FILE, partial.take(caret).count { it == '\n' },
+                caret - partial.lastIndexOf('\n', caret) - 1)
+            render()
+            assertTrue(field().config[SemanticsActions.OnClick].action!!.invoke())
+            render()
+            repeat(45) {
+                scene.sendPointerEvent(PointerEventType.Scroll, Offset(300f, 300f), scrollDelta = Offset(0f, 1f))
+                render()
+            }
+            val modifier = if (System.getProperty("os.name").contains("Mac", true)) InputEvent.META_DOWN_MASK else InputEvent.CTRL_DOWN_MASK
+            scene.sendKeyEvent(KeyEvent(AwtKeyEvent(Canvas(), AwtKeyEvent.KEY_PRESSED, 0L, modifier, AwtKeyEvent.VK_TAB, AwtKeyEvent.CHAR_UNDEFINED)))
+            render()
+            scene.sendKeyEvent(KeyEvent(AwtKeyEvent(Canvas(), AwtKeyEvent.KEY_PRESSED, 0L, 0, AwtKeyEvent.VK_ENTER, '\n')))
+            render()
+            assertTrue(expected == workspace.projectSourceText(PLM_SOURCE_FILE), "Completion should restore the original symbol")
         }
         val stateId = project.rooms.getValue("9879").states.single { it.sourceStateIndex == 1 }.id
         val native = parser.parseRoomStatesWithData(0x9879)
         val expectedBytes = parser.decompressLZ2(native[1].levelDataPtr).copyOf()
         val highByte = 3 + 2 * (8 * 48 + 20)
         expectedBytes[highByte] = (expectedBytes[highByte].toInt() xor 4).toByte()
+        fun explain() = assertNotNull(TileBuildInspection.capture(editor, parser, 0x9879, stateId).explain(20, 8, 1))
+        val unsaved = explain()
+        assertEquals("ASM", unsaved.owner)
+        assertTrue(unsaved.sourceDirty)
+        assertEquals(expected.take(offset).count { it == '\n' } + 1, unsaved.sourceLine)
+        assertEquals(native.size, unsaved.sharingStateIds.size)
+        assertEquals(project.rooms.getValue("9879").states.map { it.id }, unsaved.sharingStateIds)
+        assertNotNull(unsaved.working)
+        assertNull(unsaved.built)
+        assertNotNull(unsaved.headlessProblem)
         assertTrue(editor.saveProjectWithSources(parser), editor.statusMessage)
         assertFalse(editor.dirty)
         assertFalse(workspace.hasUnsavedSourceChanges(PLM_SOURCE_FILE))
+        val saved = explain()
+        assertFalse(saved.sourceDirty)
+        assertEquals(unsaved.working, saved.saved)
         val output = File(assertNotNull(editor.exportToRomAsync(parser), editor.statusMessage))
         val rom = output.readBytes()
         val ips = File(assertNotNull(editor.exportToIpsAsync(parser), editor.statusMessage))
@@ -100,6 +140,38 @@ class LayoutBuildRoundTripTest {
         assertEquals(1, states.map { it.levelDataPtr }.distinct().size)
         assertContentEquals(expectedBytes, built.decompressLZ2(states[1].levelDataPtr))
 
+        val shipped = explain()
+        assertEquals("Matches build", shipped.buildStatus)
+        val evidence = assertNotNull(shipped.built)
+        assertEquals(saved.saved, evidence.tile)
+        assertEquals(built.snesToPc(states[1].levelDataPtr), evidence.headerlessPcOffset)
+        assertEquals(1, evidence.stateIndex)
+        assertEquals("0x9879", evidence.physicalRoomId)
+
+        // Simulate an unwritable second staging file, including on machines where
+        // permission bits cannot prevent writes. Both previous outputs must survive.
+        val patch = ips.readBytes()
+        assertFailsWith<AccessDeniedException> {
+            StagedOutputs(listOf(fixture.romFile, fixture.projectFile), listOf(output, ips)).publish { target, temp ->
+                if (target == ips) throw AccessDeniedException(temp.path)
+                temp.writeText("Unpublished replacement")
+            }
+        }
+        assertContentEquals(rom, output.readBytes())
+        assertContentEquals(patch, ips.readBytes())
+        assertTrue(output.parentFile.listFiles().orEmpty().none { it.name.startsWith(".smedit-") && it.extension == "tmp" })
+
+        // Also retry the full export with a directory blocking its IPS destination.
+        val previous = File(directory, "previous.ips")
+        assertTrue(ips.renameTo(previous) && ips.mkdir())
+        assertNull(editor.exportToIpsAsync(parser))
+        assertContains(editor.statusMessage, "regular output file")
+        assertEquals("Build failed", explain().buildStatus)
+        assertNull(explain().built)
+        assertContentEquals(rom, output.readBytes())
+        assertContentEquals(patch, previous.readBytes())
+        assertContentEquals(fixture.rom, fixture.romFile.readBytes())
+
         val reopened = ProjectFileService.loadProject(fixture.projectFile)
         val fresh = AsmWorkspaceState().apply { bindProject(fixture.projectFile.path, true) }
         assertTrue(expected == fresh.projectSourceText(PLM_SOURCE_FILE))
@@ -112,6 +184,10 @@ class LayoutBuildRoundTripTest {
             requestLayoutNavigation(0x9879, null, stateId)
         }
         assertEquals(stateId, next.currentPlmStateId())
+        val cold = assertNotNull(TileBuildInspection.capture(next, parser, 0x9879, stateId).explain(20, 8, 1))
+        assertEquals(shipped.working, cold.saved)
+        assertEquals(cold.working, cold.saved)
+        assertNull(cold.built, "A new editor must not infer a build from an existing filename")
         assertEquals((expectedBytes[highByte - 1].toInt() and 255) or ((expectedBytes[highByte].toInt() and 255) shl 8), next.readBlockWord(20, 8))
     }
 }

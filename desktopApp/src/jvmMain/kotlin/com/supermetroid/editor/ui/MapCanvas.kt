@@ -1625,13 +1625,21 @@ internal fun MapCanvas(
                             LaunchedEffect(Unit) { mapFocusReq.requestFocus() }
                             val scrollTargetX = editorState?.scrollTargetBlockX ?: -1
                             val scrollTargetY = editorState?.scrollTargetBlockY ?: -1
+                            var locatedBlock by remember(room, editorState?.currentStateId) { mutableStateOf<Pair<Int, Int>?>(null) }
+                            LaunchedEffect(locatedBlock) {
+                                if (locatedBlock != null) {
+                                    kotlinx.coroutines.delay(1800)
+                                    locatedBlock = null
+                                }
+                            }
                             LaunchedEffect(scrollTargetX, scrollTargetY) {
                                 if (scrollTargetX >= 0 && scrollTargetY >= 0 && editorState != null) {
                                     val tilePx = 16f * zoomLevel * density
-                                    val targetPxX = (scrollTargetX * tilePx).toInt()
-                                    val targetPxY = (scrollTargetY * tilePx).toInt()
+                                    val targetPxX = ((scrollTargetX + 0.5f) * tilePx).toInt()
+                                    val targetPxY = ((scrollTargetY + 0.5f) * tilePx).toInt()
                                     hScrollState.scrollTo((targetPxX - canvasViewW / 2).coerceIn(0, hScrollState.maxValue))
                                     vScrollState.scrollTo((targetPxY - canvasViewH / 2).coerceIn(0, vScrollState.maxValue))
+                                    locatedBlock = scrollTargetX to scrollTargetY
                                     editorState.scrollTargetBlockX = -1
                                     editorState.scrollTargetBlockY = -1
                                 }
@@ -2194,6 +2202,15 @@ internal fun MapCanvas(
                                                     pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(6f, 4f))
                                                 )
                                             )
+                                        }
+                                    }
+                                    // Keep the user's selection intact when locating an item or inspector tile.
+                                    locatedBlock?.let { (x, y) ->
+                                        Canvas(Modifier.requiredWidth((data.width * zoomLevel).dp).requiredHeight((data.height * zoomLevel).dp)) {
+                                            val tile = androidx.compose.ui.geometry.Size(size.width / data.blocksWide, size.height / data.blocksTall)
+                                            val origin = androidx.compose.ui.geometry.Offset(x * tile.width, y * tile.height)
+                                            drawRect(Color.Black, origin, tile, style = androidx.compose.ui.graphics.drawscope.Stroke(5f))
+                                            drawRect(Color.Yellow, origin, tile, style = androidx.compose.ui.graphics.drawscope.Stroke(2.5f))
                                         }
                                     }
                                     // Live Samus tracker (emulator overlay)

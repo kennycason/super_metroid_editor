@@ -172,7 +172,9 @@ internal fun RoomPropertiesPanel(
         }
     }
     // Source undo/redo and ASM navigation select states too; do not keep a second selection here.
-    val selectedStateId = editorState.currentStateId?.takeIf { id -> states.any { it.id == id } } ?: states.lastOrNull()?.id
+    val selectedStateId = editorState.currentStateId?.takeIf { id -> states.any { it.id == id } }
+        ?: states.getOrNull(editorState.currentStateIndex)?.id
+        ?: states.lastOrNull()?.id
     val selectedStateItem = states.firstOrNull { it.id == selectedStateId } ?: states.lastOrNull()
     val selectedStateIdx = states.indexOf(selectedStateItem).coerceAtLeast(0)
     var showRomAddresses by remember(room.roomId) { mutableStateOf(false) }
@@ -358,6 +360,12 @@ internal fun RoomPropertiesPanel(
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
+        if (runtimeSnapshot != null && !opaqueRom && selectedStateItem != null) {
+            ExplainTileBuild(
+                editorState, romParser, runtimeSnapshot, selectedStateItem.id,
+                runtimeNavigation.copy(openLayout = layoutSourceLink, openSource = editorState.projectAsmNavigation(runtimeNavigation.openSource)),
+            )
+        }
         editorState.selectorPreviewProblem?.let {
             Text((when (editorState.selectorProjectionStatus) {
                 com.supermetroid.editor.asm.AsmSelectorProjectionStatus.STALE -> "Showing last valid selector preview. "

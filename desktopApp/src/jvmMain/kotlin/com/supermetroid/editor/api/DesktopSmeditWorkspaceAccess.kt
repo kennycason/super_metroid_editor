@@ -1369,6 +1369,12 @@ internal class DesktopSmeditWorkspaceAccess(
         val graphics: TileGraphics,
     )
 
+    override fun explainTileBuild(roomId: Int, stateId: String?, x: Int, y: Int, layer: Int): SmeditTileBuildExplanation? {
+        val currentParser = parser() ?: return null
+        return com.supermetroid.editor.ui.TileBuildInspection.capture(editorState, currentParser, roomId, stateId)
+            .explain(x, y, layer)
+    }
+
     override fun roomTiles(
         roomId: Int,
         stateId: String?,
