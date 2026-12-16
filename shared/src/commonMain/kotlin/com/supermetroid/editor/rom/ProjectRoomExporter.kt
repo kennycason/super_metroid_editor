@@ -5,6 +5,7 @@ import com.supermetroid.editor.data.DoorChange
 import com.supermetroid.editor.data.LibraryBackgroundEdits
 import com.supermetroid.editor.data.RoomEdits
 import com.supermetroid.editor.data.RoomRepository
+import com.supermetroid.editor.data.RoomStateEdits
 import com.supermetroid.editor.data.SmEditProject
 import com.supermetroid.editor.data.TILE_EDIT_LAYER_2
 import kotlin.math.min
@@ -292,7 +293,7 @@ class ProjectRoomExporter(
             if (!roomEdits.hasEdits) continue
             if (roomEdits.asmLayoutSourceVersion != 0) {
                 require(roomEdits.asmLayoutSourceVersion == 1 && roomEdits.roomId in placedSourceLayouts) { "Room $roomKey requires its decoded layout source." }
-                require(roomEdits.operations.all { it.edits.isEmpty() } && roomEdits.levelResourceOperations.values.flatten().all { it.edits.isEmpty() } &&
+                require(roomEdits.embeddedLayer2Overrides.isEmpty() && roomEdits.operations.all { it.edits.isEmpty() } && roomEdits.levelResourceOperations.values.flatten().all { it.edits.isEmpty() } &&
                     roomEdits.states.all { state -> state.operations.all { it.edits.isEmpty() } }) { "Room $roomKey has both authored layout and GUI tile deltas." }
             }
             if (roomEdits.asmEnemySourceVersion != 0) {
@@ -468,7 +469,7 @@ class ProjectRoomExporter(
                 roomsPatched.add(roomKey)
             }
 
-            if (roomEdits.levelResourceOperations.values.any { operations -> operations.isNotEmpty() }) {
+            if (roomEdits.embeddedLayer2Overrides.isNotEmpty() || roomEdits.levelResourceOperations.values.any { it.isNotEmpty() }) {
                 applyLevelResourceEdits(
                     roomKey = roomKey,
                     roomId = roomId,
@@ -481,7 +482,7 @@ class ProjectRoomExporter(
                 roomsPatched.add(roomKey)
             }
 
-            if (roomEdits.states.any { it.hasEdits }) {
+            if (roomEdits.embeddedLayer2Overrides.containsValue(false) || roomEdits.states.any { it.hasEdits }) {
                 applyExistingStateEdits(roomKey, roomId, roomEdits, rewrittenStateOffsets)
                 roomsPatched.add(roomKey)
             }
@@ -549,6 +550,15 @@ class ProjectRoomExporter(
         // ASM-first structural edits need no layout-adoption ceremony. Validate every
         // final runtime state, including legacy GUI deltas, rather than trusting a preview.
         val finalParser = RomParser(romData)
+        for (roomId in materialized.roomIdsByProjectId.values) {
+            val room = requireNotNull(finalParser.readRoomHeader(roomId))
+            for (offset in finalParser.findAllStateDataOffsets(roomId)) {
+                val data = finalParser.decompressLZ2(readU24(romData, offset))
+                if (embeddedLayer2StartOffset(data, room.width * room.height * 256) == null) {
+                    disableBackgroundTileStreaming(offset)
+                }
+            }
+        }
         for ((roomId, doors) in placedSourceRoomDoors.filterValues { it.structural }) {
             val header = requireNotNull(finalParser.readRoomHeader(roomId))
             val states = finalParser.inspectRoomStates(roomId)
@@ -675,6 +685,13 @@ class ProjectRoomExporter(
         if (rewritten.isEmpty()) require(edits.states.size == states.size && edits.states.mapNotNull { it.sourceStateIndex }.toSet() == states.indices.toSet()) {
             "Layout source requires a complete existing-state manifest or rebuilt state graph."
         }
+        val backgroundRemoved = edits.states.filter { state ->
+            val resource = inputs.getValue(state.id)
+            if (embeddedLayer2StartOffset(resource.bytes(), resource.width * resource.height) != null) return@filter false
+            val native = state.baseSourceStateIndex()?.let { states.getOrNull(it)?.stateDataPcOffset } ?: return@filter false
+            val data = romParser.decompressLZ2(readU24(romData, native))
+            embeddedLayer2StartOffset(data, readU16(data, 0) / 2) != null
+        }.mapTo(mutableSetOf()) { it.id }
         val pointers = mutableMapOf<String, Pair<Int, SourceRoomLayoutResource>>()
         for (state in edits.states) {
             val resource = inputs.getValue(state.id)
@@ -728,6 +745,7 @@ class ProjectRoomExporter(
             val offset = rewritten[state.id] ?: state.sourceStateIndex?.let { states.getOrNull(it)?.stateDataPcOffset }
                 ?: failExport("Layout source state ${state.id} has no writable record")
             writeU24(romData, offset, pointer)
+            if (state.id in backgroundRemoved) disableBackgroundTileStreaming(offset)
         }
     }
 
@@ -845,8 +863,10 @@ class ProjectRoomExporter(
         } else {
             room
         }
-        for ((resourceId, operations) in roomEdits.levelResourceOperations) {
-            if (operations.none { it.edits.isNotEmpty() }) continue
+        for (resourceId in roomEdits.levelResourceOperations.keys + roomEdits.embeddedLayer2Overrides.keys) {
+            val operations = roomEdits.levelResourceOperations[resourceId].orEmpty()
+            val embeddedLayer2 = roomEdits.embeddedLayer2Overrides[resourceId]
+            if (embeddedLayer2 == null && operations.none { it.edits.isNotEmpty() }) continue
             val members = roomEdits.states.filter { it.resources.level == resourceId }
             if (members.isEmpty()) {
                 failExport("Room 0x$roomKey layout '$resourceId' has edits but no linked states")
@@ -864,11 +884,12 @@ class ProjectRoomExporter(
                 roomKey = roomKey,
                 roomId = roomId,
                 room = effectiveRoom,
-                roomEdits = RoomEdits(roomId = roomId, operations = operations),
+                roomEdits = RoomEdits(roomId = roomId, operations = operations.toMutableList()),
                 effectiveWidth = effectiveWidth,
                 effectiveHeight = effectiveHeight,
                 isResized = false,
                 targetStateOffsets = targetOffsets,
+                embeddedLayer2 = embeddedLayer2,
             )
         }
     }
@@ -882,6 +903,7 @@ class ProjectRoomExporter(
         effectiveHeight: Int,
         isResized: Boolean,
         targetStateOffsets: List<Int>? = null,
+        embeddedLayer2: Boolean? = null,
     ): Boolean {
         val roomStateOffsets = romParser.findAllStateDataOffsets(roomId)
         val allStateOffsets = targetStateOffsets ?: roomStateOffsets
@@ -910,7 +932,7 @@ class ProjectRoomExporter(
                 failExport("Room 0x$roomKey level data \$${levelPtr.toString(16)} could not be decompressed")
             }
             val (originalData, originalSize) = decompressed
-            val editedData = if (isResized) {
+            var editedData = if (isResized) {
                 resizeLevelData(originalData, room.width, room.height, effectiveWidth, effectiveHeight)
             } else {
                 originalData.copyOf()
@@ -919,8 +941,9 @@ class ProjectRoomExporter(
                 failExport("Room 0x$roomKey level data is truncated (${editedData.size} bytes)")
             }
 
-            val layer1Size = readU16(editedData, 0)
             val totalBlocks = blocksWide * effectiveHeight * 16
+            if (embeddedLayer2 == true) editedData = withEmbeddedLayer2(editedData, totalBlocks, true)
+            val layer1Size = readU16(editedData, 0)
             val layer2Start = embeddedLayer2StartOffset(editedData, totalBlocks)
 
             for (op in roomEdits.operations) {
@@ -935,6 +958,7 @@ class ProjectRoomExporter(
                         )
                     }
                     if (edit.layer == TILE_EDIT_LAYER_2) {
+                        if (embeddedLayer2 == false) continue
                         if (layer2Start == null) {
                             failExport(
                                 "Room 0x$roomKey has a layer-2 tile edit but its active state does not " +
@@ -960,6 +984,7 @@ class ProjectRoomExporter(
                 }
             }
 
+            if (embeddedLayer2 == false) editedData = withEmbeddedLayer2(editedData, totalBlocks, false)
             if (!isResized && editedData.contentEquals(originalData)) continue
 
             val compressed = LZ5Compressor.compress(editedData)
@@ -2583,7 +2608,7 @@ class ProjectRoomExporter(
             ?: failExport("Room 0x$roomKey state edits have no readable room header")
         val effectiveWidth = roomEdits.effectiveHeaderChange?.width ?: room.width
         val effectiveHeight = roomEdits.effectiveHeaderChange?.height ?: room.height
-        for (stateEdits in roomEdits.states.filter { it.hasEdits }) {
+        for (stateEdits in roomEdits.states.filter { it.hasEdits || roomEdits.embeddedLayer2Overrides[it.resources.level] == false }) {
             val inspected = if (graphWasRewritten) {
                 null
             } else {
@@ -2627,12 +2652,22 @@ class ProjectRoomExporter(
             stateEdits.effectiveStateDataChange?.let {
                 applyStateDataChangeAtOffset(roomKey, stateEdits.id, stateOffset, it)
             }
+            val embeddedBgDisabled = roomEdits.embeddedLayer2Overrides[stateEdits.resources.level] == false
+            if (embeddedBgDisabled) disableBackgroundTileStreaming(stateOffset)
+            stateEdits.libraryBackgroundPointer?.let { pointer ->
+                if (pointer != 0 && romParser.readEditableLibraryBackground(pointer) == null) {
+                    failExport("Room 0x$roomKey state '${stateEdits.id}' has an unavailable L2 (Library BG) program $pointer")
+                }
+                writeU16(romData, stateOffset + 22, pointer)
+            }
             stateEdits.libraryBackgroundEdits?.let {
                 applyLibraryBackgroundEdits(roomKey, stateEdits.id, stateOffset, it)
             }
             val scopedRoomEdits = RoomEdits(
                 roomId = roomId,
-                operations = stateEdits.operations,
+                operations = if (embeddedBgDisabled) {
+                    stateEdits.operations.mapTo(mutableListOf()) { op -> op.copy(edits = op.edits.filter { it.layer != TILE_EDIT_LAYER_2 }) }
+                } else stateEdits.operations,
                 plmChanges = stateEdits.plmChanges,
                 enemyChanges = stateEdits.enemyChanges,
                 scrollChanges = stateEdits.scrollChanges,
@@ -2728,12 +2763,19 @@ class ProjectRoomExporter(
         }
     }
 
+    private fun disableBackgroundTileStreaming(stateOffset: Int) {
+        // Preserve each axis's motion factor while preventing tile streaming over the Library BG.
+        writeU16(romData, stateOffset + 12, readU16(romData, stateOffset + 12) or 0x0101)
+    }
+
     private fun backgroundEditsNeedPrivateStateRecords(room: RoomEdits): Boolean {
-        if (room.states.none { it.libraryBackgroundEdits != null }) return false
+        fun changesBackground(state: RoomStateEdits) = state.libraryBackgroundEdits != null || state.libraryBackgroundPointer != null ||
+            state.resources.level in room.embeddedLayer2Overrides
+        if (room.states.none(::changesBackground)) return false
         val nativeStates = romParser.inspectRoomStates(room.roomId).states
         return room.states.any { state ->
             val pc = state.sourceStateIndex?.let { nativeStates.getOrNull(it)?.stateDataPcOffset }
-            state.libraryBackgroundEdits != null && pc != null && (nativeStateUseCounts[pc] ?: 0) > 1
+            changesBackground(state) && pc != null && (nativeStateUseCounts[pc] ?: 0) > 1
         }
     }
 

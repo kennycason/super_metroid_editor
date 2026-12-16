@@ -23,7 +23,8 @@ class RomFreeSpaceAllocator(
     private val verifiedFreeRanges: List<RomVerifiedFreeRange> = emptyList(),
     /** Full ASM catalogs prohibit trailing-space allocation in unlisted banks. */
     private val restrictToVerifiedRanges: Boolean = verifiedFreeRanges.isNotEmpty(),
-    private val isVerifiedByteClaimed: (Int) -> Boolean = { false },
+    /** Claims include patch-owned bytes whose value still matches erased fill. */
+    private val isByteClaimed: (Int) -> Boolean = { false },
 ) {
     private class SessionState {
         val nextFreeByBank = mutableMapOf<Int, Int>()
@@ -74,11 +75,11 @@ class RomFreeSpaceAllocator(
         excludedRanges: List<IntRange>,
         verifiedFreeRanges: List<RomVerifiedFreeRange>,
         restrictToVerifiedRanges: Boolean,
-        isVerifiedByteClaimed: (Int) -> Boolean,
+        isByteClaimed: (Int) -> Boolean,
         segmentScope: SegmentScope?,
     ) : this(
         romData, snesToPc, pcToSnes, guardBytes, freeFillByteForBank, onReserve, pcAlignmentOrigin,
-        excludedRanges, verifiedFreeRanges, restrictToVerifiedRanges, isVerifiedByteClaimed,
+        excludedRanges, verifiedFreeRanges, restrictToVerifiedRanges, isByteClaimed,
     ) {
         this.sessionState = sessionState
         this.segmentScope = segmentScope
@@ -118,7 +119,7 @@ class RomFreeSpaceAllocator(
             excludedRanges = excludedRanges,
             verifiedFreeRanges = verifiedFreeRanges,
             restrictToVerifiedRanges = restrictToVerifiedRanges,
-            isVerifiedByteClaimed = isVerifiedByteClaimed,
+            isByteClaimed = isByteClaimed,
             segmentScope = segmentScope,
         )
 
@@ -144,7 +145,7 @@ class RomFreeSpaceAllocator(
             excludedRanges = excludedRanges,
             verifiedFreeRanges = verifiedFreeRanges,
             restrictToVerifiedRanges = restrictToVerifiedRanges,
-            isVerifiedByteClaimed = isVerifiedByteClaimed,
+            isByteClaimed = isByteClaimed,
         )
         fork.sessionState.protectedRanges += sessionState.protectedRanges
         sessionState.reservations.forEach(fork::adopt)
@@ -195,7 +196,7 @@ class RomFreeSpaceAllocator(
             excludedRanges = excludedRanges,
             verifiedFreeRanges = verifiedFreeRanges,
             restrictToVerifiedRanges = restrictToVerifiedRanges,
-            isVerifiedByteClaimed = isVerifiedByteClaimed,
+            isByteClaimed = isByteClaimed,
             segmentScope = SegmentScope(owner, kind, idPrefix, constraint),
         )
     }
@@ -346,7 +347,7 @@ class RomFreeSpaceAllocator(
         }
         for (i in bytes.indices) {
             val existing = romData[allocation.pcOffset + i].toInt() and 0xFF
-            require(existing == freeFillByte) {
+            require(existing == freeFillByte && !isByteClaimed(allocation.pcOffset + i)) {
                 "allocation ${allocation.label} overlaps used ROM byte at PC ${allocation.pcOffset + i}"
             }
         }
@@ -421,16 +422,15 @@ class RomFreeSpaceAllocator(
         val protectedEnd = (excludedRanges + sessionState.protectedRanges)
             .filter { !it.isEmpty() && it.first < bankEndExclusive && it.last >= bankStart }
             .maxOfOrNull { minOf(it.last + 1, bankEndExclusive) }
-        val cursor = maxOf(
+        var cursor = maxOf(
             rawCursor,
             protectedEnd?.let { (it + guardBytes).coerceAtMost(bankEndExclusive) } ?: bankStart,
         )
+        if (cursor < bankEndExclusive && !trailingByteAvailable(cursor, freeFillByte)) {
+            cursor = maxOf(cursor, scanTrailingFreeStart(bankStart, bankEndExclusive, freeFillByte))
+        }
         var availableEnd = cursor
-        while (
-            availableEnd < bankEndExclusive &&
-            (romData[availableEnd].toInt() and 0xFF) == freeFillByte &&
-            !isProtected(availableEnd)
-        ) {
+        while (availableEnd < bankEndExclusive && trailingByteAvailable(availableEnd, freeFillByte)) {
             availableEnd++
         }
         val availableBytes = availableEnd - cursor
@@ -484,11 +484,15 @@ class RomFreeSpaceAllocator(
         val protectedEnd = (excludedRanges + sessionState.protectedRanges)
             .filter { !it.isEmpty() && it.first < bankEndExclusive && it.last >= bankStart }
             .maxOfOrNull { minOf(it.last + 1, bankEndExclusive) }
-        val cursor = alignUp(maxOf(rawCursor,
+        var cursor = alignUp(maxOf(rawCursor,
             protectedEnd?.let { (it + guardBytes).coerceAtMost(bankEndExclusive) } ?: bankStart), alignment)
-        if (cursor + size > bankEndExclusive) return null
-        for (pc in cursor until cursor + size) {
-            if ((romData[pc].toInt() and 0xFF) != freeFillByte || isProtected(pc)) return null
+        fun fits(start: Int): Boolean = size <= bankEndExclusive - start &&
+            (start until start + size).all { trailingByteAvailable(it, freeFillByte) }
+        if (size > bankEndExclusive - cursor) return null
+        if (!fits(cursor)) {
+            // A fixed write may have claimed part of the tail since this bank's cursor was initialized.
+            cursor = alignUp(maxOf(cursor, scanTrailingFreeStart(bankStart, bankEndExclusive, freeFillByte)), alignment)
+            if (!fits(cursor)) return null
         }
 
         sessionState.nextFreeByBank[bank] = cursor + size
@@ -551,20 +555,19 @@ class RomFreeSpaceAllocator(
             pc in allocation.pcOffset until allocation.pcOffset + allocation.size &&
                 (allocation.fillByte ?: fillByte) == fillByte
         }) return true
-        return (romData[pc].toInt() and 0xFF) == fillByte && !isVerifiedByteClaimed(pc)
+        return (romData[pc].toInt() and 0xFF) == fillByte && !isByteClaimed(pc)
     }
 
     private fun scanTrailingFreeStart(bankStart: Int, bankEndExclusive: Int, freeFillByte: Int): Int {
         var firstTrailingFree = bankEndExclusive
-        while (
-            firstTrailingFree > bankStart &&
-            (romData[firstTrailingFree - 1].toInt() and 0xFF) == freeFillByte
-            && !isProtected(firstTrailingFree - 1)
-        ) {
+        while (firstTrailingFree > bankStart && trailingByteAvailable(firstTrailingFree - 1, freeFillByte)) {
             firstTrailingFree--
         }
         return (firstTrailingFree + guardBytes).coerceAtMost(bankEndExclusive)
     }
+
+    private fun trailingByteAvailable(pc: Int, fillByte: Int): Boolean =
+        (romData[pc].toInt() and 0xFF) == fillByte && !isProtected(pc) && !isByteClaimed(pc)
 
     private fun isProtected(pc: Int) = excludedRanges.any { pc in it } || sessionState.protectedRanges.any { pc in it }
 

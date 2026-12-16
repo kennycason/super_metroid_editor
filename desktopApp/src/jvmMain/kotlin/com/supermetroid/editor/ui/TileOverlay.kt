@@ -29,11 +29,13 @@ enum class TileOverlay(val label: String, val shortLabel: String, val color: Lon
     SCREEN_COORDINATES("Screen Coords", "XY", 0xCC80C8FF),
     // Liquid level (water/lava/acid from FX data)
     LIQUID("Liquid Level", "~", 0x443388FF),
-    LAYER1("Layer 1 (Main)", "L1", 0x6088AACC),
+    LAYER1("L1 (Terrain)", "L1", 0x6088AACC),
     // Layer 2 background (BG data tilemap or embedded L2)
-    LAYER2("Layer 2 (BG)", "L2", 0x6088AACC),
+    LAYER2("L2 (BG)", "L2", 0x6088AACC),
     // Layer 3 visual (fog, rain, spores, liquid surface)
-    LAYER3("Layer 3 (FX)", "L3", 0x60AACCFF),
+    LAYER3("L3 (FX)", "L3", 0x60AACCFF),
     // Lighten: brighten dark rooms (Fireflea, etc.)
     LIGHTEN("Lighten", "L", 0x00FFFFFF),
 }
+
+internal const val LIBRARY_BG_LABEL = "L2 (Library BG)"

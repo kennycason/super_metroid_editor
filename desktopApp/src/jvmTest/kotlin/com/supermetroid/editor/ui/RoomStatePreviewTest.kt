@@ -569,7 +569,7 @@ class RoomStatePreviewTest {
         )
 
         assertEquals(
-            listOf("Music", "Effects", "Placed Objects", "Enemy Actors", "Enemy Graphics", "Room Logic"),
+            listOf("Music", "L3 (FX)", "Placed Objects", "Enemy Actors", "Enemy Graphics", "Room Logic"),
             changedRoomStateSections(escape, baseline),
         )
         assertTrue(changedRoomStateSections(baseline, baseline).isEmpty())
@@ -584,7 +584,7 @@ class RoomStatePreviewTest {
         }
 
         assertEquals(
-            listOf("Music", "Effects", "Placed Objects", "Enemy Actors", "Enemy Graphics", "Room Logic"),
+            listOf("Music", "L3 (FX)", "Placed Objects", "Enemy Actors", "Enemy Graphics", "Room Logic"),
             changedRoomStateSections(stateData.first(), stateData.last()),
         )
     }

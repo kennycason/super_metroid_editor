@@ -816,24 +816,24 @@ internal fun MapCanvas(
                         FilterChip(
                             selected = !layer2Selected,
                             onClick = { selectRoomLayer(RoomEditLayer.LAYER1) },
-                            label = { Text("L1", fontSize = 11.sp) },
+                            label = { Text(TileOverlay.LAYER1.label, fontSize = 11.sp) },
                             modifier = Modifier.height(28.dp)
                         )
-                        FilterChip(
-                            selected = if (canEditLayer2) editingLayer2 else librarySelected,
-                            enabled = renderData != null && (canEditLayer2 || hasLibraryBackground),
-                            onClick = { selectRoomLayer(RoomEditLayer.LAYER2) },
-                            label = {
-                                Text(if (hasLibraryBackground && !canEditLayer2 && libraryContext == null) "L2 (View)" else "L2", fontSize = 11.sp)
-                            },
-                            modifier = Modifier.height(28.dp)
-                        )
-                        if (canEditLayer2 && hasLibraryBackground) {
+                        if (canEditLayer2) {
+                            FilterChip(
+                                selected = editingLayer2,
+                                enabled = renderData != null,
+                                onClick = { selectRoomLayer(RoomEditLayer.LAYER2) },
+                                label = { Text(TileOverlay.LAYER2.label, fontSize = 11.sp) },
+                                modifier = Modifier.height(28.dp),
+                            )
+                        }
+                        if (hasLibraryBackground) {
                             FilterChip(
                                 selected = librarySelected,
                                 enabled = renderData != null,
                                 onClick = { selectRoomLayer(RoomEditLayer.LAYER2, library = true) },
-                                label = { Text(if (libraryContext == null) "Library BG (View)" else "Library BG", fontSize = 11.sp) },
+                                label = { Text(if (libraryContext == null) "$LIBRARY_BG_LABEL · View only" else LIBRARY_BG_LABEL, fontSize = 11.sp) },
                                 modifier = Modifier.height(28.dp),
                             )
                         }
@@ -972,7 +972,7 @@ internal fun MapCanvas(
                                                 Column {
                                                     Text(overlay.label, fontSize = 12.sp)
                                                     Text(
-                                                        "Liquid, fog, and rain; not BG2 shimmer",
+                                                        "Liquid, fog, and rain",
                                                         fontSize = 8.sp,
                                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                     )
@@ -2414,7 +2414,7 @@ internal fun MapCanvas(
                     )
                     Text(prompt.sharingStateNames.joinToString())
                     Text(
-                        "Tile, BTS/collision, and embedded Layer 2 changes affect every state above. " +
+                        "${TileOverlay.LAYER1.label}, BTS/collision, and ${TileOverlay.LAYER2.label} changes affect every state above. " +
                             "Enemies, objects, effects, music, and other state data remain separate.",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -2482,8 +2482,8 @@ internal fun MapCanvas(
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Text(
-                        "Makes this state’s layout unique, then replaces its Layer 1 tiles, collision, BTS, " +
-                            "and compatible embedded Layer 2 tiles.",
+                        "Makes this state’s layout unique, then replaces its ${TileOverlay.LAYER1.label} tiles, collision, BTS, " +
+                            "and compatible ${TileOverlay.LAYER2.label} tiles.",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     layoutContext.allStateIds.zip(layoutContext.allStateNames)
@@ -2522,7 +2522,7 @@ internal fun MapCanvas(
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Text(
-                        "Copies the selected ${if (editorState.activeRoomLayer == RoomEditLayer.LAYER2) "Layer 2" else "Layer 1 and BTS"} " +
+                        "Copies the selected ${if (editorState.activeRoomLayer == RoomEditLayer.LAYER2) TileOverlay.LAYER2.label else "${TileOverlay.LAYER1.label} and BTS"} " +
                             "tiles into unique layouts for the chosen states.",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

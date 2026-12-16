@@ -7,6 +7,20 @@ import org.junit.jupiter.api.Test
 import kotlin.test.assertFailsWith
 
 class RomFreeSpaceAllocatorTest {
+    @Test fun `trailing allocation skips patch claims even when their bytes still equal fill`() {
+        val plan = RomWritePlan(ByteArray(0x8000).apply { fill(-1, 0x7F00, size) })
+        fun allocator() = RomFreeSpaceAllocator(plan.romData, ::snesToPc, ::pcToSnes,
+            guardBytes = 2, isByteClaimed = plan::isFileOffsetClaimed)
+        val cached = allocator()
+        val first = cached.allocate(ByteArray(8), listOf(0x80), "earlier room allocation")!!
+        assertEquals(0x7F02, first.pcOffset)
+
+        plan.claimCurrentRange("patch:example", "retained fill bytes", 0x7F10, 0x10, RomWriteKind.FIXED_PATCH)
+        assertEquals(0x7F22, allocator().reserve(16, listOf(0x80), "fresh room allocation")!!.pcOffset)
+        assertEquals(0x7F22, cached.allocate(ByteArray(16), listOf(0x80), "later room allocation")!!.pcOffset)
+        assertTrue(plan.romData.sliceArray(0x7F10 until 0x7F20).all { it == (-1).toByte() })
+    }
+
     @Test fun `transaction validation checks all allocations without writing and honors bank fill bytes`() {
         for (fill in listOf(0, 255)) {
             val rom = ByteArray(0x10000) { fill.toByte() }

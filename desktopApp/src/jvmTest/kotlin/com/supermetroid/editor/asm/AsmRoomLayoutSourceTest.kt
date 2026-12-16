@@ -56,6 +56,21 @@ class AsmRoomLayoutSourceTest {
     private fun Fixture.adopt() { assertTrue(editor.ensureLayoutSource("Landing Site"), editor.statusMessage) }
     private fun Fixture.inputs() = AsmRoomLayoutSource(bridge.sourceText()).resources(project.rooms.getValue("91F8"), editor.workingBlocksWide, editor.workingBlocksTall)
 
+    @Test fun `embedded background controls update authored layouts and preserve terrain on source undo`() = runBlocking {
+        val f = fixture()
+        f.adopt()
+        val before = f.inputs().values.first().bytes()
+        val parser = f.bridge.catalog.parser
+        assertTrue(f.editor.setEmbeddedBackgroundEnabled(true, parser))
+        val withBg = f.inputs().values.first().bytes()
+        assertContentEquals(before, withBg.copyOf(before.size))
+        assertEquals(before.size, embeddedLayer2StartOffset(withBg, 32 * 32))
+        assertTrue(f.editor.setEmbeddedBackgroundEnabled(false, parser))
+        assertContentEquals(before, f.inputs().values.first().bytes())
+        assertTrue(f.workspace.undoSourceEdit(PLM_SOURCE_FILE), f.workspace.error)
+        assertContentEquals(withBg, f.inputs().values.first().bytes())
+    }
+
     @Test fun `automatic layout is a pure full bank overlay and opening navigating saving or unchanged typing never adopts or dirties Build`() = runBlocking {
         val f = fixture(built = true)
         assertTrue(f.editor.saveProject())

@@ -1999,7 +1999,7 @@ internal class DesktopSmeditMutationController(
         }
         val details = sourceRuntime.details
         require(details.readable) { "Source state '$sourceStateId' is not completely readable." }
-        val stateModel = editorState.roomSourceSnapshot(sourceRoomId).let { room ->
+        val stateModel = editorState.roomSourceSnapshot(sourceRoomId, parser).let { room ->
             room to requireNotNull(room.states.singleOrNull { it.id == sourceStateId }) {
                 "The source state manifest changed while the clone was being planned."
             }
@@ -2067,12 +2067,9 @@ internal class DesktopSmeditMutationController(
                 enemy.extra3,
             )
         }
+        // The runtime view has already resolved GFX transfers, including actors using shared or global tiles.
         val enemyGfx = sourceRuntime.enemyGraphics.map { gfx ->
             ProjectEnemyGfxEntry(gfx.enemyId, gfx.vramDestination)
-        }
-        val missingGfxSpecies = enemies.map { it.id }.toSet() - enemyGfx.map { it.speciesId }.toSet()
-        require(missingGfxSpecies.isEmpty()) {
-            "Clone source is missing enemy graphics for ${missingGfxSpecies.joinToString { formatWord(it) }}."
         }
         val scrolls = MutableList(runtime.widthScreens * runtime.heightScreens) { 1 }
         sourceRuntime.initialScrollCells.forEach { cell ->
@@ -2103,10 +2100,13 @@ internal class DesktopSmeditMutationController(
                 )
             }.ifEmpty { listOf(ProjectFxEntry()) }
         val doors = if (copyDoors) runtime.doors.map { door ->
-            require(door.kind == "connection" && door.destinationRoomId != null) {
-                "Door ${door.index + 1} is a ${door.kind} placeholder and cannot be cloned as an independent connection."
+            val destinationId = when (door.kind) {
+                "connection" -> requireNotNull(door.destinationRoomId?.let(::parseRoomId)) {
+                    "Door ${door.index + 1} has no readable destination."
+                }
+                "elevator_placeholder" -> 0
+                else -> error("Door ${door.index + 1} has unsupported kind '${door.kind}'.")
             }
-            val destinationId = requireNotNull(parseRoomId(requireNotNull(door.destinationRoomId)))
             val projectDestination = detached.project.newRoomForPreviewId(destinationId)
             ProjectDoorDefinition(
                 destination = projectDestination?.let { detached.project.newRoomDestination(it.id) }

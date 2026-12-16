@@ -110,7 +110,7 @@ internal fun RoomStateActions(editable: Boolean, isDefault: Boolean, selectedInd
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun RoomPropertiesPanel(
     room: Room,
@@ -208,6 +208,7 @@ internal fun RoomPropertiesPanel(
         }
         apply(roomEdits?.effectiveStateDataChange)
         apply(state.edits?.effectiveStateDataChange)
+        state.edits?.libraryBackgroundPointer?.let { data["bgDataPtr"] = it }
         data
     }
     val stateData = allStateData.getOrNull(selectedStateIdx).orEmpty()
@@ -765,11 +766,11 @@ internal fun RoomPropertiesPanel(
                         stateNames,
                         matchingStateIndices(allStateData, "levelDataPtr", levelDataPtr),
                     ),
-                    "Background" to describeStateResourceMembers(
+                    LIBRARY_BG_LABEL to describeStateResourceMembers(
                         stateNames,
                         matchingStateIndices(allStateData, "bgDataPtr", bgDataPtr),
                     ),
-                    "Effects" to describeStateResourceMembers(
+                    TileOverlay.LAYER3.label to describeStateResourceMembers(
                         stateNames,
                         matchingStateIndices(allStateData, "fxPtr", fxPtr),
                     ),
@@ -838,13 +839,43 @@ internal fun RoomPropertiesPanel(
         }
         PropertyRow("Layout", sharingDescription("levelDataPtr", levelDataPtr), layoutSourceLink)
         editorState.layoutPreviewProblem?.let { Text(it, fontSize = ROOM_INFO_BODY_FONT_SIZE, color = MaterialTheme.colorScheme.error) }
+        val backgroundEditable = selectedIsActive && editorState.currentRoomId == room.roomId &&
+            (selectedStateEdits != null || selectorsEditable)
+        val hasEmbeddedBg = selectedIsActive && editorState.canEditEmbeddedLayer2()
+        var chooseLibraryBg by remember(room.roomId, selectedStateId) { mutableStateOf(false) }
+        var backgroundError by remember(room.roomId, selectedStateId) { mutableStateOf<String?>(null) }
+        fun changeBackground(action: () -> Boolean) {
+            backgroundError = runCatching(action).exceptionOrNull()?.message
+        }
+        if (selectedIsActive && editorState.workingLevelData != null) {
+            PropertyRow(TileOverlay.LAYER2.label, if (hasEmbeddedBg) "Room tiles · ${sharingDescription("levelDataPtr", levelDataPtr)}" else "None")
+        }
+        PropertyRow(LIBRARY_BG_LABEL, if (bgDataPtr == 0) "None" else "\$8F:${hex16(bgDataPtr).removePrefix("0x")} · ${sharingDescription("bgDataPtr", bgDataPtr)}")
+        if (backgroundEditable) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (editorState.workingLevelData != null) TextButton(onClick = {
+                    changeBackground { editorState.setEmbeddedBackgroundEnabled(!hasEmbeddedBg, romParser) }
+                }) { Text(if (hasEmbeddedBg) "Remove ${TileOverlay.LAYER2.label}" else "Add ${TileOverlay.LAYER2.label}") }
+                TextButton(onClick = { chooseLibraryBg = true }) { Text("Choose Library BG…") }
+                if (bgDataPtr != 0) TextButton(onClick = {
+                    changeBackground { editorState.selectLibraryBackground(0, romParser) }
+                }) { Text("Clear Library BG") }
+                val originalLibrary = currentState?.stateDataPcOffset?.let { romParser.readStateData(it)["bgDataPtr"] }
+                if (selectedStateEdits?.libraryBackgroundPointer != null && originalLibrary != null && originalLibrary != 0) {
+                    TextButton(onClick = { changeBackground { editorState.selectLibraryBackground(originalLibrary, romParser) } }) {
+                        Text("Restore Original Library BG")
+                    }
+                }
+            }
+        }
+        if (chooseLibraryBg) LibraryBackgroundPickerDialog(romParser, stateData["tileset"],
+            onChoose = { option ->
+                changeBackground { editorState.selectLibraryBackground(option.pointer, romParser) }
+                if (backgroundError == null) chooseLibraryBg = false
+            }, onDismiss = { chooseLibraryBg = false })
+        backgroundError?.let { Text(it, fontSize = ROOM_INFO_BODY_FONT_SIZE, color = MaterialTheme.colorScheme.error) }
         PropertyRow(
-            "Background",
-            (if (bgDataPtr == 0) "Embedded in layout" else "Separate background") +
-                " · ${sharingDescription("bgDataPtr", bgDataPtr)}",
-        )
-        PropertyRow(
-            "Effects",
+            TileOverlay.LAYER3.label,
             "${FX_TYPE_OPTIONS.firstOrNull { it.first == editFxType }?.second ?: "Unknown (${hex8(editFxType)})"} · " +
                 sharingDescription("fxPtr", fxPtr),
             fxLink
@@ -891,7 +922,7 @@ internal fun RoomPropertiesPanel(
             )
             PropertyRow("Layout Data", if (editorState.hasManagedLayouts()) "Project tile/BTS source" else snesAddr24(levelDataPtr), layoutSourceLink ?: asmLink(levelDataPtr))
             PropertyRow(
-                "BG Data",
+                "Library BG Program",
                 if (bgDataPtr == 0) "None" else "\$8F:${hex16(bgDataPtr).removePrefix("0x")}",
                 asmLink(bgDataPtr.takeIf { it != 0 }?.let { RomConstants.BANK_ROOM_DATA or it }),
             )

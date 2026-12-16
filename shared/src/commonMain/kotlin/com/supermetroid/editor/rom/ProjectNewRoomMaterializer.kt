@@ -101,25 +101,30 @@ class ProjectNewRoomMaterializer(
         for (room in pending) {
             val sourceToNewDoorDef = linkedMapOf<Int, Int>()
             val doorPointers = room.definition.doors.mapIndexed { index, door ->
+                val label = "project room '${room.definition.name}' door $index"
                 val destination = resolveDestination(door, roomIds)
-                val destinationDefinition = door.destination.removePrefix("project:")
-                    .takeIf { door.destination.startsWith("project:") }
-                    ?.let { id -> project.newRooms.single { it.id == id } }
-                val sourceArea = roomAreaOverrides[room.definition.previewRoomId] ?: room.definition.header.area
-                val destinationArea = destinationDefinition?.let { roomAreaOverrides[it.previewRoomId] ?: it.header.area }
-                    ?: roomAreaOverrides[destination] ?: parser.readRoomHeader(destination)?.area
-                    ?: fail("Project room '${room.definition.name}' door $index has no readable destination room")
-                val flags = if (sourceArea != destinationArea) door.bitflag or 0x40 else door.bitflag and 0x40.inv()
-                val arrival = door.arrivalAsmLabel?.let { label ->
-                    arrivalSymbols[label]?.also { require(it in 0x8F8000..0x8FFFFE) { "Project arrival must be in bank \$8F." } }?.and(65535)
-                        ?: if (allowUnresolvedArrivals) 0 else fail("Resolve project arrival $label through the checked ASM build before exporting.")
-                } ?: door.entryCode
-                val bytes = encodeDoor(door.copy(bitflag = flags, entryCode = arrival), destination)
-                val allocation = allocate(
-                    bytes,
-                    listOf(0x83),
-                    "project room '${room.definition.name}' door $index",
-                )
+                val bytes = if (destination == 0) {
+                    if (door.bitflag != 0 || door.doorCapCode != 0 || door.screenX != 0 || door.screenY != 0 ||
+                        door.distFromDoor != 0 || door.entryCode != 0 || door.arrivalAsmLabel != null) {
+                        fail("$label has an elevator placeholder with connection fields")
+                    }
+                    ByteArray(2)
+                } else {
+                    val destinationDefinition = door.destination.removePrefix("project:")
+                        .takeIf { door.destination.startsWith("project:") }
+                        ?.let { id -> project.newRooms.single { it.id == id } }
+                    val sourceArea = roomAreaOverrides[room.definition.previewRoomId] ?: room.definition.header.area
+                    val destinationArea = destinationDefinition?.let { roomAreaOverrides[it.previewRoomId] ?: it.header.area }
+                        ?: roomAreaOverrides[destination] ?: parser.readRoomHeader(destination)?.area
+                        ?: fail("$label has no readable destination room")
+                    val flags = if (sourceArea != destinationArea) door.bitflag or 0x40 else door.bitflag and 0x40.inv()
+                    val arrival = door.arrivalAsmLabel?.let { symbol ->
+                        arrivalSymbols[symbol]?.also { require(it in 0x8F8000..0x8FFFFE) { "Project arrival must be in bank \$8F." } }?.and(65535)
+                            ?: if (allowUnresolvedArrivals) 0 else fail("Resolve project arrival $symbol through the checked ASM build before exporting.")
+                    } ?: door.entryCode
+                    encodeDoor(door.copy(bitflag = flags, entryCode = arrival), destination)
+                }
+                val allocation = allocate(bytes, listOf(0x83), label)
                 val pointer = allocation.snesAddress and 0xFFFF
                 if (door.sourceDoorDefPtr != 0) sourceToNewDoorDef[door.sourceDoorDefPtr] = pointer
                 pointer

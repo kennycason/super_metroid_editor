@@ -2,6 +2,9 @@ package com.supermetroid.editor.ui
 
 import com.supermetroid.editor.data.ProjectRoomStateConditionKind
 import com.supermetroid.editor.data.ProjectDoorDefinition
+import com.supermetroid.editor.data.SmEditProjectFormat
+import com.supermetroid.editor.data.TILE_EDIT_LAYER_2
+import com.supermetroid.editor.data.TileEdit
 import com.supermetroid.editor.rom.MinimapData
 import com.supermetroid.editor.rom.MinimapTiles
 import com.supermetroid.editor.rom.ProjectRoomExporter
@@ -9,6 +12,8 @@ import com.supermetroid.editor.rom.RomFreeSpaceAllocator
 import com.supermetroid.editor.rom.RomParser
 import com.supermetroid.editor.rom.TestRomHelper
 import com.supermetroid.editor.rom.projectRoomStateCondition
+import com.supermetroid.editor.rom.embeddedLayer2StartOffset
+import com.supermetroid.editor.rom.readEditableLibraryBackground
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -19,6 +24,87 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 class NewRoomCreationTest {
+    @Test
+    fun `new rooms export each combination of embedded and library backgrounds`() {
+        val source = TestRomHelper.requireRomParser()
+        val editor = EditorState().apply { testMode = true }
+        val donor = libraryBackgroundOptions(source).entries.first { (option, rooms) ->
+            option.pointer == 0xBA37 && "Green Brinstar Main Shaft" in rooms
+        }.key
+        val areaRooms = source.roomCatalog.rooms.mapNotNull { source.readRoomHeader(it.getRoomIdAsInt()) }.filter { it.area == 0 }
+        val rooms = listOf(false, true).flatMap { embedded ->
+            listOf(0, donor.pointer).map { pointer ->
+                val (x, y) = requireNotNull(findAvailableRoomMapPosition(
+                    effectiveMinimapData(source, editor.project, 0), effectiveMapStationData(source, editor.project, 0),
+                    areaRooms, width = 1, height = 1, preferredX = 0, preferredY = 0,
+                ))
+                val definition = editor.createNewRoom(NewRoomCreationRequest(
+                    "BG $embedded $pointer", false, area = 0, mapX = x, mapY = y, width = 1, height = 1,
+                    tileset = donor.tileset, includeEmbeddedLayer2 = embedded, libraryBackgroundPointer = pointer,
+                    libraryBackgroundMotion = donor.motion.takeIf { pointer != 0 },
+                ), source)
+                Triple(definition.id, embedded, pointer)
+            }
+        }
+        val output = source.copyRomData()
+        val parser = RomParser(output)
+        val result = ProjectRoomExporter(editor.project, parser, output).exportRooms()
+        for ((id, embedded, pointer) in rooms) {
+            val room = requireNotNull(parser.readRoomHeader(result.newRoomIds.getValue(id)))
+            val layout = parser.decompressLZ2(room.levelDataPtr)
+            assertEquals(embedded, embeddedLayer2StartOffset(layout, 256) != null)
+            assertEquals(pointer, room.bgDataPtr)
+            assertEquals(if (embedded) 0 else 0x0101, room.bgScrolling and 0x0101)
+        }
+    }
+
+    @Test
+    fun `manage both backgrounds on an existing project room and keep its terrain and donor unchanged`() {
+        val source = TestRomHelper.requireRomParser()
+        val editor = EditorState().apply { testMode = true }
+        val definition = editor.createNewRoom(NewRoomCreationRequest(
+            "Background editing", false, area = 0, mapX = 4, mapY = 4, width = 1, height = 1,
+            tileset = 6, includeEmbeddedLayer2 = false,
+        ), source)
+        val workspace = editor.prepareWorkspaceParser(source)
+        val seed = requireNotNull(workspace.readRoomHeader(definition.previewRoomId))
+        editor.loadRoom(seed.roomId, workspace, seed)
+        val terrain = editor.readBlockWord(0, 0)
+        assertFalse(editor.canEditEmbeddedLayer2())
+        assertTrue(editor.setEmbeddedBackgroundEnabled(true, workspace))
+        editor.applyBulkEdits("Paint background", listOf(TileEdit(0, 0, 0, 0x0042, layer = TILE_EDIT_LAYER_2)))
+        assertEquals(0x0042, editor.readLayer2BlockWord(0, 0))
+
+        val donor = requireNotNull(workspace.readEditableLibraryBackground(0xBA37))
+        val editedWord = donor.tilemap.words.first() xor 0x4000
+        assertTrue(editor.selectLibraryBackground(donor.pointer, workspace))
+        val context = requireNotNull(editor.libraryBackgroundContext(donor))
+        assertTrue(editor.editLibraryBackground(context, mapOf(0 to editedWord), LayoutEditScope.THIS_STATE))
+        assertTrue(editor.selectLibraryBackground(0, workspace))
+        assertEquals(0, editor.roomHeaderForRender(seed, workspace).bgDataPtr)
+        assertTrue(editor.undo())
+        assertEquals(editedWord, editor.libraryBackgroundContext(donor)?.tilemap?.words?.first())
+        assertTrue(editor.setEmbeddedBackgroundEnabled(false, workspace))
+        assertFalse(editor.canEditEmbeddedLayer2())
+        assertTrue(editor.undo())
+        assertEquals(0x0042, editor.readLayer2BlockWord(0, 0))
+        assertTrue(editor.redo())
+        assertFalse(editor.canEditEmbeddedLayer2())
+
+        val reloaded = SmEditProjectFormat.decode(SmEditProjectFormat.encode(editor.project.copy(romPath = "base.smc")))
+        val output = source.copyRomData()
+        val parser = RomParser(output)
+        val result = ProjectRoomExporter(reloaded, parser, output).exportRooms()
+        val room = requireNotNull(parser.readRoomHeader(result.newRoomIds.getValue(definition.id)))
+        val data = parser.decompressLZ2(room.levelDataPtr)
+        assertEquals(terrain, (data[2].toInt() and 255) or ((data[3].toInt() and 255) shl 8))
+        assertEquals(null, embeddedLayer2StartOffset(data, 256))
+        assertEquals(0x0101, room.bgScrolling and 0x0101)
+        assertNotEquals(donor.pointer, room.bgDataPtr)
+        assertEquals(editedWord, parser.readBgTilemapLayout(room.bgDataPtr)?.words?.first())
+        assertContentEquals(donor.tilemap.words, parser.readBgTilemapLayout(donor.pointer)?.words)
+    }
+
     @Test
     fun `automatic minimap footprint uses vanilla outline tiles`() {
         val tiles = automaticRoomMinimapTiles(width = 3, height = 2)
@@ -272,6 +358,55 @@ class NewRoomCreationTest {
             assertEquals(originals[index].copy(doorDefPtr = copy.doorDefPtr), copy)
         }
         assertEquals(originals, workspace.parseDoorList(sourceRoom.doorOut), "Original connections stay unchanged")
+    }
+
+    @Test
+    fun `Green Brinstar Main Shaft clones with its elevator and both backgrounds`() {
+        val source = TestRomHelper.requireRomParser()
+        val sourceId = 0x9AD9
+        val editor = EditorState().also { it.testMode = true }
+        val workspace = editor.prepareWorkspaceParser(source)
+        val shaft = requireNotNull(workspace.readRoomHeader(sourceId))
+        editor.loadRoom(sourceId, workspace, shaft)
+        val population = workspace.parseEnemyPopulation(shaft.enemySetPtr)
+        val graphics = workspace.parseEnemyGfxSet(shaft.enemyGfxPtr)
+        val doors = workspace.parseDoorList(shaft.doorOut)
+        val placeholderIndex = doors.indexOfFirst { it.isElevatorPlaceholder }
+        assertTrue(placeholderIndex in 0 until doors.lastIndex)
+        assertTrue(population.any { it.id == 0xD73F })
+        assertTrue(graphics.none { it.speciesId == 0xD73F })
+
+        val areaRooms = workspace.roomCatalog.rooms.mapNotNull { workspace.readRoomHeader(it.getRoomIdAsInt()) }.filter { it.area == shaft.area }
+        val position = requireNotNull(findAvailableRoomMapPosition(
+            effectiveMinimapData(workspace, editor.project, shaft.area), effectiveMapStationData(workspace, editor.project, shaft.area),
+            areaRooms, shaft.width, shaft.height, preferredX = 1, preferredY = 0,
+        ))
+        val (definition, preview) = editor.createNewRoomWorkspace(NewRoomCreationRequest(
+            "Secret Room 01", true, copyDoors = true, area = shaft.area, mapX = position.first, mapY = position.second,
+            width = shaft.width, height = shaft.height, tileset = shaft.tileset, includeEmbeddedLayer2 = true,
+        ), workspace)
+
+        fun verifyClone(parser: RomParser, roomId: Int) {
+            val clone = requireNotNull(parser.readRoomHeader(roomId))
+            assertEquals(0xBA37, clone.bgDataPtr)
+            assertEquals(shaft.bgScrolling, clone.bgScrolling)
+            assertContentEquals(workspace.decompressLZ2(shaft.levelDataPtr), parser.decompressLZ2(clone.levelDataPtr))
+            assertEquals(population, parser.parseEnemyPopulation(clone.enemySetPtr))
+            assertEquals(graphics, parser.parseEnemyGfxSet(clone.enemyGfxPtr))
+            val copiedDoors = parser.parseDoorList(clone.doorOut)
+            assertEquals(doors.size, copiedDoors.size)
+            assertTrue(copiedDoors[placeholderIndex].isElevatorPlaceholder)
+            doors.zip(copiedDoors).forEach { (original, copy) ->
+                assertEquals(original.copy(doorDefPtr = copy.doorDefPtr), copy)
+                assertNotEquals(original.doorDefPtr, copy.doorDefPtr)
+            }
+        }
+        verifyClone(preview, definition.previewRoomId)
+
+        val output = source.copyRomData()
+        val outputParser = RomParser(output)
+        val result = ProjectRoomExporter(editor.project, outputParser, output).exportRooms()
+        verifyClone(outputParser, result.newRoomIds.getValue(definition.id))
     }
 
     @Test

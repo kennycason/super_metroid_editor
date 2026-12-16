@@ -61,6 +61,7 @@ internal class AsmRoomLayoutBridge(
         }
         strip(room.operations); room.states.forEach { strip(it.operations) }
         room.levelResourceOperations.values.forEach(::strip); room.levelResourceOperations.entries.removeAll { it.value.isEmpty() }
+        room.embeddedLayer2Overrides.clear()
         room.asmLayoutSourceVersion = 1
     }
 
@@ -68,6 +69,7 @@ internal class AsmRoomLayoutBridge(
         live.asmLayoutSourceVersion = target.asmLayoutSourceVersion
         live.operations.clear(); live.operations.addAll(target.operations)
         live.levelResourceOperations.clear(); target.levelResourceOperations.forEach { (id, ops) -> live.levelResourceOperations[id] = ops.toMutableList() }
+        live.embeddedLayer2Overrides.clear(); live.embeddedLayer2Overrides.putAll(target.embeddedLayer2Overrides)
         live.states.zip(target.states).forEach { (state, saved) -> state.operations.clear(); state.operations.addAll(saved.operations) }
     }
 
@@ -218,6 +220,16 @@ internal class AsmRoomLayoutBridge(
         }
         workspace.replaceProjectSource(PLM_SOURCE_FILE, current.text, after, beforeUndo = { transition(true) }, beforeRedo = { transition(false) })
         transition(false)
+    }
+
+    fun setEmbeddedLayer2(roomId: Int, stateId: String, enabled: Boolean): Boolean {
+        val view = view(roomId, stateId)
+        require(view.problem == null) { view.problem ?: "Invalid layout source." }
+        val current = source()
+        val after = current.setEmbeddedLayer2(requireNotNull(view.resource), enabled)
+        if (after == current.text) return false
+        workspace.replaceProjectSource(PLM_SOURCE_FILE, current.text, after)
+        return true
     }
     fun cloneState(roomId: Int, templateId: String, newId: String) {
         if (!isManaged(roomId)) return

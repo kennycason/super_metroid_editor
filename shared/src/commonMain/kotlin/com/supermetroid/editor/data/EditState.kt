@@ -49,6 +49,7 @@ data class EditOperation(
     val fxAfter: FxChange? = null,
     @Transient val doorConnectionReset: DoorConnectionReset? = null,
     @Transient val libraryBackgroundChange: LibraryBackgroundChange? = null,
+    @Transient val embeddedLayer2Change: EmbeddedLayer2Change? = null,
     /** Layout and object records from the same gesture share this sequence number. */
     @OptIn(ExperimentalSerializationApi::class)
     @EncodeDefault(EncodeDefault.Mode.NEVER)
@@ -90,9 +91,13 @@ data class LibraryBackgroundEdits(
 
 data class LibraryBackgroundChange(
     val roomId: Int,
-    val before: Map<String, LibraryBackgroundEdits?>,
-    val after: Map<String, LibraryBackgroundEdits?>,
+    val before: Map<String, LibraryBackgroundState>,
+    val after: Map<String, LibraryBackgroundState>,
 )
+
+data class LibraryBackgroundState(val pointer: Int?, val edits: LibraryBackgroundEdits?)
+
+data class EmbeddedLayer2Change(val roomId: Int, val layoutId: String, val before: Boolean?, val after: Boolean)
 
 /**
  * Authoring scope for room PLMs, including items, stations, gates and triggers.
@@ -204,6 +209,7 @@ data class DoorChange(
  * Address-independent destination used by a project-owned room door.
  *
  * Existing ROM rooms use `rom:91F8`; project rooms use `project:room-1`.
+ * `rom:0000` represents the native two-byte elevator placeholder.
  * The build planner resolves both forms only after every new room header has
  * been allocated, so room-to-room links never depend on a preview address.
  */
@@ -589,6 +595,10 @@ data class RoomStateEdits(
     @kotlinx.serialization.Transient var asmStatePropertiesProjection: StateDataChange? = null,
     @kotlinx.serialization.Transient var asmConditionProjection: ProjectRoomStateCondition? = null,
     var libraryBackgroundEdits: LibraryBackgroundEdits? = null,
+    /** Null inherits the original state pointer. Zero explicitly clears the program. */
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    var libraryBackgroundPointer: Int? = null,
 ) {
     val effectiveCondition: ProjectRoomStateCondition get() = asmConditionProjection ?: condition
     val effectiveStateDataChange: StateDataChange? get() = asmStatePropertiesProjection ?: stateDataChange
@@ -596,7 +606,7 @@ data class RoomStateEdits(
         conditionChanged || resourcesChanged || levelResourceChanged || operations.isNotEmpty() ||
             plmChanges.isNotEmpty() || enemyChanges.isNotEmpty() ||
             scrollChanges.isNotEmpty() || fxChange != null || doorFxChanges.isNotEmpty() ||
-            stateDataChange != null || customScrollCommands.isNotEmpty() || libraryBackgroundEdits != null
+            stateDataChange != null || customScrollCommands.isNotEmpty() || libraryBackgroundEdits != null || libraryBackgroundPointer != null
 }
 
 /**
@@ -664,6 +674,10 @@ data class RoomEdits(
     /** Door fields and optional structural list are authored in bank_83.asm. */
     var asmDoorSourceVersion: Int = 0,
     @kotlinx.serialization.Transient var asmDoorProjection: List<DoorChange>? = null,
+    /** Optional background plane overrides keyed by the same shared layout IDs as tile edits. */
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val embeddedLayer2Overrides: MutableMap<String, Boolean> = mutableMapOf(),
 ) {
     val effectiveDoorChanges: List<DoorChange> get() = asmDoorProjection ?: doorChanges
     val effectiveStates: List<RoomStateEdits> get() = asmSelectorOrderProjection?.mapNotNull { id -> states.firstOrNull { it.id == id } } ?: states
@@ -673,7 +687,7 @@ data class RoomEdits(
     val effectiveStateDataChange: StateDataChange? get() = stateDataChange
     val hasEdits: Boolean get() =
         asmDoorSourceVersion != 0 || asmStateSelectorsSourceVersion != 0 || asmRoomPropertiesSourceVersion != 0 || asmLayoutSourceVersion != 0 || asmPlmSourceVersion != 0 || asmInitialScrollSourceVersion != 0 || asmFxSourceVersion != 0 || asmEnemySourceVersion != 0 || stateGraphChanged || levelResourceOperations.values.any { it.isNotEmpty() } ||
-            states.any { it.hasEdits } || operations.isNotEmpty() || plmChanges.isNotEmpty() || doorChanges.isNotEmpty() ||
+            embeddedLayer2Overrides.isNotEmpty() || states.any { it.hasEdits } || operations.isNotEmpty() || plmChanges.isNotEmpty() || doorChanges.isNotEmpty() ||
         enemyChanges.isNotEmpty() || scrollChanges.isNotEmpty() || fxChange != null ||
         stateDataChange != null || roomHeaderChange != null || customScrollCommands.isNotEmpty() ||
         saveStationSpawns.isNotEmpty()

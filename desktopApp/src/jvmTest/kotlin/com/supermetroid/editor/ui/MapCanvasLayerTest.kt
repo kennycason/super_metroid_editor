@@ -74,7 +74,7 @@ class MapCanvasLayerTest {
             MaterialTheme { MapCanvas(room, parser, editorState = editor) }
         }) { scene, render ->
             val library = awaitComposeValue(render, "Expected library background editing in Gauntlet Entrance") {
-                scene.chip("L2")?.takeUnless { it.config.contains(SemanticsProperties.Disabled) }
+                scene.chip("L2 (Library BG)")?.takeUnless { it.config.contains(SemanticsProperties.Disabled) }
             }
             assertTrue(library.config[SemanticsActions.OnClick].action!!.invoke())
             val pickerChip = awaitComposeValue(render, "Expected a picker control without the Rooms sidebar") {
@@ -90,7 +90,7 @@ class MapCanvasLayerTest {
             val zoomedPicker = awaitComposeValue(render, "Expected wheel zoom in the background tilesheet") {
                 scene.image("Background tiles")?.takeIf { it.size.width > pickerWidth }
             }
-            assertEquals(true, scene.chip("L2")?.config?.getOrNull(SemanticsProperties.Selected))
+            assertEquals(true, scene.chip("L2 (Library BG)")?.config?.getOrNull(SemanticsProperties.Selected))
             assertEquals(RoomEditLayer.LAYER1, editor.activeRoomLayer)
             val background = requireNotNull(parser.readEditableLibraryBackground(0xB899))
             val originalWord = background.tilemap.words.first()
@@ -157,20 +157,25 @@ class MapCanvasLayerTest {
 
             room = RoomInfo("0xAE74", "kronicBoost", "Kronic Boost Room")
             val layer2 = awaitComposeValue(render, "Expected Layer 2 editing after Kronic Boost Room loads") {
-                scene.chip("L2")?.takeIf {
+                scene.chip("L2 (BG)")?.takeIf {
                     editor.currentRoomId == 0xAE74 && !it.config.contains(SemanticsProperties.Disabled)
                 }
             }
             assertTrue(layer2.config[SemanticsActions.OnClick].action!!.invoke())
             assertEquals(RoomEditLayer.LAYER2, editor.activeRoomLayer)
             awaitComposeValue(render, "Expected the editable Layer 2 chip to show its selected state") {
-                scene.chip("L2")?.takeIf { it.config.getOrNull(SemanticsProperties.Selected) == true }
+                scene.chip("L2 (BG)")?.takeIf { it.config.getOrNull(SemanticsProperties.Selected) == true }
             }
             val layer1 = awaitComposeValue(render, "Expected to be able to return to Layer 1") {
-                scene.chip("L1")?.takeIf { it.config.getOrNull(SemanticsProperties.Selected) != true }
+                scene.chip("L1 (Terrain)")?.takeIf { it.config.getOrNull(SemanticsProperties.Selected) != true }
             }
             assertTrue(layer1.config[SemanticsActions.OnClick].action!!.invoke())
             assertEquals(RoomEditLayer.LAYER1, editor.activeRoomLayer)
+
+            room = RoomInfo("0x9AD9", "greenBrinstarMainShaft", "Green Brinstar Main Shaft")
+            awaitComposeValue(render, "Expected both L2 choices in Green Brinstar Main Shaft") {
+                Unit.takeIf { editor.currentRoomId == 0x9AD9 && scene.chip("L2 (BG)") != null && scene.chip("L2 (Library BG)") != null }
+            }
         }
     }
 
@@ -206,7 +211,7 @@ class MapCanvasLayerTest {
             }
         }) { scene, render ->
             val layer2 = awaitComposeValue(render, "Expected editable library Layer 2") {
-                scene.chip("L2")?.takeUnless { it.config.contains(SemanticsProperties.Disabled) }
+                scene.chip("L2 (Library BG)")?.takeUnless { it.config.contains(SemanticsProperties.Disabled) }
             }
             val tilesetWidth = awaitComposeValue(render, "Expected the room metatile sheet") {
                 scene.image("Tileset grid")?.size?.width
@@ -214,7 +219,7 @@ class MapCanvasLayerTest {
             val initialPosition = awaitComposeValue(render, "Expected the room to fit the viewport") {
                 scene.image(room.name)?.takeIf { it.size.width == viewportWidth }?.positionInRoot
             }
-            val l1Position = requireNotNull(scene.chip("L1")).boundsInRoot.topLeft
+            val l1Position = requireNotNull(scene.chip("L1 (Terrain)")).boundsInRoot.topLeft
             val l2Position = layer2.boundsInRoot.topLeft
             val zoomPosition = scene.nodes().first { it.config.contains(SemanticsActions.SetProgress) }.boundsInRoot.topLeft
             assertTrue(l1Position.x < l2Position.x && l2Position.x < zoomPosition.x)
@@ -226,8 +231,8 @@ class MapCanvasLayerTest {
             }
             assertEquals(viewportWidth / 2, firstFit.size.height)
             assertEquals(initialPosition, firstFit.positionInRoot)
-            assertEquals(l1Position, scene.chip("L1")?.boundsInRoot?.topLeft)
-            assertEquals(l2Position, scene.chip("L2")?.boundsInRoot?.topLeft)
+            assertEquals(l1Position, scene.chip("L1 (Terrain)")?.boundsInRoot?.topLeft)
+            assertEquals(l2Position, scene.chip("L2 (Library BG)")?.boundsInRoot?.topLeft)
 
             val shortHeight = 400
             scene.constraints = Constraints.fixed(windowWidth, shortHeight)
@@ -275,7 +280,7 @@ class MapCanvasLayerTest {
             }
             assertEquals(viewportWidth, scene.image(tilemapLabel)?.size?.width)
 
-            assertTrue(requireNotNull(scene.chip("L1")).config[SemanticsActions.OnClick].action!!.invoke())
+            assertTrue(requireNotNull(scene.chip("L1 (Terrain)")).config[SemanticsActions.OnClick].action!!.invoke())
             awaitComposeValue(render, "Expected the left pane to restore the metatile sheet and its zoom") {
                 scene.image("Tileset grid")?.takeIf { it.size.width == tilesetWidth }
             }
@@ -293,7 +298,7 @@ class MapCanvasLayerTest {
             awaitComposeValue(render, "Expected to pan both axes of the room") {
                 scene.image(room.name)?.takeIf { it.positionInRoot == expectedPosition }
             }
-            assertTrue(requireNotNull(scene.chip("L2")).config[SemanticsActions.OnClick].action!!.invoke())
+            assertTrue(requireNotNull(scene.chip("L2 (Library BG)")).config[SemanticsActions.OnClick].action!!.invoke())
             awaitComposeValue(render, "Expected Layer 2 to preserve the room's zoom and pan") {
                 scene.image(tilemapLabel)?.takeIf { it.size.width == roomWidth && it.positionInRoot == expectedPosition }
             }
@@ -304,11 +309,11 @@ class MapCanvasLayerTest {
             awaitComposeValue(render, "Expected Room preview to preserve zoom and pan") {
                 scene.image(room.name)?.takeIf { it.size.width == roomWidth && it.positionInRoot == expectedPosition }
             }
-            assertEquals(l1Position, scene.chip("L1")?.boundsInRoot?.topLeft)
-            assertEquals(l2Position, scene.chip("L2")?.boundsInRoot?.topLeft)
+            assertEquals(l1Position, scene.chip("L1 (Terrain)")?.boundsInRoot?.topLeft)
+            assertEquals(l2Position, scene.chip("L2 (Library BG)")?.boundsInRoot?.topLeft)
             assertNull(scene.image("Background tiles"))
 
-            assertTrue(requireNotNull(scene.chip("L2")).config[SemanticsActions.OnClick].action!!.invoke())
+            assertTrue(requireNotNull(scene.chip("L2 (Library BG)")).config[SemanticsActions.OnClick].action!!.invoke())
             awaitComposeValue(render, "Expected L2 to resume editing at the same position after Room preview") {
                 scene.image(tilemapLabel)?.takeIf { it.size.width == roomWidth && it.positionInRoot == expectedPosition }
             }

@@ -521,7 +521,7 @@ internal class RomExporter(
                 listOfNotNull(com.supermetroid.editor.rom.SmEditGreyDoors.verifiedVanillaFreeRange(buildBaseParser))
             },
             restrictToVerifiedRanges = asmFreeRanges.isNotEmpty(),
-            isVerifiedByteClaimed = writePlan::isFileOffsetClaimed,
+            isByteClaimed = writePlan::isFileOffsetClaimed,
         )
         val segmentRegistry = RomSegmentAllocationRegistry(freeSpaceAllocator)
         compiledAsmBase?.segmentPlacements.orEmpty().forEach { placement ->

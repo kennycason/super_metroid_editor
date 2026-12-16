@@ -45,6 +45,8 @@ import com.supermetroid.editor.asm.snapshot
 import com.supermetroid.editor.asm.AsmAssetRelocationRequiredException
 import com.supermetroid.editor.data.LibraryBackgroundChange
 import com.supermetroid.editor.data.LibraryBackgroundEdits
+import com.supermetroid.editor.data.LibraryBackgroundState
+import com.supermetroid.editor.data.EmbeddedLayer2Change
 import com.supermetroid.editor.rom.EditableLibraryBackground
 import com.supermetroid.editor.asm.publishSourceModelChanges
 import com.supermetroid.editor.rom.withFxChange
@@ -70,6 +72,10 @@ import com.supermetroid.editor.data.SaveStationSpawnChange
 import com.supermetroid.editor.data.ScrollChange
 import com.supermetroid.editor.data.ScrollCommand
 import com.supermetroid.editor.rom.SourceSaveResource
+import com.supermetroid.editor.rom.SourceEnemyResources
+import com.supermetroid.editor.rom.completeEnemyGraphics
+import com.supermetroid.editor.rom.readSourceEnemyGraphics
+import com.supermetroid.editor.rom.readSourceEnemyPopulation
 import com.supermetroid.editor.rom.indexOfEnemyChangeOriginal
 import com.supermetroid.editor.rom.words
 import com.supermetroid.editor.data.SmEditProject
@@ -148,6 +154,8 @@ import com.supermetroid.editor.rom.SaveLoadHeatProtectionPatch
 import com.supermetroid.editor.rom.SuitPatches
 import com.supermetroid.editor.rom.ensureStateManifest
 import com.supermetroid.editor.rom.embeddedLayer2StartOffset
+import com.supermetroid.editor.rom.readEditableLibraryBackground
+import com.supermetroid.editor.rom.withEmbeddedLayer2
 import com.supermetroid.editor.rom.displaySummary
 import com.supermetroid.editor.rom.encodedSizeBytes
 import com.supermetroid.editor.rom.baseSourceStateIndex
@@ -374,6 +382,9 @@ data class NewRoomCreationRequest(
     val width: Int,
     val height: Int,
     val tileset: Int,
+    val includeEmbeddedLayer2: Boolean? = null,
+    val libraryBackgroundPointer: Int? = null,
+    val libraryBackgroundMotion: Int? = null,
 )
 
 data class ProjectRoomDeletionReference(
@@ -1605,8 +1616,13 @@ class EditorState(
         }))
     }
 
-    internal fun roomSourceSnapshot(roomId: Int = currentRoomId): RoomEdits {
-        val parser = requireNotNull(if (project.newRoomForPreviewId(roomId) != null) asmPlmSourceBridge?.context?.parser ?: currentRomParser else asmPlmSourceBridge?.catalog?.parser ?: currentRomParser)
+    internal fun roomSourceSnapshot(
+        roomId: Int = currentRoomId,
+        parser: RomParser = requireNotNull(
+            if (project.newRoomForPreviewId(roomId) != null) asmPlmSourceBridge?.context?.parser ?: currentRomParser
+            else asmPlmSourceBridge?.catalog?.parser ?: currentRomParser,
+        ),
+    ): RoomEdits {
         val room = project.rooms[project.roomKey(roomId)]?.let { com.supermetroid.editor.asm.snapshotRoomForResize(it) } ?: RoomEdits(roomId)
         room.ensureStateManifest(parser) // Snapshot only: inspection must not even add a project manifest.
         return room
@@ -7031,11 +7047,22 @@ class EditorState(
         val roomIndex = (0..0xFF).firstOrNull { it !in usedIndices }
             ?: error("Area ${request.area} has no unused room index")
 
-        val levelData = if (sourceRoom != null) {
+        val seedLevelData = if (sourceRoom != null) {
             workingLevelData?.copyOf() ?: romParser.decompressLZ2(sourceRoom.levelDataPtr)
         } else {
-            blankLevelData(width, height, includeLayer2 = true)
+            blankLevelData(width, height, includeLayer2 = request.includeEmbeddedLayer2 ?: true)
         }
+        val levelData = request.includeEmbeddedLayer2?.let { enabled ->
+            withEmbeddedLayer2(seedLevelData, width * height * 256, enabled)
+        } ?: seedLevelData
+        require(levelData.size <= com.supermetroid.editor.rom.LZ5Codec.MAX_ENGINE_OUTPUT) {
+            "The room layout exceeds the level data buffer. Reduce the room size or clear ${TileOverlay.LAYER2.label}."
+        }
+        val backgroundPointer = request.libraryBackgroundPointer ?: sourceRoom?.bgDataPtr ?: 0
+        require(request.libraryBackgroundPointer == null || backgroundPointer == 0 || romParser.readEditableLibraryBackground(backgroundPointer) != null) {
+            "The selected $LIBRARY_BG_LABEL is unavailable."
+        }
+        require(request.libraryBackgroundMotion == null || request.libraryBackgroundMotion in 0..0xFFFF) { "Invalid BG motion." }
         val scrolls = if (sourceRoom != null) {
             if (_workingScrolls.size == width * height) _workingScrolls.toList()
             else romParser.parseScrollData(sourceRoom.roomScrollsPtr, width, height).toList()
@@ -7067,25 +7094,23 @@ class EditorState(
             }
             ProjectPlmEntry(plm.id, plm.x, plm.y, param, plm.greyDoorUnlock)
         }
-        val enemies = if (sourceRoom != null) {
-            _workingEnemies.map {
-                ProjectEnemyEntry(it.id, it.x, it.y, it.initParam, it.properties, it.extra1, it.extra2, it.extra3)
+        val enemySeed = sourceRoom?.let { room ->
+            if (hasManagedEnemies()) {
+                val view = requireNotNull(asmPlmSourceBridge?.enemies?.view(currentRoomId, requireNotNull(currentPlmStateId())))
+                require(view.problem == null) { view.problem.orEmpty() }
+                requireNotNull(view.resource)
+            } else {
+                val nativePopulation = readSourceEnemyPopulation(romParser, room.enemySetPtr, "Cloned population")
+                val nativeGraphics = readSourceEnemyGraphics(romParser, room.enemyGfxPtr, "Cloned enemy graphics")
+                val population = nativePopulation.copy(entries = _workingEnemies.toList())
+                val graphics = completeEnemyGraphics(romParser, population.entries, nativePopulation.entries, nativeGraphics, nativeGraphics)
+                SourceEnemyResources(population, graphics)
             }
-        } else emptyList()
-        val enemyGfx = sourceRoom?.let { room ->
-            (if (hasManagedEnemies()) workingEnemyGraphics else romParser.parseEnemyGfxSet(room.enemyGfxPtr))
-                .map { ProjectEnemyGfxEntry(it.speciesId, it.paletteIndex) }
-        }.orEmpty()
-        val missingGfxSpecies = enemies.map { it.id }.toSet() - enemyGfx.map { it.speciesId }.toSet()
-        require(missingGfxSpecies.isEmpty()) {
-            "Clone cannot snapshot newly added enemy graphics until the source room is exported: " +
-                missingGfxSpecies.joinToString { "0x${it.toString(16).uppercase()}" }
         }
-        val enemyKillCount = sourceRoom?.let { room ->
-            if (hasManagedEnemies()) requireNotNull(asmPlmSourceBridge?.enemies?.view(currentRoomId,
-                requireNotNull(currentPlmStateId()))?.resource).population.killCount
-            else com.supermetroid.editor.rom.readSourceEnemyPopulation(romParser, room.enemySetPtr, "Cloned population").killCount
-        } ?: 0
+        val enemies = enemySeed?.population?.entries.orEmpty().map {
+            ProjectEnemyEntry(it.id, it.x, it.y, it.initParam, it.properties, it.extra1, it.extra2, it.extra3)
+        }
+        val enemyGfx = enemySeed?.graphics?.entries.orEmpty().map { ProjectEnemyGfxEntry(it.speciesId, it.paletteIndex) }
         val fxEntries = sourceRoom?.let { room ->
             // We copy outgoing connections, not incoming ones. The original incoming
             // FX selectors must not be rebound to unrelated outgoing DoorDefs in the clone.
@@ -7141,14 +7166,14 @@ class EditorState(
                 fxEntries = fxEntries.toMutableList(),
                 enemies = enemies.toMutableList(),
                 enemyGfx = enemyGfx.toMutableList(),
-                bgScrolling = sourceRoom?.bgScrolling ?: 0,
+                bgScrolling = request.libraryBackgroundMotion ?: sourceRoom?.bgScrolling ?: 0,
                 scrollData = scrolls.toMutableList(),
                 xraySpecialCasingPtr = sourceRoom?.xraySpecialCasingPtr ?: 0,
                 mainAsmPtr = sourceRoom?.mainAsmPtr ?: 0,
                 plms = plms.toMutableList(),
-                bgDataPtr = sourceRoom?.bgDataPtr ?: 0,
+                bgDataPtr = backgroundPointer,
                 setupAsmPtr = sourceRoom?.setupAsmPtr ?: 0,
-                enemyKillCount = enemyKillCount,
+                enemyKillCount = enemySeed?.population?.killCount ?: 0,
                 scrollCommands = seedScrollCommands,
             ),
             doors = doors.toMutableList(),
@@ -7578,7 +7603,7 @@ class EditorState(
             applyCustomGfxToTileGraphics(tg, currentTilesetId)
             tileGraphics = tg
         }
-        var levelData = romParser.decompressLZ2(room.levelDataPtr)
+        var levelData = romParser.decompressLZ2(roomHeaderForRender(room, romParser).levelDataPtr)
         val romWidth = room.width
         val romHeight = room.height
 
@@ -7588,6 +7613,9 @@ class EditorState(
         val effectiveHeight = hc?.height ?: romHeight
         if (effectiveWidth != romWidth || effectiveHeight != romHeight) {
             levelData = resizeLevelData(levelData, romWidth, romHeight, effectiveWidth, effectiveHeight)
+        }
+        if (selectedStateEdits(roomEdits)?.resources?.level?.let { roomEdits?.embeddedLayer2Overrides?.get(it) } == true) {
+            levelData = withEmbeddedLayer2(levelData, effectiveWidth * effectiveHeight * 256, true)
         }
 
         originalLevelData = levelData.copyOf()
@@ -7729,7 +7757,7 @@ class EditorState(
             sharingStateIds = sharingStates.map { it.id },
             sharingStateNames = sharingStates.map(::stateDisplayName),
             scope = inferredScope,
-            hasResourceEdits = hasManagedLayouts() || resourceOperations.any { it.edits.isNotEmpty() },
+            hasResourceEdits = hasManagedLayouts() || resourceId in roomEdits.embeddedLayer2Overrides || resourceOperations.any { it.edits.isNotEmpty() },
             hasLegacyPrivateEdits = state.operations.any { it.edits.isNotEmpty() },
         )
     }
@@ -7872,6 +7900,7 @@ class EditorState(
         includeSharedOperations: Boolean = true,
         includeStateOperations: Boolean = true,
         prospectiveLayoutEdits: List<TileEdit> = emptyList(),
+        embeddedLayer2: Boolean? = roomEdits.embeddedLayer2Overrides[state.resources.level],
     ): ByteArray? {
         if (roomEdits.asmLayoutSourceVersion != 0) {
             val view = asmPlmSourceBridge?.layouts?.view(roomEdits.roomId, state.id) ?: return null
@@ -7894,6 +7923,8 @@ class EditorState(
         } else {
             data = data.copyOf()
         }
+        val visibleBlocks = effectiveWidth * effectiveHeight * 256
+        if (embeddedLayer2 == true) data = withEmbeddedLayer2(data, visibleBlocks, true)
         fun applyOperations(operations: List<EditOperation>) {
             val blocksWide = effectiveWidth * 16
             val blocksTall = effectiveHeight * 16
@@ -7925,7 +7956,7 @@ class EditorState(
         }
         if (prospectiveLayoutEdits.isNotEmpty()) applyOperations(listOf(EditOperation("Pattern preview", prospectiveLayoutEdits)))
         if (includeStateOperations) applyOperations(state.operations)
-        return data
+        return if (embeddedLayer2 == false) withEmbeddedLayer2(data, visibleBlocks, false) else data
     }
 
     private fun levelWordAt(
@@ -7989,6 +8020,7 @@ class EditorState(
     private fun pruneUnusedLevelResources(roomEdits: RoomEdits) {
         val activeResourceIds = roomEdits.states.mapTo(mutableSetOf()) { it.resources.level }
         roomEdits.levelResourceOperations.keys.removeAll { it !in activeResourceIds }
+        roomEdits.embeddedLayer2Overrides.keys.retainAll(activeResourceIds)
     }
 
     private fun stripTileEdits(operations: MutableList<EditOperation>) {
@@ -8028,6 +8060,7 @@ class EditorState(
             }
         }
         room.levelResourceOperations.values.removeAll { it.isEmpty() }
+        if (restoreTiles) room.embeddedLayer2Overrides.clear()
         if (isPickup != null) {
             room.plmChanges.removeAll { isPickup(it.plmId) }
             room.states.forEach { state -> state.plmChanges.removeAll { isPickup(it.plmId) } }
@@ -8090,7 +8123,10 @@ class EditorState(
             return true
         }
 
-        val effectiveLayout = effectiveLevelDataForState(roomEdits, state, romParser) ?: return false
+        val embeddedOverride = roomEdits.embeddedLayer2Overrides[state.resources.level]
+        // A fork should carry the background tiles even while its plane is disabled.
+        val embeddedForDiff = embeddedOverride?.let { true }
+        val effectiveLayout = effectiveLevelDataForState(roomEdits, state, romParser, embeddedLayer2 = embeddedForDiff) ?: return false
         val stateBaseline = effectiveLevelDataForState(
             roomEdits = roomEdits,
             state = state,
@@ -8098,12 +8134,14 @@ class EditorState(
             followLinkedResource = false,
             includeSharedOperations = false,
             includeStateOperations = false,
+            embeddedLayer2 = embeddedForDiff,
         ) ?: return false
         val resourceId = if (sharingCount > 1) {
             nextUniqueLevelResourceId(roomEdits)
         } else {
             state.resources.level
         }
+        embeddedOverride?.let { roomEdits.embeddedLayer2Overrides[resourceId] = it }
         val edits = buildLevelDataDiff(
             oldData = stateBaseline,
             newData = effectiveLayout,
@@ -8233,7 +8271,8 @@ class EditorState(
         roomEdits.ensureStateManifest(romParser)
         val state = selectedStateEdits(roomEdits) ?: return false
         val removed = roomEdits.levelResourceOperations.remove(state.resources.level)?.isNotEmpty() == true
-        if (!removed) return false
+        val restoredBg = roomEdits.embeddedLayer2Overrides.remove(state.resources.level) != null
+        if (!removed && !restoredBg) return false
         layoutEditScopes.remove(layoutScopeKey(currentRoomId, state.resources.level))
         dirty = true
         switchRoomState(state.id, romParser)
@@ -8935,6 +8974,10 @@ class EditorState(
                 }
             }
             replayStateEdits(stateEdits, effectiveWidth, roomKey)
+            if (savedRoom.embeddedLayer2Overrides[stateEdits.resources.level] == false) {
+                workingLevelData = workingLevelData?.let { withEmbeddedLayer2(it, workingBlocksWide * workingBlocksTall, false) }
+                activeRoomLayer = RoomEditLayer.LAYER1
+            }
         }
         restoreRoomHistoryOrder(savedRoom, selectedState)
     }
@@ -9083,6 +9126,9 @@ class EditorState(
                 effectiveHeight,
             )
         }
+        if (roomEdits.embeddedLayer2Overrides[selectedState.resources.level] == true) {
+            levelData = withEmbeddedLayer2(levelData, effectiveWidth * effectiveHeight * 256, true)
+        }
         originalLevelData = levelData.copyOf()
         workingLevelData = levelData.copyOf()
         workingBlocksWide = effectiveWidth * 16
@@ -9137,6 +9183,8 @@ class EditorState(
         }
         val stateDataChange = selectedState?.effectiveStateDataChange
         val commonStateDataChange = roomEdits?.effectiveStateDataChange
+        val motion = stateDataChange?.bgScrolling ?: commonStateDataChange?.bgScrolling ?: state.bgScrolling
+        val embeddedBgDisabled = selectedState?.resources?.level?.let { roomEdits?.embeddedLayer2Overrides?.get(it) } == false
         return room.copy(
             levelDataPtr = levelState.levelDataPtr,
             tileset = stateDataChange?.tileset ?: commonStateDataChange?.tileset ?: state.tileset,
@@ -9145,12 +9193,12 @@ class EditorState(
             fxPtr = state.fxPtr,
             enemySetPtr = state.enemySetPtr,
             enemyGfxPtr = state.enemyGfxPtr,
-            bgScrolling = stateDataChange?.bgScrolling ?: commonStateDataChange?.bgScrolling ?: state.bgScrolling,
+            bgScrolling = if (embeddedBgDisabled) motion or 0x0101 else motion,
             roomScrollsPtr = state.scrollPtr,
             xraySpecialCasingPtr = state.xraySpecialCasingPtr,
             mainAsmPtr = state.mainAsmPtr,
             plmSetPtr = state.plmSetPtr,
-            bgDataPtr = state.bgDataPtr,
+            bgDataPtr = selectedState?.libraryBackgroundPointer ?: state.bgDataPtr,
             setupAsmPtr = state.setupAsmPtr,
         )
     }
@@ -9164,7 +9212,7 @@ class EditorState(
         val room = project.getOrCreateRoom(currentRoomId)
         val nativeStates = parser.parseRoomStatesWithData(currentRoomId)
         val sharingStates = room.effectiveStates.filter { candidate ->
-            candidate.baseSourceStateIndex()?.let(nativeStates::getOrNull)?.bgDataPtr == source.pointer
+            (candidate.libraryBackgroundPointer ?: candidate.baseSourceStateIndex()?.let(nativeStates::getOrNull)?.bgDataPtr) == source.pointer
         }.associate { it.id to stateDisplayName(it) }
         if (state.id !in sharingStates) return null
         val edits = state.libraryBackgroundEdits
@@ -9185,7 +9233,7 @@ class EditorState(
         val targets = project.getOrCreateRoom(currentRoomId).effectiveStates.filter {
             it.id == live.stateId || scope == LayoutEditScope.ALL_SHARING_STATES && it.id in live.sharingStates
         }
-        val before = targets.associate { it.id to it.libraryBackgroundEdits }
+        val before = targets.associate { it.id to it.libraryBackgroundState() }
         val after = targets.associate { state ->
             val previous = state.libraryBackgroundEdits
             if (previous != null && live.source.applyEdits(previous) == null) return false
@@ -9193,21 +9241,108 @@ class EditorState(
             changes.forEach { (index, word) ->
                 if (source.words[index] == word) words.remove(index) else words[index] = word
             }
-            state.id to if (words.isEmpty()) null else LibraryBackgroundEdits(
+            val edits = if (words.isEmpty()) null else LibraryBackgroundEdits(
                 live.source.pointer, source.widthTiles, source.heightTiles, words.toMap(),
             )
+            state.id to LibraryBackgroundState(state.libraryBackgroundPointer, edits)
         }
         if (before == after) return false
-        targets.forEach { it.libraryBackgroundEdits = after.getValue(it.id) }
+        recordLibraryBackgroundChange("Edit $LIBRARY_BG_LABEL", before, after)
+        return true
+    }
+
+    internal fun selectLibraryBackground(pointer: Int, parser: RomParser): Boolean {
+        require(currentRomParser === parser) { "Reopen the room before changing its background." }
+        val state = requireNotNull(currentStateEdits()) { "Select an editable room state first." }
+        val native = state.baseSourceStateIndex()?.let { parser.parseRoomStatesWithData(currentRoomId).getOrNull(it) }
+        checkNotNull(native) { "The state has no readable background pointer." }
+        if ((state.libraryBackgroundPointer ?: native.bgDataPtr) == pointer) return false
+        require(pointer == 0 || pointer == native.bgDataPtr || parser.readEditableLibraryBackground(pointer) != null) {
+            "The selected $LIBRARY_BG_LABEL is unavailable."
+        }
+        val updated = LibraryBackgroundState(pointer.takeUnless { it == native.bgDataPtr }, null)
+        recordLibraryBackgroundChange("Change $LIBRARY_BG_LABEL", mapOf(state.id to state.libraryBackgroundState()), mapOf(state.id to updated))
+        return true
+    }
+
+    private fun RoomStateEdits.libraryBackgroundState() = LibraryBackgroundState(libraryBackgroundPointer, libraryBackgroundEdits)
+
+    internal fun setEmbeddedBackgroundEnabled(enabled: Boolean, parser: RomParser): Boolean {
+        require(currentRomParser === parser) { "Reopen the room before changing its background." }
+        require(pendingEdits.isEmpty() && pendingSourcePattern == null && floatingSelection == null) {
+            "Finish the current tile stroke or selection first."
+        }
+        val state = requireNotNull(currentStateEdits()) { "Select an editable room state first." }
+        if (canEditEmbeddedLayer2() == enabled) return false
+        if (hasManagedLayouts()) {
+            val layouts = requireNotNull(asmPlmSourceBridge).layouts
+            if (!layouts.setEmbeddedLayer2(currentRoomId, state.id, enabled)) return false
+            refreshLayoutSource()
+            markDirty()
+            return true
+        }
+        val room = project.getOrCreateRoom(currentRoomId)
+        val resource = state.resources.level
+        val before = room.embeddedLayer2Overrides[resource]
+        applyEmbeddedBackgroundOverride(room, state, parser, enabled)
         undoStack.add(EditOperation(
-            "Edit library background",
+            if (enabled) "Add ${TileOverlay.LAYER2.label}" else "Remove ${TileOverlay.LAYER2.label}",
+            embeddedLayer2Change = EmbeddedLayer2Change(currentRoomId, resource, before, enabled),
+        ))
+        redoStack.clear()
+        undoVersion++
+        return true
+    }
+
+    private fun applyEmbeddedBackgroundOverride(room: RoomEdits, state: RoomStateEdits, parser: RomParser, enabled: Boolean?) {
+        val updated = requireNotNull(effectiveLevelDataForState(room, state, parser, embeddedLayer2 = enabled)) {
+            "The current layout could not be read."
+        }
+        val resource = state.resources.level
+        if (enabled == null) room.embeddedLayer2Overrides.remove(resource) else room.embeddedLayer2Overrides[resource] = enabled
+        workingLevelData = updated
+        if (!canEditEmbeddedLayer2()) activeRoomLayer = RoomEditLayer.LAYER1
+        mapSelStart = null
+        mapSelEnd = null
+        markDirty()
+        editVersion++
+    }
+
+    private fun restoreEmbeddedBackground(operation: EditOperation, undo: Boolean): Boolean {
+        val change = requireNotNull(operation.embeddedLayer2Change)
+        val parser = currentRomParser ?: return false
+        val state = currentStateEdits() ?: return false
+        if (currentRoomId != change.roomId || state.resources.level != change.layoutId || hasManagedLayouts()) return false
+        val room = project.getOrCreateRoom(currentRoomId)
+        if (room.embeddedLayer2Overrides[change.layoutId] != if (undo) change.after else change.before) return false
+        applyEmbeddedBackgroundOverride(room, state, parser, if (undo) change.before else change.after)
+        val from = if (undo) undoStack else redoStack
+        val to = if (undo) redoStack else undoStack
+        from.removeAt(from.lastIndex)
+        to.add(operation)
+        undoVersion++
+        return true
+    }
+
+    private fun recordLibraryBackgroundChange(
+        description: String,
+        before: Map<String, LibraryBackgroundState>,
+        after: Map<String, LibraryBackgroundState>,
+    ) {
+        val states = project.getOrCreateRoom(currentRoomId).states
+        for ((id, background) in after) {
+            val state = states.single { it.id == id }
+            state.libraryBackgroundPointer = background.pointer
+            state.libraryBackgroundEdits = background.edits
+        }
+        undoStack.add(EditOperation(
+            description,
             libraryBackgroundChange = LibraryBackgroundChange(currentRoomId, before, after),
         ))
         redoStack.clear()
         undoVersion++
         markDirty()
         editVersion++
-        return true
     }
 
     private fun restoreLibraryBackground(operation: EditOperation, undo: Boolean): Boolean {
@@ -9218,7 +9353,11 @@ class EditorState(
         if (change.roomId != currentRoomId) return false
         val states = project.getOrCreateRoom(change.roomId).states.filter { it.id in edits }
         if (states.size != edits.size) return false
-        states.forEach { it.libraryBackgroundEdits = edits.getValue(it.id) }
+        states.forEach { state ->
+            val background = edits.getValue(state.id)
+            state.libraryBackgroundPointer = background.pointer
+            state.libraryBackgroundEdits = background.edits
+        }
         from.removeAt(from.lastIndex)
         to.add(operation)
         undoVersion++
@@ -12262,6 +12401,7 @@ class EditorState(
             customScrollCommands = template.customScrollCommands
                 .mapValuesTo(linkedMapOf()) { it.value.toMutableList() },
             libraryBackgroundEdits = template.libraryBackgroundEdits,
+            libraryBackgroundPointer = template.libraryBackgroundPointer,
         )
         val templateIndex = roomEdits.states.indexOf(template)
         val defaultIndex = roomEdits.states.lastIndex
@@ -13989,6 +14129,7 @@ class EditorState(
     fun undo(): Boolean {
         if (undoStack.isEmpty()) return false
         val pending = undoStack.last()
+        if (pending.embeddedLayer2Change != null) return restoreEmbeddedBackground(pending, undo = true)
         if (pending.libraryBackgroundChange != null) return restoreLibraryBackground(pending, undo = true)
         if (pending in nativeSpriteSourceUndo) return restoreNativeSpriteSourceHistory(pending, true)
         if (pending in introSequenceHistory) return restoreIntroSequence(pending, true)
@@ -14092,6 +14233,7 @@ class EditorState(
     fun redo(): Boolean {
         if (redoStack.isEmpty()) return false
         val pending = redoStack.last()
+        if (pending.embeddedLayer2Change != null) return restoreEmbeddedBackground(pending, undo = false)
         if (pending.libraryBackgroundChange != null) return restoreLibraryBackground(pending, undo = false)
         if (pending in nativeSpriteSourceUndo) return restoreNativeSpriteSourceHistory(pending, false)
         if (pending in introSequenceHistory) return restoreIntroSequence(pending, false)

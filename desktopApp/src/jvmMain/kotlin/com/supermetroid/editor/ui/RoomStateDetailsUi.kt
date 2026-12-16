@@ -179,13 +179,13 @@ internal fun changedRoomStateSections(
     if (selected["musicData"] != baseline["musicData"] ||
         selected["musicTrack"] != baseline["musicTrack"]
     ) add("Music")
-    if (selected["fxPtr"] != baseline["fxPtr"]) add("Effects")
+    if (selected["fxPtr"] != baseline["fxPtr"]) add(TileOverlay.LAYER3.label)
     if (selected["levelDataPtr"] != baseline["levelDataPtr"]) add("Layout")
-    if (selected["bgDataPtr"] != baseline["bgDataPtr"]) add("Background")
+    if (selected["bgDataPtr"] != baseline["bgDataPtr"]) add(LIBRARY_BG_LABEL)
     if (selected["plmSetPtr"] != baseline["plmSetPtr"]) add("Placed Objects")
     if (selected["enemySetPtr"] != baseline["enemySetPtr"]) add("Enemy Actors")
     if (selected["enemyGfxPtr"] != baseline["enemyGfxPtr"]) add("Enemy Graphics")
-    if (selected["bgScrolling"] != baseline["bgScrolling"]) add("Layer 2 Motion")
+    if (selected["bgScrolling"] != baseline["bgScrolling"]) add("${TileOverlay.LAYER2.label} Motion")
     if (selected["roomScrollsPtr"] != baseline["roomScrollsPtr"]) add("Room Scrolls")
     if (selected["xraySpecialCasingPtr"] != baseline["xraySpecialCasingPtr"]) add("Special X-Ray")
     if (selected["mainAsmPtr"] != baseline["mainAsmPtr"] ||
@@ -217,13 +217,13 @@ internal fun stateDifferenceDetail(
         "${SpritePalettes.tilesetName(selectedTileset)}; Default: ${SpritePalettes.tilesetName(baselineTileset)}"
     }
     "Music" -> "${stateMusicName(selected)}; Default: ${stateMusicName(baseline)}"
-    "Effects" -> "$selectedFxName; Default: $baselineFxName"
-    "Layout" -> "Uses different tile and collision data"
-    "Background" -> "Uses a different Layer 2 background"
+    TileOverlay.LAYER3.label -> "$selectedFxName; Default: $baselineFxName"
+    "Layout" -> "Uses different terrain, collision, or background tiles"
+    LIBRARY_BG_LABEL -> "Uses a different background program"
     "Placed Objects" -> "$selectedPlmCount objects; Default: $baselinePlmCount"
     "Enemy Actors" -> "$selectedEnemyCount actors; Default: $baselineEnemyCount"
     "Enemy Graphics" -> "$selectedGfxCount slots; Default: $baselineGfxCount"
-    "Layer 2 Motion" ->
+    "${TileOverlay.LAYER2.label} Motion" ->
         "${describeLayer2Scrolling(selected["bgScrolling"] ?: 0)}; " +
             "Default: ${describeLayer2Scrolling(baseline["bgScrolling"] ?: 0)}"
     "Room Scrolls" -> "Uses different room scroll data"
@@ -303,7 +303,7 @@ internal fun BgScrollDropdown(selectedValue: Int, onSelect: (Int) -> Unit) {
         modifier = Modifier.fillMaxWidth().padding(vertical = 1.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text("Layer 2 Motion", fontSize = ROOM_INFO_BODY_FONT_SIZE, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(100.dp))
+        Text("${TileOverlay.LAYER2.label} Motion", fontSize = ROOM_INFO_BODY_FONT_SIZE, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(100.dp))
         Box(modifier = Modifier.weight(1f)) {
             Surface(
                 modifier = Modifier.fillMaxWidth().height(24.dp).clickable { expanded = true },

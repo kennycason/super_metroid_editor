@@ -1,5 +1,8 @@
 package com.supermetroid.editor.ui
 
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -51,6 +54,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
@@ -159,11 +163,13 @@ fun RoomListView(
     val selectedIndex = remember(filteredSortedRooms, selectedRoomId) {
         filteredSortedRooms.indexOfFirst { it.getRoomIdAsInt() == selectedRoomId }
     }
-    val roomListFocusRequester = rememberVerticalSelectionFocusRequester(
-        enabled = filteredSortedRooms.isNotEmpty(),
-        requestFocusOnReady = searchQuery.isBlank(),
-        requestFocusKey = rooms,
-    )
+    val roomListFocusRequester = remember { FocusRequester() }
+    // Initial list navigation follows the room catalog, so clearing a search keeps text focus.
+    LaunchedEffect(rooms) {
+        if (rooms.isNotEmpty() && searchQuery.isBlank()) {
+            requestVerticalSelectionFocus(roomListFocusRequester)
+        }
+    }
     val listModifier = Modifier
         .fillMaxSize()
         .verticalSelectionKeyNavigation(
@@ -483,7 +489,7 @@ private fun DeleteProjectRoomDialog(
 }
 
 @Composable
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 private fun NewRoomDialog(
     selectedRoom: RoomInfo?,
     romParser: RomParser,
@@ -493,7 +499,10 @@ private fun NewRoomDialog(
 ) {
     val selectedHeader = remember(selectedRoom, romParser, editorState.editVersion) {
         selectedRoom?.let { info ->
-            romParser.readRoomHeader(info.getRoomIdAsInt())?.let(editorState::applyHeaderChanges)
+            romParser.readRoomHeader(info.getRoomIdAsInt())?.let { header ->
+                if (editorState.currentRoomId == header.roomId) editorState.roomHeaderForRender(header, romParser)
+                else editorState.applyHeaderChanges(header)
+            }
         }
     }
     val initialArea = selectedHeader?.area ?: 0
@@ -525,9 +534,25 @@ private fun NewRoomDialog(
     var width by remember { mutableStateOf((selectedHeader?.width ?: 1).toString()) }
     var height by remember { mutableStateOf((selectedHeader?.height ?: 1).toString()) }
     var tileset by remember { mutableStateOf((selectedHeader?.tileset ?: 0).toString()) }
+    var includeLayer2 by remember { mutableStateOf<Boolean?>(null) }
+    var libraryBackground by remember { mutableStateOf<LibraryBackgroundOption?>(null) }
+    var clearLibraryBackground by remember { mutableStateOf(false) }
+    var chooseLibraryBackground by remember { mutableStateOf(false) }
     var areaMenuOpen by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val fs = LocalEditorTheme.current.fontSize.value
+    val embedded = includeLayer2 ?: (!cloneCurrent || editorState.canEditEmbeddedLayer2())
+    val inheritedBackground = selectedHeader?.bgDataPtr?.takeIf { cloneCurrent && !clearLibraryBackground } ?: 0
+    val backgroundPointer = libraryBackground?.pointer ?: inheritedBackground
+    if (chooseLibraryBackground) {
+        LibraryBackgroundPickerDialog(romParser, if (cloneCurrent) selectedHeader?.tileset else tileset.toIntOrNull(),
+            onChoose = { option ->
+                libraryBackground = option
+                clearLibraryBackground = false
+                if (!cloneCurrent) tileset = option.tileset.toString()
+                chooseLibraryBackground = false
+            }, onDismiss = { chooseLibraryBackground = false })
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -589,6 +614,18 @@ private fun NewRoomDialog(
                     CompactNumberField("Height", height, { height = it }, Modifier.weight(1f), enabled = !cloneCurrent)
                     CompactNumberField("Tileset", tileset, { tileset = it }, Modifier.weight(1f), enabled = !cloneCurrent)
                 }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = embedded, onCheckedChange = { includeLayer2 = it })
+                    Text(TileOverlay.LAYER2.label, fontSize = fs.body)
+                }
+                FlowRow {
+                    TextButton(onClick = { chooseLibraryBackground = true }) { Text("Choose $LIBRARY_BG_LABEL…", fontSize = fs.detail) }
+                    if (backgroundPointer != 0) {
+                        TextButton(onClick = { libraryBackground = null; clearLibraryBackground = true }) {
+                            Text("Clear \$8F:${hex16(backgroundPointer).removePrefix("0x")}", fontSize = fs.detail)
+                        }
+                    }
+                }
                 if (cloneCurrent) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(checked = copyDoors, onCheckedChange = { copyDoors = it })
@@ -618,6 +655,9 @@ private fun NewRoomDialog(
                         width = width.toInt(),
                         height = height.toInt(),
                         tileset = tileset.toInt(),
+                        includeEmbeddedLayer2 = includeLayer2,
+                        libraryBackgroundPointer = libraryBackground?.pointer ?: 0.takeIf { clearLibraryBackground },
+                        libraryBackgroundMotion = libraryBackground?.motion,
                     )
                 }.getOrElse {
                     error = "Map position, size, and tileset must be whole numbers."

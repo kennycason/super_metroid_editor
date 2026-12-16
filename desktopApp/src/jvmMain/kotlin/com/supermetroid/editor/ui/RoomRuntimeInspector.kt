@@ -200,7 +200,7 @@ internal fun buildRoomRuntimeSnapshot(
         ),
         RoomRuntimeResource(
             RoomRuntimeResourceKind.LAYOUT,
-            "Layout / BTS / Layer 2",
+            "Layout / BTS / ${TileOverlay.LAYER2.label}",
             runtimeOwnership(edits?.asmLayoutSourceVersion != 0,
                 edits?.levelResourceOperations?.values?.any { it.isNotEmpty() } == true ||
                     edits?.operations?.any { it.edits.isNotEmpty() } == true ||

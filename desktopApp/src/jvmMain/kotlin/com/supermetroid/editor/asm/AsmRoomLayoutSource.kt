@@ -3,6 +3,7 @@ package com.supermetroid.editor.asm
 import com.supermetroid.editor.data.RoomEdits
 import com.supermetroid.editor.data.TileEdit
 import com.supermetroid.editor.rom.SourceRoomLayoutResource
+import com.supermetroid.editor.rom.withEmbeddedLayer2
 
 /** Readable, uncompressed Asar declarations; the build validates and LZ5-encodes these assets. */
 internal class AsmRoomLayoutSource(val text: String, private val projectRoomIds: Map<Int, String> = emptyMap()) {
@@ -103,16 +104,29 @@ internal class AsmRoomLayoutSource(val text: String, private val projectRoomIds:
         val replacements = resources.map { resource ->
             val bytes = com.supermetroid.editor.ui.resizeLevelData(resource.bytes(), oldWidth, oldHeight, width, height)
             val resized = resource.copy(width = width * 16, height = height * 16, values = bytes.map { it.toInt() and 255 })
-            val m = macro(resource.identity)
-            val notes = m.body.lineSequence().mapNotNull { line ->
-                val comment = line.substringAfter(';', "").trim()
-                val owned = comment.startsWith("L1 tiles") || comment.startsWith("BTS") || comment.startsWith("L2 / retained tail") ||
-                    comment.startsWith("Layer 1 byte count") || comment == "Retained trailing byte"
-                if (owned) comment.substringAfter('|', "").trim().takeIf { it.isNotEmpty() } else comment.takeIf { it.isNotEmpty() }
-            }.joinToString("") { "    ; $it\n" }
-            m.range to render(resized).replaceFirst("()\n", "()\n$notes")
+            layoutReplacement(resized)
         }
         return replacements.sortedByDescending { it.first.first }.fold(text) { result, (range, body) -> result.replaceRange(range, body) }
+    }
+
+    fun setEmbeddedLayer2(resource: SourceRoomLayoutResource, enabled: Boolean): String {
+        val bytes = resource.bytes()
+        val updated = withEmbeddedLayer2(bytes, resource.width * resource.height, enabled)
+        if (updated === bytes) return text
+        val (range, body) = layoutReplacement(resource.copy(values = updated.map { it.toInt() and 255 }))
+        return text.replaceRange(range, body)
+    }
+
+    private fun layoutReplacement(resource: SourceRoomLayoutResource): Pair<IntRange, String> {
+        val m = macro(resource.identity)
+        val notes = m.body.lineSequence().mapNotNull { line ->
+            val comment = line.substringAfter(';', "").trim()
+            val owned = comment.startsWith("L1 tiles") || comment.startsWith("BTS") || comment.startsWith("L2 / retained tail") ||
+                comment.startsWith("Layer 1 byte count") || comment == "Retained trailing byte"
+            if (owned) comment.substringAfter('|', "").trim().takeIf { it.isNotEmpty() } else comment.takeIf { it.isNotEmpty() }
+        }.joinToString("") { "    ; $it\n" }
+        val body = render(resource).replaceFirst("()\n", "()\n$notes")
+        return m.range to if (text.substring(m.range).contains("\r\n")) body.replace("\n", "\r\n") else body
     }
     companion object {
         fun prefix(roomId: Int, projectId: String? = null) = AsmRoomSourceContext.prefix("SmeditLayout", roomId, projectId)

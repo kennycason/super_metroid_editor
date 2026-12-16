@@ -2370,7 +2370,7 @@ class SmeditBuildService(
                     pcAlignmentOrigin = romHeaderOffset,
                     verifiedFreeRanges = listOfNotNull(bank84FreeRange),
                     restrictToVerifiedRanges = false,
-                    isVerifiedByteClaimed = writePlan::isFileOffsetClaimed,
+                    isByteClaimed = writePlan::isFileOffsetClaimed,
                 )
             } else {
                 null
