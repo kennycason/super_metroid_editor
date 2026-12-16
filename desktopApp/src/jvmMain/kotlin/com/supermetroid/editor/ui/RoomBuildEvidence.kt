@@ -27,6 +27,11 @@ internal class RoomBuildEvidence private constructor(
     private val stateOrder: Map<Int, List<String>>,
     private val writes: List<Write>,
 ) {
+    val romSha256 by lazy { bytes?.let(::bytesSha256) }
+
+    fun physicalRoom(roomId: Int, projectRoomId: String?): Int? =
+        if (projectRoomId != null) placements[projectRoomId] else roomId.takeUnless { it in placements.values }
+
     private data class Write(val range: IntRange, val owner: String)
 
     internal data class ResolvedState(
@@ -39,8 +44,7 @@ internal class RoomBuildEvidence private constructor(
 
     fun resolve(roomId: Int, projectRoomId: String?, stateId: String): ResolvedState? {
         val parser = RomParser(bytes ?: return null)
-        val physical = if (projectRoomId == null) roomId else placements[projectRoomId] ?: return null
-        if (projectRoomId == null && physical in placements.values) return null
+        val physical = physicalRoom(roomId, projectRoomId) ?: return null
         val header = parser.readRoomHeader(physical) ?: return null
         val states = parser.parseRoomStatesWithData(physical)
         val order = stateOrder[physical]

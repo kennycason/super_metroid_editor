@@ -9,6 +9,9 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.Constraints
 import kotlinx.coroutines.runBlocking
 import com.supermetroid.editor.data.*
+import com.supermetroid.editor.emulator.DoorArrivalObservation
+import java.io.File
+import org.junit.jupiter.api.io.TempDir
 import com.supermetroid.editor.rom.*
 import kotlin.test.*
 
@@ -46,6 +49,86 @@ class RoomArrivalPreviewTest {
             click(other.label)
             assertTrue(nodes().any { label(it) == "fallback via West entrance" })
         }
+    }
+
+    @OptIn(ExperimentalComposeUiApi::class)
+    @Test fun `outgoing connection previews the destination before explicit map navigation`() = runBlocking<Unit> {
+        val parser = TestRomHelper.requireRomParser()
+        val editor = EditorState().apply { testMode = true }
+        val source = 0x91F8
+        val target = 0x92FD
+        editor.loadRoom(source, parser, assertNotNull(parser.readRoomHeader(source)))
+        val index = editor.doorEntries.indexOfFirst { it.destRoomPtr == target }
+        val destination = parser.roomCatalog.rooms.single { it.getRoomIdAsInt() == target }
+        val originalHistory = editor.undoStack.toList()
+        var selected: RoomInfo? = null
+        withHeadlessComposeScene(Constraints(maxWidth = 620, maxHeight = 890), content = {
+            MaterialTheme {
+                androidx.compose.foundation.layout.Column {
+                    RoomDoorsSection(source, parser, editor, parser.roomCatalog.rooms, null, null,
+                        onSelectRoom = { selected = it })
+                }
+            }
+        }) { scene, render ->
+            fun all(n: SemanticsNode): List<SemanticsNode> = listOf(n) + n.children.flatMap(::all)
+            suspend fun click(label: String) {
+                val node = awaitComposeValue(render, "Missing $label") {
+                    scene.roots.flatMap { all(it.semanticsOwner.unmergedRootSemanticsNode) }.firstOrNull { n ->
+                        n.config.contains(SemanticsActions.OnClick) && all(n).any { child ->
+                            child.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text.startsWith(label) }
+                        }
+                    }
+                }
+                assertTrue(node.config[SemanticsActions.OnClick].action!!.invoke())
+                render()
+            }
+            click("${index + 1}. ${destination.name}")
+            assertNull(selected)
+            assertTrue(editor.project.rooms.isEmpty())
+            assertEquals(source, editor.currentRoomId)
+            assertEquals(originalHistory, editor.undoStack.toList())
+            click("Show arrival on map")
+            assertEquals(destination, selected)
+            val door = editor.doorEntries[index]
+            editor.loadRoom(target, parser, assertNotNull(parser.readRoomHeader(target)))
+            assertEquals(if (door.direction >= 4) door.doorCapCode and 255 else door.screenX * 16 + 8, editor.scrollTargetBlockX)
+            assertFalse(editor.dirty)
+        }
+    }
+
+    @Test fun `project connections compare the built door and both physical room IDs`(@TempDir dir: File) {
+        val parser = TestRomHelper.requireRomParser()
+        val input = File(dir, "base.sfc").apply { writeBytes(parser.copyRomData()) }
+        val editor = EditorState().apply {
+            testMode = true
+            initForProject(File(dir, "project.smedit"), SmEditProject(input.path))
+        }
+        fun create(name: String, x: Int) = editor.createNewRoom(NewRoomCreationRequest(
+            name, false, area = 0, mapX = x, mapY = 4, width = 1, height = 1, tileset = 0,
+        ), parser)
+        val source = create("Source", 4)
+        val destination = create("Destination", 6)
+        var workspace = editor.prepareWorkspaceParser(parser)
+        editor.loadRoom(source.previewRoomId, workspace, assertNotNull(workspace.readRoomHeader(source.previewRoomId)))
+        editor.addProjectRoomDoor(source.previewRoomId, destination.previewRoomId, 1, 0, 0, workspace)
+        workspace = editor.prepareWorkspaceParser()
+        val output = editor.buildRomPreview(workspace)
+        assertNotNull(output.preview, output.error)
+        val build = assertNotNull(editor.lastRoomBuild)
+        val target = destination.previewRoomId
+        val entrance = editor.roomEntrances(target, workspace, source.previewRoomId).single()
+        val inspection = RoomBuildInspection.capture(editor, workspace, target, null)
+        val preview = assertNotNull(inspection.arrivalPreview(entrance))
+        val state = assertNotNull(build.resolve(target, destination.id, preview.stateId))
+        val physicalSource = assertNotNull(build.physicalRoom(source.previewRoomId, source.id))
+        val header = assertNotNull(state.parser.readRoomHeader(physicalSource))
+        val door = assertNotNull(state.parser.parseDoorEntry(header.doorOut, entrance.index))
+        val observation = DoorArrivalObservation(assertNotNull(build.romSha256), state.physical, door.doorDefPtr,
+            state.parser.pcToSnes(state.state.stateInfo.stateDataPcOffset) and 0xFFFF,
+            preview.fx?.fxType ?: 0, preview.width, preview.height, preview.afterArrival)
+        val differentPointer = entrance.copy(door = entrance.door.copy(doorDefPtr = door.doorDefPtr xor 1))
+        assertSame(observation, inspection.compareArrival(differentPointer, preview, observation).observed)
+        assertNull(inspection.compareArrival(entrance, preview, observation.copy(room = physicalSource)).observed)
     }
 
     @Test fun `symbolic entrances never collide with the default zero FX selector`() {

@@ -40,6 +40,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.supermetroid.editor.emulator.DoorArrivalObservation
 import com.supermetroid.editor.data.FxChange
 import com.supermetroid.editor.data.ItemStateScope
 import com.supermetroid.editor.data.ProjectRoomStateCondition
@@ -130,6 +131,8 @@ internal fun RoomPropertiesPanel(
     onNavigateToDoors: ((Int) -> Unit)? = null,
     onWorkspaceChanged: (() -> Unit)? = null,
     onReassignRoomArea: ((Int, Int) -> Unit)? = null,
+    observation: DoorArrivalObservation? = null,
+    onSelectRoom: ((RoomInfo) -> Unit)? = null,
     scrollState: ScrollState = rememberScrollState(),
 ) {
     val asmLinkCallback = editorState.projectAsmNavigation(onNavigateToAsm)
@@ -557,7 +560,7 @@ internal fun RoomPropertiesPanel(
                 incomingDoorOptions = entrances.map { it.option },
                 arrival = { state, option ->
                     entrances.firstOrNull { it.option == option }?.let {
-                        RoomArrivalPanel(editorState, romParser, room, state, it) { showStateSimulator = false }
+                        RoomArrivalPanel(editorState, romParser, room, state, it, observation) { showStateSimulator = false }
                     }
                 },
             )
@@ -1112,7 +1115,8 @@ internal fun RoomPropertiesPanel(
 
         Spacer(modifier = Modifier.height(4.dp))
 
-        RoomDoorsSection(room.roomId, romParser, editorState, roomInfos, onNavigateToDoors, onWorkspaceChanged)
+        RoomDoorsSection(room.roomId, romParser, editorState, roomInfos, onNavigateToDoors, onWorkspaceChanged,
+            observation, onSelectRoom, itemPickupOptions)
 
         Spacer(modifier = Modifier.height(4.dp))
 

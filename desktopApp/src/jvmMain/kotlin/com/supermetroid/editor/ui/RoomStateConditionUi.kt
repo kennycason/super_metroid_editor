@@ -290,10 +290,13 @@ internal fun RoomStateSimulatorDialog(
     itemPickupOptions: List<ItemPickupConditionOption>,
     onDismiss: () -> Unit,
     incomingDoorOptions: List<IncomingDoorConditionOption> = emptyList(),
+    initialEntrance: IncomingDoorConditionOption? = null,
+    destinationName: String? = null,
     arrival: @Composable (String, IncomingDoorConditionOption) -> Unit = { _, _ -> },
 ) {
-    var context by remember(states, area, incomingDoorOptions) {
-        mutableStateOf(RoomStateSimulationContext(area = area, maxEnergy = 99, currentEnergy = 99))
+    var context by remember(states, area, incomingDoorOptions, initialEntrance) {
+        mutableStateOf(RoomStateSimulationContext(area = area, maxEnergy = 99, currentEnergy = 99,
+            incomingDoorPointer = initialEntrance?.pointer, incomingSourceDoor = initialEntrance?.sourceDoor))
     }
     val leaves = states.flatMap { it.second.flattened() }
         .filter { it.kind != ProjectRoomStateConditionKind.ALL_OF && it.kind != ProjectRoomStateConditionKind.ANY_OF }
@@ -306,7 +309,7 @@ internal fun RoomStateSimulatorDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Simulate room load") },
+        title = { Text(destinationName?.let { "Arrival in $it" } ?: "Simulate room load") },
         text = {
             Column(
                 modifier = Modifier.requiredSizeIn(maxHeight = 680.dp).verticalScroll(rememberScrollState()),
@@ -355,7 +358,9 @@ internal fun RoomStateSimulatorDialog(
 
                 // A door may affect FX, the background or scrolls even in a single-state room.
                 val incomingDoors = incomingDoorOptions.distinctBy { it.sourceDoor ?: it.pointer }
-                if (incomingDoors.isNotEmpty()) {
+                if (initialEntrance != null) {
+                    Text(initialEntrance.label, fontSize = ROOM_INFO_BODY_FONT_SIZE)
+                } else if (incomingDoors.isNotEmpty()) {
                     var expanded by remember { mutableStateOf(false) }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Incoming door", modifier = Modifier.width(130.dp), fontSize = ROOM_INFO_BODY_FONT_SIZE)

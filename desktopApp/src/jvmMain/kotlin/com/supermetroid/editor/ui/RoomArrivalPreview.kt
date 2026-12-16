@@ -17,6 +17,7 @@ import com.supermetroid.editor.asm.AsmInitialScrollSource
 import com.supermetroid.editor.asm.FX_SOURCE_FILE
 import com.supermetroid.editor.asm.PLM_SOURCE_FILE
 import com.supermetroid.editor.data.Room
+import com.supermetroid.editor.emulator.DoorArrivalObservation
 import com.supermetroid.editor.rom.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -120,31 +121,45 @@ internal fun RoomBuildInspection.arrivalPreview(entrance: RoomEntrance): RoomArr
 }
 
 @Composable
-internal fun RoomArrivalPanel(editor: EditorState, parser: RomParser, room: Room, stateId: String, entrance: RoomEntrance, close: () -> Unit) {
-    val inspection = remember(room.roomId, parser, stateId, editor.editVersion, editor.currentBuildStamp) {
+internal fun RoomArrivalPanel(
+    editor: EditorState,
+    parser: RomParser,
+    room: Room,
+    stateId: String,
+    entrance: RoomEntrance,
+    observation: DoorArrivalObservation? = null,
+    onSelectRoom: (() -> Unit)? = null,
+    close: () -> Unit,
+) {
+    val inspection = remember(room.roomId, parser, stateId, editor.editVersion, editor.currentBuildStamp, editor.lastRoomBuild) {
         RoomBuildInspection.capture(editor, parser, room.roomId, stateId)
     }
-    key(inspection, entrance) {
+    key(inspection, entrance, observation) {
+        var comparison by remember { mutableStateOf<RoomArrivalVerification?>(null) }
         var result by remember { mutableStateOf<RoomArrivalPreview?>(null) }
         var loading by remember { mutableStateOf(true) }
         LaunchedEffect(Unit) {
-            result = withContext(Dispatchers.Default) { inspection.arrivalPreview(entrance) }
+            val (preview, verification) = withContext(Dispatchers.Default) {
+                val data = inspection.arrivalPreview(entrance)
+                data to data?.let { inspection.compareArrival(entrance, it, observation) }
+            }
+            result = preview
+            comparison = verification
             loading = false
         }
         val details = result
         if (details == null) {
             Text(if (loading) "Reading entrance…" else "This state has no readable arrival data.")
         } else {
-            ArrivalDetails(details, entrance) {
-                if (runCatching { editor.requireIdleRoomCanvas(room.roomId) }.isFailure) {
+            ArrivalDetails(details, entrance, comparison) {
+                if (runCatching { editor.requireIdleRoomCanvas(editor.currentRoomId) }.isFailure) {
                     editor.postStatus("Finish the active room edit before switching states.")
-                } else if (editor.currentRoomId == room.roomId && editor.currentBuildStamp == inspection.stamp) {
-                    // A native room has no manifest until an edit or an actual state change.
-                    val alreadyShown = (editor.currentStateId ?: "state-${editor.currentStateIndex + 1}") == stateId
-                    if (!alreadyShown) editor.switchRoomState(stateId, parser)
-                    if (alreadyShown || editor.currentStateId == stateId) {
-                        editor.scrollTargetBlockX = details.cap?.first ?: entrance.door.screenX * 16 + 8
-                        editor.scrollTargetBlockY = details.cap?.second ?: entrance.door.screenY * 16 + 8
+                } else if (editor.currentBuildStamp == inspection.stamp) {
+                    val x = details.cap?.first ?: entrance.door.screenX * 16 + 8
+                    val y = details.cap?.second ?: entrance.door.screenY * 16 + 8
+                    if (editor.currentRoomId == room.roomId || onSelectRoom != null) {
+                        editor.requestArrivalNavigation(room.roomId, stateId, x, y, parser)
+                        if (editor.currentRoomId != room.roomId) onSelectRoom?.invoke()
                         close()
                     }
                 }
@@ -154,7 +169,7 @@ internal fun RoomArrivalPanel(editor: EditorState, parser: RomParser, room: Room
 }
 
 @Composable
-internal fun ArrivalDetails(data: RoomArrivalPreview, entrance: RoomEntrance, show: () -> Unit) {
+internal fun ArrivalDetails(data: RoomArrivalPreview, entrance: RoomEntrance, comparison: RoomArrivalVerification?, show: () -> Unit) {
     val door = entrance.door
     val fx = data.fx
     val small = ROOM_INFO_BODY_FONT_SIZE
@@ -162,9 +177,9 @@ internal fun ArrivalDetails(data: RoomArrivalPreview, entrance: RoomEntrance, sh
         Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Text("Arrival · ${data.stateId}", style = MaterialTheme.typography.titleSmall)
             val distance = if (door.distFromDoor == 0x8000) "default" else door.distFromDoor.buildHex(4)
-            Text("From ${entrance.sourceRoomId.buildHex(4)} · connection ${entrance.index + 1} · distance $distance", fontSize = small)
-            Text("${door.directionName} · screen (${door.screenX}, ${door.screenY})" +
-                (data.cap?.let { " · cap (${it.first}, ${it.second})" } ?: ""), fontSize = small)
+            Text("Source ${entrance.sourceRoomId.buildHex(4)} · distance $distance", fontSize = small)
+            Text("${door.directionName} · screen ${oneBasedRoomCoordinate(door.screenX, door.screenY)}" +
+                (data.cap?.let { " · cap ${oneBasedRoomCoordinate(it.first, it.second)}" } ?: ""), fontSize = small)
             val layer = when (data.embedded) { true -> "embedded"; false -> "no embedded tiles"; null -> "unavailable" }
             Text("Layer 2 · $layer" + (data.background?.let { " · background ${it.buildHex(4)}" } ?: ""), fontSize = small)
             data.transfers.forEach { Text("${it.srcAddr.buildHex(6)} → VRAM ${it.vramDst.buildHex(4)} · ${it.size} bytes", fontSize = small) }
@@ -177,15 +192,28 @@ internal fun ArrivalDetails(data: RoomArrivalPreview, entrance: RoomEntrance, sh
             val colors = listOf("Red", "Blue", "Green")
             val initial = data.initial
             if (initial != null) {
-                ArrivalScrollGrid(data, initial)
+                ArrivalScrollGrid(data.width, data.height, data.afterArrival ?: initial,
+                    if (data.afterArrival == null) "Initial scrolls" else "Arrival scrolls", data.screen, initial)
                 val screen = data.screen
                 if (screen != null) Text("Scroll · ${colors[initial[screen]]} → ${data.afterArrival?.let { colors[it[screen]] } ?: "unknown"}", fontSize = small)
                 val changes = data.afterArrival?.let { grid -> grid.indices.filter { grid[it] != initial[it] }.map { i ->
-                    "(${i % data.width}, ${i / data.width}) ${colors[grid[i]]}"
+                    "${oneBasedRoomCoordinate(i % data.width, i / data.width)} ${colors[grid[i]]}"
                 } }.orEmpty()
                 if (changes.isNotEmpty()) Text("Changed screens · ${changes.joinToString()}", fontSize = small)
             }
             data.problems.forEach { Text(it, fontSize = small, color = MaterialTheme.colorScheme.error) }
+            if (comparison != null) {
+                Text("In-app emulator", style = MaterialTheme.typography.titleSmall)
+                Text(comparison.status, fontSize = small)
+                comparison.details.forEach { Text(it, fontSize = small) }
+                val observed = comparison.observed
+                if (observed?.scrolls != null && (data.afterArrival != observed.scrolls ||
+                        data.width != observed.width || data.height != observed.height)) {
+                    val sameSize = data.width == observed.width && data.height == observed.height
+                    ArrivalScrollGrid(observed.width, observed.height, observed.scrolls, "Observed scrolls",
+                        data.screen.takeIf { sameSize }, data.afterArrival.takeIf { sameSize })
+                }
+            }
             TextButton(onClick = show, enabled = data.screen != null) { Text("Show arrival on map") }
         }
     }
@@ -193,24 +221,24 @@ internal fun ArrivalDetails(data: RoomArrivalPreview, entrance: RoomEntrance, sh
 
 /** Screen-level overview. A white dot marks entry, a border marks each verified write that changed a color. */
 @Composable
-private fun ArrivalScrollGrid(data: RoomArrivalPreview, initial: List<Int>) {
-    val current = data.afterArrival ?: initial
-    val caption = if (data.afterArrival == null) "Initial scrolls" else "Arrival scrolls"
+private fun ArrivalScrollGrid(
+    width: Int, height: Int, current: List<Int>, caption: String, entry: Int?, baseline: List<Int>?,
+) {
     val outline = MaterialTheme.colorScheme.onSurface
-    Text("$caption · dot marks entry", fontSize = ROOM_INFO_CAPTION_FONT_SIZE)
-    Canvas(Modifier.size((data.width * 24).dp, (data.height * 20).dp).semantics {
-        contentDescription = "$caption, ${data.width} by ${data.height} screens"
+    Text(if (entry != null) "$caption · dot marks entry" else caption, fontSize = ROOM_INFO_CAPTION_FONT_SIZE)
+    Canvas(Modifier.size((width * 24).dp, (height * 20).dp).semantics {
+        contentDescription = "$caption, ${width} by ${height} screens"
     }) {
-        val w = size.width / data.width
-        val h = size.height / data.height
+        val w = size.width / width
+        val h = size.height / height
         current.forEachIndexed { i, value ->
-            val x = (i % data.width) * w
-            val y = (i / data.width) * h
+            val x = (i % width) * w
+            val y = (i / width) * h
             val top = Offset(x + 1.dp.toPx(), y + 1.dp.toPx())
             val cell = Size(w - 2.dp.toPx(), h - 2.dp.toPx())
-            drawRect(SCROLL_COLORS.getValue(value), top, cell)
-            if (initial[i] != value) drawRect(outline, top, cell, style = Stroke(2.dp.toPx()))
-            if (i == data.screen) {
+            drawRect(SCROLL_COLORS[value] ?: Color.Gray, top, cell)
+            if (baseline != null && baseline[i] != value) drawRect(outline, top, cell, style = Stroke(2.dp.toPx()))
+            if (i == entry) {
                 val center = Offset(x + w / 2, y + h / 2)
                 drawCircle(Color.Black, 4.dp.toPx(), center)
                 drawCircle(Color.White, 3.dp.toPx(), center)

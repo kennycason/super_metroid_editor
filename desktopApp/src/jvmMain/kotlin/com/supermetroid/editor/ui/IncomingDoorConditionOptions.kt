@@ -16,11 +16,14 @@ internal fun EditorState.incomingDoorConditionOptions(targetRoomId: Int, parser:
     roomEntrances(targetRoomId, parser).map { it.option }.distinctBy { it.sourceDoor ?: it.pointer }
 
 /** Read-only live choices. No source adoption, source writes or cached native-only lists. */
-internal fun EditorState.roomEntrances(targetRoomId: Int, parser: RomParser): List<RoomEntrance> {
+internal fun EditorState.roomEntrances(targetRoomId: Int, parser: RomParser, sourceRoomId: Int? = null): List<RoomEntrance> {
     val shared = asmPlmSourceBridge?.doors?.sharedView()
-    val ids = (parser.roomCatalog.rooms.map { it.getRoomIdAsInt() } + project.rooms.values.map { it.roomId } + project.newRooms.map { it.previewRoomId }).distinct()
+    val catalog = parser.roomCatalog.rooms.associateBy { it.getRoomIdAsInt() }
+    val ids = if (sourceRoomId != null) listOf(sourceRoomId)
+        else (catalog.keys + project.rooms.values.map { it.roomId } + project.newRooms.map { it.previewRoomId })
     return ids.flatMap { id ->
-        val name = parser.readRoomHeader(id)?.name ?: return@flatMap emptyList()
+        val header = parser.readRoomHeader(id) ?: return@flatMap emptyList()
+        val name = project.newRoomForPreviewId(id)?.name ?: catalog[id]?.name ?: header.name
         if (hasManagedDoors(id)) {
             val view = asmPlmSourceBridge?.doors?.view(id) ?: return@flatMap emptyList()
             // A last-good preview is useful on the canvas, but is not a link target.

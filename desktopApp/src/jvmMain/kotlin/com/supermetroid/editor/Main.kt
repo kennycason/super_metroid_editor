@@ -1612,6 +1612,7 @@ fun main() = application {
                                 when (leftTab) {
                                     TAB_ROOMS -> {
                                         RoomsTabSidebar(
+                                            observation = emulatorWorkspaceState.lastDoorArrival,
                                             rooms = rooms,
                                             selectedRoom = selectedRoom,
                                             onRoomSelected = ::selectRoomFromNavigation,

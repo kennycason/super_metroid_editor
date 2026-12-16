@@ -16,6 +16,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.supermetroid.editor.emulator.DoorArrivalObservation
 import com.supermetroid.editor.asm.AsmWorkspaceState
 import com.supermetroid.editor.data.RoomInfo
 import com.supermetroid.editor.rom.RomParser
@@ -57,6 +58,7 @@ internal fun RoomsTabSidebar(
     onOpenAsmSource: ((String, Int) -> Unit)? = null,
     onReassignRoomArea: ((Int, Int) -> Unit)? = null,
     modifier: Modifier = Modifier,
+    observation: DoorArrivalObservation? = null,
     onKeyboardNavigatorChanged: (((Int) -> Boolean)?) -> Unit = {},
 ) {
     val fs = LocalEditorTheme.current.fontSize.value
@@ -191,6 +193,8 @@ internal fun RoomsTabSidebar(
                                             openSource = onOpenAsmSource,
                                         )
                                         RoomPropertiesPanel(
+                                            observation = observation,
+                                            onSelectRoom = onRoomSelected,
                                             room = roomHeader,
                                             romParser = rp,
                                             editorState = editorState,

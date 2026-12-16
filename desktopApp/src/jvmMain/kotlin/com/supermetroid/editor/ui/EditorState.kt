@@ -1497,7 +1497,8 @@ class EditorState(
     }.getOrElse { postStatus("Room properties blocked: ${it.message}"); false }
     var layoutPreviewProblem by mutableStateOf<String?>(null)
         private set
-    private var pendingLayoutNavigation: Pair<Int, String>? = null
+    private data class LayoutNavigation(val roomId: Int, val stateId: String, val target: Pair<Int, Int>? = null)
+    private var pendingLayoutNavigation: LayoutNavigation? = null
     private var loadedLayoutRomVersion = -1
 
     internal fun requestLayoutNavigation(roomId: Int, layoutId: String?, stateId: String?) {
@@ -1505,7 +1506,7 @@ class EditorState(
         val state = room.states.firstOrNull { it.id == stateId } ?: room.states.firstOrNull {
             it.resources.level == layoutId && it.id == currentPlmStateId() && currentRoomId == roomId
         } ?: room.states.firstOrNull { it.resources.level == layoutId } ?: return
-        pendingLayoutNavigation = roomId to state.id
+        pendingLayoutNavigation = LayoutNavigation(roomId, state.id)
         if (currentRoomId == roomId && currentPlmStateId() != state.id) currentRomParser?.let { switchRoomState(state.id, it) }
     }
 
@@ -7450,10 +7451,20 @@ class EditorState(
         }
     }
 
+    internal fun requestArrivalNavigation(roomId: Int, stateId: String, x: Int, y: Int, parser: RomParser) {
+        pendingLayoutNavigation = LayoutNavigation(roomId, stateId, x to y)
+        if (currentRoomId == roomId) finishLayoutNavigation(roomId, parser)
+    }
+
     private fun finishLayoutNavigation(roomId: Int, parser: RomParser) {
-        pendingLayoutNavigation?.takeIf { it.first == roomId }?.let { (_, state) ->
-            pendingLayoutNavigation = null
-            if (currentPlmStateId() != state) switchRoomState(state, parser)
+        val pending = pendingLayoutNavigation ?: return
+        pendingLayoutNavigation = null
+        if (pending.roomId != roomId) return
+        fun displayed() = currentStateId ?: "state-${currentStateIndex + 1}"
+        if (displayed() != pending.stateId) switchRoomState(pending.stateId, parser)
+        if (displayed() == pending.stateId && pending.target != null) {
+            scrollTargetBlockX = pending.target.first
+            scrollTargetBlockY = pending.target.second
         }
     }
 
