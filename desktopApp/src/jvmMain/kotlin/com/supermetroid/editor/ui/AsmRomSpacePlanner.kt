@@ -15,6 +15,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.supermetroid.editor.rom.RomSegmentBankCapacity
 import com.supermetroid.editor.asm.AsmRomSpaceBank
 import com.supermetroid.editor.asm.AsmRomSpacePlan
 import com.supermetroid.editor.asm.AsmWorkspaceState
@@ -50,8 +51,10 @@ internal fun AsmRomSpacePlannerCanvas(
     }
     val focusBanks = remember(plan, planFits) {
         if (planFits) activityBanks
-        else plan.banks.filter { it.remainingAfter > 0 }.sortedByDescending(AsmRomSpaceBank::largestAfter)
+        else plan.blockedBanks()
     }
+    val failure = plan.allocationFailure
+    val capacities = remember(failure) { failure?.banks.orEmpty().associateBy { it.bank } }
     val requestedBank = state.requestedRomSpaceBank
     var showAllBanks by remember(plan, planFits, requestedBank) {
         mutableStateOf(
@@ -79,10 +82,26 @@ internal fun AsmRomSpacePlannerCanvas(
             detail = if (planFits) {
                 "Exact placements from the same validated transaction used by Export ROM"
             } else {
-                "Partial allocator state captured when the build stopped; no ROM was written"
+                "Partial allocator state when the build stopped. No ROM was written."
             },
             trailing = if (planFits) "Plan fits · read-only" else "Plan blocked · read-only",
         )
+        if (failure != null) {
+            val request = failure.request
+            val best = failure.largestBlock
+            Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 7.dp)) {
+                Text("Blocked · ${request.label} · ${request.id} · owner ${request.owner}", fontSize = fs.body,
+                    color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.SemiBold)
+                val block = if (best == null) "no aligned block" else
+                    "largest ${best.largestBytes} bytes at ${formatSnesAddress(requireNotNull(best.largestSnesStart))}–" +
+                        formatSnesAddress(requireNotNull(best.largestSnesEndInclusive))
+                Text("Needs ${request.size} contiguous bytes · alignment ${request.alignment} · $block · " +
+                    "${failure.totalCompatibleBytes} compatible bytes" + if (failure.fragmented) " (fragmented)" else "",
+                    fontSize = fs.detail)
+                request.constraint?.let { Text(it, fontSize = fs.detail) }
+                Text(failure.safeNextActions.first() + ".", fontSize = fs.detail)
+            }
+        }
         Surface(color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.fillMaxWidth()) {
             FlowRow(
                 Modifier.fillMaxWidth().padding(10.dp),
@@ -92,15 +111,15 @@ internal fun AsmRomSpacePlannerCanvas(
                 SpaceFact("ROM size", "${plan.romBodySize / (1024 * 1024)} MiB")
                 SpaceFact("Placements", "${plan.placements.size} · ${plannerBytes(plan.allocationBytes)}")
                 SpaceFact("Consumed", plannerBytes(plan.consumedBytes))
-                SpaceFact("Total remaining", plannerBytes(plan.remainingAfter))
+                SpaceFact(if (failure != null) "All banks remaining" else "Total remaining", plannerBytes(plan.remainingAfter))
                 SpaceFact(
-                    "Largest block",
+                    if (failure != null) "Largest across all banks" else "Largest block",
                     largest?.let { "\$${it.bank.hex2()} · ${plannerBytes(it.largestAfter)}" } ?: "None",
                 )
             }
         }
         Text(
-            "Each LoROM bank is 32 KiB. Only source-declared free ranges and managed expanded banks are eligible. Total space may be fragmented; “largest block” is the biggest single allocation that currently fits.",
+            "Each LoROM bank is 32 KiB. Only source-declared free ranges and managed expanded banks are eligible. A request must fit in one block after alignment.",
             fontSize = fs.detail,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 7.dp),
@@ -114,7 +133,7 @@ internal fun AsmRomSpacePlannerCanvas(
                         selected = !showAllBanks,
                         onClick = { showAllBanks = false },
                         enabled = focusBanks.isNotEmpty(),
-                        label = { Text(if (planFits) "Plan activity" else "Available", fontSize = fs.detail) },
+                        label = { Text(if (planFits) "Plan activity" else if (failure != null) "Allowed" else "Available", fontSize = fs.detail) },
                         modifier = Modifier.testTag("asm-space-active-banks"),
                     )
                     Spacer(Modifier.width(5.dp))
@@ -135,7 +154,9 @@ internal fun AsmRomSpacePlannerCanvas(
                 } else {
                     LazyColumn(Modifier.fillMaxWidth().weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         items(displayedBanks, key = AsmRomSpaceBank::bank) { bank ->
-                            RomSpaceBankRow(bank, bank.bank == selectedBankId) { selectedBankId = bank.bank }
+                            RomSpaceBankRow(bank, capacities[bank.bank], bank.bank == selectedBankId) {
+                                selectedBankId = bank.bank
+                            }
                         }
                     }
                 }
@@ -146,20 +167,23 @@ internal fun AsmRomSpacePlannerCanvas(
                     Text("Select All to inspect available banks.", fontSize = fs.body)
                 }
             } else {
-                RomSpaceBankDetails(selectedBank, Modifier.weight(1f).fillMaxHeight())
+                RomSpaceBankDetails(selectedBank, capacities[selectedBank.bank], Modifier.weight(1f).fillMaxHeight())
             }
         }
     }
 }
 
 @Composable
-private fun RomSpaceBankRow(bank: AsmRomSpaceBank, selected: Boolean, onClick: () -> Unit) {
+private fun RomSpaceBankRow(
+    bank: AsmRomSpaceBank, capacity: RomSegmentBankCapacity?, selected: Boolean, onClick: () -> Unit,
+) {
     val fs = LocalEditorTheme.current.fontSize.value
+    val remaining = capacity?.totalBytes ?: bank.remainingAfter
     val ratio = if (bank.capacityBytes <= 0) 0f
-    else (bank.remainingAfter.toFloat() / bank.capacityBytes).coerceIn(0f, 1f)
+    else (remaining.toFloat() / bank.capacityBytes).coerceIn(0f, 1f)
     val accent = when {
-        bank.remainingAfter == 0 && bank.consumedBytes > 0 -> MaterialTheme.colorScheme.error
-        bank.remainingAfter in 1 until ROM_SPACE_LOW_BYTES -> MaterialTheme.colorScheme.tertiary
+        remaining == 0 && (capacity != null || bank.consumedBytes > 0) -> MaterialTheme.colorScheme.error
+        remaining in 1 until ROM_SPACE_LOW_BYTES -> MaterialTheme.colorScheme.tertiary
         else -> MaterialTheme.colorScheme.primary
     }
     Surface(
@@ -173,13 +197,17 @@ private fun RomSpaceBankRow(bank: AsmRomSpaceBank, selected: Boolean, onClick: (
                 Text("\$${bank.bank.hex2()}", fontFamily = FontFamily.Monospace, fontSize = fs.body,
                     fontWeight = FontWeight.SemiBold, modifier = Modifier.width(42.dp))
                 Text(
-                    "${plannerBytes(bank.capacityBytes)} · ${plannerBytes(bank.remainingAfter)} total · " +
-                        "${plannerBytes(bank.largestAfter)} largest",
+                    if (capacity != null) {
+                        "${plannerBytes(remaining)} compatible · ${plannerBytes(capacity.largestBytes)} largest aligned"
+                    } else {
+                        "${plannerBytes(bank.capacityBytes)} · ${plannerBytes(remaining)} total · " +
+                            "${plannerBytes(bank.largestAfter)} largest"
+                    },
                     fontFamily = FontFamily.Monospace,
                     fontSize = fs.detail,
                     modifier = Modifier.weight(1f),
                 )
-                if (bank.placements.isNotEmpty()) Text(
+                if (capacity == null && bank.placements.isNotEmpty()) Text(
                     "${bank.placements.size} placement${if (bank.placements.size == 1) "" else "s"}",
                     fontSize = fs.detail,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -194,7 +222,7 @@ private fun RomSpaceBankRow(bank: AsmRomSpaceBank, selected: Boolean, onClick: (
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun RomSpaceBankDetails(bank: AsmRomSpaceBank, modifier: Modifier = Modifier) {
+private fun RomSpaceBankDetails(bank: AsmRomSpaceBank, capacity: RomSegmentBankCapacity?, modifier: Modifier = Modifier) {
     val fs = LocalEditorTheme.current.fontSize.value
     val bankEnd = bank.pcStart + bank.capacityBytes
     Column(modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
@@ -231,6 +259,20 @@ private fun RomSpaceBankDetails(bank: AsmRomSpaceBank, modifier: Modifier = Modi
         }
         Divider()
         LazyColumn(Modifier.fillMaxWidth().weight(1f), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            if (capacity != null) {
+                item("failed-request") {
+                    Text("At failure · ${capacity.largestBytes} bytes largest aligned block · ${capacity.totalBytes} compatible",
+                        fontSize = fs.body, fontWeight = FontWeight.SemiBold)
+                    if (capacity.reservations.isNotEmpty()) {
+                        Text("Reservations at failure", fontSize = fs.detail)
+                    }
+                }
+                items(capacity.reservations) { allocation ->
+                    Text("${formatSnesAddress(allocation.snesAddress)} · ${allocation.size} bytes · " +
+                        "${allocation.request?.owner ?: "Unknown owner"} · ${allocation.request?.id ?: allocation.label}",
+                        fontSize = fs.detail)
+                }
+            }
             item("ranges-title") {
                 Text("Verified free-space blocks", fontSize = fs.body, fontWeight = FontWeight.SemiBold)
             }

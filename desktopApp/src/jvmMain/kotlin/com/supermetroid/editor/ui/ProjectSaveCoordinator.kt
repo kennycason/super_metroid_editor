@@ -317,6 +317,7 @@ internal class ProjectSaveCoordinator(private val editor: EditorState) {
                 report = snapshot.writeReport,
                 before = snapshot.before,
                 after = snapshot.current,
+                allocationFailure = snapshot.allocationFailure,
             )
         }
         return com.supermetroid.editor.asm.AsmRomPreviewBuild(

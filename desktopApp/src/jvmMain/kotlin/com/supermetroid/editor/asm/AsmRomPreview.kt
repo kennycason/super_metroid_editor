@@ -4,6 +4,7 @@ import com.supermetroid.editor.rom.RomWriteIntent
 import com.supermetroid.editor.rom.RomWriteKind
 import com.supermetroid.editor.rom.RomWritePlanReport
 import com.supermetroid.editor.rom.RomFreeSpaceSnapshot
+import com.supermetroid.editor.rom.RomSegmentFailure
 
 internal enum class AsmRomPreviewView(val title: String) {
     LOADED_ROM("Loaded ROM"),
@@ -63,7 +64,16 @@ internal data class AsmRomSpaceBank(
 internal data class AsmRomSpacePlan(
     val romBodySize: Int,
     val banks: List<AsmRomSpaceBank>,
+    val allocationFailure: RomSegmentFailure? = null,
 ) {
+    /** Include exhausted banks. Raw free space elsewhere may be unusable by this pointer. */
+    fun blockedBanks(): List<AsmRomSpaceBank> {
+        val failure = allocationFailure
+            ?: return banks.filter { it.remainingAfter > 0 }.sortedByDescending { it.largestAfter }
+        val byBank = banks.associateBy { it.bank }
+        return failure.banks.sortedByDescending { it.largestBytes }.mapNotNull { byBank[it.bank] }
+    }
+
     val placements: List<AsmRomSpacePlacement> get() = banks.flatMap(AsmRomSpaceBank::placements)
     val allocationBytes: Int get() = placements.sumOf(AsmRomSpacePlacement::size)
     val availableBefore: Int get() = banks.sumOf(AsmRomSpaceBank::availableBefore)
@@ -78,6 +88,7 @@ internal data class AsmRomSpacePlan(
             report: RomWritePlanReport,
             before: RomFreeSpaceSnapshot?,
             after: RomFreeSpaceSnapshot?,
+            allocationFailure: RomSegmentFailure? = null,
         ): AsmRomSpacePlan? {
             if (before == null || after == null || before.banks.isEmpty() || after.banks.isEmpty()) return null
             val beforeByBank = before.banks.associateBy { it.bank }
@@ -155,7 +166,7 @@ internal data class AsmRomSpacePlan(
                     },
                 )
             }.sortedBy(AsmRomSpaceBank::bank)
-            return AsmRomSpacePlan(bodySize, banks)
+            return AsmRomSpacePlan(bodySize, banks, allocationFailure)
         }
     }
 }

@@ -2,6 +2,8 @@ package com.supermetroid.editor.ui
 
 import com.supermetroid.editor.data.CommunitySamusSpriteSource
 import com.supermetroid.editor.data.CommunitySamusInjectionArtifact
+import com.supermetroid.editor.data.CustomAsmEntry
+import com.supermetroid.editor.rom.TestRomHelper
 import com.supermetroid.editor.data.PatchSortOrder
 import com.supermetroid.editor.data.ProjectPaths
 import com.supermetroid.editor.data.ProjectRomBuildMode
@@ -23,6 +25,29 @@ import org.junit.jupiter.api.Assertions.assertFalse
 class ProjectFileServiceTest {
     @TempDir
     lateinit var tempDir: File
+
+    @Test
+    fun `oversized segment reaches the failed planner with its owner and allowed bank intact`() {
+        val parser = TestRomHelper.requireRomParser()
+        val base = File(tempDir, "base.sfc").apply { writeBytes(parser.copyRomData()) }
+        val project = SmEditProject(base.path)
+        project.customAsm["DCFF:shotAi"] = CustomAsmEntry("EA ".repeat(0x8001))
+        val editor = EditorState().apply {
+            testMode = true
+            initForProject(File(tempDir, "blocked.smedit"), project)
+        }
+        val result = editor.buildRomPreview(parser)
+        assertNull(result.preview)
+        val plan = requireNotNull(result.spacePlan) { result.error.orEmpty() }
+        val failure = requireNotNull(plan.allocationFailure) { result.error.orEmpty() }
+        assertEquals("custom-asm:project", failure.request.owner)
+        assertEquals(0x8001, failure.request.size)
+        assertTrue(failure.exceedsBank)
+        assertEquals(listOf(0xA0), plan.blockedBanks().map { it.bank })
+        assertTrue(result.error.orEmpty().contains(failure.request.id))
+        assertTrue(parser.copyRomData().contentEquals(base.readBytes()))
+        assertTrue(tempDir.listFiles().orEmpty().none { it != base && it.extension in listOf("sfc", "smc", "ips") })
+    }
 
     @Test
     fun `saving omits empty rooms on disk without removing live undo identities`() {

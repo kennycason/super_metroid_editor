@@ -2639,7 +2639,7 @@ private fun AsmRomPreviewCanvas(state: AsmWorkspaceState, modifier: Modifier) {
                     Spacer(Modifier.height(8.dp))
                     Text(
                         if (state.romPreviewView == AsmRomPreviewView.SPACE) {
-                            "Build SMEDIT Result to validate allocations and inspect remaining contiguous ROM space. The planner never writes a ROM."
+                            state.error ?: "Build SMEDIT Result to validate allocations and inspect remaining contiguous ROM space. The planner never writes a ROM."
                         } else {
                             "Build SMEDIT Result to compare the ROM you opened with the fully validated bytes SMEDIT would export. The preview never writes a ROM."
                         },

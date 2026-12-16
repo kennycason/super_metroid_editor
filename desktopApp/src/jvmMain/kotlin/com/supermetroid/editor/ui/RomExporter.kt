@@ -13,6 +13,8 @@ import com.supermetroid.editor.data.declaresSharedRomWrite
 import com.supermetroid.editor.data.enabledPatchVariantConflicts
 import com.supermetroid.editor.data.enabledPatchIncompatibilities
 import com.supermetroid.editor.data.withVanillaHexPatchPreconditions
+import com.supermetroid.editor.rom.RomSegmentAllocationException
+import com.supermetroid.editor.rom.RomSegmentFailure
 import com.supermetroid.editor.rom.BossSpriteExportSafety
 import com.supermetroid.editor.rom.BabyMetroidPatch
 import com.supermetroid.editor.rom.CommunitySamusSourceCodec
@@ -239,6 +241,7 @@ internal data class RomSpaceBuildSnapshot(
     val romBodySize: Int,
     val before: RomFreeSpaceSnapshot,
     val current: RomFreeSpaceSnapshot,
+    val allocationFailure: RomSegmentFailure?,
     val writeReport: RomWritePlanReport,
 )
 
@@ -532,6 +535,7 @@ internal class RomExporter(
         }
         val allocatorBanks = List((exportBase.size - headerSize) / 0x8000) { 0x80 + it }
         val romSpaceBefore = segmentRegistry.baselineSnapshot(allocatorBanks)
+        var allocationFailure: RomSegmentFailure? = null
         try {
         val roomsPatched = mutableSetOf<String>()
         var newRoomIds = compiledAsmBase?.generatedNewRoomIds.orEmpty()
@@ -750,12 +754,9 @@ internal class RomExporter(
             )
             freeSpaceAllocator.requireTypedReservations()
             writePlan.requirePreassembledWritesConsumed()
-        } catch (e: RomWritePlanException) {
-            val message = "Export failed safely: ${e.message}"
-            onLog("ERROR: $message")
-            onStatus(message)
-            return null
         } catch (e: Exception) {
+            allocationFailure = generateSequence<Throwable>(e) { it.cause }
+                .filterIsInstance<RomSegmentAllocationException>().firstOrNull()?.failure
             val message = "Export failed safely: ${e.message ?: e::class.simpleName}"
             onLog("ERROR: $message")
             onStatus(message)
@@ -904,6 +905,7 @@ internal class RomExporter(
                     romBodySize = exportBase.size - headerSize,
                     before = romSpaceBefore,
                     current = freeSpaceAllocator.snapshot(allocatorBanks),
+                    allocationFailure = allocationFailure,
                     writeReport = writePlan.report(),
                 ),
             )

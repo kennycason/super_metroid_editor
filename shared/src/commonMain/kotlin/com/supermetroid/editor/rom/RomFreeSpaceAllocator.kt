@@ -457,7 +457,7 @@ class RomFreeSpaceAllocator(
         if (usesVerifiedRanges(bank)) {
             val segment = verifiedSegments(bank).firstOrNull { range ->
                 val start = alignUp(range.pcStart, alignment)
-                start + size <= range.pcEndExclusive
+                size <= range.pcEndExclusive - start
             } ?: return null
             val pcOffset = alignUp(segment.pcStart, alignment)
             return RomAllocation(
@@ -583,8 +583,12 @@ class RomFreeSpaceAllocator(
         val relative = value - pcAlignmentOrigin
         require(relative >= 0) { "ROM offset precedes its alignment origin" }
         val remainder = relative % alignment
-        return if (remainder == 0) value else value + (alignment - remainder)
+        if (remainder == 0) return value
+        val padding = alignment - remainder
+        return if (padding > Int.MAX_VALUE - value) Int.MAX_VALUE else value + padding
     }
+
+    internal fun alignedSnesStart(start: Int, alignment: Int): Int = pcToSnes(alignUp(start, alignment))
 
     internal fun alignedCapacity(start: Int, endExclusive: Int, alignment: Int): Int =
         (endExclusive - alignUp(start, alignment)).coerceAtLeast(0)
