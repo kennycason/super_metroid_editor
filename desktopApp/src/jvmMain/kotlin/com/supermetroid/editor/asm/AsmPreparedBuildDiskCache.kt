@@ -32,7 +32,7 @@ import java.util.UUID
  */
 internal object AsmPreparedBuildDiskCache {
     private const val MAGIC = 0x534D4143 // SMAC
-    private const val VERSION = 1
+    private const val VERSION = 2
     private const val MAX_FILE_BYTES = 128 * 1024 * 1024
     private const val MAX_ROM_BYTES = 5 * 1024 * 1024
     private const val MAX_COLLECTION = 1_000_000
@@ -180,6 +180,7 @@ internal object AsmPreparedBuildDiskCache {
         }
         writeStringSet(base.generatedRoomIds)
         writeStringIntMap(base.generatedNewRoomIds)
+        writeMap(base.generatedStateOrder, { writeInt(it) }, { writeStringList(it) })
         writeString(base.generatedRoomSource)
         writeList(base.generatedPatchClaims) { claim ->
             writeString(claim.owner); writeString(claim.label); writeInt(claim.pcOffset); writeByteArray(claim.bytes)
@@ -226,6 +227,7 @@ internal object AsmPreparedBuildDiskCache {
             },
             generatedRoomIds = readStringSet(),
             generatedNewRoomIds = readStringIntMap(),
+            generatedStateOrder = readMap({ readInt() }, { readStringList() }),
             generatedRoomSource = readString(),
             generatedPatchClaims = readList {
                 AsmGeneratedPatchClaim(readString(), readString(), readInt(), readByteArray(MAX_ROM_BYTES))

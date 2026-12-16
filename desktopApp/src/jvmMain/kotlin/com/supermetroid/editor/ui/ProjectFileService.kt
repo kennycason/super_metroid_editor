@@ -124,19 +124,23 @@ internal object ProjectFileService {
         projectFilePath: String = "",
     ): String? = export(project, romParser, onLog, onStatus, projectFilePath, includeIps = true)
 
-    private fun export(
+    internal fun export(
         project: SmEditProject,
         romParser: RomParser,
         onLog: (String) -> Unit,
         onStatus: (String) -> Unit,
         projectFilePath: String,
         includeIps: Boolean,
+        onPublished: (RomBuildResult) -> Unit = {},
     ): String? = withBuildFailureReport(project, projectFilePath, onLog, onStatus, "Export failed safely") { status ->
         val (buildProject, compiledAsmBase) = prepareBuildBase(project, projectFilePath, romParser, onLog, status)
         val exporter = RomExporter(buildProject, romParser, onLog, status, compiledAsmBase = compiledAsmBase, projectFilePath = projectFilePath)
         val built = exporter.build()
         exporter.export(built, includeIps).also { path ->
-            if (path != null && built != null) publishRoomData(project, projectFilePath, romParser, built, onLog)
+            if (path != null && built != null) {
+                publishRoomData(project, projectFilePath, romParser, built, onLog)
+                onPublished(built)
+            }
         }
     }
 
@@ -665,6 +669,7 @@ internal object ProjectFileService {
             com.supermetroid.editor.asm.validateProjectRoomSeedAnchors(project,
                 AsmWlaSymbolParser.parse(materializedCompile.compilerSymbols.toString(Charsets.UTF_8)).labels, linkedCatalog.symbols, linkedCatalog.originalText)
             materializedCompile.copy(
+                generatedStateOrder = sourceSelectors.mapValues { it.value.order.toList() },
                 compilerOutput = (initial.compilerOutput + materializedCompile.compilerOutput).distinct(),
                 expectedFinalParitySha256 = asmGeneratedParitySha256(planned.resultRom),
                 expectedFinalRomBytes = planned.resultRom.copyOf(),

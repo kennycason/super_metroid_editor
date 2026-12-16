@@ -71,6 +71,8 @@ internal data class AsmCompiledBuildBase(
     val generatedRoomClaims: List<AsmGeneratedRoomClaim> = emptyList(),
     val generatedRoomIds: Set<String> = emptySet(),
     val generatedNewRoomIds: Map<String, Int> = emptyMap(),
+    /** Stable state identities in the actual selector order, keyed by project preview or native ID. */
+    val generatedStateOrder: Map<Int, List<String>> = emptyMap(),
     val generatedRoomSource: String = "",
     val generatedPatchClaims: List<AsmGeneratedPatchClaim> = emptyList(),
     /** Exact visual/export writes already compiled through generated source. */
@@ -114,6 +116,7 @@ internal fun AsmCompiledBuildBase.copyForReuse(): AsmCompiledBuildBase = copy(
     generatedRoomClaims = generatedRoomClaims.map { it.copy(bytes = it.bytes.copyOf()) },
     generatedRoomIds = generatedRoomIds.toSet(),
     generatedNewRoomIds = generatedNewRoomIds.toMap(),
+    generatedStateOrder = generatedStateOrder.mapValues { it.value.toList() },
     generatedPatchClaims = generatedPatchClaims.map { it.copy(bytes = it.bytes.copyOf()) },
     preassembledAssetWrites = preassembledAssetWrites.map { intent ->
         intent.copy(bytes = intent.bytes.toList(), expectedBefore = intent.expectedBefore?.toList())

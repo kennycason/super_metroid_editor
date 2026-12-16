@@ -48,7 +48,6 @@ import com.supermetroid.editor.data.LibraryBackgroundEdits
 import com.supermetroid.editor.data.LibraryBackgroundState
 import com.supermetroid.editor.data.EmbeddedLayer2Change
 import com.supermetroid.editor.rom.EditableLibraryBackground
-import com.supermetroid.editor.asm.publishSourceModelChanges
 import com.supermetroid.editor.rom.withFxChange
 import com.supermetroid.editor.rom.emptyDefaultFxEntry
 import com.supermetroid.editor.rom.CinematicMapAssets
@@ -109,7 +108,6 @@ import com.supermetroid.editor.data.ProjectNewRoomOrigin
 import com.supermetroid.editor.data.ProjectNewRoomState
 import com.supermetroid.editor.data.ProjectPlmEntry
 import com.supermetroid.editor.data.ProjectCreditsGroup
-import com.supermetroid.editor.data.IntroImageSource
 import com.supermetroid.editor.data.IntroScene
 import com.supermetroid.editor.data.IntroSceneLayout
 import com.supermetroid.editor.data.RoomInfo
@@ -117,7 +115,6 @@ import com.supermetroid.editor.data.RoomRepository
 import com.supermetroid.editor.procgen.BiomeGenerator
 import com.supermetroid.editor.procgen.BiomeGenerationOptions
 import com.supermetroid.editor.procgen.BiomeGenerationRect
-import com.supermetroid.editor.procgen.BiomeRoomEligibility
 import com.supermetroid.editor.procgen.BiomeRules
 import com.supermetroid.editor.procgen.BiomeSafetyMask
 import com.supermetroid.editor.procgen.BiomeTheme
@@ -127,15 +124,11 @@ import com.supermetroid.editor.procgen.LearnedRoomProposalProcessor
 import com.supermetroid.editor.procgen.PreparedLearnedRoomCandidate
 import com.supermetroid.editor.procgen.TilesetProfile
 import com.supermetroid.editor.procgen.TilesetProfileCache
-import com.supermetroid.editor.rom.LZ5Compressor
 import com.supermetroid.editor.rom.NativeSpriteAssets
 import com.supermetroid.editor.rom.MinimapData
 import com.supermetroid.editor.rom.MapStationData
 import com.supermetroid.editor.rom.PaletteEffects
-import com.supermetroid.editor.rom.NspcRenderer
-import com.supermetroid.editor.rom.NspcSequence
 import com.supermetroid.editor.rom.RomConstants
-import com.supermetroid.editor.rom.RomFreeSpaceAllocator
 import com.supermetroid.editor.rom.RomParser
 import com.supermetroid.editor.rom.BeamAmmoPatch
 import com.supermetroid.editor.rom.LongBeamPatch
@@ -170,48 +163,15 @@ import com.supermetroid.editor.rom.toUnsigned16
 import io.github.oshai.kotlinlogging.KotlinLogging
 import java.io.File
 import java.util.Base64
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.yield
 
 private val editorStateLog = KotlinLogging.logger {}
 
-private fun editorLog(message: Any? = "") {
+internal fun editorLog(message: Any? = "") {
     val text = message?.toString() ?: ""
     when {
         text.startsWith("ERROR") || text.contains(" ERROR:") -> editorStateLog.error { text }
         text.startsWith("WARN") || text.contains(" WARN:") -> editorStateLog.warn { text }
         else -> editorStateLog.info { text }
-    }
-}
-
-/**
- * Run synchronous build work on a worker thread while delivering ordered
- * progress messages on the caller's coroutine context. Compose Desktop uses
- * its own AWT dispatcher and does not necessarily install Dispatchers.Main.
- */
-internal suspend fun <T> runBackgroundBuildWithProgress(
-    onProgress: (String) -> Unit,
-    work: ((String) -> Unit) -> T,
-): T = coroutineScope {
-    val updates = Channel<String>(Channel.UNLIMITED)
-    val reporter = launch {
-        for (message in updates) onProgress(message)
-    }
-    try {
-        val result = withContext(Dispatchers.Default) {
-            work { message -> updates.trySend(message).getOrThrow() }
-        }
-        updates.close()
-        reporter.join()
-        result
-    } finally {
-        updates.close()
     }
 }
 
@@ -441,29 +401,6 @@ internal data class DoorCapPlacement(
     val snappedToDoorway: Boolean,
 )
 
-enum class LayoutEditScope {
-    THIS_STATE,
-    ALL_SHARING_STATES,
-}
-
-data class LayoutEditingContext(
-    val roomId: Int,
-    val stateId: String,
-    val stateName: String,
-    val resourceId: String,
-    val allStateIds: List<String>,
-    val allStateNames: List<String>,
-    val sharingStateIds: List<String>,
-    val sharingStateNames: List<String>,
-    val scope: LayoutEditScope?,
-    val hasResourceEdits: Boolean,
-    val hasLegacyPrivateEdits: Boolean,
-) {
-    val sharingStateCount: Int get() = sharingStateIds.size
-    val isShared: Boolean get() = sharingStateCount > 1
-    val requiresScopeChoice: Boolean get() = sharingStateCount > 1 && scope == null
-}
-
 // ─── Editor State ───────────────────────────────────────────────
 
 private data class ItemScopeSnapshot(
@@ -589,10 +526,8 @@ class EditorState(
     )
     private var pendingSourcePattern: SourcePatternStroke? = null
     private val itemScopeSnapshots = java.util.IdentityHashMap<EditOperation, ItemScopeUndo>()
-    private val layoutEditScopes = mutableMapOf<String, LayoutEditScope>()
-    private var pendingLayoutEditAction: (() -> Unit)? = null
-    var pendingLayoutEditScope by mutableStateOf<LayoutEditingContext?>(null)
-        private set
+    private val layouts = RoomLayoutEditSession()
+    val pendingLayoutEditScope get() = layouts.pending
 
     var project by mutableStateOf(SmEditProject(romPath = ""))
         private set
@@ -652,18 +587,16 @@ class EditorState(
     private val plmEditScopeOverrides = mutableStateMapOf<String, ItemStateScope>()
     private var currentRomParser: RomParser? = null
     internal val roomSourceParser: RomParser? get() = currentRomParser
-    private var dirtyValue by mutableStateOf(false)
-    private var projectDirtyRevision = 0L
+    private val saves = ProjectSaveCoordinator(this)
+    internal val sourceWorkspace get() = asmSourceWorkspace
+    internal val lastLayoutBuild get() = saves.lastBuild
+    internal val currentBuildStamp get() = saves.buildStamp
+    internal fun buildSourceParser(fallback: RomParser): RomParser =
+        sourceRomData?.let { RomParser(it.copyOf(), sourceRoomCatalog) } ?: fallback
     var dirty: Boolean
-        get() = dirtyValue
-        private set(value) {
-            if (value) projectDirtyRevision++
-            dirtyValue = value
-            asmSourceWorkspace?.observeProjectRevision(projectDirtyRevision)
-        }
-    var projectSaveInProgress by mutableStateOf(false)
-        private set
-    private val projectSaveMutex = Mutex()
+        get() = saves.dirty
+        private set(value) = saves.recordDirty(value)
+    val projectSaveInProgress get() = saves.projectSaveInProgress
 
     /** Monotonic counter incremented each time any room is edited. */
     private var _editCounter = 0L
@@ -781,8 +714,7 @@ class EditorState(
         project.asmWorkspace.debugWatches.addAll(watches)
         // Watches must participate in save-race detection without making ROM
         // previews, symbols, or source builds stale: they cannot affect bytes.
-        projectDirtyRevision++
-        dirtyValue = true
+        saves.recordDirty(true, affectsBuild = false)
         return true
     }
 
@@ -827,7 +759,7 @@ class EditorState(
     internal fun attachAsmWorkspaceState(workspace: AsmWorkspaceState) {
         if (asmSourceWorkspace === workspace) return
         asmSourceWorkspace = workspace
-        workspace.observeProjectRevision(projectDirtyRevision)
+        workspace.observeProjectRevision(saves.revisionNumber)
         invalidateAsmTilesetState()
     }
 
@@ -1131,20 +1063,12 @@ class EditorState(
         statusMessage.startsWith("Object edit blocked", ignoreCase = true)
 
     /** Long-running ROM build state stays visible instead of expiring like a transient status. */
-    var romBuildInProgress by mutableStateOf(false)
-        private set
-    var romBuildStatus by mutableStateOf("")
-        private set
+    val romBuildInProgress get() = saves.romBuildInProgress
+    val romBuildStatus get() = saves.romBuildStatus
 
     fun postStatus(msg: String) {
         statusMessage = msg
         statusMessageTimestamp = System.currentTimeMillis()
-    }
-
-    private fun reportRomBuildStatus(message: String, onProgress: (String) -> Unit) {
-        romBuildStatus = message
-        postStatus(message)
-        onProgress(message)
     }
 
     /** TileGraphics for rendering brush preview. Set when room loads. */
@@ -6780,8 +6704,8 @@ class EditorState(
     // ─── Project lifecycle ──────────────────────────────────────
 
     internal fun initForProject(file: File, loaded: SmEditProject) {
-        layoutEditScopes.clear()
-        dismissPendingLayoutEditScope()
+        saves.resetBuildHistory()
+        layouts.reset()
         sourceRomData = null
         sourceRoomCatalog = null
         projectRoomWorkspaceParser = null
@@ -6803,6 +6727,8 @@ class EditorState(
     }
 
     fun initForReadOnlyRom(romPath: String) {
+        saves.resetBuildHistory()
+        layouts.reset()
         sourceRomData = null
         sourceRoomCatalog = null
         projectRoomWorkspaceParser = null
@@ -7566,6 +7492,7 @@ class EditorState(
     }
 
     fun loadRoom(roomId: Int, romParser: RomParser, room: com.supermetroid.editor.data.Room) {
+        dismissPendingLayoutEditScope()
         asmPlmSourceBridge?.selectors?.refreshAll()
         asmPlmSourceBridge?.properties?.refreshAll()
         asmPlmSourceBridge?.doors?.refreshAll()
@@ -7719,17 +7646,6 @@ class EditorState(
         roomEdits?.stateEditsForId(currentStateId)
             ?: roomEdits?.stateEditsForSourceIndex(currentStateIndex)
 
-    private fun layoutScopeKey(roomId: Int, resourceId: String): String = "$roomId:$resourceId"
-
-    private fun levelResourceOwner(roomEdits: RoomEdits, state: RoomStateEdits): RoomStateEdits =
-        if (!state.levelResourceChanged) {
-            state
-        } else {
-            roomEdits.states.firstOrNull { candidate ->
-                candidate.resources.level == state.resources.level && !candidate.levelResourceChanged
-            } ?: state
-        }
-
     fun currentLayoutEditingContext(): LayoutEditingContext? {
         val parser = currentRomParser ?: return null
         if (currentRoomId == 0) return null
@@ -7737,61 +7653,27 @@ class EditorState(
         if (romHasOpaqueSelectors && roomEdits.states.isEmpty()) return null
         roomEdits.ensureStateManifest(parser)
         val state = selectedStateEdits(roomEdits) ?: return null
-        val resourceId = state.resources.level
-        val sharingStates = roomEdits.states.filter { it.resources.level == resourceId }
-        val resourceOperations = roomEdits.levelResourceOperations[resourceId].orEmpty()
-        val explicitScope = layoutEditScopes[layoutScopeKey(currentRoomId, resourceId)]
-        val inferredScope = when {
-            sharingStates.size <= 1 -> LayoutEditScope.THIS_STATE
-            explicitScope == LayoutEditScope.ALL_SHARING_STATES -> explicitScope
-            resourceOperations.any { it.edits.isNotEmpty() } -> LayoutEditScope.ALL_SHARING_STATES
-            else -> null
-        }
-        return LayoutEditingContext(
-            roomId = currentRoomId,
-            stateId = state.id,
-            stateName = stateDisplayName(state),
-            resourceId = resourceId,
-            allStateIds = roomEdits.states.map { it.id },
-            allStateNames = roomEdits.states.map(::stateDisplayName),
-            sharingStateIds = sharingStates.map { it.id },
-            sharingStateNames = sharingStates.map(::stateDisplayName),
-            scope = inferredScope,
-            hasResourceEdits = hasManagedLayouts() || resourceId in roomEdits.embeddedLayer2Overrides || resourceOperations.any { it.edits.isNotEmpty() },
-            hasLegacyPrivateEdits = state.operations.any { it.edits.isNotEmpty() },
-        )
+        return layouts.context(roomEdits, state, ::stateDisplayName)
     }
 
-    /** Acknowledge shared editing or explicitly fork the active state's complete layout. */
     fun setCurrentLayoutEditScope(scope: LayoutEditScope) {
         val context = currentLayoutEditingContext() ?: return
         if (scope == LayoutEditScope.THIS_STATE) {
             currentRomParser?.let { makeCurrentLayoutUnique(it) }
         } else {
-            layoutEditScopes[layoutScopeKey(context.roomId, context.resourceId)] = scope
-            pendingLayoutEditScope = null
+            layouts.rememberScope(context.roomId, context.resourceId, scope)
+            dismissPendingLayoutEditScope()
             editVersion++
         }
     }
 
     fun resolvePendingLayoutEditScope(scope: LayoutEditScope) {
-        val prompt = pendingLayoutEditScope ?: return
-        val action = pendingLayoutEditAction
-        pendingLayoutEditScope = null
-        pendingLayoutEditAction = null
-        if (scope == LayoutEditScope.THIS_STATE) {
-            currentRomParser?.let { makeCurrentLayoutUnique(it) }
-        } else {
-            layoutEditScopes[layoutScopeKey(prompt.roomId, prompt.resourceId)] = scope
-        }
-        action?.invoke()
+        val context = currentLayoutEditingContext() ?: return dismissPendingLayoutEditScope()
+        layouts.resolve(context, scope) { currentRomParser?.let(::makeCurrentLayoutUnique) == true }
         editVersion++
     }
 
-    fun dismissPendingLayoutEditScope() {
-        pendingLayoutEditScope = null
-        pendingLayoutEditAction = null
-    }
+    fun dismissPendingLayoutEditScope() = layouts.dismiss()
 
     /**
      * Queue the first direct edit until the user acknowledges that the complete
@@ -7816,8 +7698,7 @@ class EditorState(
         }
         val context = currentLayoutEditingContext() ?: return true
         if (!context.requiresScopeChoice) return true
-        if (pendingLayoutEditAction == null) pendingLayoutEditAction = action
-        pendingLayoutEditScope = context
+        layouts.queue(context, action)
         return false
     }
 
@@ -7908,83 +7789,8 @@ class EditorState(
             val resource = view.resource ?: return null
             return if (prospectiveLayoutEdits.isEmpty()) resource.bytes() else resource.edited(prospectiveLayoutEdits).bytes()
         }
-        val room = romParser.readRoomHeader(roomEdits.roomId) ?: return null
-        val runtimeStates = romParser.parseRoomStatesWithData(roomEdits.roomId)
-        if (runtimeStates.getOrNull(state.baseSourceStateIndex() ?: return null) == null) return null
-        val levelOwner = if (followLinkedResource) levelResourceOwner(roomEdits, state) else state
-        val sourceIndex = levelOwner.baseSourceStateIndex() ?: return null
-        val levelRuntimeState = runtimeStates.getOrNull(sourceIndex) ?: return null
-        val effectiveWidth = roomEdits.effectiveHeaderChange?.width ?: room.width
-        val effectiveHeight = roomEdits.effectiveHeaderChange?.height ?: room.height
-        val levelPtr = levelRuntimeState.levelDataPtr.takeIf { it != 0 } ?: room.levelDataPtr
-        var data = romParser.decompressLZ2(levelPtr)
-        if (effectiveWidth != room.width || effectiveHeight != room.height) {
-            data = resizeLevelData(data, room.width, room.height, effectiveWidth, effectiveHeight)
-        } else {
-            data = data.copyOf()
-        }
-        val visibleBlocks = effectiveWidth * effectiveHeight * 256
-        if (embeddedLayer2 == true) data = withEmbeddedLayer2(data, visibleBlocks, true)
-        fun applyOperations(operations: List<EditOperation>) {
-            val blocksWide = effectiveWidth * 16
-            val blocksTall = effectiveHeight * 16
-            val totalBlocks = blocksWide * blocksTall
-            if (data.size < 2) return
-            val layer1Size = (data[0].toInt() and 0xFF) or ((data[1].toInt() and 0xFF) shl 8)
-            val layer2Start = embeddedLayer2StartOffset(data, totalBlocks)
-            for (operation in operations) for (edit in operation.edits) {
-                if (edit.blockX !in 0 until blocksWide || edit.blockY !in 0 until blocksTall) continue
-                val index = edit.blockY * blocksWide + edit.blockX
-                if (edit.layer == TILE_EDIT_LAYER_2) {
-                    if (layer2Start == null) continue
-                    val offset = layer2Start + index * 2
-                    data[offset] = (edit.newBlockWord and 0xFF).toByte()
-                    data[offset + 1] = ((edit.newBlockWord ushr 8) and 0xFF).toByte()
-                } else {
-                    val wordOffset = 2 + index * 2
-                    val btsOffset = 2 + layer1Size + index
-                    if (wordOffset + 1 >= data.size || btsOffset >= data.size) continue
-                    data[wordOffset] = (edit.newBlockWord and 0xFF).toByte()
-                    data[wordOffset + 1] = ((edit.newBlockWord ushr 8) and 0xFF).toByte()
-                    data[btsOffset] = edit.newBts.toByte()
-                }
-            }
-        }
-        applyOperations(roomEdits.operations)
-        if (includeSharedOperations) {
-            applyOperations(roomEdits.levelResourceOperations[state.resources.level].orEmpty())
-        }
-        if (prospectiveLayoutEdits.isNotEmpty()) applyOperations(listOf(EditOperation("Pattern preview", prospectiveLayoutEdits)))
-        if (includeStateOperations) applyOperations(state.operations)
-        return if (embeddedLayer2 == false) withEmbeddedLayer2(data, visibleBlocks, false) else data
-    }
-
-    private fun levelWordAt(
-        data: ByteArray,
-        blockX: Int,
-        blockY: Int,
-        layer: Int,
-        blocksWide: Int,
-        blocksTall: Int,
-    ): Int? {
-        if (blockX !in 0 until blocksWide || blockY !in 0 until blocksTall || data.size < 2) return null
-        val index = blockY * blocksWide + blockX
-        val offset = if (layer == TILE_EDIT_LAYER_2) {
-            val start = embeddedLayer2StartOffset(data, blocksWide * blocksTall) ?: return null
-            start + index * 2
-        } else {
-            2 + index * 2
-        }
-        if (offset + 1 >= data.size) return null
-        return (data[offset].toInt() and 0xFF) or ((data[offset + 1].toInt() and 0xFF) shl 8)
-    }
-
-    private fun levelBtsAt(data: ByteArray, blockX: Int, blockY: Int, blocksWide: Int): Int? {
-        if (blockX < 0 || blockY < 0 || blockX >= blocksWide || data.size < 2) return null
-        val layer1Size = (data[0].toInt() and 0xFF) or ((data[1].toInt() and 0xFF) shl 8)
-        val offset = 2 + layer1Size + blockY * blocksWide + blockX
-        if (offset !in data.indices) return null
-        return data[offset].toInt() and 0xFF
+        return effectiveVisualLevelData(roomEdits, state, romParser, followLinkedResource,
+            includeSharedOperations, includeStateOperations, prospectiveLayoutEdits, embeddedLayer2)
     }
 
     internal fun buildLevelDataDiff(
@@ -8171,7 +7977,7 @@ class EditorState(
         if (!runCatching { makeLayoutUniqueForState(roomEdits, state, romParser) }.getOrElse {
                 postStatus("Layout fork blocked: ${it.message}"); false
             }) return false
-        layoutEditScopes[layoutScopeKey(currentRoomId, state.resources.level)] = LayoutEditScope.THIS_STATE
+        layouts.rememberScope(currentRoomId, state.resources.level, LayoutEditScope.THIS_STATE)
         switchRoomState(state.id, romParser)
         editVersion++
         return true
@@ -8273,7 +8079,7 @@ class EditorState(
         val removed = roomEdits.levelResourceOperations.remove(state.resources.level)?.isNotEmpty() == true
         val restoredBg = roomEdits.embeddedLayer2Overrides.remove(state.resources.level) != null
         if (!removed && !restoredBg) return false
-        layoutEditScopes.remove(layoutScopeKey(currentRoomId, state.resources.level))
+        layouts.forget(currentRoomId, state.resources.level)
         dirty = true
         switchRoomState(state.id, romParser)
         editVersion++
@@ -8294,7 +8100,7 @@ class EditorState(
                 require(matchesRoomSourceContext(bridge.catalog.parser) && currentRomParser === romParser) { "The room ROM changed; reopen its layout." }
                 bridge.layouts.changeLink(currentRoomId, target.id, source.resources.level, clone = false)
                 switchRoomState(target.id, romParser)
-                layoutEditScopes[layoutScopeKey(currentRoomId, source.resources.level)] = LayoutEditScope.ALL_SHARING_STATES
+                layouts.rememberScope(currentRoomId, source.resources.level, LayoutEditScope.ALL_SHARING_STATES)
                 dirty = true; editVersion++
                 true
             }.getOrElse { postStatus("Layout sharing blocked: ${it.message}"); false }
@@ -8343,10 +8149,9 @@ class EditorState(
         target.resources = target.resources.copy(level = destinationResourceId)
         target.levelResourceChanged = true
         pruneUnusedLevelResources(roomEdits)
-        layoutEditScopes[layoutScopeKey(currentRoomId, destinationResourceId)] = LayoutEditScope.ALL_SHARING_STATES
+        layouts.rememberScope(currentRoomId, destinationResourceId, LayoutEditScope.ALL_SHARING_STATES)
         dirty = true
         switchRoomState(target.id, romParser)
-        layoutEditScopes[layoutScopeKey(currentRoomId, destinationResourceId)] = LayoutEditScope.ALL_SHARING_STATES
         editVersion++
         return true
     }
@@ -8357,7 +8162,7 @@ class EditorState(
         val roomEdits = project.getOrCreateRoom(currentRoomId)
         val removed = roomEdits.levelResourceOperations.remove(context.resourceId)?.isNotEmpty() == true
         if (!removed) return false
-        layoutEditScopes.remove(layoutScopeKey(currentRoomId, context.resourceId))
+        layouts.forget(currentRoomId, context.resourceId)
         dirty = true
         switchRoomState(context.stateId, romParser)
         editVersion++
@@ -12441,7 +12246,7 @@ class EditorState(
         val oldLevel = roomEdits.states.firstOrNull { it.id == stateId }?.resources?.level
         val next = deleteRoomStateModel(roomEdits, stateId, romParser)
         if (oldLevel != null && roomEdits.states.none { it.resources.level == oldLevel }) {
-            layoutEditScopes.remove(layoutScopeKey(currentRoomId, oldLevel))
+            layouts.forget(currentRoomId, oldLevel)
         }
         dirty = true; editVersion++
         return next
@@ -14407,256 +14212,23 @@ class EditorState(
         )
     }
 
-    /** Synchronous callers cannot wait on the UI coroutine that owns an in-flight save.
-     * UI actions use saveProjectAsync to queue behind it. */
-    fun saveProject(romParser: RomParser? = null): Boolean {
-        if (!projectSaveMutex.tryLock()) {
-            postStatus("Save in progress. Retry when it completes.")
-            return false
-        }
-        return try {
-            saveProjectNow(romParser)
-        } finally {
-            projectSaveMutex.unlock()
-        }
-    }
+    fun saveProject(romParser: RomParser? = null) = saves.saveProject(romParser)
 
-    private fun saveProjectNow(romParser: RomParser?): Boolean {
-        // Saving must capture the same deterministic patch catalog hydration
-        // that a following Build/preview/export will use. Otherwise Save can
-        // clear dirty state and the next build can immediately mutate the live
-        // project back to Save*.
-        seedDefaultPatches(forceRefreshBundled = true)
-        val saved = ProjectFileService.saveProject(
-            project = project,
-            projectFilePath = projectFilePath,
-            romParser = romParser,
-            savePatternLibrary = !testMode,
-            onLog = ::editorLog,
-        )
-        if (saved) {
-            dirty = false
-            postStatus("Project saved: $projectFilePath")
-        } else {
-            postStatus("Save failed")
-        }
-        return saved
-    }
-
-    /** Save a detached project snapshot without blocking the editor. Source auto-save skips optional
-     * PNG/pattern exports; explicit Project Save supplies those options to preserve its workflow. */
     internal suspend fun saveProjectAsync(
         romParser: RomParser? = null,
         savePatternLibrary: Boolean = false,
-        persist: suspend (String, String) -> Boolean = { text, path ->
-            withContext(Dispatchers.IO) {
-                ProjectFileService.saveSerializedProject(text, path, ::editorLog, romParser, savePatternLibrary && !testMode)
-            }
-        },
-    ): Boolean {
-        val owner = project
-        val path = projectFilePath
-        if (path.isBlank()) return false
-        return projectSaveMutex.withLock {
-            if (project !== owner || projectFilePath != path) return@withLock false
-            projectSaveInProgress = true
-            try {
-                // Project load already hydrates the catalog. An ASM text save does not require a
-                // forced ZIP reload/hash comparison of every bundled patch.
-                seedDefaultPatches(forceRefreshBundled = savePatternLibrary)
-                val revision = projectDirtyRevision
-                val text = ProjectFileService.serializeProject(owner)
-                val saved = persist(text, path)
-                if (project === owner && projectFilePath == path) {
-                    val current = projectDirtyRevision == revision
-                    if (saved && current) dirty = false
-                    postStatus(when {
-                        !saved -> "Save failed"
-                        !current -> "Snapshot saved. Newer edits are still unsaved."
-                        else -> "Project saved: $path"
-                    })
-                }
-                saved && project === owner && projectFilePath == path
-            } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                throw cancelled
-            } catch (problem: Exception) {
-                if (project === owner && projectFilePath == path) postStatus("Save failed: ${problem.message}")
-                false
-            } finally {
-                projectSaveInProgress = false
-            }
-        }
-    }
+        persist: (suspend (String, String) -> Boolean)? = null,
+    ) = saves.saveProjectAsync(romParser, savePatternLibrary, persist)
 
-    // ─── Export: patch ROM ──────────────────────────────────────
-
-    private fun sourcesReadyToExport(): Boolean {
-        if (asmSourceWorkspace?.unsavedSourceFileIds.isNullOrEmpty()) return true
-        postStatus("Save pending ASM source changes before building.")
-        return false
-    }
-
-    fun exportToRom(romParser: RomParser): String? {
-        seedDefaultPatches(forceRefreshBundled = true)
-        if (project.romPath.isEmpty()) return null
-        if (!sourcesReadyToExport() || !saveProject(romParser)) return null
-        val sourceParser = sourceRomData?.let { RomParser(it.copyOf(), sourceRoomCatalog) } ?: romParser
-        return ProjectFileService.exportToRom(
-            project,
-            sourceParser,
-            ::editorLog,
-            ::postStatus,
-            projectFilePath,
-        )
-    }
-
-    suspend fun exportToRomAsync(
-        romParser: RomParser,
-        onProgress: (String) -> Unit = {},
-    ): String? = exportProjectAsync(romParser, ips = false, onProgress)
-
-    internal suspend fun exportToIpsAsync(romParser: RomParser): String? =
-        exportProjectAsync(romParser, ips = true) {}
-
-    /** Non-ASM previews do not force a project save. */
-    internal suspend fun saveForExecution(): Boolean =
-        if (project.asmWorkspace.enabled) saveProjectWithSources() else sourcesReadyToExport()
-
-    /** Explicit Save and Export include project sidecars. Build and Run use
-     * the same source and revision checks without exporting sidecars. */
-    internal suspend fun saveProjectWithSources(romParser: RomParser? = null): Boolean {
-        val owner = project
-        val path = projectFilePath
-        val workspace = asmSourceWorkspace
-        val useAsm = owner.asmWorkspace.enabled
-        fun current() = project === owner && projectFilePath == path && asmSourceWorkspace === workspace &&
-            owner.asmWorkspace.enabled == useAsm && (!useAsm || workspace == null || workspace.isBoundToProject(path))
-
-        if (useAsm && workspace != null) {
-            if (!current()) {
-                postStatus("Wait for ASM sources to load for this project before saving.")
-                return false
-            }
-            if (workspace.unsavedSourceFileIds.isNotEmpty()) setProjectRomBuildMode(ProjectRomBuildMode.ASM_SOURCE)
-            if (!workspace.saveAllSources() || !current()) {
-                postStatus("Could not save the current ASM sources.")
-                return false
-            }
-        }
-        if (!sourcesReadyToExport()) return false
-        val sourceRevision = workspace?.sourceBufferRevision
-        if (!saveProjectAsync(romParser, savePatternLibrary = romParser != null)) return false
-        if (!current() || dirty || workspace?.sourceBufferRevision != sourceRevision || !sourcesReadyToExport()) {
-            postStatus("Project changed during save. Retry to include the latest edits.")
-            return false
-        }
-        return true
-    }
-
-    /** Save source before taking a detached build snapshot. Never combine an old
-     * parser with a new project path if the project changes during suspension. */
-    private suspend fun exportProjectAsync(
-        romParser: RomParser,
-        ips: Boolean,
-        onProgress: (String) -> Unit,
-    ): String? {
-        if (romBuildInProgress || project.romPath.isEmpty()) return null
-        val owner = project
-        val path = projectFilePath
-        romBuildInProgress = true
-        return try {
-            reportRomBuildStatus("Preparing ${if (ips) "IPS" else "ROM"} build…", onProgress)
-            yield()
-            if (project !== owner || projectFilePath != path || !saveProjectWithSources(romParser)) return null
-            val snapshot = ProjectFileService.snapshotProject(owner)
-            val sourceParser = sourceRomData?.let { RomParser(it.copyOf(), sourceRoomCatalog) } ?: romParser
-            runBackgroundBuildWithProgress(
-                onProgress = { message -> reportRomBuildStatus(message, onProgress) },
-            ) { progress ->
-                if (ips) ProjectFileService.exportToIps(snapshot, sourceParser, ::editorLog, progress, path)
-                else ProjectFileService.exportToRom(snapshot, sourceParser, ::editorLog, progress, path)
-            }
-        } finally {
-            romBuildInProgress = false
-        }
-    }
-
-    internal fun buildRomPreview(
-        romParser: RomParser,
-        onBuildOutput: (String) -> Unit = {},
-    ): com.supermetroid.editor.asm.AsmRomPreviewBuild {
-        seedDefaultPatches(forceRefreshBundled = true)
-        if (project.romPath.isEmpty()) return com.supermetroid.editor.asm.AsmRomPreviewBuild(
-            preview = null,
-            spacePlan = null,
-            error = "Open a ROM before building the space plan.",
-        )
-        val projectSnapshot = ProjectFileService.snapshotProject(project)
-        val sourceParser = sourceRomData?.let { RomParser(it.copyOf(), sourceRoomCatalog) } ?: romParser
-        var latestStatus = ""
-        var latestSpace: RomSpaceBuildSnapshot? = null
-        val buildOutput = mutableListOf<String>()
-        fun recordBuildOutput(message: String) {
-            val line = message.trimEnd()
-            if (line.isBlank() || buildOutput.lastOrNull() == line) return
-            buildOutput += line
-            onBuildOutput(line)
-        }
-        val result = ProjectFileService.buildRom(
-            projectSnapshot,
-            sourceParser,
-            { message ->
-                recordBuildOutput(message)
-                editorLog(message)
-            },
-            { message ->
-                latestStatus = message
-                recordBuildOutput(message)
-                postStatus(message)
-            },
-            projectFilePath,
-            onRomSpaceSnapshot = { latestSpace = it },
-        )
-        val preview = result?.let { built -> com.supermetroid.editor.asm.AsmRomPreview.create(
-            loadedRom = built.loadedRom,
-            baselineRom = built.baselineRom,
-            resultRom = built.resultRom,
-            headerSize = built.headerSize,
-            writeReport = built.writeReport,
-            romSpaceBefore = built.romSpaceBefore,
-            romSpaceAfter = built.romSpaceAfter,
-        ) }
-        val failedSpacePlan = if (preview != null) null else latestSpace?.let { snapshot ->
-            com.supermetroid.editor.asm.AsmRomSpacePlan.create(
-                bodySize = snapshot.romBodySize,
-                headerSize = snapshot.headerSize,
-                report = snapshot.writeReport,
-                before = snapshot.before,
-                after = snapshot.current,
-            )
-        }
-        return com.supermetroid.editor.asm.AsmRomPreviewBuild(
-            preview = preview,
-            spacePlan = preview?.spacePlan ?: failedSpacePlan,
-            error = if (preview == null) latestStatus.ifBlank { "SMEDIT Result could not be built. No ROM was written." } else null,
-            output = buildOutput,
-        )
-    }
-
-    fun exportToIps(romParser: RomParser): String? {
-        seedDefaultPatches(forceRefreshBundled = true)
-        if (project.romPath.isEmpty()) return null
-        if (!sourcesReadyToExport() || !saveProject(romParser)) return null
-        val sourceParser = sourceRomData?.let { RomParser(it.copyOf(), sourceRoomCatalog) } ?: romParser
-        return ProjectFileService.exportToIps(
-            project,
-            sourceParser,
-            ::editorLog,
-            ::postStatus,
-            projectFilePath,
-        )
-    }
-
+    internal suspend fun saveProjectWithSources(romParser: RomParser? = null) = saves.saveProjectWithSources(romParser)
+    internal suspend fun saveForExecution() = saves.saveForExecution()
+    fun exportToRom(romParser: RomParser) = saves.exportProject(romParser, ips = false)
+    fun exportToIps(romParser: RomParser) = saves.exportProject(romParser, ips = true)
+    suspend fun exportToRomAsync(romParser: RomParser, onProgress: (String) -> Unit = {}) =
+        saves.exportProjectAsync(romParser, ips = false, onProgress)
+    internal suspend fun exportToIpsAsync(romParser: RomParser) = saves.exportProjectAsync(romParser, ips = true)
+    internal fun buildRomPreview(romParser: RomParser, onBuildOutput: (String) -> Unit = {}) =
+        saves.buildRomPreview(romParser, onBuildOutput)
 }
 
 /**

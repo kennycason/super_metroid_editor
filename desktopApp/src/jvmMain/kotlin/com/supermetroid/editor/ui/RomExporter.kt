@@ -225,6 +225,7 @@ internal data class RomBuildResult(
     val romSpaceAfter: RomFreeSpaceSnapshot = RomFreeSpaceSnapshot(emptyList(), emptyList()),
     /** Actual build placements keyed by durable project room ID. Disposable, never written into project data. */
     val newRoomIds: Map<String, Int> = emptyMap(),
+    val sourceStateOrder: Map<Int, List<String>> = emptyMap(),
 ) {
     val hasSemanticEdits: Boolean
         get() = roomsPatched > 0 || patchesApplied > 0 || musicPatched > 0 ||
@@ -834,6 +835,7 @@ internal class RomExporter(
                 romSpaceBefore = romSpaceBefore,
                 romSpaceAfter = romSpaceAfter,
                 newRoomIds = newRoomIds,
+                sourceStateOrder = compiledAsmBase?.generatedStateOrder.orEmpty(),
             )
         }
 
@@ -893,6 +895,7 @@ internal class RomExporter(
             romSpaceBefore = romSpaceBefore,
             romSpaceAfter = romSpaceAfter,
             newRoomIds = newRoomIds,
+            sourceStateOrder = compiledAsmBase?.generatedStateOrder.orEmpty(),
         )
         } finally {
             onRomSpaceSnapshot(
