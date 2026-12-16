@@ -243,6 +243,7 @@ tasks.register<org.gradle.api.tasks.testing.Test>("asmBuildIntegrationTest") {
     useJUnitPlatform()
     filter {
         includeTestsMatching("com.supermetroid.editor.ui.AsmBuildPipelineIntegrationTest")
+        includeTestsMatching("com.supermetroid.editor.ui.LayoutBuildRoundTripTest")
         includeTestsMatching("com.supermetroid.editor.asm.AsmProjectCompilerTest")
     }
     systemProperty("smedit.requireParityFixtures", "true")
