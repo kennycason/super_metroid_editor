@@ -48,7 +48,6 @@ import com.supermetroid.editor.data.LibraryBackgroundEdits
 import com.supermetroid.editor.data.LibraryBackgroundState
 import com.supermetroid.editor.data.EmbeddedLayer2Change
 import com.supermetroid.editor.rom.EditableLibraryBackground
-import com.supermetroid.editor.rom.withFxChange
 import com.supermetroid.editor.rom.emptyDefaultFxEntry
 import com.supermetroid.editor.rom.CinematicMapAssets
 import com.supermetroid.editor.rom.CreditsData
@@ -1117,13 +1116,7 @@ class EditorState(
         if ((room?.asmFxSourceVersion ?: 0) != 0) return state?.let { asmPlmSourceBridge?.fx?.view(roomId, it.id)?.resource?.entries }.orEmpty()
         val native = parser.parseRoomStatesWithData(roomId).getOrNull(state?.baseSourceStateIndex() ?: index)
         val pointer = native?.fxPtr ?: parser.readRoomHeader(roomId)?.fxPtr ?: return emptyList()
-        var entries = parser.parseFxEntries(pointer)
-        val change = state?.fxChange ?: room?.fxChange
-        if (entries.none { it.isDefault } && change != null) entries = entries + emptyDefaultFxEntry()
-        return entries.map { entry ->
-            if (entry.isDefault) entry.withFxChange(room?.fxChange).withFxChange(state?.fxChange)
-            else entry.withFxChange(state?.doorFxChanges?.entries?.firstOrNull { it.key.toIntOrNull(16) == entry.doorSelect }?.value)
-        }
+        return visualFxEntries(parser, pointer, room, state)
     }
 
     private fun refreshFx() {
@@ -2213,21 +2206,11 @@ class EditorState(
         val doors = romParser.parseDoorList(room.doorOut).toMutableList()
         val edits = project.rooms[project.roomKey(roomId)]
         if (edits != null && edits.asmDoorSourceVersion != 0) return asmPlmSourceBridge?.doors?.view(roomId)?.resource?.entries?.map { it.entry() }.orEmpty()
-        if (edits != null && edits.asmDoorSourceVersion != 0 && edits.asmDoorProjection == null) return emptyList()
         val changes = edits?.effectiveDoorChanges.orEmpty()
         for (change in changes) {
             val original = doors.getOrNull(change.doorIndex) ?: continue
             if (!original.isConnection) continue
-            doors[change.doorIndex] = RomParser.DoorEntry(
-                destRoomPtr = change.destRoomPtr,
-                bitflag = change.bitflag,
-                doorCapCode = change.doorCapCode,
-                screenX = change.screenX,
-                screenY = change.screenY,
-                distFromDoor = change.distFromDoor,
-                entryCode = change.entryCode,
-                doorDefPtr = original.doorDefPtr,
-            )
+            doors[change.doorIndex] = original.withDoorChange(change)
         }
         if (asmNavigationEnabled) {
             val shared = asmPlmSourceBridge?.doors?.sharedEntries().orEmpty()
@@ -7508,10 +7491,6 @@ class EditorState(
         currentStateId = roomEdits?.states
             ?.firstOrNull { it.sourceStateIndex == currentStateIndex }
             ?.id
-        val stateDataChange = selectedStateEdits(roomEdits)?.effectiveStateDataChange
-        val commonStateDataChange = roomEdits?.effectiveStateDataChange
-        currentTilesetId = stateDataChange?.tileset ?: commonStateDataChange?.tileset ?: room.tileset
-        currentBgScrolling = stateDataChange?.bgScrolling ?: commonStateDataChange?.bgScrolling ?: room.bgScrolling
         currentArea = project.rooms[project.roomKey(roomId)]?.effectiveHeaderChange?.area ?: room.area
         refreshVanillaSaveIndices(romParser)
         currentIncomingDoorPtrs = romParser.findDoorsLeadingTo(roomId)
@@ -7522,108 +7501,57 @@ class EditorState(
         currentAreaRomSaveEntries = (0 until currentAreaSaveEntryCount.coerceAtMost(RomParser.SAVE_STATION_SLOT_COUNT))
             .mapNotNull { idx -> romParser.readSaveEntry(currentArea, idx)?.let { idx to it } }
             .toMap()
+        doorEntries = romParser.parseDoorList(room.doorOut)
+        installRoomState(room, roomEdits, romParser, entering = true)
+        finishLayoutNavigation(roomId, romParser)
+    }
+
+    private fun installRoomState(room: Room, edits: RoomEdits?, parser: RomParser, entering: Boolean) {
+        val loaded = RoomStateLoader.load(room, edits, selectedStateEdits(edits), currentStateIndex, parser)
         mapSelStart = null
         mapSelEnd = null
         floatingSelection = null
-        val tg = TileGraphics(romParser)
-        if (tg.loadTileset(currentTilesetId)) {
-            applyCustomGfxToTileGraphics(tg, currentTilesetId)
-            tileGraphics = tg
-        }
-        var levelData = romParser.decompressLZ2(roomHeaderForRender(room, romParser).levelDataPtr)
-        val romWidth = room.width
-        val romHeight = room.height
-
-        // Check for a stored resize — if the project has different width/height, resize now
-        val hc = project.rooms[project.roomKey(roomId)]?.effectiveHeaderChange
-        val effectiveWidth = hc?.width ?: romWidth
-        val effectiveHeight = hc?.height ?: romHeight
-        if (effectiveWidth != romWidth || effectiveHeight != romHeight) {
-            levelData = resizeLevelData(levelData, romWidth, romHeight, effectiveWidth, effectiveHeight)
-        }
-        if (selectedStateEdits(roomEdits)?.resources?.level?.let { roomEdits?.embeddedLayer2Overrides?.get(it) } == true) {
-            levelData = withEmbeddedLayer2(levelData, effectiveWidth * effectiveHeight * 256, true)
-        }
-
-        originalLevelData = levelData.copyOf()
-        workingLevelData = levelData.copyOf()
-        workingBlocksWide = effectiveWidth * 16
-        workingBlocksTall = effectiveHeight * 16
-        if (!canEditEmbeddedLayer2()) activeRoomLayer = RoomEditLayer.LAYER1
-
-        // Build metatile → block type presets by scanning room data
-        val typeCounts = mutableMapOf<Int, MutableMap<Int, Int>>()
-        for (y in 0 until workingBlocksTall) {
-            for (x in 0 until workingBlocksWide) {
-                val word = readBlockWord(x, y)
-                val meta = word and 0x3FF
-                val bt = (word shr 12) and 0xF
-                if (bt != 0x0 && bt != 0x5 && bt != 0xD) {
-                    typeCounts.getOrPut(meta) { mutableMapOf() }.merge(bt, 1, Int::plus)
-                }
-            }
-        }
-        val roomPresets = typeCounts.mapValues { (_, counts) ->
-            counts.maxByOrNull { it.value }?.key ?: 0x8
-        }
-        // Merge with existing presets: prefer non-Solid (non-0x8) types
-        val merged = metatileBlockTypePresets.toMutableMap()
-        for ((meta, bt) in roomPresets) {
-            val existing = merged[meta]
-            if (existing == null || (bt != 0x8 && existing == 0x8)) {
-                merged[meta] = bt
-            }
-        }
-        metatileBlockTypePresets = merged
-
         undoStack.clear()
         managedPlmUndo.clear()
         redoStack.clear()
-        undoVersion++
         pendingEdits.clear()
         pendingPositions.clear()
+        pendingPlmAdds.clear()
+        pendingPlmRemoves.clear()
         pendingItemBefore = null
         pendingItemScope = null
         pendingPlmGeometry = null
         pendingSourcePattern = null
         itemScopeSnapshots.clear()
+        undoVersion++
 
-        // Load scroll data for this room (resize if dimensions changed)
-        val romScrolls = romParser.parseScrollData(room.roomScrollsPtr, romWidth, romHeight)
-        _originalScrolls = if (effectiveWidth != romWidth || effectiveHeight != romHeight) {
-            resizeScrollGrid(romScrolls, romWidth, romHeight, effectiveWidth, effectiveHeight)
-        } else {
-            romScrolls
+        currentTilesetId = loaded.header.tileset
+        currentBgScrolling = loaded.header.bgScrolling
+        tileGraphics = TileGraphics(parser).takeIf { it.loadTileset(currentTilesetId) }?.also {
+            applyCustomGfxToTileGraphics(it, currentTilesetId)
         }
-        // A pending/invalid source projection must not masquerade as the original ROM grid.
-        _workingScrolls = if (hasManagedInitialScrolls()) IntArray(0) else _originalScrolls.copyOf()
+        originalLevelData = loaded.level.copyOf()
+        workingLevelData = loaded.level.copyOf()
+        workingBlocksWide = loaded.width * 16
+        workingBlocksTall = loaded.height * 16
+        if (!canEditEmbeddedLayer2()) activeRoomLayer = RoomEditLayer.LAYER1
+        if (entering) metatileBlockTypePresets = loaded.mergedPresets(metatileBlockTypePresets)
+
+        _originalScrolls = loaded.scrolls
+        _workingScrolls = if (hasManagedInitialScrolls()) IntArray(0) else loaded.scrolls.copyOf()
         scrollVersion++
-
-        // Load the selected preview state's PLMs. Other states are available
-        // through the state selector instead of being merged into one view.
         _workingPlms.clear()
-        val plms = romParser.parsePlmSet(room.plmSetPtr)
-        // A source-owned room must not temporarily masquerade as the vanilla ROM's object list.
-        if (!hasManagedPlms()) _workingPlms.addAll(plms)
-        originalPlmCount = plms.size
-
-        // Parse door entries for this room
-        doorEntries = romParser.parseDoorList(room.doorOut)
-
-        // Load enemies for this room
+        if (!hasManagedPlms()) _workingPlms.addAll(loaded.plms)
+        originalPlmCount = loaded.plms.size
         _workingEnemies.clear()
-        _workingEnemies.addAll(romParser.parseEnemyPopulation(room.enemySetPtr))
+        if (!hasManagedEnemies()) _workingEnemies.addAll(loaded.enemies)
 
-        val roomKey = project.roomKey(roomId)
-        val savedRoom = project.rooms[roomKey]
-        if (savedRoom != null) {
-            if (savedRoom.states.isNotEmpty()) migrateLegacyStateLayoutOperations(savedRoom, romParser)
-            replaySavedRoomEdits(savedRoom, effectiveWidth, roomKey)
+        if (edits != null) {
+            if (entering && edits.states.isNotEmpty()) migrateLegacyStateLayoutOperations(edits, parser)
+            replaySavedRoomEdits(edits, loaded.width, project.roomKey(room.roomId))
         }
         refreshLinkedPlms()
-        // Bump render version without marking room as user-edited
         _editVersionState.value++
-        finishLayoutNavigation(roomId, romParser)
     }
 
     /**
@@ -8705,26 +8633,11 @@ class EditorState(
             undoVersion++
             editorLog("Replayed $count saved edits for room 0x$roomKey")
         }
-        // Replay saved PLM changes
-        for (change in savedRoom.plmChanges) {
-            when (change.action) {
-                "add" -> _workingPlms.add(change.toRomPlmEntry())
-                "remove" -> _workingPlms.removeAll { it.id == change.plmId && it.x == change.x && it.y == change.y }
-            }
-        }
+        _workingPlms.replayPlmChanges(savedRoom.plmChanges)
         // Replay saved door changes (last change per index wins)
         for (dc in savedRoom.effectiveDoorChanges) {
             if (dc.doorIndex in 0 until _workingDoors.size) {
-                _workingDoors[dc.doorIndex] = RomParser.DoorEntry(
-                    destRoomPtr = dc.destRoomPtr,
-                    bitflag = dc.bitflag,
-                    doorCapCode = dc.doorCapCode,
-                    screenX = dc.screenX,
-                    screenY = dc.screenY,
-                    distFromDoor = dc.distFromDoor,
-                    entryCode = dc.entryCode,
-                    doorDefPtr = _workingDoors[dc.doorIndex].doorDefPtr,
-                )
+                _workingDoors[dc.doorIndex] = _workingDoors[dc.doorIndex].withDoorChange(dc)
             }
         }
         // Replay saved scroll changes (use effective width, not ROM width)
@@ -8816,14 +8729,7 @@ class EditorState(
             undoStack.add(op)
         }
         if (stateEdits.operations.isNotEmpty()) undoVersion++
-        for (change in stateEdits.plmChanges) {
-            when (change.action) {
-                "add" -> _workingPlms.add(change.toRomPlmEntry())
-                "remove" -> _workingPlms.removeAll {
-                    it.id == change.plmId && it.x == change.x && it.y == change.y
-                }
-            }
-        }
+        _workingPlms.replayPlmChanges(stateEdits.plmChanges)
         for (change in stateEdits.scrollChanges) {
             val index = change.screenY * effectiveWidth + change.screenX
             if (index in _workingScrolls.indices) _workingScrolls[index] = change.newValue
@@ -8879,90 +8785,11 @@ class EditorState(
         roomEdits.ensureStateManifest(romParser)
         val selectedState = roomEdits.stateEditsForId(stateId) ?: return
         val baseStateIndex = selectedState.baseSourceStateIndex() ?: return
-        val states = romParser.parseRoomStatesWithData(currentRoomId)
-        val state = states.getOrNull(baseStateIndex) ?: return
+        val room = romParser.readRoomHeader(currentRoomId) ?: return
+        if (baseStateIndex !in romParser.parseRoomStatesWithData(currentRoomId).indices) return
         currentStateIndex = baseStateIndex
         currentStateId = selectedState.id
-        val room = romParser.readRoomHeader(currentRoomId) ?: return
-        val roomKey = project.roomKey(currentRoomId)
-        val savedRoom = project.rooms[roomKey]
-        val hc = savedRoom?.effectiveHeaderChange
-        val effectiveWidth = hc?.width ?: room.width
-        val effectiveHeight = hc?.height ?: room.height
-        val stateDataChange = selectedState.effectiveStateDataChange
-        val commonStateDataChange = savedRoom?.effectiveStateDataChange
-
-        mapSelStart = null
-        mapSelEnd = null
-        floatingSelection = null
-        undoStack.clear()
-        managedPlmUndo.clear()
-        redoStack.clear()
-        pendingEdits.clear()
-        pendingPositions.clear()
-        pendingPlmAdds.clear()
-        pendingPlmRemoves.clear()
-        pendingItemBefore = null
-        pendingItemScope = null
-        pendingPlmGeometry = null
-        pendingSourcePattern = null
-        itemScopeSnapshots.clear()
-        undoVersion++
-
-        currentTilesetId = stateDataChange?.tileset ?: commonStateDataChange?.tileset ?: state.tileset
-        currentBgScrolling = stateDataChange?.bgScrolling ?: commonStateDataChange?.bgScrolling ?: state.bgScrolling
-        val tg = TileGraphics(romParser)
-        if (tg.loadTileset(currentTilesetId)) {
-            applyCustomGfxToTileGraphics(tg, currentTilesetId)
-            tileGraphics = tg
-        }
-
-        val levelOwner = levelResourceOwner(roomEdits, selectedState)
-        val levelOwnerIndex = levelOwner.baseSourceStateIndex() ?: baseStateIndex
-        val levelOwnerState = states.getOrNull(levelOwnerIndex) ?: state
-        val levelDataPtr = levelOwnerState.levelDataPtr.takeIf { it != 0 } ?: room.levelDataPtr
-        var levelData = romParser.decompressLZ2(levelDataPtr)
-        if (effectiveWidth != room.width || effectiveHeight != room.height) {
-            levelData = resizeLevelData(
-                levelData,
-                room.width,
-                room.height,
-                effectiveWidth,
-                effectiveHeight,
-            )
-        }
-        if (roomEdits.embeddedLayer2Overrides[selectedState.resources.level] == true) {
-            levelData = withEmbeddedLayer2(levelData, effectiveWidth * effectiveHeight * 256, true)
-        }
-        originalLevelData = levelData.copyOf()
-        workingLevelData = levelData.copyOf()
-        workingBlocksWide = effectiveWidth * 16
-        workingBlocksTall = effectiveHeight * 16
-        if (!canEditEmbeddedLayer2()) activeRoomLayer = RoomEditLayer.LAYER1
-
-        // Reload enemies from this state's enemy set pointer
-        _workingEnemies.clear()
-        _workingEnemies.addAll(romParser.parseEnemyPopulation(state.enemySetPtr))
-
-        // Reload PLMs from this state's PLM set pointer
-        _workingPlms.clear()
-        _workingPlms.addAll(romParser.parsePlmSet(state.plmSetPtr))
-        originalPlmCount = _workingPlms.size
-
-        // Reload scroll data from this state's scroll pointer
-        val romScrolls = romParser.parseScrollData(state.scrollPtr, room.width, room.height)
-        _originalScrolls = if (effectiveWidth != room.width || effectiveHeight != room.height) {
-            resizeScrollGrid(romScrolls, room.width, room.height, effectiveWidth, effectiveHeight)
-        } else {
-            romScrolls
-        }
-        _workingScrolls = if (hasManagedInitialScrolls()) IntArray(0) else _originalScrolls.copyOf()
-        scrollVersion++
-
-        if (savedRoom != null) replaySavedRoomEdits(savedRoom, effectiveWidth, roomKey)
-
-        refreshLinkedPlms()
-        _editVersionState.value++
+        installRoomState(room, roomEdits, romParser, entering = false)
         editorLog(
             "Switched to state '${selectedState.id}' (source $baseStateIndex): " +
                 "${stateDisplayName(selectedState)} (enemies=${_workingEnemies.size}, PLMs=${_workingPlms.size})"
@@ -8978,34 +8805,7 @@ class EditorState(
         val roomEdits = project.rooms[project.roomKey(room.roomId)]
         val selectedState = selectedStateEdits(roomEdits)
         val baseStateIndex = selectedState?.baseSourceStateIndex() ?: currentStateIndex
-        val states = romParser.parseRoomStatesWithData(room.roomId)
-        val state = states.getOrNull(baseStateIndex) ?: return room
-        val levelState = if (roomEdits != null && selectedState != null) {
-            val ownerIndex = levelResourceOwner(roomEdits, selectedState).baseSourceStateIndex()
-            ownerIndex?.let(states::getOrNull) ?: state
-        } else {
-            state
-        }
-        val stateDataChange = selectedState?.effectiveStateDataChange
-        val commonStateDataChange = roomEdits?.effectiveStateDataChange
-        val motion = stateDataChange?.bgScrolling ?: commonStateDataChange?.bgScrolling ?: state.bgScrolling
-        val embeddedBgDisabled = selectedState?.resources?.level?.let { roomEdits?.embeddedLayer2Overrides?.get(it) } == false
-        return room.copy(
-            levelDataPtr = levelState.levelDataPtr,
-            tileset = stateDataChange?.tileset ?: commonStateDataChange?.tileset ?: state.tileset,
-            musicData = stateDataChange?.musicData ?: commonStateDataChange?.musicData ?: state.musicData,
-            musicTrack = stateDataChange?.musicTrack ?: commonStateDataChange?.musicTrack ?: state.musicTrack,
-            fxPtr = state.fxPtr,
-            enemySetPtr = state.enemySetPtr,
-            enemyGfxPtr = state.enemyGfxPtr,
-            bgScrolling = if (embeddedBgDisabled) motion or 0x0101 else motion,
-            roomScrollsPtr = state.scrollPtr,
-            xraySpecialCasingPtr = state.xraySpecialCasingPtr,
-            mainAsmPtr = state.mainAsmPtr,
-            plmSetPtr = state.plmSetPtr,
-            bgDataPtr = selectedState?.libraryBackgroundPointer ?: state.bgDataPtr,
-            setupAsmPtr = state.setupAsmPtr,
-        )
+        return RoomStateLoader.header(room, roomEdits, selectedState, baseStateIndex, romParser)
     }
 
     internal fun roomHeaderForRender(room: Room, romParser: RomParser): Room =
@@ -10920,7 +10720,7 @@ class EditorState(
             val source = asmPlmSourceBridge
             if (source == null) { postStatus("Door edit blocked: wait for the ASM workspace."); return }
             val current = if (hasManagedDoors()) source.doors.view(currentRoomId).resource?.entries?.getOrNull(index) else null
-            if (hasManagedDoors() && (current?.entry() != _workingDoors[index] || current?.identity != (expectedIdentity ?: doorSourceIdentities[index]))) {
+            if (hasManagedDoors() && (current?.entry() != _workingDoors[index] || current.identity != (expectedIdentity ?: doorSourceIdentities[index]))) {
                 refreshDoorSource()
                 postStatus("Door source changed; review the refreshed connection before applying this edit.")
                 return
