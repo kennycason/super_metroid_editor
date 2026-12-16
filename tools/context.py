@@ -29,12 +29,13 @@ EXTRA = {
         "docs/project/project_format.md", "SmEditProjectFormatTest ProjectFormatToolTest"),
     "arrival": (
         "Select an incoming door, evaluate the first matching state and trace its FX, background and scrolls. Keep unknown runtime effects explicit.",
-        "RoomPropertiesPanel.kt@RoomStateSimulatorDialog(|RoomStateConditionUi.kt@fun RoomStateSimulatorDialog|"
+        "RoomDoorsSection.kt@fun RoomDoorsSection|RoomPropertiesPanel.kt@RoomStateSimulatorDialog(|RoomStateConditionUi.kt@fun RoomStateSimulatorDialog|"
         "IncomingDoorConditionOptions.kt@fun EditorState.roomEntrances|RoomStateConditionSimulator.kt@fun ProjectRoomStateCondition.matches|"
         "RoomArrivalPreview.kt@fun RoomBuildInspection.arrivalPreview|RoomStateLoader.kt@object RoomStateLoader|"
-        "DoorAsmUtils.kt@fun analyzeDoorScrollAsm",
+        "DoorAsmUtils.kt@fun analyzeDoorScrollAsm|RoomArrivalVerification.kt@fun RoomBuildInspection.compareArrival|"
+        "LibretroBackend.kt@private fun captureStep|DoorArrivalMonitor.kt@class DoorArrivalMonitor|DoorArrivalMonitor.kt@fun LibretroCore.beginDoorTransition",
         "docs/project/explain_build.md docs/project/room_model.md",
-        "RoomArrivalPreviewTest RoomStatePreviewTest ScrollRuntimeDiagnosticsTest"),
+        "RoomArrivalPreviewTest RoomStatePreviewTest ScrollRuntimeDiagnosticsTest DoorArrivalMonitorTest DoorArrivalRuntimeTest"),
     "explain-build": (
         "Compare a tile or ordered row across working, saved and last built data. Distinguish stream addresses from record addresses.",
         "RoomPropertiesPanel.kt@ExplainRoomBuild(|ExplainRoomBuild.kt@fun ExplainRoomBuild|RoomBuildInspection.kt@class RoomBuildInspection|"
@@ -45,6 +46,13 @@ EXTRA = {
         'SmeditToolRegistry.kt@name = "explain_room_build"|DesktopSmeditWorkspaceAccess.kt@override fun explainRoomBuild',
         "docs/project/explain_build.md docs/ai/semantic_safety.md",
         "TileBuildInspectionTest RoomResourceInspectionTest RoomRuntimeInspectorTest LayoutBuildRoundTripTest AsmPreparedBuildDiskCacheTest"),
+    "allocation": (
+        "Check the request owner, bank restriction and aligned contiguous space. Keep failed reservations distinct from published writes.",
+        "RomSegmentAllocation.kt@data class RomSegmentFailure|RomSegmentAllocation.kt@fun failure(request|"
+        "RomFreeSpaceAllocator.kt@private fun reserveInBank|RomExporter.kt@data class RomSpaceBuildSnapshot|"
+        "ProjectSaveCoordinator.kt@fun buildRomPreview|AsmRomPreview.kt@fun blockedBanks|AsmRomSpacePlanner.kt@fun AsmRomSpacePlannerCanvas",
+        "docs/rom/write_safety.md",
+        "RomSegmentAllocationTest RomFreeSpaceAllocatorTest ProjectRoomExporterTest AsmRomPreviewTest ProjectFileServiceTest"),
     "export": (
         "Check project/base identity, target support, byte ownership, allocations, postflight and final file paths.",
         "ProjectFileService.kt@fun prepareBuildBase|RomExporter.kt@fun verifyExportedRom|StagedOutputs.kt@fun publish|"
@@ -88,8 +96,10 @@ EXTRA = {
         "docs/project/room_model.md docs/rom/data_format.md", "ProjectRoomStatesTest RoomStateInspectionTest RoomStatePreviewTest RoomRuntimeInspectorTest"),
     "doors-arrivals-saves": (
         "Distinguish the eight save slots from mixed load-station records and preserve intentional one-way topology.",
+        "RoomDoorEditing.kt@fun EditorState.resolveRoomDoors|RoomDoorEditing.kt@fun EditorState.planRoomDoor|"
+        "RoomDoorEditing.kt@fun planDoorwayShifts|EditorState.kt@fun removeProjectRoomDoor|"
         "EditorState.kt@fun effectiveSaveStationSpawn|ProjectNewRoomMaterializer.kt@fun resolveDestination",
-        "docs/rom/load_stations.md docs/project/save_station_spawn_test_notes.md", "SaveStationTest NewRoomCreationTest"),
+        "docs/rom/load_stations.md docs/project/save_station_spawn_test_notes.md", "SaveStationTest NewRoomCreationTest RoomDoorEditingTest DoorControlsLayoutTest"),
     "room-fx": ("Preserve state-specific and incoming-door variants.",
         "EditorState.kt@fun editSourceFx|SmeditMutationController.kt@fun planRoomFx",
         "docs/rom/lava_acid_fx_rendering.md docs/rom/environmental_damage.md", "SmeditMutationControllerTest"),
@@ -104,7 +114,7 @@ ALIASES = {
     "l2":"room-layouts", "layer-2":"room-layouts", "bts":"room-layouts", "bg":"room-layouts",
     "fx":"room-fx", "plm":"placed-objects", "doors":"doors-arrivals-saves", "saves":"doors-arrivals-saves",
     "arrivals":"arrival", "simulate":"arrival", "explain":"explain-build", "viewport":"asm-editor", "gutter":"asm-editor", "ai":"assistant", "tools":"assistant",
-    "ips":"export", "allocator":"export", "headless":"cli", "service":"cli", "states":"room-records",
+    "ips":"export", "allocator":"allocation", "space":"allocation", "headless":"cli", "service":"cli", "states":"room-records",
     "music":"sound-music", "procgen":"generator", "metatile":"tileset-graphics", "parity":"validation",
 }
 

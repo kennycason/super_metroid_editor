@@ -42,9 +42,11 @@ jobs:
           ./gradlew --console=plain --continue -x :desktopApp:copyAsarToAppResources -x :desktopApp:copyLibretroToAppResources -x :buildLibretroCore \
             :cli:jvmTest :smedit-service:jvmTest \
             :shared:jvmTest --tests '*.ProjectRoomStatesTest' --tests '*.RomWritePlanTest' --tests '*.SmeditBuildServiceTest' \
+            --tests '*.RomSegmentAllocationTest' --tests '*.RomFreeSpaceAllocatorTest' \
             :desktopApp:jvmTest --tests '*.AsmEditorViewportTest' --tests '*.AsmSourceEditPageTest' \
             --tests '*.AsmSourcePresentationTest' --tests '*.AsmIntegrationContractTest' \
             --tests '*.TileBuildInspectionTest' --tests '*.RoomResourceInspectionTest' --tests '*.RoomArrivalPreviewTest' \
+            --tests '*.DoorArrivalMonitorTest' --tests '*.RoomDoorEditingTest' --tests '*.AsmRomPreviewTest' \
             --tests '*.RoomRuntimeInspectorTest' --tests '*.AsmPreparedBuildDiskCacheTest' \
             --tests '*.ProjectFileServiceTest' --tests '*.SmeditToolRegistryTest' --tests '*.DesktopSmeditWorkspaceAccessTest'
       - name: Report discovered and skipped cases

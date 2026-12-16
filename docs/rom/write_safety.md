@@ -7,6 +7,26 @@ prevent patches, generated code, room relocation, graphics, music, text, and
 other editor features from silently overwriting each other or writing into an
 unexpected base ROM.
 
+## Diagnose an allocation failure
+
+Open **ASM → ROM Space Planner** and refresh **SMEDIT Result**. A failed export can still supply a
+partial plan. **Allowed** lists the request's banks in order of their largest usable aligned block,
+including exhausted banks. **All** shows the rest of the ROM. If source compilation stopped before
+the export allocator started, check the build error. There may be no partial plan.
+
+Read the segment ID, owner, requested size, alignment and pointer constraint together. Each block
+starts at an aligned headerless PC offset. The reported SNES range includes its last byte. A segment
+must fit a single block inside one allowed bank. A larger total across many blocks means fragmentation
+can still prevent placement. A full bank has no candidate address. Expanding the ROM helps only if
+the request can use the added banks. A single segment larger than 32 KiB cannot fit in any LoROM bank.
+
+Select a bank to see reservations recorded at the point of failure, including other segments from the
+same owner. A private planning pass can fail before those reservations enter the export transaction.
+The general bank totals and placements describe the export transaction. Review the named owners
+before resizing assets or changing placement constraints. The planner is read-only.
+
+Run `python3 tools/context.py allocation` for the shared allocator, export handoff, UI and tests.
+
 ## Structural verification after planning
 
 Desktop and headless builds capture readable headers and complete selector

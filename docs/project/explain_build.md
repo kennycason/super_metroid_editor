@@ -4,13 +4,25 @@ Use **Rooms → Room Info → Explain this build** to trace changes from the edi
 
 ## Preview an arrival
 
-If you are unsure which state to inspect, click **Simulate** under **Room Info → Room States**. Under **Incoming door**, choose an entrance and set the other load conditions. The first matching branch wins. Later matches are listed so you can see when an earlier condition takes precedence.
+From a source room, open **Room Info → Doors** and select the destination name. The simulator opens with that connection selected. For example, choose **Landing Site** from **Parlor and Alcatraz**. The room on the canvas stays selected while you inspect the result. Screen and cap coordinates in this view count from one.
+
+From a destination room, click **Simulate** under **Room Info → Room States**. Under **Incoming door**, choose an entrance and set the other load conditions. The first matching branch wins. Later matches are listed so you can see when an earlier condition takes precedence.
 
 Even a room with one state can load different FX and backgrounds depending on the entrance. Check the direction, destination screen, closing door cap, liquid surface and any matching background transfers. An entrance can have a symbolic identity before the build assigns it an address.
 
 The dot on the scroll grid marks the entry screen. Outlines mark screens whose color changes after the decoded door routine. The preview applies only fully decoded native scroll writes. If it cannot predict the result, it shows the initial grid and marks the arrival scroll as unknown. Custom ASM, mixed routines and elevators need a runtime check. Selectors that read WRAM need a runtime snapshot.
 
 **Show arrival on map** switches to the winning state and centers the map on the cap or the middle of the entry screen. Finish any active canvas edit first. The marker locates the entrance, without predicting the exact player position or running the game.
+
+## Compare a live arrival
+
+1. Build and run the current project in the in-app emulator. Reach normal gameplay.
+2. Travel through the door. For an ordinary connection you can also open **Dev Tools → Room Warp**, choose the source room and connection, and press **Warp**. This explicitly starts a transition. It does not test whether a player can reach the doorway. Use normal gameplay for elevators.
+3. Reopen the connection preview and check **In-app emulator**. Match the simulated inputs to the play session. The comparison uses the latest sampled arrival, even if you open the preview later.
+
+SMEDIT checks the project revision, source revision, build mode, ROM SHA-256, physical destination and built door pointer. The simulator compares the winning state's bank-`$8F` pointer, the FX type and the screen scrolls. A different grid shows the observed values and lists the differing screens. When the arrival routine has unknown effects, the observed grid can still be useful. A partial result leaves those effects unverified.
+
+The monitor samples the first gameplay frame it sees after a transition. A batch of emulator steps that skips the whole transition yields no new observation. Starting another observed transition, restoring a checkpoint or replacing the session clears the previous result. This check does not establish player position, background transfers, liquid height, or custom selector behavior. The external RetroArch bridge does not support this comparison or Warp.
 
 ## Inspect a tile
 
@@ -65,7 +77,8 @@ Run `python3 tools/context.py explain` for the inspector or `python3 tools/conte
 
 ```sh
 ./gradlew :desktopApp:jvmTest --tests '*.TileBuildInspectionTest' --tests '*.RoomResourceInspectionTest' --tests '*.RoomArrivalPreviewTest'
+./gradlew :desktopApp:jvmTest --tests '*.DoorArrivalMonitorTest' --tests '*.DoorArrivalRuntimeTest'
 ./gradlew :desktopApp:asmBuildIntegrationTest --tests '*.LayoutBuildRoundTripTest' --tests '*.AsmBuildPipelineIntegrationTest.selector source conditions*' --tests '*.AsmBuildPipelineIntegrationTest.new rooms compile*'
 ```
 
-The integration cases cover authored tables and relocated project rooms. The layout round trip changes one offscreen block through the Compose source editor, checks undo and redo, accepts symbol completion, saves, exports ROM and IPS, applies the IPS to a copy, decodes the result and reopens the project. It also checks a failed write during staging and a blocked IPS destination. Gameplay verification requires an emulator.
+The integration cases cover authored tables and relocated project rooms. The layout round trip changes one offscreen block through the Compose source editor, checks undo and redo, accepts symbol completion, saves, exports ROM and IPS, applies the IPS to a copy, decodes the result and reopens the project. It also checks a failed write during staging and a blocked IPS destination. `DoorArrivalRuntimeTest` needs the bundled Snes9x core. It builds a temporary project with the skip-intro patch and checks the transition between Landing Site and Parlor.

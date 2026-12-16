@@ -7,6 +7,8 @@ Start with [the contributor guide](../AGENTS.md) or `python3 tools/context.py` f
 | Task | References |
 |---|---|
 | Choose the owner of a visual or source edit | [Capability matrix](asm/capability_matrix.md), [patch support](asm/patch_support.md), [crawler reference](asm/crawler_enrichment.md) |
+| Understand a blocked ROM placement | [Allocation failures](rom/write_safety.md#diagnose-an-allocation-failure) and `python3 tools/context.py allocation` |
+| Compare an entrance with a bundled emulator transition | [Live arrivals](project/explain_build.md#compare-a-live-arrival) and `DoorArrivalRuntimeTest` |
 | Check which state, FX, background and scrolls an entrance selects | [Arrival preview](project/explain_build.md#preview-an-arrival) and `python3 tools/context.py arrival` |
 | Trace a tile, door, PLM, enemy or FX row to an exported ROM or IPS | [Explain this build](project/explain_build.md) and `python3 tools/context.py explain` |
 | Edit a large ASM document | [Caret, paging, annotations and raw offsets](asm/source_presentation.md). Use `python3 tools/context.py --sections asm/reference_workspace.md` for the longer guide. |

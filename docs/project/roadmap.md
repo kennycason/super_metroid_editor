@@ -24,7 +24,8 @@ Updated 2026-12-16
 
 ### Room Editing
 - [Explain this build](explain_build.md) — Compare tiles, doors, PLMs, enemies and FX across the working project, saved files and last desktop build. Room Info and the assistant share the same inspection code.
-- [Arrival preview](explain_build.md#preview-an-arrival) — Choose an incoming door in the state simulator. Check the winning state, entrance FX, background transfers and scroll changes, then locate the arrival on the map.
+- [Arrival preview](explain_build.md#preview-an-arrival) — Open a connection in Doors or pick an entrance in the simulator. Compare the state, FX type and scroll grid with a [sampled in-app transition](explain_build.md#compare-a-live-arrival).
+- [Allocation diagnostics](../rom/write_safety.md#diagnose-an-allocation-failure) — Inspect the failed segment, owner, allowed banks, aligned SNES range and reservations in the Space Planner.
 - Room Header Editor — All 11 fields writable, minimap links to Map tab
 - Room Resize — Level data + BTS + L2 resize with scroll/door ASM remapping
 - Room Shifting Tool — Selection + arrow keys, Ctrl for screen-step
@@ -144,7 +145,7 @@ build authority. Source/Assets expose direct layout editing, not an enable promp
 
 | # | Feature | Effort | Why |
 |---|---------|--------|-----|
-| 1 | **Verify arrivals in the emulator** | Medium | Compare the predicted state, FX and scroll grid with a live transition. Focus on custom arrival code, elevators and WRAM selectors. |
+| 1 | **Expand runtime arrival checks** | Medium | Capture selector inputs at load time for WRAM predicates. Add end-to-end elevator and custom arrival fixtures. |
 | 2 | **Metatile composer follow-up** | Medium | The composer edits quadrants today. [Check shared CRE ownership](metatile_composer_test_notes.md) and document safe relocation limits. |
 | 3 | **Room JSON Import** | Small | Export done; import should create semantic project-owned rooms rather than address-keyed legacy deltas. This is also the foundation for importing rooms from other hacks into expanded ROM space. |
 | 4 | **AreaSave Expansion / Conflict UI** | Small-Medium | Save station spawn editing and cross-area moves safely allocate existing empty slots; table expansion and manual collision resolution remain. |
@@ -153,7 +154,7 @@ build authority. Source/Assets expose direct layout editing, not an enable promp
 
 | # | Feature | Effort | Why |
 |---|---------|--------|-----|
-| 5 | **Allocation diagnostics** | Medium | The shared allocator and 4 MiB expansion already exist. Link failed allocation requests to their owners and show the largest compatible block. |
+| 5 | **Navigate from a failed allocation to its source** | Medium | Resolve owners to their source declarations and retain a plan for failures during source compilation. |
 | 6 | **Palette Blending / FX Tint** | Medium | SNES color math register editing for transparency/blending effects. |
 | 7 | **Layer 2/BG Scrolling Hardening** | Medium | Embedded L2 editing exists; still need richer parallax mode, BG pointer, and door-dependent transfer workflows. |
 | 8 | **Generated Room Output** | Medium | Send biome/generator results into the same project-owned-room lifecycle. Dedicated static templates are deferred because Clone current state already covers the immediate workflow. |

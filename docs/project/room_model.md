@@ -428,6 +428,13 @@ A detached copy of the winning state supplies the preview. `RoomStateLoader` res
 initial grid using the same rules as room entry and state switching. Only **Show arrival on map**
 switches the canvas. A selector requiring WRAM leaves the result unknown without a runtime snapshot.
 
+`RoomDoorEditing.kt` resolves effective connections, plans door geometry, checks references and
+calculates doorway index shifts before deletion. `EditorState` owns canvas updates and undo.
+The [in-app comparison](explain_build.md#compare-a-live-arrival) resolves project identities
+against the last successful current build. Preview room IDs and preview door pointers can change
+when the build relocates a room. An observation establishes the physical destination and DoorDef.
+Two source slots sharing that same DoorDef are indistinguishable at arrival.
+
 A duplicated state copies the selected state's effective project deltas. Unedited ROM resources
 stay linked and later state-local edits use copy-on-write. Layouts can be made unique, copied between states, applied from a selection to several
 states, explicitly shared, or reverted as one whole resource. Relinking for non-layout

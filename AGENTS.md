@@ -11,8 +11,9 @@ Run `python3 tools/context.py` from this checkout to list topics. With a topic i
 - **Room or asset** — Look up the family in [the ASM matrix](docs/asm/capability_matrix.md). `AsmIntegrationContract.kt` names the authority, supported shapes, boundaries, implementation classes and evidence suites. Follow `RoomLayoutEditSession.kt` for layout sharing and scope decisions. Use [room semantics](docs/project/room_model.md) for sharing, selectors and stable identities.
 - **ASM editor** — Follow `AsmWorkspace.kt` → `AsmSourceEditPage.kt` → `AsmEditorSelection.kt` → `AsmSourcePresentation.kt` → `AsmWorkspaceState.kt`. [Projection rules](docs/asm/source_presentation.md) explain the distinction between displayed and raw offsets. Start with `AsmEditorViewportTest` and `AsmSourcePresentationTest`.
 - **Persistence** — Follow `Main.kt` → `EditorState.saveProjectWithSources` → `ProjectSaveCoordinator` → `ProjectFileService` → `SmEditProjectFormat`. Synchronous callers of `saveProject` share the same write lock. Check `saveForExecution` for Build and Run. [Project format](docs/project/project_format.md) distinguishes authored `asm/`, frozen `asm/base/` and generated `smedit/`. Compare pending, saved and built source explicitly.
-- **Room entry and state changes** — Run `python3 tools/context.py arrival` for the incoming door, first matching selector, FX and scroll grid. Use `python3 tools/context.py states` for `RoomStateLoader` and `EditorState.installRoomState`. Keep read-only previews separate from canvas changes.
+- **Room entry and state changes** — Run `python3 tools/context.py arrival` for the incoming door, first matching selector, FX and scroll grid. Use `python3 tools/context.py states` for `RoomStateLoader` and `EditorState.installRoomState`. Keep read-only previews separate from canvas changes. `RoomDoorEditing.kt` plans connection edits. Compare observations in `RoomArrivalVerification.kt` only after matching the running ROM, physical room and built door pointer.
 - **Missing tile or record in a build** — Run `python3 tools/context.py explain` and follow [Explain this build](docs/project/explain_build.md). Look up the stable room and state before comparing the draft, saved and built values. The assistant shares these reads through `explain_tile_build` and `explain_room_build`. Door, PLM, enemy and FX indices are positions in each revision.
+- **Failed placement** — Run `python3 tools/context.py allocation` and read [allocation failures](docs/rom/write_safety.md#diagnose-an-allocation-failure). Inspect the original request, alignment and bank restriction before changing capacity.
 - **ROM writes** — Read [write safety](docs/rom/write_safety.md) and the relevant part of [data format](docs/rom/data_format.md). Desktop `RomExporter` and JVM `SmeditBuildService` share `ProjectRoomExporter`, `RomWritePlan` and `RomFreeSpaceAllocator`. Check each supported output mode for omissions. Use parser conversion helpers and keep headerless PC, file offsets and SNES addresses distinct.
 - **Assistant** — Read [semantic safety](docs/ai/semantic_safety.md). Start at `SmeditToolRegistry` and `DesktopSmeditWorkspaceAccess` for inspection. Trace `SmeditMutationController` through plan, approve, undo and redo. Keep reads side-effect free and recheck stale inputs at each transition.
 - **Music, generation and engine details** — Start with [sound](docs/rom/sound.md), [generation](room_model/README.md), or [the ROM index](docs/CONTEXT.md). Search headings in large guides before reading whole files. Prior reviews and roadmaps are historical leads. Verify their claims against code.
@@ -24,9 +25,9 @@ JDK 17, native compiler, CMake and initialized submodules are described in [the 
 ```sh
 ./gradlew :desktopApp:jvmTest --tests '*.AsmEditorViewportTest' --tests '*.AsmSourcePresentationTest'
 ./gradlew :desktopApp:jvmTest --tests '*.TileBuildInspectionTest' --tests '*.RoomResourceInspectionTest' --tests '*.LayoutBuildRoundTripTest'
-./gradlew :desktopApp:jvmTest --tests '*.RoomArrivalPreviewTest' --tests '*.RoomStatePreviewTest'
+./gradlew :desktopApp:jvmTest --tests '*.RoomArrivalPreviewTest' --tests '*.RoomStatePreviewTest' --tests '*.DoorArrivalMonitorTest' --tests '*.RoomDoorEditingTest'
 ./gradlew :desktopApp:asmFastTest
-./gradlew :shared:jvmTest --tests '*.ProjectRoomExporterTest'
+./gradlew :shared:jvmTest --tests '*.ProjectRoomExporterTest' --tests '*.RomSegmentAllocationTest' --tests '*.RomFreeSpaceAllocatorTest'
 ./gradlew :cli:jvmTest :smedit-service:jvmTest
 ```
 
