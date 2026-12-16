@@ -4,13 +4,14 @@ Start with `git status --short --branch`. Check the task against the current che
 
 ## Jump to a task
 
-Run `python3 tools/context.py` from this checkout to list topics. With a topic it prints source locations, boundaries, documentation and focused Gradle commands. Start with `viewport`, `l2`, `fx`, `save`, `export`, `cli` or `assistant`. Use `python3 tools/context.py --sections asm/reference_workspace.md` to locate a section in a long guide. The script reads [the generated ASM index](tools/asm-context.json), the matrix and a few workflow entry points. After changing a contract, regenerate its index with `./gradlew :desktopApp:generateAsmContext`. Run `python3 tools/context.py --check` after moving files or symbols.
+Run `python3 tools/context.py` from this checkout to list topics. With a topic it prints source locations, boundaries, documentation and focused Gradle commands. Start with `viewport`, `explain`, `l2`, `fx`, `save`, `export`, `cli` or `assistant`. Use `python3 tools/context.py --sections asm/reference_workspace.md` to locate a section in a long guide. The script reads [the generated ASM index](tools/asm-context.json), the matrix and a few workflow entry points. After changing a contract, regenerate its index with `./gradlew :desktopApp:generateAsmContext`. Run `python3 tools/context.py --check` after moving files or symbols.
 
 ## Find the owner of an edit
 
-- **Room or asset** — Look up the family in [the ASM matrix](docs/asm/capability_matrix.md). `AsmIntegrationContract.kt` names the authority, supported shapes, boundaries, implementation classes and evidence suites. Use [room semantics](docs/project/room_model.md) for sharing, selectors and stable identities.
+- **Room or asset** — Look up the family in [the ASM matrix](docs/asm/capability_matrix.md). `AsmIntegrationContract.kt` names the authority, supported shapes, boundaries, implementation classes and evidence suites. Follow `RoomLayoutEditSession.kt` for layout sharing and scope decisions. Use [room semantics](docs/project/room_model.md) for sharing, selectors and stable identities.
 - **ASM editor** — Follow `AsmWorkspace.kt` → `AsmSourceEditPage.kt` → `AsmEditorSelection.kt` → `AsmSourcePresentation.kt` → `AsmWorkspaceState.kt`. [Projection rules](docs/asm/source_presentation.md) explain the distinction between displayed and raw offsets. Start with `AsmEditorViewportTest` and `AsmSourcePresentationTest`.
-- **Persistence** — Follow `Main.kt` → `EditorState.saveProjectWithSources` → `saveProjectAsync` → `ProjectFileService` → `SmEditProjectFormat`. Synchronous callers of `saveProject` share the same write lock. Check `saveForExecution` for Build and Run. [Project format](docs/project/project_format.md) distinguishes authored `asm/`, frozen `asm/base/` and generated `smedit/`. Compare pending, saved and built source explicitly.
+- **Persistence** — Follow `Main.kt` → `EditorState.saveProjectWithSources` → `ProjectSaveCoordinator` → `ProjectFileService` → `SmEditProjectFormat`. Synchronous callers of `saveProject` share the same write lock. Check `saveForExecution` for Build and Run. [Project format](docs/project/project_format.md) distinguishes authored `asm/`, frozen `asm/base/` and generated `smedit/`. Compare pending, saved and built source explicitly.
+- **Missing tile in a build** — Run `python3 tools/context.py explain` and follow [Explain this build](docs/project/explain_build.md). Look up the stable room and state before comparing the draft, saved and built values. The assistant uses the same read-only `explain_tile_build` path.
 - **ROM writes** — Read [write safety](docs/rom/write_safety.md) and the relevant part of [data format](docs/rom/data_format.md). Desktop `RomExporter` and JVM `SmeditBuildService` share `ProjectRoomExporter`, `RomWritePlan` and `RomFreeSpaceAllocator`. Check each supported output mode for omissions. Use parser conversion helpers and keep headerless PC, file offsets and SNES addresses distinct.
 - **Assistant** — Read [semantic safety](docs/ai/semantic_safety.md). Start at `SmeditToolRegistry` and `DesktopSmeditWorkspaceAccess` for inspection. Trace `SmeditMutationController` through plan, approve, undo and redo. Keep reads side-effect free and recheck stale inputs at each transition.
 - **Music, generation and engine details** — Start with [sound](docs/rom/sound.md), [generation](room_model/README.md), or [the ROM index](docs/CONTEXT.md). Search headings in large guides before reading whole files. Prior reviews and roadmaps are historical leads. Verify their claims against code.
@@ -21,6 +22,7 @@ JDK 17, native compiler, CMake and initialized submodules are described in [the 
 
 ```sh
 ./gradlew :desktopApp:jvmTest --tests '*.AsmEditorViewportTest' --tests '*.AsmSourcePresentationTest'
+./gradlew :desktopApp:jvmTest --tests '*.TileBuildInspectionTest' --tests '*.LayoutBuildRoundTripTest'
 ./gradlew :desktopApp:asmFastTest
 ./gradlew :shared:jvmTest --tests '*.ProjectRoomExporterTest'
 ./gradlew :cli:jvmTest :smedit-service:jvmTest

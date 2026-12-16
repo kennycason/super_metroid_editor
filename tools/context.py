@@ -15,17 +15,26 @@ EXTRA = {
     "asm-editor": (
         "A wheel gesture moves the viewport. Keep document selection in full source coordinates.",
         "AsmSourceEditPage.kt@class AsmSourcePageIndex|AsmWorkspace.kt@val pageKey = AsmEditPageKey|"
-        "AsmEditorSelection.kt@class AsmEditorSelection|AsmSourcePresentation.kt@fun sourceValue|AsmWorkspaceState.kt@fun updateSourceEditChange|AsmDocumentFind.kt",
+        "AsmTextEditing.kt@fun asmApplyTabIndentation|AsmEditorSelection.kt@class AsmEditorSelection|AsmSourcePresentation.kt@fun sourceValue|AsmWorkspaceState.kt@fun updateSourceEditChange|AsmDocumentFind.kt",
         "docs/asm/source_presentation.md", "AsmEditorViewportTest AsmSourceEditPageTest AsmSourcePresentationTest AsmDocumentFindTest"),
     "save": (
         "Coordinate draft persistence, project revision and export ordering. Check synchronous and suspended callers.",
-        "Main.kt@fun buildAsmProject|EditorState.kt@fun saveProjectWithSources|EditorState.kt@fun saveProject(|EditorState.kt@fun saveProjectAsync|"
+        "Main.kt@fun buildAsmProject|EditorState.kt@fun saveProjectWithSources|ProjectSaveCoordinator.kt@fun saveProjectWithSources|"
+        "ProjectSaveCoordinator.kt@fun saveProject(|ProjectSaveCoordinator.kt@fun saveProjectAsync|ProjectSaveCoordinator.kt@fun saveForExecution|"
         "AsmWorkspaceState.kt@fun saveAllSources|ProjectFileService.kt@fun saveSerializedProject|ProjectLifecycle.kt@fun verify",
         "docs/project/project_format.md", "ProjectFileServiceTest ProjectSaveHydrationTest ProjectLifecycleTest"),
     "format": (
         "Keep read, explicit normalization and new object defaults distinct. Verify two previews of identical bytes.",
         "EditState.kt@data class SmEditProject(|SmEditProjectFormat.kt@fun decode|ProjectFormatTool.kt@fun planProjectNormalization",
         "docs/project/project_format.md", "SmEditProjectFormatTest ProjectFormatToolTest"),
+    "explain-build": (
+        "Compare one stable state and block across the live buffer, persisted project and last desktop build. Inspect compressed stream addresses.",
+        "RoomPropertiesPanel.kt@ExplainTileBuild(|ExplainTileBuild.kt@fun ExplainTileBuild|TileBuildInspection.kt@class TileBuildInspection|"
+        "RoomLayoutEditSession.kt@fun effectiveVisualLevelData|AsmRoomLayoutSource.kt@fun fieldLine|"
+        "ProjectSaveCoordinator.kt@private fun finishBuild|LayoutBuildEvidence.kt@class LayoutBuildEvidence|"
+        'SmeditToolRegistry.kt@name = "explain_tile_build"|DesktopSmeditWorkspaceAccess.kt@override fun explainTileBuild',
+        "docs/project/explain_build.md docs/ai/semantic_safety.md",
+        "TileBuildInspectionTest RoomRuntimeInspectorTest LayoutBuildRoundTripTest AsmPreparedBuildDiskCacheTest"),
     "export": (
         "Check project/base identity, target support, byte ownership, allocations, postflight and final file paths.",
         "ProjectFileService.kt@fun prepareBuildBase|RomExporter.kt@fun verifyExportedRom|StagedOutputs.kt@fun publish|"
@@ -41,7 +50,7 @@ EXTRA = {
     "assistant": (
         "Trace definition, effective read, staged mutation, approval, undo and redo. Exercise stale revisions.",
         "SmeditToolRegistry.kt@class SmeditToolRegistry|DesktopSmeditWorkspaceAccess.kt@fun searchDocs|SmeditDocumentation.kt@fun search|"
-        "SmeditMutationController.kt@override fun plan(|SmeditMutationController.kt@override fun approve|"
+        "RoomTileEditArguments.kt@fun parseRoomTileEdits|SmeditMutationController.kt@override fun plan(|SmeditMutationController.kt@override fun approve|"
         "AiWorkspace.kt@fun executeToolCall|OpenAiProvider.kt@fun responsePayload",
         "docs/ai/README.md docs/ai/semantic_safety.md",
         "SmeditToolRegistryTest DesktopSmeditWorkspaceAccessTest SmeditMutationControllerTest OpenAiProviderTest"),
@@ -83,7 +92,7 @@ EXTRA = {
 ALIASES = {
     "l2":"room-layouts", "layer-2":"room-layouts", "bts":"room-layouts", "bg":"room-layouts",
     "fx":"room-fx", "plm":"placed-objects", "doors":"doors-arrivals-saves", "saves":"doors-arrivals-saves",
-    "viewport":"asm-editor", "gutter":"asm-editor", "ai":"assistant", "tools":"assistant",
+    "explain":"explain-build", "viewport":"asm-editor", "gutter":"asm-editor", "ai":"assistant", "tools":"assistant",
     "ips":"export", "allocator":"export", "headless":"cli", "service":"cli", "states":"room-records",
     "music":"sound-music", "procgen":"generator", "metatile":"tileset-graphics", "parity":"validation",
 }

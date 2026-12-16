@@ -19,6 +19,7 @@ graphics/samus_community_sprites.md
 graphics/samus_sprites.md
 graphics/sprites.md
 graphics/tile_pipeline.md
+project/explain_build.md
 project/layer2_editing_test_notes.md
 project/metatile_composer_test_notes.md
 project/project_format.md

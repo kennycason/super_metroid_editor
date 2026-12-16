@@ -44,6 +44,7 @@ jobs:
             :shared:jvmTest --tests '*.ProjectRoomStatesTest' --tests '*.RomWritePlanTest' --tests '*.SmeditBuildServiceTest' \
             :desktopApp:jvmTest --tests '*.AsmEditorViewportTest' --tests '*.AsmSourceEditPageTest' \
             --tests '*.AsmSourcePresentationTest' --tests '*.AsmIntegrationContractTest' \
+            --tests '*.TileBuildInspectionTest' --tests '*.RoomRuntimeInspectorTest' --tests '*.AsmPreparedBuildDiskCacheTest' \
             --tests '*.ProjectFileServiceTest' --tests '*.SmeditToolRegistryTest' --tests '*.DesktopSmeditWorkspaceAccessTest'
       - name: Report discovered and skipped cases
         if: always()

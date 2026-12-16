@@ -23,6 +23,7 @@ Updated 2026-12-16
 - Phantoon Behavior Editor — 30+ parameters (timers, movement, flames)
 
 ### Room Editing
+- [Explain this build](explain_build.md) — Inspect one layout tile, shared states, draft and saved values, target limits and the last desktop build from Room Info or the assistant.
 - Room Header Editor — All 11 fields writable, minimap links to Map tab
 - Room Resize — Level data + BTS + L2 resize with scroll/door ASM remapping
 - Room Shifting Tool — Selection + arrow keys, Ctrl for screen-step
@@ -142,7 +143,7 @@ build authority. Source/Assets expose direct layout editing, not an enable promp
 
 | # | Feature | Effort | Why |
 |---|---------|--------|-----|
-| 1 | **Explain this build** | Medium | Extend the existing Room Runtime Inspector with saved and draft ownership, target exclusions, allocated addresses and links to the editor or source. |
+| 1 | **Extend build inspection** | Medium | Add comparisons for doors, PLMs and FX using stable resource identities and decoded output from the last desktop build. |
 | 2 | **Metatile composer follow-up** | Medium | The composer edits quadrants today. [Check shared CRE ownership](metatile_composer_test_notes.md) and document safe relocation limits. |
 | 3 | **Room JSON Import** | Small | Export done; import should create semantic project-owned rooms rather than address-keyed legacy deltas. This is also the foundation for importing rooms from other hacks into expanded ROM space. |
 | 4 | **AreaSave Expansion / Conflict UI** | Small-Medium | Save station spawn editing and cross-area moves safely allocate existing empty slots; table expansion and manual collision resolution remain. |
