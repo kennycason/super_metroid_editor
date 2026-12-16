@@ -1,5 +1,10 @@
 package com.supermetroid.editor.ui
 
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.v2.ScrollbarAdapter as V2ScrollbarAdapter
+
+internal const val ASM_EDIT_PAGE_LINES = 64
+
 internal data class AsmSourceEditPage(
     val startLine: Int,
     val text: String,
@@ -31,5 +36,37 @@ internal class AsmSourcePageIndex {
         val startOffset = starts[startLine]
         val endOffset = if (endLine < starts.size) starts[endLine] - 1 else text.length
         return AsmSourceEditPage(startLine, text.substring(startOffset, endOffset), startOffset, text, starts.size)
+    }
+}
+
+internal data class AsmEditPageKey(
+    val paneId: Long,
+    val fileId: String,
+    val editSessionSerial: Long,
+    val navigationSerial: Long,
+    val startLine: Int,
+)
+
+internal class AsmPagedVerticalScrollbarAdapter(
+    private val scrollState: ScrollState,
+    private val lineHeightPx: Float,
+    private val totalLineCount: () -> Int,
+    private val pageStartLine: () -> Int,
+    private val viewportSizePx: () -> Int,
+    private val contentPaddingPx: Float,
+    private val requestedOffset: () -> Double?,
+    private val onScrollRequested: (Double) -> Unit,
+) : V2ScrollbarAdapter {
+    override val scrollOffset: Double
+        get() = requestedOffset() ?: (pageStartLine() * lineHeightPx.toDouble() + scrollState.value)
+
+    override val contentSize: Double
+        get() = totalLineCount() * lineHeightPx.toDouble() + contentPaddingPx
+
+    override val viewportSize: Double
+        get() = viewportSizePx().toDouble()
+
+    override suspend fun scrollTo(scrollOffset: Double) {
+        onScrollRequested(scrollOffset)
     }
 }
