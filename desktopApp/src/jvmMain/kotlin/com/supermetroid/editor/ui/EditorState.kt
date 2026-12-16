@@ -2199,28 +2199,8 @@ class EditorState(
         get() = _workingDoors
         private set(value) { _workingDoors.clear(); _workingDoors.addAll(value) }
 
-    /**
-     * Door entries with project edits applied. This keeps UI validation and
-     * room navigation semantic: callers do not need to inspect DoorDef ROM
-     * addresses or duplicate the last-change-wins merge.
-     */
-    internal fun effectiveDoorsForRoom(roomId: Int, romParser: RomParser): List<RomParser.DoorEntry> {
-        val room = romParser.readRoomHeader(roomId) ?: return emptyList()
-        val doors = romParser.parseDoorList(room.doorOut).toMutableList()
-        val edits = project.rooms[project.roomKey(roomId)]
-        if (edits != null && edits.asmDoorSourceVersion != 0) return asmPlmSourceBridge?.doors?.view(roomId)?.resource?.entries?.map { it.entry() }.orEmpty()
-        val changes = edits?.effectiveDoorChanges.orEmpty()
-        for (change in changes) {
-            val original = doors.getOrNull(change.doorIndex) ?: continue
-            if (!original.isConnection) continue
-            doors[change.doorIndex] = original.withDoorChange(change)
-        }
-        if (asmNavigationEnabled) {
-            val shared = asmPlmSourceBridge?.doors?.sharedEntries().orEmpty()
-            return doors.map { door -> shared[door.doorDefPtr]?.entry() ?: door }
-        }
-        return doors
-    }
+    internal fun effectiveDoorsForRoom(roomId: Int, romParser: RomParser) =
+        resolveRoomDoors(roomId, romParser)
 
     /** Working enemy population for the current room (includes edits). */
     private val _workingEnemies = mutableListOf<RomParser.EnemyEntry>()
@@ -9560,28 +9540,6 @@ class EditorState(
         }
     }
 
-    private fun connectedDoorwayTiles(startX: Int, startY: Int): List<Pair<Int, Int>> {
-        if (startX !in 0 until workingBlocksWide || startY !in 0 until workingBlocksTall) return emptyList()
-        if (((readBlockWord(startX, startY) ushr 12) and 0xF) != 0x9) return emptyList()
-        val sourceBts = readBts(startX, startY)
-        val pending = mutableListOf(startX to startY)
-        val visited = mutableSetOf<Pair<Int, Int>>()
-        val doorway = mutableListOf<Pair<Int, Int>>()
-        var cursor = 0
-        while (cursor < pending.size) {
-            val (x, y) = pending[cursor++]
-            if (!visited.add(x to y)) continue
-            if (x !in 0 until workingBlocksWide || y !in 0 until workingBlocksTall) continue
-            if (((readBlockWord(x, y) ushr 12) and 0xF) != 0x9 || readBts(x, y) != sourceBts) continue
-            doorway += x to y
-            pending += x - 1 to y
-            pending += x + 1 to y
-            pending += x to y - 1
-            pending += x to y + 1
-        }
-        return doorway
-    }
-
     // ─── PLM editing ────────────────────────────────────────────
 
     fun getPlmsAt(x: Int, y: Int): List<RomParser.PlmEntry> =
@@ -10573,11 +10531,9 @@ class EditorState(
                     .onFailure { postStatus("Door connection blocked: ${it.message}") }
             }) return
         val parser = requireNotNull(currentRomParser)
-        val destination = requireNotNull(parser.readRoomHeader(opening.roomId)).let(::applyHeaderChanges)
-        val sourceArea = parser.readRoomHeader(roomId)?.let(::applyHeaderChanges)?.area
-        val match = parser.findVanillaDoorMatch(opening.roomId, opening.direction, opening.screenX, opening.screenY)
-        val flag = mergeDoorBitflagWithMatchedOrientation(opening.direction shl 8, match?.orientation, sourceArea != destination.area)
-        val entry = RomParser.DoorEntry(opening.roomId, flag, opening.doorCapCode, opening.screenX, opening.screenY, 0x8000, match?.entryCode ?: 0)
+        val sourceArea = applyHeaderChanges(requireNotNull(parser.readRoomHeader(roomId))).area
+        val entry = planRoomDoor(parser, sourceArea, opening.roomId, opening.direction,
+            opening.screenX, opening.screenY, opening.doorCapCode)
         onCreated(editSourceDoorStructure(entry, null, x to y))
     }
 
@@ -10772,57 +10728,15 @@ class EditorState(
         val projectRoom = project.newRoomForPreviewId(roomId)
         if (projectRoom == null || usesRoomAsmAuthoring) {
             require(roomId == currentRoomId && canEditDoorStructure(roomId)) { "Load an existing room in ASM mode before adding a connection." }
-            val destination = requireNotNull(romParser.readRoomHeader(destinationRoomId)).let(::applyHeaderChanges)
-            require(direction in 0..3 && screenX in 0 until destination.width && screenY in 0 until destination.height) { "Invalid door direction or destination screen." }
-            val sourceArea = requireNotNull(romParser.readRoomHeader(roomId)).let(::applyHeaderChanges).area
-            val match = romParser.findVanillaDoorMatch(destinationRoomId, direction, screenX, screenY)
-            val flags = mergeDoorBitflagWithMatchedOrientation(direction shl 8, match?.orientation, sourceArea != destination.area)
-            val cap = doorCapCode ?: deriveEffectiveDoorCapPosition(romParser, destinationRoomId, direction, screenX, screenY)
-                ?: romParser.deriveDoorCapPosition(destinationRoomId, direction, screenX, screenY) ?: match?.doorCapCode ?: 0
-            return editSourceDoorStructure(RomParser.DoorEntry(destinationRoomId, flags, cap, screenX, screenY, 0x8000, match?.entryCode ?: 0), null)
+            val sourceArea = applyHeaderChanges(requireNotNull(romParser.readRoomHeader(roomId))).area
+            val entry = planRoomDoor(romParser, sourceArea, destinationRoomId, direction, screenX, screenY, doorCapCode)
+            return editSourceDoorStructure(entry, null)
         }
-        require((project.rooms[project.roomKey(roomId)]?.asmLayoutSourceVersion ?: 0) == 0) {
-            "Project-room door-list changes with authored layouts need joint layout/source support. No changes were applied."
-        }
+        project.requireEditableProjectDoors(roomId)
         require(projectRoom.doors.size < 16) { "SMEDIT currently supports at most 16 door connections per room" }
-        val destination = romParser.readRoomHeader(destinationRoomId)?.let(::applyHeaderChanges)
-            ?: error("Destination room could not be read")
-        require(direction in 0..3) { "Door direction is invalid" }
-        require(screenX in 0 until destination.width && screenY in 0 until destination.height) {
-            "Destination entrance is outside the room"
-        }
-        val sourceArea = projectRoom.header.area
-        val crossArea = sourceArea != destination.area
-        val match = romParser.findVanillaDoorMatch(destinationRoomId, direction, screenX, screenY)
-        val bitflag = (direction shl 8) or if (crossArea) 0x40 else 0
-        val cap = doorCapCode
-            ?: deriveEffectiveDoorCapPosition(
-                romParser, destinationRoomId, direction, screenX, screenY,
-            )
-            ?: romParser.deriveDoorCapPosition(destinationRoomId, direction, screenX, screenY)
-            ?: match?.doorCapCode
-            ?: 0
-        val destinationRef = project.newRooms.firstOrNull { it.previewRoomId == destinationRoomId }
-            ?.let { project.newRoomDestination(it.id) }
-            ?: project.romRoomDestination(destinationRoomId)
-        projectRoom.doors += ProjectDoorDefinition(
-            destination = destinationRef,
-            bitflag = mergeDoorBitflagWithMatchedOrientation(bitflag, match?.orientation, crossArea),
-            doorCapCode = cap,
-            screenX = screenX,
-            screenY = screenY,
-            distFromDoor = 0x8000,
-            entryCode = match?.entryCode ?: 0,
-        )
-        _workingDoors += RomParser.DoorEntry(
-            destRoomPtr = destinationRoomId,
-            bitflag = projectRoom.doors.last().bitflag,
-            doorCapCode = cap,
-            screenX = screenX,
-            screenY = screenY,
-            distFromDoor = 0x8000,
-            entryCode = match?.entryCode ?: 0,
-        )
+        val entry = planRoomDoor(romParser, projectRoom.header.area, destinationRoomId, direction, screenX, screenY, doorCapCode)
+        projectRoom.doors += project.doorDefinition(entry)
+        _workingDoors += entry
         dirty = true
         editVersion++
         return projectRoom.doors.lastIndex
@@ -10835,14 +10749,10 @@ class EditorState(
         require(doorIndex == projectRoom.doors.lastIndex) {
             "Only the most recently added room connection can be rolled back"
         }
-        projectRoom.doors.removeAt(doorIndex)
-        if (doorIndex in projectRoom.previewDoorDefPtrs.indices) {
-            projectRoom.previewDoorDefPtrs.removeAt(doorIndex)
-        }
+        projectRoom.removeConnection(doorIndex, project.rooms[project.roomKey(roomId)])
         if (doorIndex in _workingDoors.indices) {
             _workingDoors.removeAt(doorIndex)
         }
-        project.rooms[project.roomKey(roomId)]?.doorChanges?.removeAll { it.doorIndex == doorIndex }
         dirty = true
         editVersion++
     }
@@ -10861,75 +10771,18 @@ class EditorState(
             editSourceDoorStructure(null, doorIndex)
             return
         }
-        require((project.rooms[project.roomKey(roomId)]?.asmLayoutSourceVersion ?: 0) == 0) {
-            "Project-room door-list changes with authored layouts need joint layout/source support. No changes were applied."
-        }
+        project.requireEditableProjectDoors(roomId)
         require(doorIndex in projectRoom.doors.indices) { "Door ${doorIndex + 1} does not exist" }
         require(currentRoomId == roomId && workingLevelData != null) { "Load the room before removing a door" }
-        val removedDoorPtr = projectRoom.previewDoorDefPtrs.getOrNull(doorIndex)
-        if (removedDoorPtr != null) {
-            fun ProjectRoomStateCondition.referencesDoor(pointer: Int): Boolean =
-                (argumentKind == com.supermetroid.editor.data.ProjectRoomStateConditionArgumentKind.DOOR_POINTER &&
-                    argument == pointer) || children.any { it.referencesDoor(pointer) }
-
-            val conditionReferences = project.rooms.values.sumOf { edits ->
-                edits.states.count { it.effectiveCondition.referencesDoor(removedDoorPtr) }
+        project.requireUnreferencedDoor(doorIndex, projectRoom.previewDoorDefPtrs.getOrNull(doorIndex))
+        val shifts = planDoorwayShifts(doorIndex, workingBlocksWide, workingBlocksTall, ::readBlockWord, ::readBts)
+        if (shifts.isNotEmpty()) {
+            require(!romHasOpaqueSelectors && currentLayoutEditingContext()?.requiresScopeChoice != true) {
+                "Resolve the layout editing scope before shifting doorway tiles."
             }
-            val fxReferences = project.rooms.values.sumOf { edits ->
-                edits.states.count { state ->
-                    state.doorFxChanges.keys.any { it.toIntOrNull(16) == removedDoorPtr }
-                }
-            }
-            val saveReferences = project.rooms.values.sumOf { edits ->
-                edits.saveStationSpawns.count { it.doorPtr == removedDoorPtr && !it.clearSlot }
-            }
-            require(conditionReferences + fxReferences + saveReferences == 0) {
-                buildString {
-                    append("Door ${doorIndex + 1} is still referenced by ")
-                    append(
-                        listOfNotNull(
-                            conditionReferences.takeIf { it > 0 }?.let { "$it room-state condition(s)" },
-                            fxReferences.takeIf { it > 0 }?.let { "$it door-specific FX override(s)" },
-                            saveReferences.takeIf { it > 0 }?.let { "$it save-station spawn(s)" },
-                        ).joinToString(),
-                    )
-                    append("; remove or retarget those references first")
-                }
-            }
+            shifts.forEach { (x, y, bts) -> setTileProperties(x, y, 0x9, bts) }
         }
-        val exactReferences = buildList {
-            for (y in 0 until workingBlocksTall) for (x in 0 until workingBlocksWide) {
-                if (((readBlockWord(x, y) ushr 12) and 0xF) == 0x9 && (readBts(x, y) and 0x7F) == doorIndex) add(x to y)
-            }
-        }
-        require(exactReferences.isEmpty()) {
-            "Door ${doorIndex + 1} is still used by ${exactReferences.size} doorway tile(s); erase or relink them first"
-        }
-        for (y in 0 until workingBlocksTall) for (x in 0 until workingBlocksWide) {
-            if (((readBlockWord(x, y) ushr 12) and 0xF) == 0x9) {
-                val bts = readBts(x, y)
-                if ((bts and 0x7F) > doorIndex) setTileProperties(x, y, 0x9, (bts and 0x80) or ((bts and 0x7F) - 1))
-            }
-        }
-        projectRoom.doors.removeAt(doorIndex)
-        if (doorIndex in projectRoom.previewDoorDefPtrs.indices) {
-            // Keep the disposable pointer adapter parallel with the semantic
-            // door list so the next workspace rebuild remaps surviving DDBs
-            // by identity rather than by their former list position.
-            projectRoom.previewDoorDefPtrs.removeAt(doorIndex)
-        }
-        val edits = project.rooms[project.roomKey(roomId)]
-        if (edits != null) {
-            val remapped = edits.doorChanges.mapNotNull { change ->
-                when {
-                    change.doorIndex == doorIndex -> null
-                    change.doorIndex > doorIndex -> change.copy(doorIndex = change.doorIndex - 1)
-                    else -> change
-                }
-            }
-            edits.doorChanges.clear()
-            edits.doorChanges.addAll(remapped)
-        }
+        projectRoom.removeConnection(doorIndex, project.rooms[project.roomKey(roomId)])
         if (doorIndex in _workingDoors.indices) _workingDoors.removeAt(doorIndex)
         dirty = true
         editVersion++
