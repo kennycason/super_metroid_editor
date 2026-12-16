@@ -58,7 +58,7 @@ class SmeditToolRegistryTest {
                 "list_asm_modules", "read_asm_module", "write_asm_module", "copy_asm_module",
                 "get_project_changes", "validate_project", "find_resource_usages",
                 "list_palettes", "get_palette", "list_item_types", "list_room_items", "list_room_objects", "list_room_enemies", "list_room_scrolls", "list_room_doors",
-                "explain_tile_build", "inspect_room_tiles", "find_room_tiles", "get_tileset_metatile",
+                "explain_room_build", "explain_tile_build", "inspect_room_tiles", "find_room_tiles", "get_tileset_metatile",
                 "list_music_tracks", "get_music_track", "get_music_instruments",
                 "create_room", "clone_room", "set_room_music", "set_room_state_fields", "set_room_state_condition", "add_room_state", "duplicate_room_state", "delete_room_state", "reorder_room_states",
                 "configure_patch", "set_room_fx", "set_palette_colors", "place_item", "edit_room_item",

@@ -48,7 +48,7 @@ internal class ProjectSaveCoordinator(private val editor: EditorState) {
     private fun postStatus(message: String) = editor.postStatus(message)
     private val projectSaveMutex = Mutex()
 
-    var lastBuild by mutableStateOf<LayoutBuildEvidence?>(null)
+    var lastBuild by mutableStateOf<RoomBuildEvidence?>(null)
         private set
     private var buildSerial = 0L
     private var buildRevision by mutableStateOf(0L)
@@ -218,7 +218,7 @@ internal class ProjectSaveCoordinator(private val editor: EditorState) {
     }
 
     private fun finishBuild(request: BuildRequest, result: RomBuildResult?, message: String) {
-        val evidence = LayoutBuildEvidence.capture(request.stamp, request.snapshot, result, message)
+        val evidence = RoomBuildEvidence.capture(request.stamp, request.snapshot, result, message)
         synchronized(this) {
             if (buildSerial == request.serial && project === request.owner && projectFilePath == request.path) {
                 lastBuild = evidence

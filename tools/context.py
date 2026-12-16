@@ -28,13 +28,15 @@ EXTRA = {
         "EditState.kt@data class SmEditProject(|SmEditProjectFormat.kt@fun decode|ProjectFormatTool.kt@fun planProjectNormalization",
         "docs/project/project_format.md", "SmEditProjectFormatTest ProjectFormatToolTest"),
     "explain-build": (
-        "Compare one stable state and block across the live buffer, persisted project and last desktop build. Inspect compressed stream addresses.",
-        "RoomPropertiesPanel.kt@ExplainTileBuild(|ExplainTileBuild.kt@fun ExplainTileBuild|TileBuildInspection.kt@class TileBuildInspection|"
+        "Compare a tile or ordered row across working, saved and last built data. Distinguish stream addresses from record addresses.",
+        "RoomPropertiesPanel.kt@ExplainRoomBuild(|ExplainRoomBuild.kt@fun ExplainRoomBuild|RoomBuildInspection.kt@class RoomBuildInspection|"
         "RoomLayoutEditSession.kt@fun effectiveVisualLevelData|AsmRoomLayoutSource.kt@fun fieldLine|"
-        "ProjectSaveCoordinator.kt@private fun finishBuild|LayoutBuildEvidence.kt@class LayoutBuildEvidence|"
-        'SmeditToolRegistry.kt@name = "explain_tile_build"|DesktopSmeditWorkspaceAccess.kt@override fun explainTileBuild',
+        "ProjectSaveCoordinator.kt@private fun finishBuild|RoomBuildEvidence.kt@class RoomBuildEvidence|"
+        "RoomResourceInspection.kt@fun RoomBuildInspection.explainResource|"
+        'SmeditToolRegistry.kt@name = "explain_tile_build"|DesktopSmeditWorkspaceAccess.kt@override fun explainTileBuild|'
+        'SmeditToolRegistry.kt@name = "explain_room_build"|DesktopSmeditWorkspaceAccess.kt@override fun explainRoomBuild',
         "docs/project/explain_build.md docs/ai/semantic_safety.md",
-        "TileBuildInspectionTest RoomRuntimeInspectorTest LayoutBuildRoundTripTest AsmPreparedBuildDiskCacheTest"),
+        "TileBuildInspectionTest RoomResourceInspectionTest RoomRuntimeInspectorTest LayoutBuildRoundTripTest AsmPreparedBuildDiskCacheTest"),
     "export": (
         "Check project/base identity, target support, byte ownership, allocations, postflight and final file paths.",
         "ProjectFileService.kt@fun prepareBuildBase|RomExporter.kt@fun verifyExportedRom|StagedOutputs.kt@fun publish|"
@@ -73,8 +75,9 @@ EXTRA = {
         "MapCanvasLayerTest EmbeddedLayer2Test LibraryBackgroundEditingTest NewRoomCreationTest ProjectRoomExporterTest"),
     "room-records": (
         "Compare typed project conditions with readable runtime selectors and preserve the default state.",
-        "ProjectRoomStates.kt|RoomStateInspection.kt|RoomRuntimeInspector.kt@fun buildRoomRuntimeSnapshot",
-        "docs/project/room_model.md docs/rom/data_format.md", "ProjectRoomStatesTest RoomStateInspectionTest RoomRuntimeInspectorTest"),
+        "ProjectRoomStates.kt|RoomStateInspection.kt|RoomStateLoader.kt@object RoomStateLoader|"
+        "EditorState.kt@private fun installRoomState|RoomRuntimeInspector.kt@fun buildRoomRuntimeSnapshot",
+        "docs/project/room_model.md docs/rom/data_format.md", "ProjectRoomStatesTest RoomStateInspectionTest RoomStatePreviewTest RoomRuntimeInspectorTest"),
     "doors-arrivals-saves": (
         "Distinguish the eight save slots from mixed load-station records and preserve intentional one-way topology.",
         "EditorState.kt@fun effectiveSaveStationSpawn|ProjectNewRoomMaterializer.kt@fun resolveDestination",

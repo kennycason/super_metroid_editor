@@ -108,7 +108,7 @@ class LayoutBuildRoundTripTest {
         val expectedBytes = parser.decompressLZ2(native[1].levelDataPtr).copyOf()
         val highByte = 3 + 2 * (8 * 48 + 20)
         expectedBytes[highByte] = (expectedBytes[highByte].toInt() xor 4).toByte()
-        fun explain() = assertNotNull(TileBuildInspection.capture(editor, parser, 0x9879, stateId).explain(20, 8, 1))
+        fun explain() = assertNotNull(RoomBuildInspection.capture(editor, parser, 0x9879, stateId).explain(20, 8, 1))
         val unsaved = explain()
         assertEquals("ASM", unsaved.owner)
         assertTrue(unsaved.sourceDirty)
@@ -184,7 +184,7 @@ class LayoutBuildRoundTripTest {
             requestLayoutNavigation(0x9879, null, stateId)
         }
         assertEquals(stateId, next.currentPlmStateId())
-        val cold = assertNotNull(TileBuildInspection.capture(next, parser, 0x9879, stateId).explain(20, 8, 1))
+        val cold = assertNotNull(RoomBuildInspection.capture(next, parser, 0x9879, stateId).explain(20, 8, 1))
         assertEquals(shipped.working, cold.saved)
         assertEquals(cold.working, cold.saved)
         assertNull(cold.built, "A new editor must not infer a build from an existing filename")

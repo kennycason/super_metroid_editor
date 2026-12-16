@@ -5,12 +5,15 @@ import com.supermetroid.editor.api.SmeditTileBuildExplanation
 import com.supermetroid.editor.asm.AsmProjectWorkspaceRepository
 import com.supermetroid.editor.asm.AsmRoomLayoutSource
 import com.supermetroid.editor.asm.PLM_SOURCE_FILE
+import com.supermetroid.editor.asm.FX_SOURCE_FILE
+import com.supermetroid.editor.asm.ENEMY_SOURCE_FILE
 import com.supermetroid.editor.asm.snapshotRoomForResize
 import com.supermetroid.editor.data.ProjectNewRoom
 import com.supermetroid.editor.data.ProjectRomBuildMode
 import com.supermetroid.editor.data.ProjectRoomStateConditionKind
 import com.supermetroid.editor.data.RoomEdits
 import com.supermetroid.editor.data.RoomStateEdits
+import com.supermetroid.editor.rom.ProjectNewRoomMaterializer
 import com.supermetroid.editor.rom.RomParser
 import com.supermetroid.editor.rom.embeddedLayer2StartOffset
 import com.supermetroid.editor.rom.ensureStateManifest
@@ -18,61 +21,82 @@ import java.io.File
 
 /** Take a detached room and immutable buffer references before dispatch. No navigation,
  * source adoption, manifest writes, or builds are permitted on the inspection path. */
-internal class TileBuildInspection private constructor(
-    private val parser: RomParser,
-    private val room: RoomEdits,
+internal class RoomBuildInspection private constructor(
+    val parser: RomParser,
+    val room: RoomEdits,
     private val requestedStateId: String?,
     private val projectId: String,
-    private val seed: RoomSeed?,
+    val projectRoomId: String?,
+    private val workspaceBase: Lazy<ByteArray>?,
     private val projectPath: String,
-    private val dirty: Boolean,
-    private val sourceDirty: Boolean,
-    private val buffered: String?,
-    private val stamp: BuildStamp,
-    private val build: LayoutBuildEvidence?,
-    private val expansion: Boolean,
+    val dirty: Boolean,
+    val dirtyFiles: Set<String>,
+    private val buffers: Map<String, String?>,
+    val symbols: Map<String, Int>,
+    val projectRooms: List<ProjectNewRoom>,
+    val resized: Map<Int, Pair<Int?, Int?>>,
+    val stamp: BuildStamp,
+    val build: RoomBuildEvidence?,
+    val expansion: Boolean,
 ) {
-    // A preview pointer can change on reopen. Only use the live parser for a saved
-    // project room when its durable identity, dimensions and creation bytes agree.
-    private data class RoomSeed(val id: String, val width: Int, val height: Int, val layout: String) {
-        constructor(room: ProjectNewRoom) : this(room.id, room.header.width, room.header.height, room.initialState.levelDataBase64)
-    }
-
     companion object {
-        fun capture(editor: EditorState, parser: RomParser, roomId: Int, stateId: String?): TileBuildInspection {
+        fun capture(editor: EditorState, parser: RomParser, roomId: Int, stateId: String?): RoomBuildInspection {
             val project = editor.project
             val live = project.rooms[project.roomKey(roomId)]
             val workspace = editor.sourceWorkspace?.takeIf { it.isBoundToProject(editor.projectFilePath) }
-            return TileBuildInspection(
+            return RoomBuildInspection(
                 parser, live?.let(::snapshotRoomForResize) ?: RoomEdits(roomId), stateId, project.projectId,
-                project.newRoomForPreviewId(roomId)?.let(::RoomSeed), editor.projectFilePath, editor.dirty,
-                workspace?.hasUnsavedSourceChanges(PLM_SOURCE_FILE) == true,
-                workspace?.bufferedProjectText(PLM_SOURCE_FILE), editor.currentBuildStamp, editor.lastLayoutBuild,
+                project.newRoomForPreviewId(roomId)?.id, editor.captureWorkspaceBase(), editor.projectFilePath, editor.dirty,
+                workspace?.unsavedSourceFileIds?.toSet().orEmpty(),
+                listOf(PLM_SOURCE_FILE, FX_SOURCE_FILE, ENEMY_SOURCE_FILE).associateWith { workspace?.bufferedProjectText(it) },
+                editor.asmPlmSourceBridge?.catalog?.symbols.orEmpty(),
+                project.newRooms.map { it.copy(header = it.header.copy(), doors = it.doors.mapTo(mutableListOf()) { door -> door.copy() }) },
+                project.rooms.values.mapNotNull { entry ->
+                    entry.effectiveHeaderChange?.let { entry.roomId to (it.width to it.height) }
+                }.toMap(),
+                editor.currentBuildStamp, editor.lastRoomBuild,
                 project.asmWorkspace.expandRomTo4MiB,
             )
         }
     }
 
-    private val id = room.roomId
-    private val projectRoomId = seed?.id
-    private val header by lazy { parser.readRoomHeader(id) }
-    private val savedSource by lazy {
-        if (projectPath.isBlank()) null else AsmProjectWorkspaceRepository().savedRoomSource(projectPath)
+    val id = room.roomId
+    val header by lazy { parser.readRoomHeader(id) }
+    private val savedBanks = buffers.keys.associateWith { file ->
+        lazy { if (projectPath.isBlank()) null else AsmProjectWorkspaceRepository().savedRoomSource(projectPath, file) }
     }
-    private val savedRoom by lazy {
+
+    fun bank(file: String, live: Boolean): String? =
+        if (live && (buffers[file] != null || file in dirtyFiles)) buffers[file] else savedBanks.getValue(file).value
+
+    val savedProject by lazy {
         val file = File(projectPath)
-        if (!file.isFile) return@lazy null
-        val saved = ProjectFileService.loadProject(file)
-        if (saved.projectId != projectId) return@lazy null
-        val savedId = if (seed != null) {
-            val original = saved.newRooms.singleOrNull { it.id == seed.id } ?: return@lazy null
-            if (RoomSeed(original) != seed) return@lazy null
-            original.previewRoomId
-        } else {
+        if (!file.isFile) null else ProjectFileService.loadProject(file).takeIf { it.projectId == projectId }
+    }
+
+    // Project-created rooms are materialized from mutable creation data. Using the live
+    // preview here would silently import unsaved connections into the saved table.
+    private val savedWorkspace by lazy {
+        val saved = savedProject ?: return@lazy null
+        if (projectRoomId == null) {
             if (saved.newRoomForPreviewId(id) != null) return@lazy null
-            id
+            return@lazy parser to id
         }
-        (saved.rooms[saved.roomKey(savedId)]?.copy(roomId = id) ?: RoomEdits(id)).also { it.ensureStateManifest(parser) }
+        val definition = saved.newRooms.singleOrNull { it.id == projectRoomId } ?: return@lazy null
+        val data = workspaceBase?.value ?: return@lazy null
+        val base = RomParser(data)
+        val placements = ProjectNewRoomMaterializer(saved, base, data, allowUnresolvedArrivals = true).materialize()
+        // Saved visual deltas are keyed by the saved preview. Never bind them to another room.
+        if (placements.roomIdsByProjectId[projectRoomId] != definition.previewRoomId) return@lazy null
+        base to definition.previewRoomId
+    }
+
+    fun parserFor(live: Boolean): RomParser = if (live) parser else requireNotNull(savedWorkspace).first
+
+    val savedRoom by lazy {
+        val saved = savedProject ?: return@lazy null
+        val (base, savedId) = savedWorkspace ?: return@lazy null
+        (saved.rooms[saved.roomKey(savedId)] ?: RoomEdits(savedId)).also { it.ensureStateManifest(base) }
     }
 
     private data class Level(
@@ -82,17 +106,19 @@ internal class TileBuildInspection private constructor(
     }
 
     private fun level(model: RoomEdits, state: RoomStateEdits, live: Boolean): Level? {
+        val parser = parserFor(live)
+        val header = parser.readRoomHeader(model.roomId)
         val width = (model.effectiveHeaderChange?.width ?: header?.width ?: return null) * 16
         val height = (model.effectiveHeaderChange?.height ?: header?.height ?: return null) * 16
         if (model.asmLayoutSourceVersion == 0) {
             return Level(effectiveVisualLevelData(model, state, parser) ?: return null, width, height, null)
         }
-        val text = (if (live) buffered else null) ?: savedSource ?: return null
-        val source = AsmRoomLayoutSource(text, projectRoomId?.let { mapOf(id to it) }.orEmpty())
+        val text = bank(PLM_SOURCE_FILE, live) ?: return null
+        val source = AsmRoomLayoutSource(text, projectRoomId?.let { mapOf(model.roomId to it) }.orEmpty())
         return Level(source.resources(model, width, height).getValue(state.id).bytes(), width, height, source)
     }
 
-    private val state by lazy {
+    val state by lazy {
         runCatching {
             room.ensureStateManifest(parser)
             if (requestedStateId != null) room.states.singleOrNull { it.id == requestedStateId }
@@ -100,6 +126,8 @@ internal class TileBuildInspection private constructor(
         }.getOrNull()
     }
     private val liveLevel by lazy { runCatching { state?.let { level(room, it, true) } }.getOrNull() }
+    fun embeddedLayer(): Boolean? = liveLevel?.let { embeddedLayer2StartOffset(it.data, it.width * it.height) != null }
+
     private val diskLevel by lazy {
         runCatching {
             val saved = savedRoom ?: return@runCatching null
@@ -152,7 +180,7 @@ internal class TileBuildInspection private constructor(
             roomId = id.buildHex(4), projectRoomId = projectRoomId, stateId = selected.id, x = x, y = y, layer = layer,
             layoutResourceId = levelId, sharingStateIds = room.effectiveStates.filter { it.resources.level == levelId }.map { it.id },
             owner = layoutOwnership(room, selected, projectRoomId != null).label, sourceFile = if (asm) PLM_SOURCE_FILE else null, sourceLine = line,
-            projectDirty = dirty, sourceDirty = asm && sourceDirty, working = working, saved = saved,
+            projectDirty = dirty, sourceDirty = asm && PLM_SOURCE_FILE in dirtyFiles, working = working, saved = saved,
             target = stamp.mode.name, targetProblem = targetProblem,
             headlessProblem = when {
                 asm || stamp.mode == ProjectRomBuildMode.ASM_SOURCE -> "Headless builds cannot compile project ASM."

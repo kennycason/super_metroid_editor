@@ -1107,6 +1107,7 @@ interface SmeditWorkspaceAccess {
     fun roomEnemies(roomId: Int): SmeditRoomEnemiesDetails? = null
     fun roomScrolls(roomId: Int): SmeditRoomScrollsDetails? = null
     fun roomDoors(roomId: Int): SmeditRoomDoorsDetails? = null
+    fun explainRoomBuild(roomId: Int, stateId: String?, resource: String, index: Int): SmeditRoomBuildExplanation? = null
     fun explainTileBuild(roomId: Int, stateId: String?, x: Int, y: Int, layer: Int): SmeditTileBuildExplanation? = null
     fun roomTiles(
         roomId: Int,
@@ -1343,6 +1344,20 @@ class SmeditToolRegistry(private val access: SmeditWorkspaceAccess) {
             inputSchema = objectSchema(
                 properties = mapOf("room_id" to stringSchema("Room id in hexadecimal, such as 91F8, 0x91F8, or $91F8.")),
                 required = listOf("room_id"),
+            ),
+            effect = SmeditToolEffect.READ_ONLY,
+        ),
+        SmeditToolDefinition(
+            name = "explain_room_build",
+            description = "Compare a door, PLM, enemy or FX row across working, saved and last desktop build. Includes counts, ownership, source location and verified record address. Read only.",
+            inputSchema = objectSchema(
+                properties = mapOf(
+                    "room_id" to stringSchema("Room id in hexadecimal."),
+                    "state_id" to stringSchema("Stable state id. Omit for the default state."),
+                    "resource" to enumSchema("Ordered room table.", listOf("doors", "plms", "enemies", "fx")),
+                    "index" to integerSchema("Zero-based row, default 0. Compare the same list position in each revision.", 0, 255),
+                ),
+                required = listOf("room_id", "resource"),
             ),
             effect = SmeditToolEffect.READ_ONLY,
         ),
@@ -2319,6 +2334,21 @@ class SmeditToolRegistry(private val access: SmeditWorkspaceAccess) {
                     val details = access.roomDoors(roomId)
                         ?: return failure("room_doors_unavailable", "Door connections for ${formatRoomId(roomId)} are not safely readable.")
                     success(json.encodeToJsonElement(SmeditRoomDoorsDetails.serializer(), details))
+                }
+                "explain_room_build" -> {
+                    val roomId = arguments.string("room_id")?.let(::parseRoomId)
+                        ?: return failure("invalid_room_id", "Supply a hexadecimal room_id.")
+                    val resource = arguments.string("resource")?.takeIf { it in setOf("doors", "plms", "enemies", "fx") }
+                        ?: return failure("invalid_arguments", "Choose doors, plms, enemies or fx.")
+                    val index = arguments.boundedInt("index", 0, 0, 255)
+                        ?: return failure("invalid_arguments", "Supply a row index from 0 to 255.")
+                    val stateId = arguments.string("state_id")?.trim()?.takeIf(String::isNotEmpty)
+                    if ("state_id" in arguments && stateId == null) {
+                        return failure("invalid_arguments", "Supply a stable state_id or omit it for the default.")
+                    }
+                    val result = access.explainRoomBuild(roomId, stateId, resource, index)
+                        ?: return failure("resource_unavailable", "Select a readable room, state and record index.")
+                    success(json.encodeToJsonElement(SmeditRoomBuildExplanation.serializer(), result))
                 }
                 "explain_tile_build" -> {
                     val roomId = arguments.string("room_id")?.let(::parseRoomId)

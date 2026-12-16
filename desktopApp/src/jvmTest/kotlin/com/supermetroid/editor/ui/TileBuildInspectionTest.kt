@@ -45,7 +45,7 @@ class TileBuildInspectionTest {
         val parser = TestRomHelper.requireRomParser()
         val editor = editor(parser)
         val stateId = assertNotNull(editor.currentPlmStateId())
-        fun inspect() = assertNotNull(TileBuildInspection.capture(editor, parser, 0x9879, stateId).explain(20, 8, 1))
+        fun inspect() = assertNotNull(RoomBuildInspection.capture(editor, parser, 0x9879, stateId).explain(20, 8, 1))
         assertTrue(editor.saveProject())
         val native = inspect()
         assertEquals("Native", native.owner)
@@ -103,7 +103,7 @@ class TileBuildInspectionTest {
         assertNull(failed.built)
         assertTrue(File(output).isFile)
         editor.initForProject(File(directory, "other.smedit"), SmEditProject(editor.project.romPath))
-        assertNull(editor.lastLayoutBuild)
+        assertNull(editor.lastRoomBuild)
     }
 
     @Test fun `a new room compares embedded Layer 2 separately from its terrain and never infers a missing layer`() {
@@ -116,7 +116,7 @@ class TileBuildInspectionTest {
         val preview = editor.prepareWorkspaceParser(parser)
         val id = room.previewRoomId
         editor.loadRoom(id, preview, assertNotNull(preview.readRoomHeader(id)))
-        fun inspect(layer: Int) = assertNotNull(TileBuildInspection.capture(editor, preview, id, null).explain(0, 0, layer))
+        fun inspect(layer: Int) = assertNotNull(RoomBuildInspection.capture(editor, preview, id, null).explain(0, 0, layer))
         val terrain = assertNotNull(inspect(1).working)
         assertNull(inspect(2).working)
         assertTrue(editor.setEmbeddedBackgroundEnabled(true, preview))
@@ -146,7 +146,7 @@ class TileBuildInspectionTest {
         }
         val stamp = BuildStamp(1, 1, project.asmWorkspace.buildMode)
         val first = room.states.first().id
-        fun inspect(output: RomBuildResult?) = LayoutBuildEvidence.capture(stamp, project, output, "Failed")
+        fun inspect(output: RomBuildResult?) = RoomBuildEvidence.capture(stamp, project, output, "Failed")
             .inspect(id, null, first, 20, 8, 1)
         assertNull(inspect(result))
         assertNull(inspect(null))
@@ -163,7 +163,7 @@ class TileBuildInspectionTest {
         val model = editor.project.getOrCreateRoom(0x9879)
         model.asmLayoutSourceVersion = 1
         assertTrue(model.states.isEmpty())
-        val inspection = TileBuildInspection.capture(editor, parser, 0x9879, null)
+        val inspection = RoomBuildInspection.capture(editor, parser, 0x9879, null)
         val info = assertNotNull(inspection.explain(1, 1, 1))
         assertNull(info.working)
         assertNotNull(info.targetProblem)
@@ -171,14 +171,14 @@ class TileBuildInspectionTest {
         assertTrue(model.states.isEmpty())
         assertFalse(editor.dirty)
         assertNull(inspection.explain(-1, 1, 1))
-        assertNull(TileBuildInspection.capture(editor, parser, 0x9879, "unknown").explain(1, 1, 1))
+        assertNull(RoomBuildInspection.capture(editor, parser, 0x9879, "unknown").explain(1, 1, 1))
     }
 
     @Test fun `default state reads never create a manifest in the live project`() {
         val parser = TestRomHelper.requireRomParser()
         val editor = EditorState()
         val id = 0x9879
-        val inspection = TileBuildInspection.capture(editor, parser, id, null)
+        val inspection = RoomBuildInspection.capture(editor, parser, id, null)
         val tile = assertNotNull(inspection.explain(1, 1, 1))
         assertNotNull(tile.working)
         assertEquals("state-${parser.parseRoomStatesWithData(id).size}", tile.stateId)
@@ -210,7 +210,7 @@ class TileBuildInspectionTest {
         editor.mapSelEnd = 20 to 8
         val runtime = buildRoomRuntimeSnapshot(parser.readRoomHeader(0x9879)!!, parser, editor, AsmWorkspaceState())
         withHeadlessComposeScene(Constraints.fixed(298, 960), content = {
-            MaterialTheme { Column { ExplainTileBuild(editor, parser, runtime, editor.currentPlmStateId()!!, RoomRuntimeNavigation()) } }
+            MaterialTheme { Column { ExplainRoomBuild(editor, parser, runtime, editor.currentPlmStateId()!!, RoomRuntimeNavigation()) } }
         }) { scene, render ->
             fun descendants(n: SemanticsNode): List<SemanticsNode> = listOf(n) + n.children.flatMap(::descendants)
             fun nodes() = scene.roots.flatMap { descendants(it.semanticsOwner.unmergedRootSemanticsNode) }
@@ -228,6 +228,13 @@ class TileBuildInspectionTest {
             assertEquals(20, editor.scrollTargetBlockX)
             assertEquals(8, editor.scrollTargetBlockY)
             assertTrue(nodes().any { label(it).contains("state-1") && label(it).contains("state-2") })
+            click("Doors")
+            click("Next")
+            awaitComposeValue(render, "Missing second door") {
+                nodes().firstOrNull { label(it).startsWith("Row 2 of") }
+            }
+            click("Tiles")
+            click("Show tile")
             assertFalse(editor.dirty)
         }
     }

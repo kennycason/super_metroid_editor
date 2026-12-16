@@ -979,7 +979,7 @@ class AsmBuildPipelineIntegrationTest {
         fun verify(result: RomBuildResult): Int {
             assertTrue(result.sourceRoomPatched > 0, "The graph must be assembled, not patched after Asar")
             val id = result.newRoomIds.getValue(definition.id)
-            val evidence = LayoutBuildEvidence.capture(editor.currentBuildStamp, project, result, "")
+            val evidence = RoomBuildEvidence.capture(editor.currentBuildStamp, project, result, "")
             val tile = assertNotNull(evidence.inspect(definition.previewRoomId, definition.id, state, 2, 2, 1))
             assertEquals(id.buildHex(4), tile.physicalRoomId)
             assertEquals(0x8123, tile.tile?.blockWord)
@@ -2734,7 +2734,7 @@ class AsmBuildPipelineIntegrationTest {
             assertEquals(order.map { it.effectiveCondition }, inspected.states.map { typed(it.condition) })
             val expectedOrder = order.map { it.id }.takeIf { room.asmStateSelectorsSourceVersion != 0 }
             assertEquals(expectedOrder, result.sourceStateOrder[native.roomId])
-            val evidence = LayoutBuildEvidence.capture(editor.currentBuildStamp, buildProject, result, "")
+            val evidence = RoomBuildEvidence.capture(editor.currentBuildStamp, buildProject, result, "")
             assertEquals(order.indexOfFirst { it.id == second }, evidence.inspect(native.roomId, null, second, 0, 0, 1)?.stateIndex)
             val data = built.parseRoomStatesWithData(native.roomId)
             order.forEachIndexed { index, state ->

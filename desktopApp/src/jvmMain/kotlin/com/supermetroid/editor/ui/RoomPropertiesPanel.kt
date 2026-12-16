@@ -361,7 +361,7 @@ internal fun RoomPropertiesPanel(
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         if (runtimeSnapshot != null && !opaqueRom && selectedStateItem != null) {
-            ExplainTileBuild(
+            ExplainRoomBuild(
                 editorState, romParser, runtimeSnapshot, selectedStateItem.id,
                 runtimeNavigation.copy(openLayout = layoutSourceLink, openSource = editorState.projectAsmNavigation(runtimeNavigation.openSource)),
             )

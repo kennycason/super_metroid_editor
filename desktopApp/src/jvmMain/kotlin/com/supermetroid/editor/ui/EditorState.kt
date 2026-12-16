@@ -588,8 +588,11 @@ class EditorState(
     internal val roomSourceParser: RomParser? get() = currentRomParser
     private val saves = ProjectSaveCoordinator(this)
     internal val sourceWorkspace get() = asmSourceWorkspace
-    internal val lastLayoutBuild get() = saves.lastBuild
+    internal val lastRoomBuild get() = saves.lastBuild
     internal val currentBuildStamp get() = saves.buildStamp
+    /** Capture the current base by reference. Copy it off the UI thread only if a saved workspace is needed. */
+    internal fun captureWorkspaceBase(): Lazy<ByteArray>? = sourceRomData?.let { base -> lazy { base.copyOf() } }
+
     internal fun buildSourceParser(fallback: RomParser): RomParser =
         sourceRomData?.let { RomParser(it.copyOf(), sourceRoomCatalog) } ?: fallback
     var dirty: Boolean

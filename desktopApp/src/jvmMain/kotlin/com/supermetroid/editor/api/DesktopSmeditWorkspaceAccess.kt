@@ -23,7 +23,6 @@ import com.supermetroid.editor.rom.DraygonSpritemap
 import com.supermetroid.editor.rom.SpritePalettes
 import com.supermetroid.editor.rom.TileGraphics
 import com.supermetroid.editor.rom.baseSourceStateIndex
-import com.supermetroid.editor.rom.toRomPlmEntry
 import com.supermetroid.editor.rom.displaySummary
 import com.supermetroid.editor.rom.embeddedLayer2StartOffset
 import com.supermetroid.editor.rom.emptyDefaultFxEntry
@@ -36,6 +35,10 @@ import com.supermetroid.editor.rom.readSourceEnemyPopulation
 import com.supermetroid.editor.rom.nativeDoorConsumers
 import com.supermetroid.editor.asm.snapshotRoomForResize
 import com.supermetroid.editor.ui.EditorState
+import com.supermetroid.editor.ui.RoomBuildInspection
+import com.supermetroid.editor.ui.RoomBuildResource
+import com.supermetroid.editor.ui.explainResource
+import com.supermetroid.editor.ui.replayPlmChanges
 import com.supermetroid.editor.ui.MusicAiSupport
 import com.supermetroid.editor.ui.MusicCatalog
 import com.supermetroid.editor.ui.MusicExpression
@@ -982,7 +985,10 @@ internal class DesktopSmeditWorkspaceAccess(
             } else {
                 val sourceIndex = state.baseSourceStateIndex() ?: return@mapIndexedNotNull null
                 val base = runtimeStates.getOrNull(sourceIndex)?.plmSetPtr?.let(currentParser::parsePlmSet).orEmpty()
-                applyPlmChanges(applyPlmChanges(base, room.plmChanges), state.plmChanges)
+                base.toMutableList().apply {
+                    replayPlmChanges(room.plmChanges)
+                    replayPlmChanges(state.plmChanges)
+                }
             }
             SmeditRoomItemState(
                 id = state.id,
@@ -1060,7 +1066,10 @@ internal class DesktopSmeditWorkspaceAccess(
                 val sourceIndex = state.baseSourceStateIndex() ?: return@mapIndexedNotNull null
                 val base = runtimeStates.getOrNull(sourceIndex)?.plmSetPtr?.let(currentParser::parsePlmSet)
                     ?: return@mapIndexedNotNull null
-                applyPlmChanges(applyPlmChanges(base, room.plmChanges), state.plmChanges)
+                base.toMutableList().apply {
+                    replayPlmChanges(room.plmChanges)
+                    replayPlmChanges(state.plmChanges)
+                }
             }
             SmeditRoomObjectState(
                 id = state.id,
@@ -1288,7 +1297,7 @@ internal class DesktopSmeditWorkspaceAccess(
         val header = currentParser.readRoomHeader(roomId) ?: return null
         val roomNameById = roomInfos().associate { it.getRoomIdAsInt() to it.name }
         val room = editorState.project.rooms[editorState.project.roomKey(roomId)]
-        val sourceManaged = room?.asmDoorSourceVersion != 0
+        val sourceManaged = (room?.asmDoorSourceVersion ?: 0) != 0
         val sourceEntries = if (sourceManaged) {
             val view = editorState.asmPlmSourceBridge?.doors?.view(roomId) ?: return null
             if (view.problem != null) return null
@@ -1369,9 +1378,14 @@ internal class DesktopSmeditWorkspaceAccess(
         val graphics: TileGraphics,
     )
 
+    override fun explainRoomBuild(roomId: Int, stateId: String?, resource: String, index: Int): SmeditRoomBuildExplanation? {
+        val kind = RoomBuildResource.entries.singleOrNull { it.key == resource } ?: return null
+        return RoomBuildInspection.capture(editorState, parser() ?: return null, roomId, stateId).explainResource(kind, index)
+    }
+
     override fun explainTileBuild(roomId: Int, stateId: String?, x: Int, y: Int, layer: Int): SmeditTileBuildExplanation? {
         val currentParser = parser() ?: return null
-        return com.supermetroid.editor.ui.TileBuildInspection.capture(editorState, currentParser, roomId, stateId)
+        return RoomBuildInspection.capture(editorState, currentParser, roomId, stateId)
             .explain(x, y, layer)
     }
 
@@ -2058,18 +2072,6 @@ internal class DesktopSmeditWorkspaceAccess(
     private fun formatWord(value: Int): String = "0x" + value.toString(16).uppercase().padStart(4, '0')
     private fun formatMetatile(value: Int): String = "0x" + value.toString(16).uppercase().padStart(3, '0')
     private fun formatByte(value: Int): String = "0x" + value.toString(16).uppercase().padStart(2, '0')
-
-    private fun applyPlmChanges(
-        source: List<RomParser.PlmEntry>,
-        changes: List<com.supermetroid.editor.data.PlmChange>,
-    ): List<RomParser.PlmEntry> = source.toMutableList().also { result ->
-        changes.forEach { change ->
-            when (change.action) {
-                "add" -> result += change.toRomPlmEntry()
-                "remove" -> result.removeAll { it.id == change.plmId && it.x == change.x && it.y == change.y }
-            }
-        }
-    }
 
     private fun bgr555ToRgbHex(color: Int): String {
         val red = color and 0x1F

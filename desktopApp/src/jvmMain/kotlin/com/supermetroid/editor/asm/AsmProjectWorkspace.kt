@@ -840,9 +840,10 @@ internal class AsmProjectWorkspaceRepository(
     }
 
     /** Read the authored revision without creating a workspace or synchronizing generated mirrors. */
-    internal fun savedRoomSource(path: String): String? = withSourceLock(path) {
+    internal fun savedRoomSource(path: String, fileId: String = PLM_SOURCE_FILE): String? = withSourceLock(path) {
+        require(fileId == PLM_SOURCE_FILE || fileId == FX_SOURCE_FILE || fileId == ENEMY_SOURCE_FILE)
         val root = projectRoot(path) ?: return@withSourceLock null
-        val override = resolveManagedSource(File(root, "$OVERRIDES_DIRECTORY/src"), PLM_SOURCE_FILE)
+        val override = resolveManagedSource(File(root, "$OVERRIDES_DIRECTORY/src"), fileId)
         override.takeIf { it.isFile }?.readText()
     }
 
