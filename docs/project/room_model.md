@@ -422,10 +422,14 @@ so DoorDefs, AreaSave entries, load stations, and hardcoded engine comparisons c
 same room ID. Export round trips the relocated graph through the normal parser and remains inside the
 transactional ROM write plan.
 
-The room-state simulator now accepts only inputs used by the current graph and shows the first branch
-that would win plus later branches that also match. A duplicated state copies the selected state's
-effective project deltas; unedited ROM resources stay linked and later state-local edits use
-copy-on-write. Layouts can be made unique, copied between states, applied from a selection to several
+The room-state simulator shows the first matching branch and later matches. Choose any readable
+entrance, even when the graph has no door condition, to [preview arrival effects](explain_build.md#preview-an-arrival).
+A detached copy of the winning state supplies the preview. `RoomStateLoader` resolves its header and
+initial grid using the same rules as room entry and state switching. Only **Show arrival on map**
+switches the canvas. A selector requiring WRAM leaves the result unknown without a runtime snapshot.
+
+A duplicated state copies the selected state's effective project deltas. Unedited ROM resources
+stay linked and later state-local edits use copy-on-write. Layouts can be made unique, copied between states, applied from a selection to several
 states, explicitly shared, or reverted as one whole resource. Relinking for non-layout
 resources, state-triggered actions, and separate-background/custom-code authoring remain deferred
 extensions. Project-owned room creation now builds on the completed

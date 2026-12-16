@@ -23,7 +23,8 @@ Updated 2026-12-16
 - Phantoon Behavior Editor — 30+ parameters (timers, movement, flames)
 
 ### Room Editing
-- [Explain this build](explain_build.md) — Inspect one layout tile, shared states, draft and saved values, target limits and the last desktop build from Room Info or the assistant.
+- [Explain this build](explain_build.md) — Compare tiles, doors, PLMs, enemies and FX across the working project, saved files and last desktop build. Room Info and the assistant share the same inspection code.
+- [Arrival preview](explain_build.md#preview-an-arrival) — Choose an incoming door in the state simulator. Check the winning state, entrance FX, background transfers and scroll changes, then locate the arrival on the map.
 - Room Header Editor — All 11 fields writable, minimap links to Map tab
 - Room Resize — Level data + BTS + L2 resize with scroll/door ASM remapping
 - Room Shifting Tool — Selection + arrow keys, Ctrl for screen-step
@@ -143,7 +144,7 @@ build authority. Source/Assets expose direct layout editing, not an enable promp
 
 | # | Feature | Effort | Why |
 |---|---------|--------|-----|
-| 1 | **Extend build inspection** | Medium | Add comparisons for doors, PLMs and FX using stable resource identities and decoded output from the last desktop build. |
+| 1 | **Verify arrivals in the emulator** | Medium | Compare the predicted state, FX and scroll grid with a live transition. Focus on custom arrival code, elevators and WRAM selectors. |
 | 2 | **Metatile composer follow-up** | Medium | The composer edits quadrants today. [Check shared CRE ownership](metatile_composer_test_notes.md) and document safe relocation limits. |
 | 3 | **Room JSON Import** | Small | Export done; import should create semantic project-owned rooms rather than address-keyed legacy deltas. This is also the foundation for importing rooms from other hacks into expanded ROM space. |
 | 4 | **AreaSave Expansion / Conflict UI** | Small-Medium | Save station spawn editing and cross-area moves safely allocate existing empty slots; table expansion and manual collision resolution remain. |

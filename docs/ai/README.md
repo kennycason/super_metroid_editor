@@ -58,6 +58,12 @@ GFX, initial scrolls and scroll triggers, doors, FX, palettes, patches, music
 tracks and instruments, project changes, validation, documentation, project
 notes, and live ASM source.
 
+Try asking “Does the first outgoing door in Landing Site match my last
+build?” The assistant can [compare a tile or record](../project/explain_build.md)
+in your working project, saved files and most recent desktop build. It reports
+when a build is missing or out of date. For a specific branch, include the
+state ID or ask the assistant to list the states first.
+
 `search_docs` and `read_doc` use the versioned references listed in
 [the packaged index](../../desktopApp/src/jvmMain/resources/smedit-docs/index.txt).
 Rebuild the application after editing a reference. Search accepts short terms

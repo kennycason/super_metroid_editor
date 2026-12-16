@@ -7,7 +7,8 @@ Start with [the contributor guide](../AGENTS.md) or `python3 tools/context.py` f
 | Task | References |
 |---|---|
 | Choose the owner of a visual or source edit | [Capability matrix](asm/capability_matrix.md), [patch support](asm/patch_support.md), [crawler reference](asm/crawler_enrichment.md) |
-| Trace a tile from the editor to an exported ROM or IPS | [Explain this build](project/explain_build.md) and `python3 tools/context.py explain` |
+| Check which state, FX, background and scrolls an entrance selects | [Arrival preview](project/explain_build.md#preview-an-arrival) and `python3 tools/context.py arrival` |
+| Trace a tile, door, PLM, enemy or FX row to an exported ROM or IPS | [Explain this build](project/explain_build.md) and `python3 tools/context.py explain` |
 | Edit a large ASM document | [Caret, paging, annotations and raw offsets](asm/source_presentation.md). Use `python3 tools/context.py --sections asm/reference_workspace.md` for the longer guide. |
 | Diagnose Layer 2, FX or metatiles | [Layer 2](project/layer2_editing_test_notes.md), [lava and acid](rom/lava_acid_fx_rendering.md), [metatile composer](project/metatile_composer_test_notes.md) |
 | Inspect boss graphics and enemies | [Crocomire](bosses/crocomire.md), [Ridley](bosses/ridley.md), [Spore Spawn](bosses/spore_spawn.md), [sprite checks](project/enemy_sprite_hardening_test_notes.md) |

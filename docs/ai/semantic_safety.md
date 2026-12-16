@@ -5,9 +5,13 @@ SMEDIT AI operates through the same provider-neutral semantic API intended for t
 For user setup, provider data disclosure, supported workflows, and current Beta
 limits, see the [AI Assistant guide](README.md).
 
-## Explaining a room tile
+## Explaining a room build
 
-Call `explain_tile_build` with a stable state ID and zero-based block coordinates to compare the working, saved and last built values. The [inspector guide](../project/explain_build.md) describes freshness, sharing and address conventions. Report an older build or unavailable tile explicitly. A compressed stream address identifies the layout as a whole. Inspection does not authorize a write or replace the required preflight for any mutation.
+Call `explain_tile_build` with a stable state ID and zero-based block coordinates to compare the working, saved and last built values. The [inspector guide](../project/explain_build.md) describes freshness, sharing and address conventions. Report an older build or unavailable tile explicitly. A compressed stream address identifies the layout as a whole.
+
+For `doors`, `plms`, `enemies` or `fx`, call `explain_room_build` with `room_id`, `resource` and an optional `state_id` and zero-based `index`. A missing index selects the first row. Compare counts and fields before attributing a difference to a specific object. An insertion can shift every later row. Symbolic references can become numeric pointers during a build. A record address refers to that row in the last output. An unavailable table provides no evidence about its contents.
+
+Inspection does not authorize a write or replace the required preflight for any mutation.
 
 ## State-sensitive room music
 
