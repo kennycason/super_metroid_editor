@@ -37,14 +37,7 @@ fun RoomEdits.ensureStateManifest(parser: RomParser): List<RoomStateEdits> {
         }
         val data = parser.readStateData(stateOffset)
         val condition = inspected.condition
-        fun projectCondition(runtime: RoomStateCondition): ProjectRoomStateCondition =
-            projectRoomStateCondition(
-                kind = ProjectRoomStateConditionKind.valueOf(runtime.kind.name),
-                argument = runtime.argument,
-                negated = runtime.negated,
-                children = runtime.children.map(::projectCondition),
-            )
-        val projectCondition = projectCondition(condition)
+        val projectCondition = condition.toProjectCondition()
         states += RoomStateEdits(
             id = "state-${sourceIndex + 1}",
             sourceStateIndex = sourceIndex,
@@ -72,6 +65,14 @@ fun RoomEdits.stateEditsForId(stateId: String?): RoomStateEdits? =
     stateId?.let { id -> states.firstOrNull { it.id == id } }
 
 fun RoomStateEdits.baseSourceStateIndex(): Int? = sourceStateIndex ?: templateSourceStateIndex
+
+fun RoomStateCondition.toProjectCondition(): ProjectRoomStateCondition =
+    projectRoomStateCondition(
+        kind = ProjectRoomStateConditionKind.valueOf(kind.name),
+        argument = argument,
+        negated = negated,
+        children = children.map { it.toProjectCondition() },
+    )
 
 /**
  * Human-readable condition summary shared by the editor, diagnostics, and any

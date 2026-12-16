@@ -290,13 +290,15 @@ internal fun RoomStateSimulatorDialog(
     itemPickupOptions: List<ItemPickupConditionOption>,
     onDismiss: () -> Unit,
     incomingDoorOptions: List<IncomingDoorConditionOption> = emptyList(),
+    arrival: @Composable (String, IncomingDoorConditionOption) -> Unit = { _, _ -> },
 ) {
-    var context by remember(states, area) {
+    var context by remember(states, area, incomingDoorOptions) {
         mutableStateOf(RoomStateSimulationContext(area = area, maxEnergy = 99, currentEnergy = 99))
     }
     val leaves = states.flatMap { it.second.flattened() }
         .filter { it.kind != ProjectRoomStateConditionKind.ALL_OF && it.kind != ProjectRoomStateConditionKind.ANY_OF }
-    val matches = states.map { it.second.matches(context) }
+    val unsupported = leaves.any { it.kind == ProjectRoomStateConditionKind.WRAM_EQUALS }
+    val matches = states.map { !unsupported && it.second.matches(context) }
     val winner = matches.indexOfFirst { it }
 
     fun toggleSet(source: Set<Int>, value: Int, checked: Boolean): Set<Int> =
@@ -311,12 +313,13 @@ internal fun RoomStateSimulatorDialog(
                 verticalArrangement = Arrangement.spacedBy(7.dp),
             ) {
                 Text(
-                    "Set the load-time values below. The first matching branch wins; later matching " +
-                        "branches are intentionally skipped.",
+                    "Set the load-time values below. The first matching branch wins. The game skips later matches.",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                if (unsupported) Text("These selectors read WRAM. A runtime snapshot is required to resolve this load.")
                 states.forEachIndexed { index, (_, condition) ->
                     val status = when {
+                        unsupported -> "unknown"
                         index == winner -> "SELECTED"
                         matches[index] -> "matches later"
                         else -> "does not match"
@@ -350,9 +353,8 @@ internal fun RoomStateSimulatorDialog(
                 Divider()
                 Text("Inputs", fontWeight = FontWeight.SemiBold)
 
-                val incomingDoors = leaves.filter { it.kind == ProjectRoomStateConditionKind.INCOMING_DOOR }
-                    .map { condition -> incomingDoorOptions.firstOrNull { it.matches(condition) }
-                        ?: IncomingDoorConditionOption.fromCondition(condition) }.distinct()
+                // A door may affect FX, the background or scrolls even in a single-state room.
+                val incomingDoors = incomingDoorOptions.distinctBy { it.sourceDoor ?: it.pointer }
                 if (incomingDoors.isNotEmpty()) {
                     var expanded by remember { mutableStateOf(false) }
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -369,14 +371,14 @@ internal fun RoomStateSimulatorDialog(
                             ) {
                                 Text(
                                     incomingDoors.firstOrNull { it.pointer == context.incomingDoorPointer && it.sourceDoor == context.incomingSourceDoor }?.label
-                                        ?: "None / another door",
+                                        ?: "Choose entrance",
                                     modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
                                     fontSize = ROOM_INFO_BODY_FONT_SIZE,
                                 )
                             }
                             ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
                                 DropdownMenuItem(
-                                    text = { Text("None / another door") },
+                                    text = { Text("Choose entrance") },
                                     onClick = { context = context.copy(incomingDoorPointer = null, incomingSourceDoor = null); expanded = false },
                                 )
                                 incomingDoors.forEach { door ->
@@ -392,6 +394,12 @@ internal fun RoomStateSimulatorDialog(
                         }
                     }
                 }
+
+                val chosen = incomingDoors.firstOrNull {
+                    it.pointer == context.incomingDoorPointer && it.sourceDoor == context.incomingSourceDoor
+                }
+                if (chosen != null && winner >= 0) arrival(states[winner].first, chosen)
+                if (incomingDoors.isEmpty()) Text("No readable incoming connections.", fontSize = ROOM_INFO_CAPTION_FONT_SIZE)
 
                 val eventIds = buildSet {
                     leaves.filter { it.kind == ProjectRoomStateConditionKind.EVENT_SET }

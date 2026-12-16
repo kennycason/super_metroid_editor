@@ -52,6 +52,7 @@ import com.supermetroid.editor.data.RoomInfo
 import com.supermetroid.editor.data.ScrollCommand
 import com.supermetroid.editor.data.StateDataChange
 import com.supermetroid.editor.rom.RomConstants
+import com.supermetroid.editor.rom.toProjectCondition
 import com.supermetroid.editor.rom.RomParser
 import com.supermetroid.editor.data.ProjectRomBuildMode
 import com.supermetroid.editor.rom.baseSourceStateIndex
@@ -77,7 +78,7 @@ private val CRE_BITFLAG_NAMES = mapOf(
 // Names verified against the native FX handler dispatch.
 private val FX_TYPE_OPTIONS = com.supermetroid.editor.rom.NativeFxTypes.names.toList()
 
-private val SCROLL_COLORS = mapOf(
+internal val SCROLL_COLORS = mapOf(
     0x00 to Color(0xFFCC3030),
     0x01 to Color(0xFF3060CC),
     0x02 to Color(0xFF30AA40),
@@ -159,14 +160,9 @@ internal fun RoomPropertiesPanel(
             RoomStateUiItem(
                 id = "state-${index + 1}",
                 baseSourceStateIndex = index,
-                condition = projectRoomStateCondition(
-                    // Opaque ROM predicates are shown explicitly below, not as this
-                    // inert UI placeholder. Creating an editable manifest rejects them.
-                    if (state.condition.kind == com.supermetroid.editor.rom.RoomStateConditionKind.ASM_ONLY) ProjectRoomStateConditionKind.NEVER
-                    else ProjectRoomStateConditionKind.valueOf(state.condition.kind.name),
-                    state.condition.argument,
-                    state.condition.negated,
-                ),
+                // Opaque predicates are locked below and never simulated.
+                condition = if (state.condition.kind == com.supermetroid.editor.rom.RoomStateConditionKind.ASM_ONLY)
+                    projectRoomStateCondition(ProjectRoomStateConditionKind.NEVER) else state.condition.toProjectCondition(),
                 edits = null,
             )
         }
@@ -550,12 +546,20 @@ internal fun RoomPropertiesPanel(
         }
 
         if (showStateSimulator && selectorsEditable) {
+            val entrances = remember(room.roomId, romParser, editorState.editVersion, editorState.currentBuildStamp) {
+                editorState.roomEntrances(room.roomId, romParser)
+            }
             RoomStateSimulatorDialog(
                 states = states.map { it.id to it.condition },
-                area = room.area,
+                area = effectiveArea,
                 itemPickupOptions = itemPickupOptions,
                 onDismiss = { showStateSimulator = false },
-                incomingDoorOptions = editorState.incomingDoorConditionOptions(room.roomId, romParser),
+                incomingDoorOptions = entrances.map { it.option },
+                arrival = { state, option ->
+                    entrances.firstOrNull { it.option == option }?.let {
+                        RoomArrivalPanel(editorState, romParser, room, state, it) { showStateSimulator = false }
+                    }
+                },
             )
         }
 

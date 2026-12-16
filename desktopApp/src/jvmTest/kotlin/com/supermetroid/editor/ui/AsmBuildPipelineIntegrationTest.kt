@@ -954,6 +954,7 @@ class AsmBuildPipelineIntegrationTest {
         val project = sourceProject(fixture)
         val workspace = AsmWorkspaceState().apply { bindProject(fixture.projectFile.path, true) }
         val editor = EditorState().apply { testMode = true; initForProject(fixture.projectFile, project) }
+        editor.attachAsmWorkspaceState(workspace)
         editor.bindRoomSources(AsmPlmSourceCatalog.load(fixture.workspace.originalDirectory, parser), workspace)
         val position = assertNotNull(findAvailableRoomMapPosition(effectiveMinimapData(parser, project, 1), effectiveMapStationData(parser, project, 1),
             parser.roomCatalog.rooms.mapNotNull { parser.readRoomHeader(it.getRoomIdAsInt()) }.filter { it.area == 1 },
@@ -970,6 +971,13 @@ class AsmBuildPipelineIntegrationTest {
         editor.setRoomStateFxChange(state, com.supermetroid.editor.data.FxChange(fxType = 4, liquidSurfaceStart = 0x0120), preview)
         editor.addPlm(0xEEDB, 4, 4, 0x100, ItemStateScope.THIS_STATE)
         assertTrue(editor.workingPlms.any { it.id == 0xEEDB }, editor.statusMessage)
+        val snapshot = RoomBuildInspection.capture(editor, preview, definition.previewRoomId, state)
+        val doorInfo = assertNotNull(snapshot.explainResource(RoomBuildResource.DOORS, 0))
+        assertEquals(definition.id, doorInfo.projectRoomId)
+        assertEquals(definition.previewRoomId.buildHex(4), doorInfo.working?.fields?.get("Destination"))
+        val incoming = editor.roomEntrances(definition.previewRoomId, preview).single()
+        val arrival = assertNotNull(snapshot.arrivalPreview(incoming))
+        assertEquals(0x120, arrival.fx?.liquidSurfaceStart)
         val before = kotlinx.serialization.json.Json.encodeToString(SmEditProject.serializer(), project)
         val logs = mutableListOf<String>()
         suspend fun build(): RomBuildResult? {
@@ -2685,6 +2693,7 @@ class AsmBuildPipelineIntegrationTest {
         val workspace = AsmWorkspaceState()
         workspace.bindProject(fixture.projectFile.path, true, progressive = true)
         val editor = EditorState().apply { testMode = true; initForProject(fixture.projectFile, project) }
+        editor.attachAsmWorkspaceState(workspace)
         val bridge = editor.bindRoomSources(AsmPlmSourceCatalog.load(fixture.workspace.originalDirectory, parser), workspace)
         val native = parser.readRoomHeader(0x9879)!!
         val baseStates = parser.parseRoomStatesWithData(native.roomId)
@@ -2719,8 +2728,28 @@ class AsmBuildPipelineIntegrationTest {
             projectRoomStateCondition(ProjectRoomStateConditionKind.CURRENT_MISSILES_AT_LEAST, 25, negated = true)))
         editor.setRoomStateCondition(second, compound, parser)
         assertTrue(editor.moveRoomState(second, -1, parser), editor.statusMessage)
+        val families = listOf(RoomBuildResource.PLMS, RoomBuildResource.ENEMIES, RoomBuildResource.FX)
+        val working = RoomBuildInspection.capture(editor, parser, native.roomId, second)
+        for (kind in families) {
+            val draft = assertNotNull(working.explainResource(kind, 0))
+            assertEquals("ASM", draft.owner)
+            val table = assertNotNull(draft.working, "Missing $kind draft")
+            if (table.fields != null) assertNotNull(draft.sourceLine)
+        }
+        val entry = editor.roomEntrances(native.roomId, parser).first()
+        val preview = assertNotNull(working.arrivalPreview(entry))
+        assertNotNull(preview.initial, preview.problems.toString())
+        assertNotNull(preview.embedded, preview.problems.toString())
         suspend fun buildAndVerify() {
             assertTrue(workspace.saveAllSources(), workspace.error)
+            fixture.projectFile.writeText(ProjectFileService.serializeProject(project))
+            val snapshot = RoomBuildInspection.capture(editor, parser, native.roomId, second)
+            for (kind in families) {
+                val info = assertNotNull(snapshot.explainResource(kind, 0))
+                assertFalse(info.sourceDirty)
+                assertNotNull(info.saved, "Missing saved $kind")
+                assertEquals(info.working, info.saved)
+            }
             val order = room.effectiveStates
             val logs = mutableListOf<String>()
             // Headless reopened model: no transient selector/header preview may influence placement.

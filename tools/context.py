@@ -27,6 +27,14 @@ EXTRA = {
         "Keep read, explicit normalization and new object defaults distinct. Verify two previews of identical bytes.",
         "EditState.kt@data class SmEditProject(|SmEditProjectFormat.kt@fun decode|ProjectFormatTool.kt@fun planProjectNormalization",
         "docs/project/project_format.md", "SmEditProjectFormatTest ProjectFormatToolTest"),
+    "arrival": (
+        "Select an incoming door, evaluate the first matching state and trace its FX, background and scrolls. Keep unknown runtime effects explicit.",
+        "RoomPropertiesPanel.kt@RoomStateSimulatorDialog(|RoomStateConditionUi.kt@fun RoomStateSimulatorDialog|"
+        "IncomingDoorConditionOptions.kt@fun EditorState.roomEntrances|RoomStateConditionSimulator.kt@fun ProjectRoomStateCondition.matches|"
+        "RoomArrivalPreview.kt@fun RoomBuildInspection.arrivalPreview|RoomStateLoader.kt@object RoomStateLoader|"
+        "DoorAsmUtils.kt@fun analyzeDoorScrollAsm",
+        "docs/project/explain_build.md docs/project/room_model.md",
+        "RoomArrivalPreviewTest RoomStatePreviewTest ScrollRuntimeDiagnosticsTest"),
     "explain-build": (
         "Compare a tile or ordered row across working, saved and last built data. Distinguish stream addresses from record addresses.",
         "RoomPropertiesPanel.kt@ExplainRoomBuild(|ExplainRoomBuild.kt@fun ExplainRoomBuild|RoomBuildInspection.kt@class RoomBuildInspection|"
@@ -95,7 +103,7 @@ EXTRA = {
 ALIASES = {
     "l2":"room-layouts", "layer-2":"room-layouts", "bts":"room-layouts", "bg":"room-layouts",
     "fx":"room-fx", "plm":"placed-objects", "doors":"doors-arrivals-saves", "saves":"doors-arrivals-saves",
-    "explain":"explain-build", "viewport":"asm-editor", "gutter":"asm-editor", "ai":"assistant", "tools":"assistant",
+    "arrivals":"arrival", "simulate":"arrival", "explain":"explain-build", "viewport":"asm-editor", "gutter":"asm-editor", "ai":"assistant", "tools":"assistant",
     "ips":"export", "allocator":"export", "headless":"cli", "service":"cli", "states":"room-records",
     "music":"sound-music", "procgen":"generator", "metatile":"tileset-graphics", "parity":"validation",
 }
