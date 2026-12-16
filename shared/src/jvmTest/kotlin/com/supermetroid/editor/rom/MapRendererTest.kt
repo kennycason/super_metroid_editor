@@ -83,6 +83,44 @@ class MapRendererTest {
         assertContentEquals(vanilla.pixels, rerender.pixels)
     }
 
+    @Test
+    fun `a placed save station renders the native idle cabinet above its anchor`() {
+        val parser = TestRomHelper.requireRomParser()
+        val room = requireNotNull(parser.readRoomHeader(0xDE23))
+        val level = parser.decompressLZ2(room.levelDataPtr)
+        val source = level.copyOf()
+        val graphics = TileGraphics(parser)
+        val renderer = MapRenderer(parser, graphics)
+        val station = RomParser.PlmEntry(0xB76F, 2, 11, 0x8002)
+        val empty = requireNotNull(renderer.renderRoomFromLevelData(room, level, emptyList()))
+        val placed = requireNotNull(renderer.renderRoomFromLevelData(room, level, listOf(station)))
+
+        fun blockPixels(render: RoomRenderData, x: Int, y: Int): IntArray = IntArray(256) { index ->
+            render.pixels[(y * 16 + index / 16) * render.width + x * 16 + index % 16]
+        }
+
+        val idleDrawList = parser.snesToPc(0x849A3F)
+        for (row in 0..5) {
+            for (column in 0..1) {
+                val word = readU16(parser.getRomData(), idleDrawList + row * 8 + 2 + column * 2)
+                val pixels = requireNotNull(graphics.renderMetatile(word and 0x03FF))
+                val expected = IntArray(256) { index ->
+                    val x = if (word and 0x0400 != 0) 15 - index % 16 else index % 16
+                    val y = if (word and 0x0800 != 0) 15 - index / 16 else index / 16
+                    pixels[y * 16 + x].takeUnless { it == 0 } ?: RomConstants.ROM_BG_COLOR
+                }
+                assertContentEquals(expected, blockPixels(placed, station.x + column, station.y - row))
+            }
+        }
+        assertFalse(empty.pixels.contentEquals(placed.pixels))
+        assertContentEquals(blockPixels(empty, station.x - 1, station.y), blockPixels(placed, station.x - 1, station.y))
+        assertContentEquals(source, level)
+        assertContentEquals(empty.blockTypes, placed.blockTypes)
+        assertContentEquals(empty.btsData, placed.btsData)
+        val removed = requireNotNull(renderer.renderRoomFromLevelData(room, level, emptyList()))
+        assertContentEquals(empty.pixels, removed.pixels)
+    }
+
     // ── Basic room rendering ─────────────────────────────────────
 
     @Nested

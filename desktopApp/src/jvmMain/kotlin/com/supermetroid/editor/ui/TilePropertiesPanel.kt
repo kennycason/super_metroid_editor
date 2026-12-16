@@ -2196,16 +2196,6 @@ private fun PlmScopeActions(editor: EditorState, plm: RomParser.PlmEntry, canRem
     }
 }
 
-private fun parseFlexibleInt(text: String): Int? {
-    val trimmed = text.trim()
-    if (trimmed.isEmpty()) return null
-    return when {
-        trimmed.startsWith("$") -> trimmed.drop(1).toIntOrNull(16)
-        trimmed.startsWith("0x", ignoreCase = true) -> trimmed.drop(2).toIntOrNull(16)
-        else -> trimmed.toIntOrNull()
-    }
-}
-
 @Composable
 private fun DoorConnectionHealthCard(diagnostic: DoorConnectionDiagnostic) {
     val accent = if (diagnostic.hasError) MaterialTheme.colorScheme.error else Color(0xFFE0A12B)

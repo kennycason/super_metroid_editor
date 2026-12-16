@@ -31,7 +31,7 @@ class RoomStateConditionPickerTest {
 
         assertEquals(expected.toSet(), actual.toSet())
         assertEquals(actual.size, actual.distinct().size)
-        assertTrue(STATE_CONDITION_KIND_PICKER_GROUPS.all { it.title.isNotBlank() && it.kinds.isNotEmpty() })
+        assertTrue(STATE_CONDITION_KIND_PICKER_GROUPS.all { !it.title.isNullOrBlank() && it.kinds.isNotEmpty() })
     }
 
     @Test

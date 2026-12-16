@@ -9,6 +9,7 @@ object SmEditGreyDoors {
     private const val BANK = 0x84
     const val BOMB_TORIZO_CAP = 0xBAF4
     const val NEW_CAP_PARAMETER = 0x9000
+    const val MAX_EVENT_ID = 0x17
     private const val SETUP = 0xC794
     private const val TEST_SAVED_DOOR = 0x8A72
     private const val INSTALL_PRE_INSTRUCTION = 0x86C1
@@ -71,7 +72,7 @@ object SmEditGreyDoors {
             require(when (node.kind) {
                 ProjectRoomStateConditionKind.BOSS_DEFEATED ->
                     argument != null && (argument ushr 8) in 0..7 && (argument and 0xFF) != 0
-                ProjectRoomStateConditionKind.EVENT_SET -> argument != null && argument in 0..0x17
+                ProjectRoomStateConditionKind.EVENT_SET -> argument != null && argument in 0..MAX_EVENT_ID
                 ProjectRoomStateConditionKind.ITEM_PICKUP_COLLECTED -> argument != null && argument in 0..0x1FF
                 ProjectRoomStateConditionKind.EQUIPMENT_COLLECTED,
                 ProjectRoomStateConditionKind.BEAM_COLLECTED -> argument != null && argument in 1..0xFFFF

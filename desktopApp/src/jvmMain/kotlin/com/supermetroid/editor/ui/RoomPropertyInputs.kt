@@ -3,25 +3,46 @@ package com.supermetroid.editor.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 
@@ -55,53 +76,13 @@ internal fun EditableHexRow(
     value: Int,
     byteCount: Int,
     suffix: String = "",
-    onValueChange: (Int) -> Unit
-) {
-    val hexDigits = byteCount * 2
-    val maxVal = (1 shl (byteCount * 8)) - 1
-    var text by remember(value) { mutableStateOf(value.toString(16).uppercase().padStart(hexDigits, '0')) }
-    var isEditing by remember { mutableStateOf(false) }
-
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 1.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(label, fontSize = ROOM_INFO_BODY_FONT_SIZE, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(100.dp))
-        if (isEditing) {
-            BasicTextField(
-                value = text,
-                onValueChange = { newText ->
-                    val filtered = newText.uppercase().filter { it in "0123456789ABCDEF" }.take(hexDigits)
-                    text = filtered
-                },
-                singleLine = true,
-                textStyle = TextStyle(fontSize = ROOM_INFO_BODY_FONT_SIZE, color = MaterialTheme.colorScheme.onSurface),
-                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                modifier = Modifier
-                    .weight(1f)
-                    .background(MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.shapes.extraSmall)
-                    .padding(horizontal = 4.dp, vertical = 2.dp)
-            )
-            TextButton(
-                onClick = {
-                    val parsed = text.toIntOrNull(16) ?: value
-                    onValueChange(parsed.coerceIn(0, maxVal))
-                    isEditing = false
-                },
-                modifier = Modifier.height(20.dp),
-                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
-            ) { Text("OK", fontSize = ROOM_INFO_COMPACT_FONT_SIZE) }
-        } else {
-            Text(
-                "0x${value.toString(16).uppercase().padStart(hexDigits, '0')}$suffix",
-                fontSize = ROOM_INFO_BODY_FONT_SIZE,
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.weight(1f).clickable { isEditing = true }
-            )
-        }
-    }
-}
+    live: Boolean = false,
+    onValueChange: (Int) -> Unit,
+) = EditableNumberRow(
+    label, value, 0..((1 shl (byteCount * 8)) - 1),
+    initialRadix = NumberRadix.HEX, hexDigits = byteCount * 2, suffix = suffix, live = live,
+    onValueChange = onValueChange,
+)
 
 @Composable
 internal fun EditableIntRow(
@@ -110,45 +91,168 @@ internal fun EditableIntRow(
     min: Int,
     max: Int,
     suffix: String = "",
+    live: Boolean = false,
+    onValueChange: (Int) -> Unit,
+) = EditableNumberRow(label, value, min..max, suffix = suffix, live = live, onValueChange = onValueChange)
+
+internal enum class NumberRadix(val base: Int, val prefix: String) {
+    DEC(10, ""),
+    HEX(16, "$"),
+    BIN(2, "%"),
+}
+
+internal fun parseFlexibleInt(text: String, radix: NumberRadix = NumberRadix.DEC): Int? {
+    val input = text.trim()
+    val sign = input.take(1).takeIf { it == "-" || it == "+" }.orEmpty()
+    val digits = input.drop(sign.length)
+    val (inputRadix, prefixLength) = when {
+        digits.startsWith('$') -> NumberRadix.HEX to 1
+        digits.startsWith("0x", ignoreCase = true) -> NumberRadix.HEX to 2
+        digits.startsWith('%') -> NumberRadix.BIN to 1
+        digits.startsWith("0b", ignoreCase = true) -> NumberRadix.BIN to 2
+        else -> radix to 0
+    }
+    return (sign + digits.drop(prefixLength)).toIntOrNull(inputRadix.base)
+}
+
+private fun formatNumber(value: Int, radix: NumberRadix, hexDigits: Int): String {
+    if (radix == NumberRadix.DEC) return value.toString()
+    val sign = if (value < 0) "-" else ""
+    val magnitude = kotlin.math.abs(value.toLong()).toString(radix.base)
+    val digits = if (radix == NumberRadix.HEX) magnitude.uppercase().padStart(hexDigits, '0') else magnitude
+    return "$sign${radix.prefix}$digits"
+}
+
+private data class NumberDraft(val text: String, val modelValue: Int, val radix: NumberRadix)
+
+internal val LocalInvalidNumberInputs = compositionLocalOf<SnapshotStateMap<Any, Unit>?> { null }
+
+@Composable
+internal fun EditableNumberRow(
+    label: String,
+    value: Int,
+    range: IntRange,
+    initialRadix: NumberRadix = NumberRadix.DEC,
+    hexDigits: Int = range.last.toString(16).length,
+    suffix: String = "",
+    live: Boolean = false,
     onValueChange: (Int) -> Unit,
 ) {
-    var text by remember(value) { mutableStateOf(value.toString()) }
-    var isEditing by remember { mutableStateOf(false) }
+    var radix by remember(label, initialRadix) { mutableStateOf(initialRadix) }
+    var draft by remember(label) { mutableStateOf<NumberDraft?>(null) }
+    var editing by remember(label) { mutableStateOf(false) }
+    var focused by remember(label) { mutableStateOf(false) }
+    val focus = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
+    // Updates from other controls, such as the event picker, replace the draft.
+    val activeDraft = draft?.takeIf { it.modelValue == value }
+    if (draft != null && activeDraft == null) SideEffect { draft = null }
+    val text = activeDraft?.text ?: formatNumber(value, radix, hexDigits)
+    val parsed = parseFlexibleInt(text, activeDraft?.radix ?: radix)
+    val validValue = parsed?.takeIf { it in range }
+    val invalid = (live || editing) && validValue == null
+    val errors = LocalInvalidNumberInputs.current
+    val field = remember { Any() }
+    if (invalid && errors != null) DisposableEffect(errors, field) {
+        errors[field] = Unit
+        onDispose { errors.remove(field) }
+    }
 
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 1.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(label, fontSize = ROOM_INFO_BODY_FONT_SIZE, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(100.dp))
-        if (isEditing) {
-            BasicTextField(
-                value = text,
-                onValueChange = { newText -> text = newText.filter { it.isDigit() }.take(5) },
-                singleLine = true,
-                textStyle = TextStyle(fontSize = ROOM_INFO_BODY_FONT_SIZE, color = MaterialTheme.colorScheme.onSurface),
-                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                modifier = Modifier
-                    .weight(1f)
-                    .background(MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.shapes.extraSmall)
-                    .padding(horizontal = 4.dp, vertical = 2.dp)
-            )
-            TextButton(
-                onClick = {
-                    val parsed = text.toIntOrNull() ?: value
-                    onValueChange(parsed.coerceIn(min, max))
-                    isEditing = false
-                },
-                modifier = Modifier.height(20.dp),
-                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
-            ) { Text("OK", fontSize = ROOM_INFO_COMPACT_FONT_SIZE) }
-        } else {
+    val finish = {
+        if (validValue != null) {
+            if (!live && validValue != value) onValueChange(validValue)
+            draft = null
+            editing = false
+            focusManager.clearFocus()
+        }
+    }
+
+    Column(Modifier.fillMaxWidth().padding(vertical = 1.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                "$value$suffix",
+                label,
                 fontSize = ROOM_INFO_BODY_FONT_SIZE,
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.weight(1f).clickable { isEditing = true }
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.width(100.dp),
             )
+            if (live || editing) {
+                if (!live) LaunchedEffect(Unit) { focus.requestFocus() }
+                val textColor = if (invalid) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
+                BasicTextField(
+                    value = text,
+                    onValueChange = { newText ->
+                        val number = parseFlexibleInt(newText, radix)?.takeIf { it in range }
+                        draft = NumberDraft(newText, if (live && number != null) number else value, radix)
+                        if (live && number != null && number != value) onValueChange(number)
+                    },
+                    singleLine = true,
+                    textStyle = TextStyle(fontSize = ROOM_INFO_BODY_FONT_SIZE, color = textColor),
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    modifier = Modifier.weight(1f).focusRequester(focus).onFocusChanged { state ->
+                        if (focused && !state.isFocused && live && !invalid) draft = null
+                        focused = state.isFocused
+                    }.onPreviewKeyEvent { event ->
+                        if (event.type == KeyEventType.KeyDown && event.key == Key.Enter) {
+                            finish()
+                            true
+                        } else false
+                    }.semantics { contentDescription = label }
+                        .background(MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.shapes.extraSmall)
+                        .padding(horizontal = 4.dp, vertical = 3.dp),
+                )
+                if (!live) {
+                    TextButton(
+                        onClick = finish,
+                        enabled = !invalid,
+                        modifier = Modifier.height(20.dp),
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                    ) { Text("OK", fontSize = ROOM_INFO_COMPACT_FONT_SIZE) }
+                } else if (suffix.isNotBlank()) {
+                    Text(suffix, fontSize = ROOM_INFO_COMPACT_FONT_SIZE, modifier = Modifier.padding(start = 4.dp))
+                }
+            } else {
+                Text(
+                    "$text$suffix", fontSize = ROOM_INFO_BODY_FONT_SIZE,
+                    modifier = Modifier.weight(1f).clickable { editing = true },
+                )
+            }
+            NumberRadixToggle(label, radix, Modifier.padding(start = 6.dp)) { selected ->
+                if (radix != selected) {
+                    radix = selected
+                    if (activeDraft != null && parsed != null) {
+                        draft = NumberDraft(formatNumber(parsed, selected, hexDigits), value, selected)
+                    }
+                }
+            }
+        }
+        if (invalid) {
+            Text(
+                "Enter a number from ${formatNumber(range.first, radix, hexDigits)} to ${formatNumber(range.last, radix, hexDigits)}.",
+                color = MaterialTheme.colorScheme.error,
+                fontSize = ROOM_INFO_CAPTION_FONT_SIZE,
+                modifier = Modifier.padding(start = 100.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun NumberRadixToggle(label: String, radix: NumberRadix, modifier: Modifier, onSelect: (NumberRadix) -> Unit) {
+    Surface(modifier = modifier, shape = MaterialTheme.shapes.extraSmall, color = MaterialTheme.colorScheme.surfaceVariant) {
+        Row(Modifier.selectableGroup()) {
+            for (option in NumberRadix.entries) {
+                val selected = radix == option
+                Text(
+                    option.name,
+                    fontSize = ROOM_INFO_COMPACT_FONT_SIZE,
+                    color = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .selectable(selected, role = Role.RadioButton, onClick = { onSelect(option) })
+                        .semantics { contentDescription = "$label ${option.name}" }
+                        .background(if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
+                        .padding(horizontal = 5.dp, vertical = 3.dp),
+                )
+            }
         }
     }
 }

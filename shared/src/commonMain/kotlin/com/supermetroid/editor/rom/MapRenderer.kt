@@ -115,9 +115,9 @@ class MapRenderer(private val romParser: RomParser, customTileGraphics: TileGrap
         val pixels = mode7Pixels ?: IntArray(pixelWidth * pixelHeight).also { it.fill(bgColor) }
         val btsDataStart = tileDataStart + layer1Size
         
-        // Use the active state's PLMs for gate graphics, door cap colors, and item positions.
+        // Use the active state's PLMs for object graphics, door cap colors, and item positions.
         val plms = plmOverrides ?: romParser.parsePlmSet(room.plmSetPtr)
-        val gateBlocks = if (hasTileGraphics && mode7Pixels == null) gateBlockWords(plms) else emptyMap()
+        val plmBlocks = if (hasTileGraphics && mode7Pixels == null) plmBlockWords(plms) else emptyMap()
         val stationBlocks = if (hasTileGraphics && mode7Pixels == null) beamStationBlocks(plms) else emptyMap()
         // Build map: block (x,y) → door cap ARGB color
         val doorCapColors = mutableMapOf<Long, Int>()
@@ -141,7 +141,7 @@ class MapRenderer(private val romParser: RomParser, customTileGraphics: TileGrap
             val bx = tileIdx % blocksWide
             val by = tileIdx / blocksWide
             val key = packXY(bx, by)
-            val blockWord = gateBlocks[key] ?: ((hi shl 8) or lo)
+            val blockWord = plmBlocks[key] ?: ((hi shl 8) or lo)
             
             val blockType = (blockWord shr 12) and 0x0F
             val rawMetatileIndex = blockWord and 0x03FF
@@ -234,9 +234,21 @@ class MapRenderer(private val romParser: RomParser, customTileGraphics: TileGrap
         }
     }
 
-    /** Initial gate draw instructions in bank $84 ($A517–$A675). */
-    private fun gateBlockWords(plms: List<RomParser.PlmEntry>): Map<Long, Int> = buildMap {
+    private fun plmBlockWords(plms: List<RomParser.PlmEntry>): Map<Long, Int> = buildMap {
         for (plm in plms) {
+            if (plm.id == 0xB76F) {
+                // The idle draw list ($84:9A3F) starts at the cabinet's bottom-left block.
+                put(packXY(plm.x, plm.y), 0xB859)
+                put(packXY(plm.x + 1, plm.y), 0x8C59)
+                for (row in 1..4) {
+                    put(packXY(plm.x, plm.y - row), 0x005B)
+                    put(packXY(plm.x + 1, plm.y - row), 0x045B)
+                }
+                put(packXY(plm.x, plm.y - 5), 0x8059)
+                put(packXY(plm.x + 1, plm.y - 5), 0x8459)
+                continue
+            }
+            // Initial gate draw instructions in bank $84 ($A517–$A675).
             val stepY = ShotGate.bodyStepY(plm.id)
             if (stepY != null) {
                 val anchor = packXY(plm.x, plm.y)

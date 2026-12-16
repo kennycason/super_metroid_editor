@@ -286,33 +286,33 @@ private fun DropRow(
         if (!canDrop) {
             Text(if (enemy.source == EnemyDropSource.ESCAPE_REWARD) "Enable Beam Ammo for this reward." else "This actor has no pickup roll.",
                 fontSize = LocalEditorTheme.current.fontSize.value.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            return@Row
-        }
-        val nativeEditable = if (editorState.asmNavigationEnabled) tuning != null && problems.isEmpty() else hasTable
-        for (slot in DROP_SLOTS) {
-            DropInput(normalWeights[slot.index], { onApply(slot.index, it) }, Modifier.width(NORMAL_WEIGHT_WIDTH),
-                enabled = nativeEditable)
-        }
-        val normalSum = normalWeights.sum()
-        DropTableCell(
-            "$normalSum/255", NORMAL_SUM_WIDTH,
-            color = if (normalSum in 254..256) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
-            softWrap = false,
-        )
-        if (beamAmmo != null) {
-            val weights = BEAM_DROP_SLOTS.map { beamAmmo.configData?.get(BeamAmmoPatch.dropKey(enemy.speciesId, it.index)) ?: 0 }
-            for ((index, slot) in BEAM_DROP_SLOTS.withIndex()) {
-                val configKey = BeamAmmoPatch.dropKey(enemy.speciesId, slot.index)
-                DropInput(weights[index], { editorState.setPatchConfigData(beamAmmo.id, configKey, it) },
-                    Modifier.width(BEAM_DROP_COLUMN_WIDTH).testTag("beam-drop-${enemy.speciesHex}-${slot.index}"),
-                    maximum = (255 - weights[1 - index]).coerceIn(0, 255))
+        } else {
+            val nativeEditable = if (editorState.asmNavigationEnabled) tuning != null && problems.isEmpty() else hasTable
+            for (slot in DROP_SLOTS) {
+                DropInput(normalWeights[slot.index], { onApply(slot.index, it) }, Modifier.width(NORMAL_WEIGHT_WIDTH),
+                    enabled = nativeEditable)
             }
-            val total = weights.sum()
-            val valid = total in 0..255
-            val color = if (valid) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error
-            DropTableCell(if (valid) "${255 - total}/255" else "Over 255", BEAM_RESULT_WIDTH, color)
-            val chance = (total * 1000.0 / 255).roundToInt() / 10.0
-            DropTableCell(if (valid) "$chance%" else "—", BEAM_RESULT_WIDTH, color)
+            val normalSum = normalWeights.sum()
+            DropTableCell(
+                "$normalSum/255", NORMAL_SUM_WIDTH,
+                color = if (normalSum in 254..256) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
+                softWrap = false,
+            )
+            if (beamAmmo != null) {
+                val weights = BEAM_DROP_SLOTS.map { beamAmmo.configData?.get(BeamAmmoPatch.dropKey(enemy.speciesId, it.index)) ?: 0 }
+                for ((index, slot) in BEAM_DROP_SLOTS.withIndex()) {
+                    val configKey = BeamAmmoPatch.dropKey(enemy.speciesId, slot.index)
+                    DropInput(weights[index], { editorState.setPatchConfigData(beamAmmo.id, configKey, it) },
+                        Modifier.width(BEAM_DROP_COLUMN_WIDTH).testTag("beam-drop-${enemy.speciesHex}-${slot.index}"),
+                        maximum = (255 - weights[1 - index]).coerceIn(0, 255))
+                }
+                val total = weights.sum()
+                val valid = total in 0..255
+                val color = if (valid) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error
+                DropTableCell(if (valid) "${255 - total}/255" else "Over 255", BEAM_RESULT_WIDTH, color)
+                val chance = (total * 1000.0 / 255).roundToInt() / 10.0
+                DropTableCell(if (valid) "$chance%" else "—", BEAM_RESULT_WIDTH, color)
+            }
         }
     }
 }

@@ -56,6 +56,29 @@ class EnemyDropRateEditorTest {
         }
     }
 
+    @Test fun `drop list renders escape rewards and actors with no pickup roll when beam ammo is disabled`() = runBlocking {
+        val drops = SmPatch("config_enemy_drops", "Enemy Drops", configType = "enemy_drops")
+        val editor = EditorState().apply {
+            testMode = true
+            initForProject(File(directory, "Drops.smedit"), SmEditProject("base.smc", patches = mutableListOf(drops)))
+        }
+        withHeadlessComposeScene(Constraints.fixed(960, 820), content = {
+            MaterialTheme { EnemyDropRateEditor(drops, editor, null) }
+        }) { scene, render ->
+            fun SemanticsNode.tree(): List<SemanticsNode> = listOf(this) + children.flatMap { it.tree() }
+            fun nodes() = scene.roots.flatMap { it.semanticsOwner.unmergedRootSemanticsNode.tree() }
+            val search = selectComposeText(TextRange(0), render) {
+                nodes().single { it.config.getOrNull(SemanticsProperties.TestTag) == "enemy-drop-search" }
+            }
+            assertTrue(search.config[SemanticsActions.InsertTextAtCursor].action!!.invoke(AnnotatedString("Mother Brain")))
+            render()
+
+            val labels = nodes().flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty().map(AnnotatedString::text) }
+            assertTrue("Enable Beam Ammo for this reward." in labels)
+            assertTrue("This actor has no pickup roll." in labels)
+        }
+    }
+
     @Test fun `boss search and ammo budget work independently from normal drops`() = runBlocking {
         val big = BeamAmmoPatch.dropKey(0xEF7F, 2)
         val beam = SmPatch(BeamAmmoPatch.PATCH_ID, "Beam Ammo", enabled = true, configType = BeamAmmoPatch.CONFIG_TYPE,

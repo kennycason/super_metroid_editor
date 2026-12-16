@@ -26,7 +26,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -42,6 +44,7 @@ import com.supermetroid.editor.data.WramReadWidth
 import com.supermetroid.editor.rom.RoomStateCondition
 import com.supermetroid.editor.rom.RomParser
 import com.supermetroid.editor.rom.RoomStateSimulationContext
+import com.supermetroid.editor.rom.SmEditGreyDoors
 
 import com.supermetroid.editor.rom.displaySummary
 import com.supermetroid.editor.rom.projectRoomStateCondition
@@ -137,7 +140,7 @@ internal data class IncomingDoorConditionOption(
 }
 
 internal data class StateConditionKindPickerGroup(
-    val title: String,
+    val title: String?,
     val kinds: List<ProjectRoomStateConditionKind>,
 )
 
@@ -204,6 +207,42 @@ internal val STATE_CONDITION_KIND_PICKER_GROUPS = listOf(
         listOf(ProjectRoomStateConditionKind.NEVER),
     ),
 )
+
+private val GREY_DOOR_CONDITION_KINDS = listOf(
+    ProjectRoomStateConditionKind.EVENT_SET,
+    ProjectRoomStateConditionKind.EQUIPMENT_COLLECTED,
+    ProjectRoomStateConditionKind.ITEM_PICKUP_COLLECTED,
+    ProjectRoomStateConditionKind.BOSS_DEFEATED,
+    ProjectRoomStateConditionKind.ROOM_ENEMY_QUOTA_MET,
+    ProjectRoomStateConditionKind.ESCAPE_ACTIVE,
+    ProjectRoomStateConditionKind.WRAM_EQUALS,
+    ProjectRoomStateConditionKind.NEVER,
+)
+
+private data class CollectedEquipmentOption(
+    val label: String,
+    val kind: ProjectRoomStateConditionKind,
+    val argument: Int? = null,
+    val legacyKind: ProjectRoomStateConditionKind? = null,
+) {
+    fun matches(condition: ProjectRoomStateCondition): Boolean =
+        condition.kind == legacyKind || (condition.kind == kind && condition.argument == argument)
+}
+
+private val GREY_DOOR_EQUIPMENT_OPTIONS = (
+    RoomStateCondition.EQUIPMENT_NAMES.map { (mask, label) ->
+        val legacyKind = when (mask) {
+            0x0004 -> ProjectRoomStateConditionKind.MORPH_BALL_COLLECTED
+            0x2000 -> ProjectRoomStateConditionKind.SPEED_BOOSTER_COLLECTED
+            else -> null
+        }
+        CollectedEquipmentOption(label, ProjectRoomStateConditionKind.EQUIPMENT_COLLECTED, mask, legacyKind)
+    } + RoomStateCondition.BEAM_NAMES.map { (mask, label) ->
+        CollectedEquipmentOption(label, ProjectRoomStateConditionKind.BEAM_COLLECTED, mask)
+    } + CollectedEquipmentOption("Power Bombs", ProjectRoomStateConditionKind.POWER_BOMBS_COLLECTED)
+).sortedBy { it.label }
+
+private val GREY_DOOR_EQUIPMENT_KINDS = GREY_DOOR_EQUIPMENT_OPTIONS.flatMap { listOfNotNull(it.kind, it.legacyKind) }.toSet()
 
 internal fun stateConditionKindPickerLabel(kind: ProjectRoomStateConditionKind): String = when (kind) {
     ProjectRoomStateConditionKind.DEFAULT -> "Default"
@@ -543,7 +582,7 @@ private fun SimulatorMaskRow(label: String, mask: Int, value: Int, onValueChange
 
 @Composable
 private fun SimulatorValueRow(label: String, value: Int, onValueChange: (Int) -> Unit) {
-    EditableIntRow(label = label, value = value, min = 0, max = 0xFFFF, onValueChange = onValueChange)
+    EditableIntRow(label = label, value = value, min = 0, max = 0xFFFF, live = true, onValueChange = onValueChange)
 }
 
 internal fun projectConditionLabel(condition: ProjectRoomStateCondition, area: Int): String =
@@ -559,6 +598,7 @@ internal fun StateConditionEditor(
     onChange: (ProjectRoomStateCondition) -> Unit,
     onOpenBuilder: (() -> Unit)? = null,
     forGreyDoor: Boolean = false,
+    liveNumbers: Boolean = false,
 ) {
     if (condition.kind == ProjectRoomStateConditionKind.ALL_OF ||
         condition.kind == ProjectRoomStateConditionKind.ANY_OF
@@ -581,20 +621,46 @@ internal fun StateConditionEditor(
         }
         return
     }
-    val groups = if (forGreyDoor) {
-        listOf(StateConditionKindPickerGroup("Room", listOf(ProjectRoomStateConditionKind.ROOM_ENEMY_QUOTA_MET))) +
-            STATE_CONDITION_KIND_PICKER_GROUPS +
-            StateConditionKindPickerGroup("Memory", listOf(ProjectRoomStateConditionKind.WRAM_EQUALS))
-    } else STATE_CONDITION_KIND_PICKER_GROUPS
-    val availableGroups = groups.mapNotNull { group ->
-        val kinds = group.kinds.filter { kind ->
-            if (forGreyDoor) kind in com.supermetroid.editor.rom.SmEditGreyDoors.conditionKinds
-            else kind != ProjectRoomStateConditionKind.INCOMING_DOOR || incomingDoors.isNotEmpty() || condition.kind == kind
+    val equipmentPicker = forGreyDoor && condition.kind in GREY_DOOR_EQUIPMENT_KINDS
+    val selectedKind = if (equipmentPicker) ProjectRoomStateConditionKind.EQUIPMENT_COLLECTED else condition.kind
+    val availableGroups = if (forGreyDoor) {
+        listOf(StateConditionKindPickerGroup(null, GREY_DOOR_CONDITION_KINDS))
+    } else {
+        STATE_CONDITION_KIND_PICKER_GROUPS.mapNotNull { group ->
+            val kinds = group.kinds.filter { kind ->
+                kind != ProjectRoomStateConditionKind.INCOMING_DOOR || incomingDoors.isNotEmpty() || condition.kind == kind
+            }
+            group.copy(kinds = kinds).takeIf { kinds.isNotEmpty() }
         }
-        group.copy(kinds = kinds).takeIf { kinds.isNotEmpty() }
     }
-    val availableKinds = availableGroups.flatMap { it.kinds }
     var kindExpanded by remember(condition.kind) { mutableStateOf(false) }
+
+    fun selectKind(kind: ProjectRoomStateConditionKind): ProjectRoomStateCondition {
+        if (kind == selectedKind) return condition
+        return when (kind) {
+            ProjectRoomStateConditionKind.INCOMING_DOOR -> incomingDoors.first().condition()
+            ProjectRoomStateConditionKind.WRAM_EQUALS ->
+                projectRoomStateCondition(kind, wramComparison = WramComparison(0x7E0000, WramReadWidth.BYTE, 0))
+            else -> {
+                val argument = when (kind) {
+                    ProjectRoomStateConditionKind.AREA_BOSS_BIT_SET ->
+                        RoomStateCondition.BOSS_NAMES.keys.firstOrNull { it.first == area }?.second ?: 1
+                    ProjectRoomStateConditionKind.EQUIPMENT_COLLECTED, ProjectRoomStateConditionKind.EQUIPMENT_EQUIPPED ->
+                        RoomStateCondition.EQUIPMENT_NAMES.keys.first()
+                    ProjectRoomStateConditionKind.BEAM_COLLECTED, ProjectRoomStateConditionKind.BEAM_EQUIPPED ->
+                        RoomStateCondition.BEAM_NAMES.keys.first()
+                    ProjectRoomStateConditionKind.ITEM_PICKUP_COLLECTED -> itemPickupOptions.firstOrNull()?.id ?: 0
+                    ProjectRoomStateConditionKind.BOSS_DEFEATED -> {
+                        val first = RoomStateCondition.BOSS_NAMES.keys.first()
+                        packedBossConditionArgument(first.first, first.second)
+                    }
+                    else -> null
+                }
+                projectRoomStateCondition(kind, argument)
+            }
+        }
+    }
+
     Row(
         modifier = Modifier.fillMaxWidth().padding(vertical = 1.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -607,18 +673,16 @@ internal fun StateConditionEditor(
         )
         ExposedDropdownMenuBox(
             expanded = kindExpanded,
-            onExpandedChange = { if (availableKinds.size > 1) kindExpanded = it },
+            onExpandedChange = { kindExpanded = it },
             modifier = Modifier.weight(1f),
         ) {
             Surface(
-                modifier = Modifier.fillMaxWidth().menuAnchor().clickable {
-                    if (availableKinds.size > 1) kindExpanded = true
-                },
+                modifier = Modifier.fillMaxWidth().menuAnchor().clickable { kindExpanded = true },
                 color = MaterialTheme.colorScheme.surfaceVariant,
                 shape = MaterialTheme.shapes.extraSmall,
             ) {
                 Text(
-                    stateConditionKindPickerLabel(condition.kind),
+                    stateConditionKindPickerLabel(selectedKind),
                     fontSize = ROOM_INFO_BODY_FONT_SIZE,
                     modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
                 )
@@ -629,48 +693,20 @@ internal fun StateConditionEditor(
                 modifier = Modifier.requiredSizeIn(maxHeight = 560.dp),
             ) {
                 availableGroups.forEachIndexed { groupIndex, group ->
-                    if (groupIndex > 0) Divider()
-                    Text(
-                        group.title,
-                        fontSize = ROOM_INFO_CAPTION_FONT_SIZE,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(start = 10.dp, end = 10.dp, top = 7.dp, bottom = 2.dp),
-                    )
+                    group.title?.let { title ->
+                        if (groupIndex > 0) Divider()
+                        Text(
+                            title,
+                            fontSize = ROOM_INFO_CAPTION_FONT_SIZE,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(start = 10.dp, end = 10.dp, top = 7.dp, bottom = 2.dp),
+                        )
+                    }
                     for (kind in group.kinds) {
-                        val argument = when (kind) {
-                            condition.kind -> condition.argument
-                            ProjectRoomStateConditionKind.EVENT_SET -> 0
-                            ProjectRoomStateConditionKind.AREA_BOSS_BIT_SET ->
-                                RoomStateCondition.BOSS_NAMES.keys.firstOrNull { it.first == area }?.second ?: 1
-                            ProjectRoomStateConditionKind.INCOMING_DOOR -> incomingDoors.firstOrNull()?.pointer
-                            ProjectRoomStateConditionKind.EQUIPMENT_COLLECTED ->
-                                RoomStateCondition.EQUIPMENT_NAMES.keys.first()
-                            ProjectRoomStateConditionKind.BEAM_COLLECTED ->
-                                RoomStateCondition.BEAM_NAMES.keys.first()
-                            ProjectRoomStateConditionKind.EQUIPMENT_EQUIPPED ->
-                                RoomStateCondition.EQUIPMENT_NAMES.keys.first()
-                            ProjectRoomStateConditionKind.BEAM_EQUIPPED ->
-                                RoomStateCondition.BEAM_NAMES.keys.first()
-                            ProjectRoomStateConditionKind.ITEM_PICKUP_COLLECTED ->
-                                itemPickupOptions.firstOrNull()?.id ?: 0
-                            ProjectRoomStateConditionKind.BOSS_DEFEATED -> {
-                                val first = RoomStateCondition.BOSS_NAMES.keys.first()
-                                packedBossConditionArgument(first.first, first.second)
-                            }
-                            else -> null
-                        }
-                        val option = when (kind) {
-                            ProjectRoomStateConditionKind.INCOMING_DOOR ->
-                                if (condition.kind == kind) condition else incomingDoors.first().condition()
-                            ProjectRoomStateConditionKind.WRAM_EQUALS -> if (condition.kind == kind) condition else {
-                                projectRoomStateCondition(kind, wramComparison = WramComparison(0x7E0000, WramReadWidth.BYTE, 0))
-                            }
-                            else -> projectRoomStateCondition(kind, argument)
-                        }
                         DropdownMenuItem(
                             text = { Text(stateConditionKindPickerLabel(kind), fontSize = ROOM_INFO_BODY_FONT_SIZE) },
-                            onClick = { kindExpanded = false; onChange(option) },
+                            onClick = { kindExpanded = false; onChange(selectKind(kind)) },
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                             modifier = Modifier.height(32.dp),
                         )
@@ -680,7 +716,9 @@ internal fun StateConditionEditor(
         }
     }
 
-    val arguments: List<Pair<Int, String>> = when (condition.kind) {
+    val arguments: List<Pair<Int, String>> = if (equipmentPicker) {
+        GREY_DOOR_EQUIPMENT_OPTIONS.mapIndexed { index, gear -> index to gear.label }
+    } else when (condition.kind) {
         ProjectRoomStateConditionKind.EVENT_SET -> RoomStateCondition.EVENT_NAMES.entries
             .sortedBy { it.key }.map { it.key to it.value }
         ProjectRoomStateConditionKind.AREA_BOSS_BIT_SET -> RoomStateCondition.BOSS_FLAG_MASKS.map { mask ->
@@ -709,17 +747,22 @@ internal fun StateConditionEditor(
     }
     if (arguments.isNotEmpty()) {
         var argumentExpanded by remember(condition.kind, condition.argument) { mutableStateOf(false) }
-        val selectedLabel = if (condition.kind == ProjectRoomStateConditionKind.INCOMING_DOOR)
-            incomingDoors.firstOrNull { it.matches(condition) }?.label ?: condition.sourceDoor?.caption
-                ?: "Door $${(condition.argument ?: 0).toString(16).uppercase()} (not currently incoming)"
-        else arguments.firstOrNull { it.first == condition.argument }?.second
-            ?: "Custom \$${(condition.argument ?: 0).toString(16).uppercase()}"
+        val selectedLabel = when {
+            equipmentPicker -> GREY_DOOR_EQUIPMENT_OPTIONS.firstOrNull { it.matches(condition) }?.label
+            condition.kind == ProjectRoomStateConditionKind.INCOMING_DOOR ->
+                incomingDoors.firstOrNull { it.matches(condition) }?.label ?: condition.sourceDoor?.caption
+                    ?: "Door $${(condition.argument ?: 0).toString(16).uppercase()} (not currently incoming)"
+            else -> arguments.firstOrNull { it.first == condition.argument }?.second
+        }
+            ?: if (condition.kind == ProjectRoomStateConditionKind.EVENT_SET) {
+                "Event \$${(condition.argument ?: 0).toString(16).uppercase().padStart(2, '0')}"
+            } else "Custom \$${(condition.argument ?: 0).toString(16).uppercase()}"
         Row(
             modifier = Modifier.fillMaxWidth().padding(vertical = 1.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                when (condition.kind) {
+                when (selectedKind) {
                     ProjectRoomStateConditionKind.EVENT_SET -> "Event"
                     ProjectRoomStateConditionKind.AREA_BOSS_BIT_SET -> "Boss"
                     ProjectRoomStateConditionKind.EQUIPMENT_COLLECTED -> "Equipment"
@@ -778,9 +821,16 @@ internal fun StateConditionEditor(
                             text = { Text(menuLabel, fontSize = ROOM_INFO_BODY_FONT_SIZE) },
                             onClick = {
                                 argumentExpanded = false
-                                onChange(if (condition.kind == ProjectRoomStateConditionKind.INCOMING_DOOR)
-                                    incomingDoors[value].condition(condition.negated)
-                                else projectRoomStateCondition(condition.kind, value, condition.negated))
+                                onChange(when {
+                                    equipmentPicker -> {
+                                        val equipment = GREY_DOOR_EQUIPMENT_OPTIONS[value]
+                                        if (equipment.matches(condition)) condition
+                                        else projectRoomStateCondition(equipment.kind, equipment.argument, condition.negated)
+                                    }
+                                    condition.kind == ProjectRoomStateConditionKind.INCOMING_DOOR ->
+                                        incomingDoors[value].condition(condition.negated)
+                                    else -> projectRoomStateCondition(condition.kind, value, condition.negated)
+                                })
                             },
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                             modifier = Modifier.height(32.dp),
@@ -797,6 +847,7 @@ internal fun StateConditionEditor(
             value = condition.argument ?: 0,
             min = 0,
             max = 0xFFFF,
+            live = liveNumbers,
             onValueChange = { value ->
                 onChange(projectRoomStateCondition(condition.kind, value, condition.negated))
             },
@@ -808,7 +859,8 @@ internal fun StateConditionEditor(
             label = "Event ID",
             value = condition.argument ?: 0,
             min = 0,
-            max = 0xFF,
+            max = if (forGreyDoor) SmEditGreyDoors.MAX_EVENT_ID else 0xFF,
+            live = liveNumbers,
             onValueChange = { value ->
                 onChange(projectRoomStateCondition(condition.kind, value, condition.negated))
             },
@@ -827,6 +879,7 @@ internal fun StateConditionEditor(
             value = condition.argument ?: 0,
             min = 0,
             max = 0x1FF,
+            live = liveNumbers,
             onValueChange = { value ->
                 onChange(projectRoomStateCondition(condition.kind, value, condition.negated))
             },
@@ -835,7 +888,9 @@ internal fun StateConditionEditor(
 
     condition.wramComparison?.let { comparison ->
         fun update(updated: WramComparison) = onChange(condition.copy(wramComparison = updated))
-        EditableHexRow("WRAM address", comparison.address, byteCount = 3) { update(comparison.copy(address = it)) }
+        EditableHexRow("WRAM address", comparison.address, byteCount = 3, live = liveNumbers) {
+            update(comparison.copy(address = it))
+        }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Spacer(Modifier.width(100.dp))
             Checkbox(
@@ -851,8 +906,11 @@ internal fun StateConditionEditor(
         }
         EditableHexRow("Mask", comparison.mask, comparison.width.byteCount,
             suffix = if (comparison.mask == comparison.width.fullMask) " (all bits)" else "",
+            live = liveNumbers,
         ) { update(comparison.copy(mask = it)) }
-        EditableHexRow("Value", comparison.value, comparison.width.byteCount) { update(comparison.copy(value = it)) }
+        EditableHexRow("Value", comparison.value, comparison.width.byteCount, live = liveNumbers) {
+            update(comparison.copy(value = it))
+        }
         comparison.validationError()?.let { message ->
             Text(message, fontSize = ROOM_INFO_CAPTION_FONT_SIZE, color = MaterialTheme.colorScheme.error)
         }
@@ -880,7 +938,7 @@ internal fun StateConditionEditor(
 
     if (condition.kind != ProjectRoomStateConditionKind.DEFAULT) {
         val invertLabel = when (condition.kind) {
-            ProjectRoomStateConditionKind.EVENT_SET -> "Event is not set"
+            ProjectRoomStateConditionKind.EVENT_SET -> "Not set instead"
             ProjectRoomStateConditionKind.INCOMING_DOOR -> "Entered through any other door"
             ProjectRoomStateConditionKind.AREA_MAIN_BOSS_DEAD,
             ProjectRoomStateConditionKind.AREA_BOSS_BIT_SET,
@@ -891,6 +949,7 @@ internal fun StateConditionEditor(
             ProjectRoomStateConditionKind.BEAM_COLLECTED,
             ProjectRoomStateConditionKind.ITEM_PICKUP_COLLECTED,
             ProjectRoomStateConditionKind.MORPH_BALL_COLLECTED,
+            ProjectRoomStateConditionKind.POWER_BOMBS_COLLECTED,
             ProjectRoomStateConditionKind.SPEED_BOOSTER_COLLECTED -> "Not collected instead"
             ProjectRoomStateConditionKind.DOOR_BIT_SET -> "Door bit is not set"
             ProjectRoomStateConditionKind.CHOZO_BLOCK_DESTROYED -> "Block is still intact"
@@ -944,9 +1003,11 @@ internal fun ConditionBuilderDialog(
     onApply: (ProjectRoomStateCondition) -> Unit,
 ) {
     var condition by remember(initialCondition) { mutableStateOf(initialCondition) }
-    val valid = if (forGreyDoor) runCatching {
-        com.supermetroid.editor.rom.SmEditGreyDoors.validateCondition(condition)
+    val invalidNumbers = remember { mutableStateMapOf<Any, Unit>() }
+    val validCondition = if (forGreyDoor) runCatching {
+        SmEditGreyDoors.validateCondition(condition)
     }.isSuccess else com.supermetroid.editor.rom.SmEditCompiledRoomStateConditionFormat.conditionTreeIsValid(condition)
+    val valid = invalidNumbers.isEmpty() && validCondition
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (forGreyDoor) "Grey door unlock logic" else "Condition logic") },
@@ -985,20 +1046,24 @@ internal fun ConditionBuilderDialog(
                         }) { Text("Add OR") }
                     }
                 }
-                ConditionExpressionNodeEditor(
-                    condition = condition,
-                    area = area,
-                    incomingDoors = incomingDoors,
-                    itemPickupOptions = itemPickupOptions,
-                    depth = 0,
-                    forGreyDoor = forGreyDoor,
-                    onChange = { condition = it },
-                )
-                Text(
-                    "Preview: ${projectConditionLabel(condition, area)}",
-                    fontSize = ROOM_INFO_COMPACT_FONT_SIZE,
-                    color = if (valid) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
-                )
+                CompositionLocalProvider(LocalInvalidNumberInputs provides invalidNumbers) {
+                    ConditionExpressionNodeEditor(
+                        condition = condition,
+                        area = area,
+                        incomingDoors = incomingDoors,
+                        itemPickupOptions = itemPickupOptions,
+                        depth = 0,
+                        forGreyDoor = forGreyDoor,
+                        onChange = { condition = it },
+                    )
+                }
+                if (invalidNumbers.isEmpty()) {
+                    Text(
+                        "Preview: ${projectConditionLabel(condition, area)}",
+                        fontSize = ROOM_INFO_COMPACT_FONT_SIZE,
+                        color = if (validCondition) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
+                    )
+                }
                 extraControls()
             }
         },
@@ -1029,6 +1094,7 @@ private fun ConditionExpressionNodeEditor(
             itemPickupOptions = itemPickupOptions,
             onChange = onChange,
             forGreyDoor = forGreyDoor,
+            liveNumbers = true,
         )
         return
     }
@@ -1159,6 +1225,7 @@ internal fun AddRoomStateDialog(
 ) {
     var condition by remember(initialCondition) { mutableStateOf(initialCondition) }
     var showBuilder by remember(initialCondition) { mutableStateOf(false) }
+    val invalidNumbers = remember { mutableStateMapOf<Any, Unit>() }
     val duplicatesExistingBranch = condition in existingConditions
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1177,14 +1244,17 @@ internal fun AddRoomStateDialog(
                         "the selected state and before ELSE.",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                StateConditionEditor(
-                    condition = condition,
-                    area = area,
-                    incomingDoors = incomingDoors,
-                    itemPickupOptions = itemPickupOptions,
-                    onChange = { condition = it },
-                    onOpenBuilder = { showBuilder = true },
-                )
+                CompositionLocalProvider(LocalInvalidNumberInputs provides invalidNumbers) {
+                    StateConditionEditor(
+                        condition = condition,
+                        area = area,
+                        incomingDoors = incomingDoors,
+                        itemPickupOptions = itemPickupOptions,
+                        onChange = { condition = it },
+                        onOpenBuilder = { showBuilder = true },
+                        liveNumbers = true,
+                    )
+                }
                 if (duplicatesExistingBranch) {
                     Text(
                         "Choose a different condition. An identical earlier branch would always " +
@@ -1197,7 +1267,7 @@ internal fun AddRoomStateDialog(
         },
         confirmButton = {
             TextButton(
-                enabled = !duplicatesExistingBranch,
+                enabled = !duplicatesExistingBranch && invalidNumbers.isEmpty(),
                 onClick = { onAdd(condition) },
             ) { Text("Add state") }
         },
