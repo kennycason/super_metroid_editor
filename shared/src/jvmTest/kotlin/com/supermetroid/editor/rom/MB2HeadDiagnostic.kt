@@ -13,7 +13,7 @@ class MB2HeadDiagnostic {
     fun `render Brain Idle 2 entry by entry`() {
         val rp = loadTestRom() ?: return
         val smap = EnemySpritemap(rp)
-        val outDir = File("/tmp/mb2_head_debug")
+        val outDir = File(TestRomHelper.outputDir(), "mb2_head_debug")
         outDir.mkdirs()
 
         // MB P1 tile data and palette

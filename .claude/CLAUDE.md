@@ -1,5 +1,7 @@
 # Super Metroid Editor (SMEDIT) - Claude Code Guidelines
 
+Start with [the repository guide](../AGENTS.md). `python3 tools/context.py` lists task-specific source, documentation and focused test routes.
+
 ## Project Overview
 A native cross-platform Super Metroid ROM editor built with Kotlin/Compose Desktop.
 Four Gradle modules: `shared` (domain/ROM parsing), `desktopApp` (Compose UI), `cli` (headless export), `smedit-service` (Ktor HTTP API).
@@ -8,7 +10,7 @@ Four Gradle modules: `shared` (domain/ROM parsing), `desktopApp` (Compose UI), `
 ## Build & Run
 ```bash
 ./gradlew :desktopApp:run                              # Run the editor
-./gradlew :shared:jvmTest :desktopApp:jvmTest          # Run all tests
+./gradlew :shared:jvmTest :desktopApp:jvmTest :cli:jvmTest :smedit-service:jvmTest  # Regular JVM suites
 ./gradlew :desktopApp:packageDistributionForCurrentOS   # Package installer
 ./gradlew :smedit-service:runService                   # Run the HTTP API service
 ```
@@ -42,7 +44,7 @@ Data flow: ROM File → RomParser (immutable) → EditorState (tracked changes) 
 
 ## Testing
 - JUnit 5 (Jupiter) across shared and desktopApp modules
-- Tests may require a ROM file at specific paths; they skip gracefully if missing
+- Use `SMEDIT_TEST_ROM` with `TestRomHelper` and report skipped cases
 - Always run tests before submitting: `./gradlew :shared:jvmTest :desktopApp:jvmTest`
 
 ## Documentation

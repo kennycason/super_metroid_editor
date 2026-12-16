@@ -3,6 +3,10 @@ package com.supermetroid.editor.emulator
 import com.supermetroid.editor.libretro.LibretroCore
 import com.supermetroid.editor.libretro.LibretroCoreDiscovery
 import com.supermetroid.editor.asm.AsmProjectWorkspaceRepository
+import com.supermetroid.editor.asm.AsmReferenceWorkspace
+import com.supermetroid.editor.asm.AsmSourceBaseline
+import com.supermetroid.editor.asm.AsmSourceParser
+import org.junit.jupiter.api.io.TempDir
 import com.supermetroid.editor.rom.RomParser
 import com.supermetroid.editor.rom.SpcData
 import com.supermetroid.editor.ui.ProjectFileService
@@ -17,40 +21,51 @@ import kotlin.test.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
 
 class MetroidQueenRenderProbeRuntimeTest {
+    @TempDir lateinit var temporary: File
+
     @Test
     fun `ASM Sandbox Queen is instantiated after Landing Site reload`() {
         val root = generateSequence(File(System.getProperty("user.dir")).canonicalFile) { it.parentFile }
             .firstOrNull { File(it, "projects/Super Metroid ASM Sandbox").isDirectory }
         assumeTrue(root != null, "Repository root not found")
         val project = File(root, "projects/Super Metroid ASM Sandbox")
-        val projectFile = File(project, "Super Metroid ASM Sandbox.smedit")
+        val sandbox = File(project, "Super Metroid ASM Sandbox.smedit")
         val state = File(project, "states/slot_0.state")
         val corePath = LibretroCoreDiscovery.findCore()
-        assumeTrue(projectFile.isFile, "ASM Sandbox project not found")
+        assumeTrue(sandbox.isFile, "ASM Sandbox project not found")
         assumeTrue(state.isFile, "ASM Sandbox slot 0 state not found")
         assumeTrue(corePath != null, "Snes9x libretro core not found")
 
-        // Source changes in the checked-in canonical module must be mirrored
-        // into the disposable build cache before invoking the build-only path.
-        assertNotNull(AsmProjectWorkspaceRepository().load(projectFile.absolutePath))
-
-        // Always compile the checked-in ASM sources for this test. Loading the last
-        // manually exported ROM made source edits appear to regress until someone
-        // happened to press Export ROM in the editor.
+        // Never synchronize caches or write emulator files in a developer's project.
+        val projectModel = ProjectFileService.loadProject(sandbox)
+        val baseRom = File(projectModel.romPath)
+        assumeTrue(baseRom.isFile, "ASM Sandbox base ROM not found")
+        val input = baseRom.readBytes()
+        val projectFile = sandbox.copyTo(File(temporary, sandbox.name))
+        val asm = File(temporary, "asm")
+        assertTrue(File(project, "asm").copyRecursively(asm))
+        val baseline = assertNotNull(AsmSourceBaseline.load(asm))
+        val reference = File(temporary, "reference")
+        val src = File(reference, "src")
+        val data = File(reference, "data").apply { mkdirs() }
+        baseline.extract(asm, src)
+        AsmProjectWorkspaceRepository().initializeFromRom(
+            projectFile.path,
+            AsmReferenceWorkspace(reference, baseline.reference, AsmSourceParser().parse(src, data, emptyList())),
+            input,
+            requireExistingBaseline = true,
+        )
         val logs = mutableListOf<String>()
-        val projectModel = ProjectFileService.loadProject(projectFile)
         val normalRoar = assertNotNull(projectModel.soundEffectPrograms["2:80"])
         val hurtRoar = assertNotNull(projectModel.soundEffectPrograms["3:30"])
         assertEquals(2, normalRoar.voices.size)
         assertEquals(2, hurtRoar.voices.size)
         assertTrue(normalRoar.voices.flatMap { it.steps }.any { it.opcode == 0xFC })
         assertTrue(hurtRoar.voices.flatMap { it.steps }.any { it.opcode == 0xFC })
-        val baseRom = File(projectModel.romPath)
-        assumeTrue(baseRom.isFile, "ASM Sandbox base ROM not found")
         val build = assertNotNull(
             ProjectFileService.buildRom(
                 projectModel,
-                RomParser(baseRom.readBytes()),
+                RomParser(input),
                 logs::add,
                 logs::add,
                 projectFile.absolutePath,
@@ -60,13 +75,9 @@ class MetroidQueenRenderProbeRuntimeTest {
         val builtEffects = SoundEffects.catalog(SpcData.buildInitialSpcRam(RomParser(build.resultRom)), projectModel)
         assertEquals("Metroid Queen roar", builtEffects.first { it.identity.key == "2:80" }.identity.name)
         assertEquals("Metroid Queen hurt roar", builtEffects.first { it.identity.key == "3:30" }.identity.name)
-        val rom = File.createTempFile("smedit-metroid-queen-", ".smc").apply {
-            writeBytes(build.resultRom)
-            deleteOnExit()
-        }
-
+        val rom = File(temporary, "built.smc").apply { writeBytes(build.resultRom) }
         val core = LibretroCore(requireNotNull(corePath))
-        core.setSaveDirectory(File(project, "states").absolutePath)
+        core.setSaveDirectory(File(temporary, "states").apply { mkdirs() }.absolutePath)
         core.init()
         try {
             assertTrue(core.loadGame(rom.absolutePath))
@@ -131,7 +142,10 @@ class MetroidQueenRenderProbeRuntimeTest {
             val queenMaxX = queenHomeX + QUEEN_ADVANCE_DISTANCE
             assertEquals(queenHomeX, word(core, queen + QUEEN_HOME_X_OFFSET))
             assertEquals(queenHomeY, word(core, queen + QUEEN_HOME_Y_OFFSET))
-            assertEquals(3000, word(core, queen + 0x14))
+            // The sandbox deliberately starts at 500. Check its actual authored
+            // tuning, then exercise all three tiers at the example's full health.
+            assertEquals(500, word(core, queen + QUEEN_HEALTH_OFFSET))
+            writeWord(core, queen + QUEEN_HEALTH_OFFSET, QUEEN_FULL_HEALTH)
             assertTrue(
                 word(core, queen + 0x16) in QUEEN_RESOURCE_RANGE,
                 "Queen render state: spritemap=${word(core, queen + 0x16).toString(16)}, " +

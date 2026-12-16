@@ -1,11 +1,20 @@
 # ROM Write Safety
 
-Last updated: 2026-09-09
+Updated 2026-12-16
 
 SMEDIT exports through a shared transactional write plan. The planner exists to
 prevent patches, generated code, room relocation, graphics, music, text, and
 other editor features from silently overwriting each other or writing into an
 unexpected base ROM.
+
+## Structural verification after planning
+
+Desktop and headless builds capture readable headers and complete selector
+graphs from the input room catalog before writes. Postflight includes physical
+IDs for newly allocated rooms. A missing readable header, a lost default or
+an unexpected loss of states fails the build. An authored state-graph change
+supplies its intended count. Existing incomplete input graphs are not assumed
+to be ordinary vanilla graphs.
 
 ## Safety Invariants
 

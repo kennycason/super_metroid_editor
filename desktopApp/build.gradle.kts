@@ -120,6 +120,15 @@ kotlin {
 
 val regularJvmTest = tasks.named<org.gradle.api.tasks.testing.Test>("jvmTest")
 
+tasks.register<JavaExec>("generateAsmContext") {
+    group = "documentation"
+    description = "Refresh the checked ASM ownership and proof index for tools/context.py"
+    dependsOn("jvmTestClasses")
+    classpath = regularJvmTest.get().classpath
+    mainClass.set("com.supermetroid.editor.asm.AsmContextManifest")
+    args(rootProject.file("tools/asm-context.json").absolutePath)
+}
+
 val asmFastProofSuites = listOf(
     "com.supermetroid.editor.asm.AsmIntegrationContractTest",
     "com.supermetroid.editor.asm.AsmRoomPropertiesSourceTest",
@@ -200,8 +209,15 @@ tasks.register<org.gradle.api.tasks.testing.Test>("asmReciprocityTest") {
     systemProperty("compose.application.resources.dir", platformAppResourcesDirectory.get().asFile.absolutePath)
 }
 
-tasks.named("jvmProcessResources") {
+// Only reviewed application references are bundled. Project notes and old
+// reviews use separate sources and cannot shadow the installed documentation.
+tasks.named<org.gradle.language.jvm.tasks.ProcessResources>("jvmProcessResources") {
     dependsOn(prepareAsmModuleTemplates)
+    val manifest = file("src/jvmMain/resources/smedit-docs/index.txt")
+    from(rootProject.file("docs")) {
+        include(manifest.readLines().filter(String::isNotBlank))
+        into("smedit-docs")
+    }
 }
 
 tasks.register<org.gradle.api.tasks.testing.Test>("asmReferenceIntegrationTest") {

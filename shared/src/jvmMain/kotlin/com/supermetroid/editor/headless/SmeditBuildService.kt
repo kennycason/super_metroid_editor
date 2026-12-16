@@ -63,6 +63,8 @@ class SmeditBuildService(
         request: SmeditBuildRequest,
         project: SmEditProject? = null,
     ): SmeditBuildResult {
+        val hash = inputRom.headerlessRomBytes().sha256()
+        project?.baseRom?.let { it.verifyIdentity(hash, inputRom.size - inputRom.smcHeaderOffset()) }
         val writePlan = RomWritePlan(inputRom, inputRom.smcHeaderOffset())
         val outputRom = writePlan.romData
         val context = ApplyContext(
@@ -71,12 +73,13 @@ class SmeditBuildService(
             warnings = mutableListOf(),
             strictConfigValidation = request.strictConfigValidation,
             writePlan = writePlan,
-            inputRomHash = inputRom.headerlessRomBytes().sha256(),
+            inputRomHash = hash,
             bank84FreeRange = SmEditGreyDoors.verifiedVanillaFreeRange(RomParser(inputRom)),
         )
-        val validationRoomIds = RoomRepository().getAllRooms().map { it.getRoomIdAsInt() }
+        val inventory = RomValidator.captureRoomInventory(context.parser!!, project)
+        val validationRoomIds = inventory.roomIds
         val baselineIssues = RomValidator.validate(
-            parser = context.parser!!,
+            parser = context.parser,
             roomIds = validationRoomIds,
         ).toSet()
         if (project != null) {
@@ -96,9 +99,10 @@ class SmeditBuildService(
         }
         val applied = applyRequest(request, project, context)
         context.freeSpaceAllocator?.requireTypedReservations()
-        val postflightErrors = RomValidator.validate(
-            parser = RomParser(outputRom),
-            roomIds = validationRoomIds,
+        val postflightParser = RomParser(outputRom)
+        val postflightErrors = inventory.verify(postflightParser, context.newRoomIds) + RomValidator.validate(
+            parser = postflightParser,
+            roomIds = (validationRoomIds + context.newRoomIds).distinct(),
         ).filter { issue ->
             issue.severity == RomValidator.Severity.ERROR && issue !in baselineIssues
         }
@@ -183,6 +187,20 @@ class SmeditBuildService(
         project: SmEditProject?,
         context: ApplyContext,
     ): List<SmeditAppliedPatchReport> {
+        if (project != null) {
+            val asm = project.asmWorkspace
+            require(asm.buildMode != com.supermetroid.editor.data.ProjectRomBuildMode.ASM_SOURCE &&
+                asm.creditsSourceVersion == 0 && asm.plmSourceBindings.isEmpty()) {
+                "ASM_SOURCE and authored ASM resources require the desktop source build."
+            }
+            require(!asm.expandRomTo4MiB) { "expandRomTo4MiB requires the desktop ROM exporter." }
+            require(project.customGfx.visualPalettes.isEmpty() && project.customGfx.visualTileBlocks.isEmpty()) {
+                "Native visualPalettes and visualTileBlocks require the desktop ROM exporter."
+            }
+            if (context.outputRom == null && project.baseRom != null) {
+                context.warnings.add("Patch-only mode cannot verify the project's base ROM identity without --rom.")
+            }
+        }
         require(project == null || project.asmWorkspace.beamDamageSourceKeys.isEmpty() && project.asmWorkspace.enemyTuningSourceKeys.isEmpty() &&
             project.asmWorkspace.bossStatsSourceKeys.isEmpty() && project.asmWorkspace.patchSourceKeys.isEmpty() &&
             project.asmWorkspace.disabledPatchValues.isEmpty()) {
@@ -962,6 +980,7 @@ class SmeditBuildService(
                 overlapPolicy = RomOverlapPolicy.ALLOW_SAME_OWNER,
             )
             rootAllocator.adoptPlanning(planningAllocator, roomExportResult.allocations)
+            context.newRoomIds.addAll(roomExportResult.newRoomIds.values)
             roomsPatched.addAll(roomExportResult.roomsPatched)
         } catch (e: ProjectRoomExportException) {
             throw IllegalStateException("Project room edits could not be written safely: ${e.message}", e)
@@ -2354,6 +2373,7 @@ class SmeditBuildService(
         val strictConfigValidation: Boolean,
         val writePlan: RomWritePlan,
         val inputRomHash: String?,
+        val newRoomIds: MutableSet<Int> = mutableSetOf(),
         val bank84FreeRange: RomVerifiedFreeRange? = null,
         val patchWrites: MutableList<PatchWrite> = mutableListOf(),
         var appliedWriteCount: Int = 0,
@@ -2566,7 +2586,7 @@ private fun ByteArray.toIntList(): List<Int> =
     map { it.toInt() and 0xFF }
 
 private fun ByteArray.smcHeaderOffset(): Int =
-    if (size == RomConstants.ROM_SIZE_WITH_HEADER) RomConstants.SMC_HEADER_SIZE else 0
+    if (size % 0x8000 == RomConstants.SMC_HEADER_SIZE) RomConstants.SMC_HEADER_SIZE else 0
 
 private fun ByteArray.headerlessRomBytes(): ByteArray =
     if (smcHeaderOffset() == 0) this else copyOfRange(RomConstants.SMC_HEADER_SIZE, size)

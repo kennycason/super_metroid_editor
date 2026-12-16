@@ -1,12 +1,14 @@
 # Local Codebase Notes
 
+> Historical sound-workflow notes from July 2026. For current ownership, testing and source navigation, start with [AGENTS.md](../../AGENTS.md).
+
 Last reviewed: 2026-07-25
 
 ## Current Worktree
 
 | Path | Branch | Notes |
 |------|--------|-------|
-| `/Users/kenny/code/super_metroid_dev` | `main` | Active SMEDIT repo. Sound editing (SPC track preview, piano roll, BRR import/export, native `snes_spc` render path, sample replacement) is merged to main. |
+| `~/code/super_metroid_dev` | `main` | Active SMEDIT repo. Sound editing (SPC track preview, piano roll, BRR import/export, native `snes_spc` render path, sample replacement) is merged to main. |
 
 ## SMEDIT Architecture
 
@@ -87,17 +89,17 @@ Current branch behavior:
 
 ## Local Reference Codebases
 
-These live under `/Users/kenny/code/super_metroid/` and are the primary references for future SMEDIT work.
+These live under `~/code/super_metroid/` and are the primary references for future SMEDIT work.
 
 | Path | Use For |
 |------|---------|
-| `/Users/kenny/code/super_metroid/SM-SPC` | Authoritative symbolic SPC engine source. Use `vanilla/music.asm`, `vanilla/sound library*.asm`, `vanilla/engine.asm`, and `vanilla/ram.asm` for N-SPC command semantics, ARAM variables, SFX libraries, and music engine behavior. |
-| `/Users/kenny/code/super_metroid/sm_disassembly` | CPU-side 65816 disassembly. Use for upload protocol, room music fields, music queue handling, sound effect queue routines, and bank-level ROM behavior. |
-| `/Users/kenny/code/super_metroid/sm` | C reimplementation. Use `src/spc_player.c`, `src/spc_player.h`, and `src/spc_variables.h` as a readable cross-check for SPC variables and player logic. |
-| `/Users/kenny/code/super_metroid/smile` | Original SMILE editor source/reference. Useful for room/music selector parity and binary patching assumptions. It has no real audio editor. |
-| `/Users/kenny/code/super_metroid/MapRandomizer` | Door, room geometry, and ASM patch reference. Not sound-specific, but useful for room graph/export work. |
-| `/Users/kenny/code/super_metroid/metroid-infinite-mission` | Hack/project reference. Lower priority unless comparing hack data layouts. |
-| `/Users/kenny/code/super_metroid/Planets v1.33` | Hack/resource reference. Lower priority for SMEDIT core. |
+| `~/code/super_metroid/SM-SPC` | Authoritative symbolic SPC engine source. Use `vanilla/music.asm`, `vanilla/sound library*.asm`, `vanilla/engine.asm`, and `vanilla/ram.asm` for N-SPC command semantics, ARAM variables, SFX libraries, and music engine behavior. |
+| `~/code/super_metroid/sm_disassembly` | CPU-side 65816 disassembly. Use for upload protocol, room music fields, music queue handling, sound effect queue routines, and bank-level ROM behavior. |
+| `~/code/super_metroid/sm` | C reimplementation. Use `src/spc_player.c`, `src/spc_player.h`, and `src/spc_variables.h` as a readable cross-check for SPC variables and player logic. |
+| `~/code/super_metroid/smile` | Original SMILE editor source/reference. Useful for room/music selector parity and binary patching assumptions. It has no real audio editor. |
+| `~/code/super_metroid/MapRandomizer` | Door, room geometry, and ASM patch reference. Not sound-specific, but useful for room graph/export work. |
+| `~/code/super_metroid/metroid-infinite-mission` | Hack/project reference. Lower priority unless comparing hack data layouts. |
+| `~/code/super_metroid/Planets v1.33` | Hack/resource reference. Lower priority for SMEDIT core. |
 
 ## Nearby Repositories
 
@@ -105,10 +107,10 @@ Observed `~/code/super_metroid*` repos that may matter later:
 
 | Path | Notes |
 |------|-------|
-| `/Users/kenny/code/super_metroid_research` | Tech handbook/reference material. |
-| `/Users/kenny/code/super_metroid_techno` | Music/audio hack project; likely useful for sound-editing experiments. |
-| `/Users/kenny/code/super_metroid_tiled` | Tiled workflow reference. |
-| `/Users/kenny/code/super_metroid_colors` | Palette/color tooling reference. |
-| `/Users/kenny/code/super_metroid_hud` | HUD-specific work area. |
-| `/Users/kenny/code/super_metroid_auto_tracker` | Tracker/autosplits project, separate from SMEDIT editor. |
-| `/Users/kenny/code/super_metroid_dev_bkp` | Backup SMEDIT checkout on `pr-7`. |
+| `~/code/super_metroid_research` | Tech handbook/reference material. |
+| `~/code/super_metroid_techno` | Music/audio hack project; likely useful for sound-editing experiments. |
+| `~/code/super_metroid_tiled` | Tiled workflow reference. |
+| `~/code/super_metroid_colors` | Palette/color tooling reference. |
+| `~/code/super_metroid_hud` | HUD-specific work area. |
+| `~/code/super_metroid_auto_tracker` | Tracker/autosplits project, separate from SMEDIT editor. |
+| `~/code/super_metroid_dev_bkp` | Backup SMEDIT checkout on `pr-7`. |

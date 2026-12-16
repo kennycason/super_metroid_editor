@@ -24,23 +24,23 @@ class CeresDiagTest {
         val tg18 = TileGraphics(rp)
         tg18.loadTileset(18)
         val grid18 = tg18.renderTilesetGrid()!!
-        savePixels("/tmp/ceres_tileset18_grid.png", grid18.pixels, grid18.width, grid18.height)
-        println("Saved tileset 18 grid to /tmp/ceres_tileset18_grid.png")
+        savePixels("${TestRomHelper.outputDir()}/ceres_tileset18_grid.png", grid18.pixels, grid18.width, grid18.height)
+        println("Saved tileset 18 grid to ${TestRomHelper.outputDir()}/ceres_tileset18_grid.png")
 
         // Render tileset 0 grid for comparison
         val tg0 = TileGraphics(rp)
         tg0.loadTileset(0)
         val grid0 = tg0.renderTilesetGrid()!!
-        savePixels("/tmp/normal_tileset0_grid.png", grid0.pixels, grid0.width, grid0.height)
-        println("Saved tileset 0 grid to /tmp/normal_tileset0_grid.png")
+        savePixels("${TestRomHelper.outputDir()}/normal_tileset0_grid.png", grid0.pixels, grid0.width, grid0.height)
+        println("Saved tileset 0 grid to ${TestRomHelper.outputDir()}/normal_tileset0_grid.png")
 
         // Render Ceres elevator room (0xdf45)
         val room = rp.readRoomHeader(0xdf45)!!
         println("Room 0xdf45: tileset=${room.tileset} ${room.width}x${room.height}")
         val renderer = MapRenderer(rp)
         val roomData = renderer.renderRoom(room)!!
-        savePixels("/tmp/ceres_elevator_room.png", roomData.pixels, roomData.width, roomData.height)
-        println("Saved room to /tmp/ceres_elevator_room.png")
+        savePixels("${TestRomHelper.outputDir()}/ceres_elevator_room.png", roomData.pixels, roomData.width, roomData.height)
+        println("Saved room to ${TestRomHelper.outputDir()}/ceres_elevator_room.png")
 
         // Render a few metatiles at full detail for tileset 18
         val tg = TileGraphics(rp)

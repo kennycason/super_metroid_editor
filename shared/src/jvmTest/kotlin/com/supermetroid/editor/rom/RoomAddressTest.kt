@@ -20,7 +20,7 @@ class RoomAddressTest {
     @Test
     fun `verify room ID is offset in bank 8F`() {
         val romData = getRom() ?: return
-        val output = File("/tmp/room_address_test.txt")
+        val output = File(TestRomHelper.outputDir(), "room_address_test.txt")
         val sb = StringBuilder()
         
         val hasHeader = romData.size == 0x300200

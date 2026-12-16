@@ -14407,7 +14407,21 @@ class EditorState(
         )
     }
 
+    /** Synchronous callers cannot wait on the UI coroutine that owns an in-flight save.
+     * UI actions use saveProjectAsync to queue behind it. */
     fun saveProject(romParser: RomParser? = null): Boolean {
+        if (!projectSaveMutex.tryLock()) {
+            postStatus("Save in progress. Retry when it completes.")
+            return false
+        }
+        return try {
+            saveProjectNow(romParser)
+        } finally {
+            projectSaveMutex.unlock()
+        }
+    }
+
+    private fun saveProjectNow(romParser: RomParser?): Boolean {
         // Saving must capture the same deterministic patch catalog hydration
         // that a following Build/preview/export will use. Otherwise Save can
         // clear dirty state and the next build can immediately mutate the live
@@ -14449,15 +14463,20 @@ class EditorState(
             try {
                 // Project load already hydrates the catalog. An ASM text save does not require a
                 // forced ZIP reload/hash comparison of every bundled patch.
-                seedDefaultPatches()
+                seedDefaultPatches(forceRefreshBundled = savePatternLibrary)
                 val revision = projectDirtyRevision
                 val text = ProjectFileService.serializeProject(owner)
                 val saved = persist(text, path)
                 if (project === owner && projectFilePath == path) {
-                    if (saved && projectDirtyRevision == revision) dirty = false
-                    postStatus(if (saved) "Project saved: $path" else "Save failed")
+                    val current = projectDirtyRevision == revision
+                    if (saved && current) dirty = false
+                    postStatus(when {
+                        !saved -> "Save failed"
+                        !current -> "Snapshot saved. Newer edits are still unsaved."
+                        else -> "Project saved: $path"
+                    })
                 }
-                saved
+                saved && project === owner && projectFilePath == path
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (problem: Exception) {
@@ -14471,10 +14490,16 @@ class EditorState(
 
     // ─── Export: patch ROM ──────────────────────────────────────
 
+    private fun sourcesReadyToExport(): Boolean {
+        if (asmSourceWorkspace?.unsavedSourceFileIds.isNullOrEmpty()) return true
+        postStatus("Save pending ASM source changes before building.")
+        return false
+    }
+
     fun exportToRom(romParser: RomParser): String? {
         seedDefaultPatches(forceRefreshBundled = true)
         if (project.romPath.isEmpty()) return null
-        saveProject(romParser)
+        if (!sourcesReadyToExport() || !saveProject(romParser)) return null
         val sourceParser = sourceRomData?.let { RomParser(it.copyOf(), sourceRoomCatalog) } ?: romParser
         return ProjectFileService.exportToRom(
             project,
@@ -14485,37 +14510,71 @@ class EditorState(
         )
     }
 
-    /**
-     * Builds an emulator ROM without monopolizing Compose's UI thread. Mutable
-     * editor state is snapshotted before dispatch; compiler/export work then
-     * operates on that immutable snapshot while progress returns to the
-     * caller's Compose/AWT coroutine context.
-     */
     suspend fun exportToRomAsync(
         romParser: RomParser,
         onProgress: (String) -> Unit = {},
+    ): String? = exportProjectAsync(romParser, ips = false, onProgress)
+
+    internal suspend fun exportToIpsAsync(romParser: RomParser): String? =
+        exportProjectAsync(romParser, ips = true) {}
+
+    /** Non-ASM previews do not force a project save. */
+    internal suspend fun saveForExecution(): Boolean =
+        if (project.asmWorkspace.enabled) saveProjectWithSources() else sourcesReadyToExport()
+
+    /** Explicit Save and Export include project sidecars. Build and Run use
+     * the same source and revision checks without exporting sidecars. */
+    internal suspend fun saveProjectWithSources(romParser: RomParser? = null): Boolean {
+        val owner = project
+        val path = projectFilePath
+        val workspace = asmSourceWorkspace
+        val useAsm = owner.asmWorkspace.enabled
+        fun current() = project === owner && projectFilePath == path && asmSourceWorkspace === workspace &&
+            owner.asmWorkspace.enabled == useAsm && (!useAsm || workspace == null || workspace.isBoundToProject(path))
+
+        if (useAsm && workspace != null) {
+            if (!current()) {
+                postStatus("Wait for ASM sources to load for this project before saving.")
+                return false
+            }
+            if (workspace.unsavedSourceFileIds.isNotEmpty()) setProjectRomBuildMode(ProjectRomBuildMode.ASM_SOURCE)
+            if (!workspace.saveAllSources() || !current()) {
+                postStatus("Could not save the current ASM sources.")
+                return false
+            }
+        }
+        if (!sourcesReadyToExport()) return false
+        val sourceRevision = workspace?.sourceBufferRevision
+        if (!saveProjectAsync(romParser, savePatternLibrary = romParser != null)) return false
+        if (!current() || dirty || workspace?.sourceBufferRevision != sourceRevision || !sourcesReadyToExport()) {
+            postStatus("Project changed during save. Retry to include the latest edits.")
+            return false
+        }
+        return true
+    }
+
+    /** Save source before taking a detached build snapshot. Never combine an old
+     * parser with a new project path if the project changes during suspension. */
+    private suspend fun exportProjectAsync(
+        romParser: RomParser,
+        ips: Boolean,
+        onProgress: (String) -> Unit,
     ): String? {
-        if (romBuildInProgress) return null
+        if (romBuildInProgress || project.romPath.isEmpty()) return null
+        val owner = project
+        val path = projectFilePath
         romBuildInProgress = true
-        reportRomBuildStatus("Preparing ROM build…", onProgress)
-        // Let Compose paint the busy state before project serialization begins.
-        yield()
         return try {
-            seedDefaultPatches(forceRefreshBundled = true)
-            if (project.romPath.isEmpty()) return null
-            if (!saveProject(romParser)) return null
-            val projectSnapshot = ProjectFileService.snapshotProject(project)
+            reportRomBuildStatus("Preparing ${if (ips) "IPS" else "ROM"} build…", onProgress)
+            yield()
+            if (project !== owner || projectFilePath != path || !saveProjectWithSources(romParser)) return null
+            val snapshot = ProjectFileService.snapshotProject(owner)
             val sourceParser = sourceRomData?.let { RomParser(it.copyOf(), sourceRoomCatalog) } ?: romParser
             runBackgroundBuildWithProgress(
                 onProgress = { message -> reportRomBuildStatus(message, onProgress) },
-            ) { reportProgress ->
-                ProjectFileService.exportToRom(
-                    projectSnapshot,
-                    sourceParser,
-                    ::editorLog,
-                    reportProgress,
-                    projectFilePath,
-                )
+            ) { progress ->
+                if (ips) ProjectFileService.exportToIps(snapshot, sourceParser, ::editorLog, progress, path)
+                else ProjectFileService.exportToRom(snapshot, sourceParser, ::editorLog, progress, path)
             }
         } finally {
             romBuildInProgress = false
@@ -14587,7 +14646,7 @@ class EditorState(
     fun exportToIps(romParser: RomParser): String? {
         seedDefaultPatches(forceRefreshBundled = true)
         if (project.romPath.isEmpty()) return null
-        saveProject(romParser)
+        if (!sourcesReadyToExport() || !saveProject(romParser)) return null
         val sourceParser = sourceRomData?.let { RomParser(it.copyOf(), sourceRoomCatalog) } ?: romParser
         return ProjectFileService.exportToIps(
             project,

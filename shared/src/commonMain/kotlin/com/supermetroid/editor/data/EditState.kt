@@ -1365,7 +1365,13 @@ data class ProjectBaseRom(
     /** Identity of the headerless ROM, independent of filename/copier header. */
     val sha256: String,
     val size: Int,
-)
+) {
+    fun verifyIdentity(actualSha256: String, actualSize: Int) {
+        require(size == actualSize && sha256.equals(actualSha256, ignoreCase = true)) {
+            "This ROM does not match $originalFileName. Select the same original ROM/revision used by this project (a renamed copy is fine)."
+        }
+    }
+}
 
 /**
  * Provenance for an exact imported image stored beside the project. Converted ROM data remains

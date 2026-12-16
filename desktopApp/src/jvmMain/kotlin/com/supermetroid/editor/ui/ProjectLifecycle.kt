@@ -40,9 +40,7 @@ internal object ProjectLifecycle {
         require(rom.isFile) { "Locate the base ROM: ${project.baseRom?.originalFileName ?: rom.name}" }
         val expected = project.baseRom ?: return
         val actual = identity(rom)
-        require(actual.sha256 == expected.sha256 && actual.size == expected.size) {
-            "This ROM does not match ${expected.originalFileName}. Select the same original ROM/revision used by this project (a renamed copy is fine)."
-        }
+        expected.verifyIdentity(actual.sha256, actual.size)
     }
 
     /** NEW always creates a new folder; it never adopts/overwrites an existing directory. */

@@ -114,11 +114,28 @@ internal object ProjectFileService {
         onLog: (String) -> Unit,
         onStatus: (String) -> Unit,
         projectFilePath: String = "",
+    ): String? = export(project, romParser, onLog, onStatus, projectFilePath, includeIps = false)
+
+    fun exportToIps(
+        project: SmEditProject,
+        romParser: RomParser,
+        onLog: (String) -> Unit,
+        onStatus: (String) -> Unit,
+        projectFilePath: String = "",
+    ): String? = export(project, romParser, onLog, onStatus, projectFilePath, includeIps = true)
+
+    private fun export(
+        project: SmEditProject,
+        romParser: RomParser,
+        onLog: (String) -> Unit,
+        onStatus: (String) -> Unit,
+        projectFilePath: String,
+        includeIps: Boolean,
     ): String? = withBuildFailureReport(project, projectFilePath, onLog, onStatus, "Export failed safely") { status ->
         val (buildProject, compiledAsmBase) = prepareBuildBase(project, projectFilePath, romParser, onLog, status)
         val exporter = RomExporter(buildProject, romParser, onLog, status, compiledAsmBase = compiledAsmBase, projectFilePath = projectFilePath)
         val built = exporter.build()
-        exporter.export(built).also { path ->
+        exporter.export(built, includeIps).also { path ->
             if (path != null && built != null) publishRoomData(project, projectFilePath, romParser, built, onLog)
         }
     }
@@ -189,32 +206,6 @@ internal object ProjectFileService {
             }.onFailure { onLog("Could not retain ASM build failure: ${it.message}") }
         }
         return result
-    }
-
-    fun exportToIps(
-        project: SmEditProject,
-        romParser: RomParser,
-        onLog: (String) -> Unit,
-        onStatus: (String) -> Unit,
-        projectFilePath: String = "",
-    ): String? {
-        val original = romParser.getRomData()
-        val smcPath = exportToRom(project, romParser, onLog, onStatus, projectFilePath) ?: return null
-        val patched = File(smcPath).readBytes()
-        val ipsData = buildIpsPatch(original, patched)
-        val ipsFile = File(smcPath).let { File(it.parentFile, "${it.nameWithoutExtension}.ips") }
-        try {
-            writeBytesAtomically(ipsFile, ipsData)
-        } catch (e: Exception) {
-            val message = "Export failed safely while writing IPS: ${e.message ?: e::class.simpleName}"
-            onLog("ERROR: $message")
-            onStatus(message)
-            return null
-        }
-        val message = "Exported IPS: ${ipsFile.absolutePath} (${ipsData.size} bytes)"
-        onLog(message)
-        onStatus(message)
-        return ipsFile.absolutePath
     }
 
     private fun prepareBuildBase(

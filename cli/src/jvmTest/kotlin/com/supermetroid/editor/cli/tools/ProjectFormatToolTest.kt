@@ -44,6 +44,16 @@ class ProjectFormatToolTest {
         assertNull(applyProjectNormalizations(listOf(repeat)) {})
     }
 
+    @Test fun `explicit normalization fills only missing scene ids deterministically`() {
+        val file = File(directory, "Scenes.smedit")
+        file.writeText("""{"romPath":"base.smc","projectId":"test","introSequence":{"scenes":[{},{"id":"mine"},{}]}}""")
+        val first = planProjectNormalization(file)
+        assertEquals(first.after, planProjectNormalization(file).after)
+        val ids = SmEditProjectFormat.decode(first.after).introSequence.scenes.map { it.id }
+        assertEquals(3, ids.distinct().size)
+        assertEquals("mine", ids[1])
+    }
+
     @Test fun `unknown or future data and source races fail without overwriting files`() {
         val file = File(directory, "Unknown.smedit").apply { writeText("""{"romPath":"base.smc","unmodeledEdit":5}""") }
         assertFails { planProjectNormalization(file) }; assertContains(file.readText(), "unmodeledEdit")

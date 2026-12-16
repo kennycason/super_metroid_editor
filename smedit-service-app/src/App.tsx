@@ -9,6 +9,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { base64ToBlob, downloadBlob, fetchMetadata, fetchRomMetadata, patchIps, patchRom, stripEmpty } from './api';
+import { resolvePatchOptions } from './patchOptions';
 import { clearRoms, getRom, listRoms, saveRomFile } from './storage';
 import type {
   BuildRequest,
@@ -467,10 +468,9 @@ export function App() {
     return () => controller.abort();
   }, [selectedRom?.id, serviceUrl]);
 
-  const availablePatchIds = useMemo(() => new Set(metadata?.patches.map((patch) => patch.id)), [metadata]);
-  const visiblePatchOptions = useMemo(
-    () => patchOptions.filter((option) => !metadata || availablePatchIds.has(option.id)),
-    [availablePatchIds, metadata],
+  const { available, visible, unsupported } = useMemo(
+    () => resolvePatchOptions(patchOptions, enabledPatches, metadata?.patches),
+    [enabledPatches, metadata],
   );
   const romLayout = romMetadata?.layout;
   const romReadOnly = romLayout?.readOnly === true;
@@ -484,10 +484,10 @@ export function App() {
   const spiderBallEnabled = enabledPatches.spider_ball || enabledPatches.spider_ball_hold_aim_down;
 
   useEffect(() => {
-    if (selectedPatchId && !visiblePatchOptions.some((option) => option.id === selectedPatchId && patchHasOptions(option.id))) {
+    if (selectedPatchId && !available.some((option) => option.id === selectedPatchId && patchHasOptions(option.id))) {
       setSelectedPatchId(null);
     }
-  }, [selectedPatchId, visiblePatchOptions]);
+  }, [selectedPatchId, available]);
 
   useEffect(() => {
     if (roomOptions.length === 0) return;
@@ -498,7 +498,7 @@ export function App() {
 
   const buildRequest = useMemo<BuildRequest>(() => {
     const patches: NonNullable<BuildRequest['patches']> = {};
-    for (const option of visiblePatchOptions) {
+    for (const option of available) {
       if (!enabledPatches[option.id]) continue;
       if (option.id === 'fanfares') {
         patches[option.id] = { enabled: true, config: { item_fanfare_frames: fanfareFrames } };
@@ -573,7 +573,7 @@ export function App() {
     spiderBallEnabled,
     spriteRegionFilter,
     tilesetFilter,
-    visiblePatchOptions,
+    available,
   ]);
 
   const randomizationRequest = useMemo<RandomizationRequest | undefined>(() => {
@@ -671,7 +671,9 @@ export function App() {
   }, [mazetroidEnabled]);
 
   const validationErrors = useMemo(() => {
-    const errors: string[] = [];
+    const errors: string[] = unsupported.map(
+      (option) => `${option.label} is unavailable on this service. Uncheck it or select a compatible service.`,
+    );
     if (
       enabledPatches.fanfares &&
       (!Number.isFinite(fanfareFrames) || !Number.isInteger(fanfareFrames) || fanfareFrames < 1 || fanfareFrames > 9999)
@@ -820,6 +822,7 @@ export function App() {
     enemyDamageMin,
     enemyHpMax,
     enemyHpMin,
+    unsupported,
     enabledPatches.bombs,
     enabledPatches.ceres_escape_seconds,
     enabledPatches.fanfares,
@@ -1063,8 +1066,9 @@ export function App() {
               <h2>Patch Toggles</h2>
             </div>
             <div className="option-grid">
-              {visiblePatchOptions.map((option) => {
-                const hasOptions = patchHasOptions(option.id);
+              {visible.map((option) => {
+                const unavailable = unsupported.includes(option);
+                const hasOptions = !unavailable && patchHasOptions(option.id);
                 return (
                   <div
                     key={option.id}
@@ -1103,7 +1107,7 @@ export function App() {
                     >
                       <span>
                         <strong>{option.label}</strong>
-                        <small>{option.section}</small>
+                        <small>{unavailable ? 'Unavailable on this service' : option.section}</small>
                       </span>
                     </button>
                   </div>

@@ -7,7 +7,7 @@ import javax.imageio.ImageIO
 
 /**
  * Dumps every Samus animation frame as PNGs for cross-branch comparison.
- * Output goes to /tmp/samus_frames_{branch}/ with naming:
+ * Output goes to the test output directory under samus_frames_{branch}/ with naming:
  *   group{G}_anim{A}_frame{F}.png
  *
  * Run on main, then on feature branch, then diff the directories.
@@ -23,7 +23,7 @@ class SamusFrameBaselineTest {
         val palette = decoder.readPalette(SamusSpriteDecoder.SuitType.POWER)
         val renderSize = 96
 
-        val outDir = File("/tmp/samus_frames_current")
+        val outDir = File(TestRomHelper.outputDir(), "samus_frames_current")
         outDir.mkdirs()
 
         var totalFrames = 0

@@ -1,6 +1,6 @@
 package com.supermetroid.editor.cli
 
-import com.supermetroid.editor.data.SmEditProject
+import com.supermetroid.editor.data.ProjectPaths
 import com.supermetroid.editor.data.SmEditProjectFormat
 import com.supermetroid.editor.headless.SmeditBuildReport
 import com.supermetroid.editor.headless.SmeditBuildRequest
@@ -9,6 +9,7 @@ import com.supermetroid.editor.headless.SmeditColorizeRequest
 import com.supermetroid.editor.headless.SmeditPatchCatalog
 import com.supermetroid.editor.rom.RoomMapExporter
 import com.supermetroid.editor.rom.RomParser
+import com.supermetroid.editor.util.StagedOutputs
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.encodeToString
@@ -18,7 +19,6 @@ import kotlin.system.exitProcess
 
 private val jsonPretty = Json { prettyPrint = true }
 private val jsonCompact = Json { prettyPrint = false }
-private val jsonInput = Json { ignoreUnknownKeys = true }
 
 fun main(args: Array<String>) {
     if (args.isEmpty()) {
@@ -60,16 +60,16 @@ fun main(args: Array<String>) {
                 val requiredRomPath = romPath ?: error("ROM path was already validated")
                 val parser = RomParser.loadRom(requiredRomPath)
                 when (command) {
-                    "render-rooms" -> cmdRenderRooms(parser, commandArgs)
+                    "render-rooms" -> cmdRenderRooms(File(requiredRomPath), parser, commandArgs)
                     "rooms-metadata" -> cmdRoomsMetadata(parser, json)
-                    "training-data" -> cmdTrainingData(parser, json, commandArgs)
+                    "training-data" -> cmdTrainingData(File(requiredRomPath), parser, json, commandArgs)
                     else -> {
                         val roomExporter = RoomExporter(parser)
                         when (command) {
                             "rooms" -> cmdRooms(roomExporter, json)
                             "room" -> cmdRoom(roomExporter, json, commandArgs)
                             "graph" -> cmdGraph(roomExporter, json)
-                            "export" -> cmdExport(roomExporter, json, commandArgs)
+                            "export" -> cmdExport(File(requiredRomPath), roomExporter, json, commandArgs)
                         }
                     }
                 }
@@ -84,13 +84,19 @@ fun main(args: Array<String>) {
                 exitProcess(1)
             }
         }
+    } catch (e: java.io.IOException) {
+        System.err.println("File error: ${e.message}")
+        exitProcess(1)
+    } catch (e: IllegalStateException) {
+        System.err.println("Build failed: ${e.message}")
+        exitProcess(1)
     } catch (e: IllegalArgumentException) {
         System.err.println("Error: ${e.message ?: "invalid argument"}")
         exitProcess(1)
     }
 }
 
-private fun cmdTrainingData(parser: RomParser, json: Json, args: List<String>) {
+private fun cmdTrainingData(input: File, parser: RomParser, json: Json, args: List<String>) {
     var outDir: String? = null
     val iter = args.iterator()
     while (iter.hasNext()) {
@@ -111,9 +117,9 @@ private fun cmdTrainingData(parser: RomParser, json: Json, args: List<String>) {
 
     val exporter = RoomTrainingExporter(parser)
     val (rooms, skipped) = exporter.exportAll()
-    val indices = rooms.map { room ->
-        val filename = "room_${room.roomIdHex.removePrefix("0x").lowercase()}.json"
-        File(roomsDir, filename).writeText(json.encodeToString(room))
+    val files = rooms.associateBy { File(roomsDir, "room_${it.roomIdHex.removePrefix("0x").lowercase()}.json").absoluteFile }
+    val indices = files.map { (file, room) ->
+        val filename = file.name
         RoomTrainingIndex(
             roomId = room.roomId,
             roomIdHex = room.roomIdHex,
@@ -133,7 +139,11 @@ private fun cmdTrainingData(parser: RomParser, json: Json, args: List<String>) {
         skippedRoomCount = skipped,
         rooms = indices,
     )
-    File(dir, "manifest.json").writeText(json.encodeToString(manifest))
+    val manifestFile = File(dir, "manifest.json").absoluteFile
+    StagedOutputs(listOf(input), files.keys.toList() + manifestFile).publish { target, temp ->
+        if (target == manifestFile) temp.writeText(json.encodeToString(manifest))
+        else temp.writeText(json.encodeToString(files.getValue(target)))
+    }
     System.err.println("Wrote ${indices.size} lossless room samples to ${dir.absolutePath} ($skipped skipped)")
 }
 
@@ -167,6 +177,7 @@ private fun cmdGraph(roomExporter: RoomExporter, json: Json) {
 }
 
 private fun cmdExport(
+    input: File,
     roomExporter: RoomExporter,
     json: Json,
     args: List<String>,
@@ -193,25 +204,25 @@ private fun cmdExport(
     val summaries = roomExporter.exportRoomSummaries()
     val roomExports = summaries.mapNotNull { s -> roomExporter.exportRoom(s.roomId)?.let { s to it } }
 
-    File(dir, "rooms.json").writeText(json.encodeToString(summaries))
-    System.err.println("Wrote rooms.json (${summaries.size} rooms)")
-
-    // Build navigation graph from cached exports
-    val graphExporter = GraphExporter(roomExporter)
-    val graph = graphExporter.exportGraphFrom(roomExports.map { it.second })
-    File(dir, "nav_graph.json").writeText(json.encodeToString(graph))
-    System.err.println("Wrote nav_graph.json (${graph.nodes.size} nodes, ${graph.edges.size} edges)")
-
-    // Write per-room files from cache
-    for ((_, roomExport) in roomExports) {
-        val filename = "room_${roomExport.roomIdHex.removePrefix("0x")}.json"
-        File(roomsDir, filename).writeText(json.encodeToString(roomExport))
+    val summaryFile = File(dir, "rooms.json").absoluteFile
+    val graphFile = File(dir, "nav_graph.json").absoluteFile
+    val graph = GraphExporter(roomExporter).exportGraphFrom(roomExports.map { it.second })
+    val files = roomExports.map { it.second }.associateBy {
+        File(roomsDir, "room_${it.roomIdHex.removePrefix("0x")}.json").absoluteFile
     }
+    StagedOutputs(listOf(input), files.keys.toList() + listOf(summaryFile, graphFile)).publish { target, temp ->
+        when (target) {
+            summaryFile -> temp.writeText(json.encodeToString(summaries))
+            graphFile -> temp.writeText(json.encodeToString(graph))
+            else -> temp.writeText(json.encodeToString(files.getValue(target)))
+        }
+    }
+    System.err.println("Wrote rooms.json (${summaries.size} rooms) and nav_graph.json (${graph.nodes.size} nodes, ${graph.edges.size} edges)")
     val failed = summaries.size - roomExports.size
     System.err.println("Wrote ${roomExports.size} room files to rooms/ ($failed failed)")
 }
 
-private fun cmdRenderRooms(parser: RomParser, args: List<String>) {
+private fun cmdRenderRooms(input: File, parser: RomParser, args: List<String>) {
     var outPath: String? = null
     var showItems = false
     var highlightItems = false
@@ -233,11 +244,12 @@ private fun cmdRenderRooms(parser: RomParser, args: List<String>) {
     outFile.parentFile?.mkdirs()
 
     val exporter = RoomMapExporter(parser)
-    val result = FileOutputStream(outFile).use { fos ->
-        exporter.renderToZip(fos, showItems = showItems, highlightItems = highlightItems)
+    StagedOutputs(listOf(input), listOf(outFile)).publish { _, temp ->
+        val result = FileOutputStream(temp).use { fos ->
+            exporter.renderToZip(fos, showItems = showItems, highlightItems = highlightItems)
+        }
+        System.err.println("Rendered ${result.renderedCount} rooms (${result.failedCount} failed) → ${outFile.absolutePath}")
     }
-
-    System.err.println("Rendered ${result.renderedCount} rooms (${result.failedCount} failed) → ${outFile.absolutePath}")
 }
 
 private fun cmdRoomsMetadata(parser: RomParser, json: Json) {
@@ -247,9 +259,10 @@ private fun cmdRoomsMetadata(parser: RomParser, json: Json) {
 }
 
 private fun cmdPatches(json: Json) {
-    val supportedConfigTypes = SmeditPatchCatalog.supportedConfigTypes()
+    val schemas = SmeditPatchCatalog.configSchemas().associateBy { it.configType }
     val summaries = SmeditPatchCatalog.defaultPatches().map { patch ->
-        val schema = patch.configType?.let { SmeditPatchCatalog.configSchema(it) }
+        val schema = schemas[patch.configType]
+        val support = SmeditPatchCatalog.support(patch, schema)
         val publicId = SmeditPatchCatalog.publicPatchId(patch)
         CliPatchSummary(
             id = publicId,
@@ -259,9 +272,9 @@ private fun cmdPatches(json: Json) {
             description = patch.description,
             exclusiveGroup = patch.exclusiveGroup,
             configType = patch.configType,
-            headlessSupported = patch.writes.isNotEmpty() || patch.configType in supportedConfigTypes,
-            supportsPatchOnly = schema?.supportsPatchOnly ?: patch.writes.isNotEmpty(),
-            requiresRom = schema?.requiresRom ?: false,
+            headlessSupported = support.headlessSupported,
+            supportsPatchOnly = support.supportsPatchOnly,
+            requiresRom = support.requiresRom,
             configFieldCount = schema?.fields?.size ?: 0,
             writeRecords = patch.writes.size,
             writeBytes = patch.writes.sumOf { it.bytes.size },
@@ -286,7 +299,7 @@ private fun cmdSchema(json: Json, args: List<String>) {
     println(json.encodeToString(schema))
 }
 
-private fun cmdBuild(
+internal fun cmdBuild(
     json: Json,
     romPath: String?,
     args: List<String>,
@@ -330,50 +343,43 @@ private fun cmdBuild(
     }
 
     val configFile = File(configPath).absoluteFile
-    val decodedRequest = jsonInput.decodeFromString(SmeditBuildRequest.serializer(), configFile.readText())
+    val decodedRequest = Json.decodeFromString(SmeditBuildRequest.serializer(), configFile.readText())
     val requestWithStrict = strictConfigValidationOverride
         ?.let { decodedRequest.copy(strictConfigValidation = it) }
         ?: decodedRequest
     val request = colorizeEffectOverride
         ?.let { requestWithStrict.copy(colorize = SmeditColorizeRequest(effect = it)) }
         ?: requestWithStrict
-    val project = request.project?.let { projectPath ->
-        val projectFile = resolveRelative(configFile.parentFile, projectPath)
-        SmEditProjectFormat.decode(projectFile.readText())
-    }
-
+    val projectFile = request.project?.let { resolveRelative(configFile.parentFile, it) }
+    // A patch-only build never reads this ROM, but it must still protect it.
+    val (project, projectRom) = projectFile?.let { file ->
+        val decoded = SmEditProjectFormat.decode(file.readText())
+        decoded to ProjectPaths(file).resolveBaseRom(decoded.romPath)
+    } ?: (null to null)
+    val romFile = romPath?.let(::File)
+    val romOut = outputPath?.let { File(it).absoluteFile }
+    val ipsOut = patchPath?.let { File(it).absoluteFile }
+    val reportOut = reportPath?.let { File(it).absoluteFile }
+    val outputs = StagedOutputs(
+        listOfNotNull(configFile, projectFile, romFile, projectRom),
+        listOfNotNull(romOut, ipsOut, reportOut),
+    )
     val service = SmeditBuildService()
-    val report = if (romPath != null) {
-        val result = service.build(File(romPath).readBytes(), request, project)
-        outputPath?.let { path ->
-            val outFile = File(path)
-            outFile.parentFile?.mkdirs()
-            outFile.writeBytes(result.romBytes)
-            System.err.println("Wrote ROM: ${outFile.absolutePath}")
-        }
-        patchPath?.let { path ->
-            val outFile = File(path)
-            outFile.parentFile?.mkdirs()
-            outFile.writeBytes(result.ipsPatchBytes)
-            System.err.println("Wrote IPS: ${outFile.absolutePath}")
-        }
-        result.report
-    } else {
-        val result = service.buildPatch(request, project)
-        val outFile = File(patchPath ?: error("patch path was already validated"))
-        outFile.parentFile?.mkdirs()
-        outFile.writeBytes(result.ipsPatchBytes)
-        System.err.println("Wrote IPS: ${outFile.absolutePath}")
-        result.report
-    }
-
+    val built = romFile?.let { service.build(it.readBytes(), request, project) }
+    val patch = if (built == null) service.buildPatch(request, project) else null
+    val report = built?.report ?: checkNotNull(patch).report
     val reportJson = json.encodeToString(SmeditBuildReport.serializer(), report)
-    reportPath?.let { path ->
-        val outFile = File(path)
-        outFile.parentFile?.mkdirs()
-        outFile.writeText(reportJson)
-        System.err.println("Wrote report: ${outFile.absolutePath}")
+    outputs.publish { target, temp ->
+        when (target) {
+            romOut -> temp.writeBytes(checkNotNull(built).romBytes)
+            ipsOut -> temp.writeBytes(built?.ipsPatchBytes ?: checkNotNull(patch).ipsPatchBytes)
+            reportOut -> temp.writeText(reportJson)
+            else -> error("Unrecognized output: $target")
+        }
     }
+    romOut?.let { System.err.println("Wrote ROM: $it") }
+    ipsOut?.let { System.err.println("Wrote IPS: $it") }
+    reportOut?.let { System.err.println("Wrote report: $it") }
     println(reportJson)
 }
 

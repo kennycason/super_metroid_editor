@@ -6241,20 +6241,34 @@ private fun AsmEditableSourcePane(
             }
         }
     }
+    val pageIndex = remember(pane.id, source.id) { AsmSourcePageIndex() }
     val pageKey = AsmEditPageKey(pane.id, source.id, state.editSessionSerial, pane.navigationSerial, pageStartLine)
     val page = remember(pageKey) {
-        asmSourceEditPage(state.sourceEditorText(source.id), pageStartLine, ASM_EDIT_PAGE_LINES)
+        pageIndex.page(state.sourceEditorText(source.id), pageStartLine, ASM_EDIT_PAGE_LINES)
     }
     val initialCursorLine = pane.lineIndex
         .takeIf { it in page.startLine until (page.startLine + page.lineCount) }
         ?.minus(page.startLine)
         ?: 0
-    var fieldValue by remember(pageKey) {
-        val lineStart = asmLineStartOffset(page.text, initialCursorLine)
-        val lineEnd = page.text.indexOf('\n', lineStart).let { if (it < 0) page.text.length else it }
+    var selection by remember(pane.id, source.id, state.editSessionSerial, pane.navigationSerial) {
+        // Navigation can target another page before the scroll effect above runs.
+        val target = if (pane.lineIndex in page.startLine until page.startLine + page.lineCount) page else {
+            pageIndex.page(state.sourceEditorText(source.id), asmEditPageStartForLine(pane.lineIndex, totalLineCount), ASM_EDIT_PAGE_LINES)
+        }
+        val lineStart = asmLineStartOffset(target.text, pane.lineIndex - target.startLine)
+        val lineEnd = target.text.indexOf('\n', lineStart).let { if (it < 0) target.text.length else it }
         val cursor = lineStart + pane.columnIndex.coerceIn(0, lineEnd - lineStart)
         val match = find.selected?.takeIf { it.line == pane.lineIndex && it.column == pane.columnIndex }
-        mutableStateOf(TextFieldValue(page.text, selection = TextRange(cursor, (cursor + (match?.length ?: 0)).coerceAtMost(page.text.length))))
+        val range = TextRange(cursor, (cursor + (match?.length ?: 0)).coerceAtMost(target.text.length))
+        mutableStateOf(AsmEditorSelection(target.startLine, target.startOffset, TextFieldValue(target.text, range)))
+    }
+    var fieldValue by remember(pageKey) {
+        mutableStateOf(selection.onPage(page.startOffset, page.text) ?: TextFieldValue(page.text))
+    }
+    val offscreen = remember(pageKey, selection) {
+        if (selection.onPage(page.startOffset, fieldValue.text) == null) {
+            AsmOffscreenInput(AsmSourcePresentation(fieldValue.text).text, selection.projected())
+        } else null
     }
     val presentation = remember(fieldValue.text) { AsmSourcePresentation(fieldValue.text) }
     val displayedValue = presentation.displayValue(fieldValue)
@@ -6268,7 +6282,13 @@ private fun AsmEditableSourcePane(
     var hoveredEditableLink by remember(pageKey) { mutableStateOf(false) }
     var editorFocused by remember(pane.id, source.id) { mutableStateOf(false) }
     var contextMenuOffset by remember(pageKey) { mutableStateOf<Int?>(null) }
-    var completionExplicit by remember(pageKey) { mutableStateOf(false) }
+    // An explicit request may have to restore the caret page first.
+    var completionExplicit by remember(pane.id, source.id, state.editSessionSerial, pane.navigationSerial) {
+        mutableStateOf(false)
+    }
+    LaunchedEffect(offscreen != null) {
+        if (offscreen != null) completionExplicit = false
+    }
     var completionFromTyping by remember(pageKey) { mutableStateOf(false) }
     var selectedCompletionIndex by remember(pageKey) { mutableStateOf(0) }
     var dismissedCompletionSignature by remember(pageKey) { mutableStateOf<String?>(null) }
@@ -6429,7 +6449,7 @@ private fun AsmEditableSourcePane(
         )
     }
     LaunchedEffect(fieldValue.selection, fieldValue.text, pageKey) {
-        onContextLineChanged(page.startLine + asmLineIndexAtOffset(fieldValue.text, fieldValue.selection.end.coerceIn(0, fieldValue.text.length)))
+        if (offscreen == null) onContextLineChanged(page.startLine + asmLineIndexAtOffset(fieldValue.text, fieldValue.selection.end))
     }
     val inactiveModuleFileIds = remember(state.disabledProjectModuleFileIds, source.id) {
         state.disabledProjectModuleFileIds - source.id
@@ -6439,6 +6459,7 @@ private fun AsmEditableSourcePane(
     }
     AsmLiveSourceDiagnosticsEffect(state, source.id, analysisIndex, indexedMacros, inactiveModuleFileIds)
     val completionResult = remember(
+        offscreen != null,
         fieldValue.text,
         fieldValue.selection,
         completionExplicit,
@@ -6447,7 +6468,7 @@ private fun AsmEditableSourcePane(
         source.id,
         page.startLine,
     ) {
-        if (!fieldValue.selection.collapsed || (!completionExplicit && !completionFromTyping)) {
+        if (offscreen != null || !fieldValue.selection.collapsed || (!completionExplicit && !completionFromTyping)) {
             null
         } else analysisIndex.let { completionIndex ->
             AsmCompletionEngine.complete(
@@ -6466,12 +6487,13 @@ private fun AsmEditableSourcePane(
     }
     val completionVisible = completionResult != null && completionSignature != dismissedCompletionSignature
     val macroCallHint = remember(
+        offscreen != null,
         fieldValue.text,
         fieldValue.selection,
         analysisIndex,
         inactiveModuleFileIds,
     ) {
-        if (!fieldValue.selection.collapsed) null
+        if (offscreen != null || !fieldValue.selection.collapsed) null
         else analysisIndex.let { completionIndex ->
             AsmMacroCallAnalyzer.hint(
                 index = completionIndex,
@@ -6484,30 +6506,35 @@ private fun AsmEditableSourcePane(
     LaunchedEffect(completionSignature) {
         selectedCompletionIndex = 0
     }
-    fun applyEditorValue(adjusted: TextFieldValue) {
-        val previousPageText = fieldValue.text
-        val textChanged = adjusted.text != fieldValue.text
-        // A caret move or selection is local editor state, not workspace
-        // navigation. Publishing it used to clear Find Usages and could cause
-        // the paged source view to reposition after an ordinary click.
-        if (!textChanged) { fieldValue = adjusted; return }
-        state.activateSourcePane(pane.id)
-        val pageChange = AsmSourceTextChange.between(previousPageText, adjusted.text) ?: return
-        val documentChange = pageChange.copy(offset = page.prefix.length + pageChange.offset)
-        val applied = state.updateSourceEditChange(
-            source.id,
-            documentChange,
-            expectedWindowOffset = page.prefix.length,
-            expectedWindow = previousPageText,
-        )
-        if (!applied) return
-        totalLineCount += pageChange.inserted.count { it == '\n' } - pageChange.removed.count { it == '\n' }
-        fieldValue = adjusted
-        val activeOffset = adjusted.selection.end.coerceIn(0, adjusted.text.length)
-        state.selectSourcePosition(
-            page.startLine + asmLineIndexAtOffset(adjusted.text, activeOffset),
-            asmColumnIndexAtOffset(adjusted.text, activeOffset),
-        )
+    fun applyEditorValue(adjusted: TextFieldValue, origin: AsmEditorSelection? = null) {
+        val startLine = origin?.startLine ?: page.startLine
+        val startOffset = origin?.startOffset ?: page.startOffset
+        val previous = origin?.value?.text ?: fieldValue.text
+        val change = AsmSourceTextChange.between(previous, adjusted.text)
+        if (change != null) {
+            state.activateSourcePane(pane.id)
+            if (!state.updateSourceEditChange(
+                    source.id,
+                    change.copy(offset = startOffset + change.offset),
+                    expectedWindowOffset = startOffset,
+                    expectedWindow = previous,
+                )) return
+            totalLineCount += change.inserted.count { it == '\n' } - change.removed.count { it == '\n' }
+        }
+        selection = AsmEditorSelection(startLine, startOffset, adjusted)
+        if (origin == null) fieldValue = adjusted
+        val activeOffset = adjusted.selection.end
+        val line = startLine + asmLineIndexAtOffset(adjusted.text, activeOffset)
+        if (origin != null) {
+            val target = (line - ASM_EDIT_TARGET_CONTEXT_LINES).coerceIn(0, (totalLineCount - ASM_EDIT_PAGE_LINES).coerceAtLeast(0))
+            if (target == page.startLine) selection.onPage(page.startOffset, fieldValue.text)?.let { fieldValue = it }
+            pageStartLine = target
+            pendingScrollOffset = with(density) {
+                (line - ASM_EDIT_TARGET_CONTEXT_LINES).coerceAtLeast(0) * (fs.body * 1.4f).toPx().toDouble()
+            }
+        }
+        // Selection alone must not clear Find Usages or publish navigation.
+        if (change != null) state.selectSourcePosition(line, asmColumnIndexAtOffset(adjusted.text, activeOffset))
     }
     fun acceptCompletion(item: AsmCompletionItem) {
         val result = completionResult ?: return
@@ -6564,7 +6591,7 @@ private fun AsmEditableSourcePane(
     val selectedPageLine = asmLineIndexAtOffset(
         fieldValue.text,
         fieldValue.selection.end.coerceIn(0, fieldValue.text.length),
-    ).takeIf { it in 0 until lineCount }
+    ).takeIf { offscreen == null && it in 0 until lineCount }
     val runtimePageLine = runtimeLineIndex
         ?.minus(page.startLine)
         ?.takeIf { it in 0 until lineCount }
@@ -6658,7 +6685,7 @@ private fun AsmEditableSourcePane(
         if (revealedFindNavigation == pane.navigationSerial) return@LaunchedEffect
         if (!find.open || match.line != pane.lineIndex || match.column != pane.columnIndex) return@LaunchedEffect
         val layout = fieldLayout?.takeIf { it.layoutInput.text.text == presentation.text } ?: return@LaunchedEffect
-        val offset = (match.offset - page.prefix.length).coerceIn(0, fieldValue.text.length)
+        val offset = (match.offset - page.startOffset).coerceIn(0, fieldValue.text.length)
         val cursor = layout.getCursorRect(presentation.displayOffset(offset))
         horizontal.scrollTo((cursor.left - 40f).toInt().coerceAtLeast(0))
         revealedFindNavigation = pane.navigationSerial
@@ -6708,20 +6735,20 @@ private fun AsmEditableSourcePane(
     val transformedSource = remember(
         presentation,
         sourceHighlighter,
-        page.prefix.length,
+        page.startOffset,
         find.open,
         find.matches,
         find.selectedIndex,
     ) {
         presentation.annotated(asmHighlightDocumentMatches(
             sourceHighlighter.highlight(presentation.source),
-            page.prefix.length,
+            page.startOffset,
             find,
             Color(0xFFFFC857),
         ))
     }
-    val transformation = remember(transformedSource) {
-        VisualTransformation { TransformedText(transformedSource, OffsetMapping.Identity) }
+    val transformation = remember(transformedSource, offscreen) {
+        VisualTransformation { TransformedText(transformedSource, offscreen ?: OffsetMapping.Identity) }
     }
     fun scrollSourceWheel(delta: Offset, shift: Boolean): Boolean {
         when {
@@ -6985,8 +7012,19 @@ private fun AsmEditableSourcePane(
                         },
                     ) {
                         BasicTextField(
-                        value = displayedValue,
-                        onValueChange = { updated ->
+                        value = offscreen?.value ?: displayedValue,
+                        onValueChange = change@{ updated ->
+                            if (offscreen != null) {
+                                val clicked = offscreen.visibleSelection(updated)
+                                if (clicked != null) {
+                                    applyEditorValue(presentation.sourceValue(displayedValue.copy(selection = clicked)))
+                                } else {
+                                    val input = offscreen.caretInput(updated) ?: return@change
+                                    val adjusted = asmApplyAutomaticIndentation(offscreen.caret, input)
+                                    applyEditorValue(AsmSourcePresentation(selection.value.text).sourceValue(adjusted), selection)
+                                }
+                                return@change
+                            }
                             if (updated.selection != displayedValue.selection || updated.text != displayedValue.text) contextMenuOffset = null
                             completionFromTyping = asmAutomaticCompletionRequested(displayedValue, updated)
                             completionExplicit = false
@@ -7005,6 +7043,19 @@ private fun AsmEditableSourcePane(
                         .onPreviewKeyEvent { event ->
                             if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                             val commandDown = if (ASM_IS_MAC) event.isMetaPressed else event.isCtrlPressed
+                            if (offscreen != null && !commandDown) {
+                                val moved = selection.navigate(
+                                    event.key,
+                                    event.isShiftPressed,
+                                    (viewportHeightPx / lineHeightPx).toInt().coerceAtLeast(1),
+                                    state.sourceEditorText(source.id),
+                                    pageIndex,
+                                )
+                                if (moved != null) {
+                                    applyEditorValue(moved.value, moved)
+                                    return@onPreviewKeyEvent true
+                                }
+                            }
                             when {
                                 commandDown && event.key == Key.Z -> {
                                     state.activateSourcePane(pane.id)
@@ -7018,6 +7069,7 @@ private fun AsmEditableSourcePane(
                                     true
                                 }
                                 commandDown && event.key == Key.Tab -> {
+                                    if (offscreen != null) applyEditorValue(selection.value, selection)
                                     completionExplicit = true
                                     completionFromTyping = false
                                     dismissedCompletionSignature = null
@@ -7028,9 +7080,9 @@ private fun AsmEditableSourcePane(
                                         state = state,
                                         index = analysisIndex,
                                         fileId = source.id,
-                                        pageText = fieldValue.text,
-                                        requestedOffset = fieldValue.selection.end,
-                                        pageStartLine = page.startLine,
+                                        pageText = selection.value.text,
+                                        requestedOffset = selection.value.selection.end,
+                                        pageStartLine = selection.startLine,
                                     )
                                 }
                                 commandDown && event.key == Key.D -> {
@@ -7038,9 +7090,9 @@ private fun AsmEditableSourcePane(
                                         state = state,
                                         index = analysisIndex,
                                         fileId = source.id,
-                                        pageText = fieldValue.text,
-                                        requestedOffset = fieldValue.selection.end,
-                                        pageStartLine = page.startLine,
+                                        pageText = selection.value.text,
+                                        requestedOffset = selection.value.selection.end,
+                                        pageStartLine = selection.startLine,
                                     )
                                 }
                                 onBuild != null && commandDown && event.key == Key.B -> {
@@ -7070,6 +7122,11 @@ private fun AsmEditableSourcePane(
                                     dismissedCompletionSignature = completionSignature
                                     completionExplicit = false
                                     completionFromTyping = false
+                                    true
+                                }
+                                event.key == Key.Tab && offscreen != null -> {
+                                    val indented = asmApplyTabIndentation(offscreen.caret, unindent = event.isShiftPressed)
+                                    applyEditorValue(AsmSourcePresentation(selection.value.text).sourceValue(indented), selection)
                                     true
                                 }
                                 event.key == Key.Tab -> {
@@ -7163,7 +7220,7 @@ private fun AsmEditableSourcePane(
                             fontFamily = FontFamily.Monospace,
                             color = syntaxColors.foreground,
                         ),
-                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                        cursorBrush = SolidColor(if (offscreen == null) MaterialTheme.colorScheme.primary else Color.Transparent),
                         visualTransformation = transformation,
                         onTextLayout = { fieldLayout = it },
                         )
@@ -7391,17 +7448,6 @@ private class AsmPagedVerticalScrollbarAdapter(
     }
 }
 
-internal data class AsmSourceEditPage(
-    val startLine: Int,
-    val text: String,
-    val prefix: String,
-    val suffix: String,
-    val totalLineCount: Int,
-) {
-    val lineCount: Int get() = text.count { it == '\n' } + 1
-    fun merge(updatedPageText: String): String = prefix + updatedPageText + suffix
-}
-
 internal fun asmApplyCompletion(
     value: TextFieldValue,
     completion: AsmCompletionResult,
@@ -7581,26 +7627,7 @@ internal fun asmEditPageStartForLine(line: Int, totalLines: Int): Int =
     ((line.coerceAtLeast(0) / ASM_EDIT_PAGE_LINES) * ASM_EDIT_PAGE_LINES)
         .coerceAtMost((totalLines - ASM_EDIT_PAGE_LINES).coerceAtLeast(0))
 
-internal fun asmSourceEditPage(text: String, requestedStartLine: Int, maxLines: Int): AsmSourceEditPage {
-    require(maxLines > 0) { "maxLines must be positive" }
-    val starts = mutableListOf(0)
-    text.forEachIndexed { index, character ->
-        if (character == '\n') starts += index + 1
-    }
-    val startLine = requestedStartLine.coerceIn(0, starts.lastIndex)
-    val endLineExclusive = (startLine + maxLines).coerceAtMost(starts.size)
-    val startOffset = starts[startLine]
-    val endOffset = if (endLineExclusive < starts.size) starts[endLineExclusive] - 1 else text.length
-    return AsmSourceEditPage(
-        startLine = startLine,
-        text = text.substring(startOffset, endOffset),
-        prefix = text.substring(0, startOffset),
-        suffix = text.substring(endOffset),
-        totalLineCount = starts.size,
-    )
-}
-
-private fun asmLineStartOffset(text: String, lineIndex: Int): Int {
+internal fun asmLineStartOffset(text: String, lineIndex: Int): Int {
     if (lineIndex <= 0) return 0
     var remaining = lineIndex
     text.forEachIndexed { index, character ->

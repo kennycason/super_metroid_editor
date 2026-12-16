@@ -27,7 +27,7 @@ class CeresGfxDumpTest {
                 ((romData[off + 5].toInt() and 0xFF) shl 16)
 
             val gfxData = rp.decompressLZ2(gfxPtr)
-            val outFile = File("/tmp/kotlin_gfx_ts${tsId}.bin")
+            val outFile = File(TestRomHelper.outputDir(), "kotlin_gfx_ts${tsId}.bin")
             outFile.writeBytes(gfxData)
             println("Tileset $tsId: GFX ptr=0x${gfxPtr.toString(16)}, decompressed ${gfxData.size} bytes → ${outFile.path}")
             println("  First 64 bytes: ${gfxData.take(64).joinToString("") { "%02x".format(it.toInt() and 0xFF) }}")

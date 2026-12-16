@@ -82,7 +82,9 @@ class AsmRoomSourceActionsTest {
             val planned = workspace.sourceEditorText(DOOR_SOURCE_FILE)
             val presented = AsmSourcePresentation(planned).text
             assertContains(planned, "macro SmeditDoors_91F8_Door_0()")
-            assertEquals(presented, field().config[SemanticsProperties.EditableText].text)
+            renderUntil("The door draft did not reach the editable field") {
+                field().config[SemanticsProperties.EditableText].text == presented
+            }
             assertTrue(nodes(scene).none { text(it) == "Create editable source" })
             val cursor = presented.indexOf("dw ${'$'}0000 ; Distance") + 4
             // Wait until BasicTextField's native editing processor owns focus
@@ -174,18 +176,29 @@ class AsmRoomSourceActionsTest {
                 val draft = assertNotNull(preview.automaticEdit)
                 fun field() = nodes(scene).single { it.config.contains(SemanticsProperties.EditableText) }
                 val presented = AsmSourcePresentation(draft.text).text
-                assertEquals(presented, field().config[SemanticsProperties.EditableText].text)
-                val cursor = presented.length
-                assertTrue(field().config[SemanticsActions.SetSelection].action!!.invoke(cursor, cursor, false))
+                // The field lays out a window. Verify both the entire draft and
+                // the actual visible rows, then navigate to the document end.
+                assertEquals(draft.text, workspace.sourceEditorText(PLM_SOURCE_FILE))
+                val firstPage = field().config[SemanticsProperties.EditableText].text
+                assertTrue(firstPage.isNotEmpty() && presented.startsWith(firstPage))
+                workspace.selectSourceEditorMatch(PLM_SOURCE_FILE, draft.text.count { it == '\n' }, draft.text.substringAfterLast('\n').length)
                 render()
+                val lastPage = field().config[SemanticsProperties.EditableText].text
+                assertTrue(lastPage.isNotEmpty() && presented.endsWith(lastPage))
+                val selection = field().config[SemanticsProperties.TextSelectionRange]
+                assertEquals(lastPage.length, selection.start, "Navigating to EOF places the caret at the end of the final page")
+                assertTrue(selection.collapsed)
                 assertTrue(field().config[SemanticsActions.InsertTextAtCursor].action!!.invoke(AnnotatedString("; My layout note\n")))
                 render()
                 assertNull(workspace.roomSourceInspection, editor.statusMessage)
                 assertEquals(1, project.rooms.getValue("9879").asmLayoutSourceVersion)
                 assertTrue(workspace.isProjectSourceEditable); assertTrue(workspace.sourceBuildRequired)
                 assertTrue(workspace.projectSourceText(PLM_SOURCE_FILE).contains("macro SmeditLayout_9879_"))
-                assertEquals(cursor + "; My layout note\n".length, nodes(scene).single { it.config.contains(SemanticsProperties.EditableText) }
-                    .config[SemanticsProperties.TextSelectionRange].start, "First-edit handoff preserves the caret")
+                assertEquals(draft.text + "; My layout note\n", workspace.sourceEditorText(PLM_SOURCE_FILE))
+                val editedPage = field().config[SemanticsProperties.EditableText].text
+                assertTrue(editedPage.endsWith("; My layout note\n"))
+                assertEquals(editedPage.length, field().config[SemanticsProperties.TextSelectionRange].start,
+                    "First-edit handoff preserves the caret at the end of the document")
                 assertTrue(workspace.undoSourceEdit(PLM_SOURCE_FILE), workspace.error); render()
                 assertEquals(before, Json.encodeToString(SmEditProject.serializer(), project))
                 assertEquals(draft.text, workspace.sourceEditorText(PLM_SOURCE_FILE))

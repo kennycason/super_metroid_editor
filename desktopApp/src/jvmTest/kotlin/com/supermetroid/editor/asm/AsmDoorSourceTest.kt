@@ -116,7 +116,7 @@ class AsmDoorSourceTest {
         assertEquals(original, f.editor.doorEntries[0])
     }
 
-    @Test fun `AI door planning stages a checked source replacement without publishing`() = runBlocking {
+    @Test fun `AI door planning stages a checked source replacement without publishing`() = runBlocking<Unit> {
         val f = fixture()
         f.adopt()
         val before = f.bridge.doors.sourceText()
@@ -1132,7 +1132,7 @@ class AsmDoorSourceTest {
         assertTrue(f.editor.redo(), f.editor.statusMessage)
     }
 
-    @Test fun `shared declarations reject missing canonical source alias cycles and independent competing owners`() = runBlocking {
+    @Test fun `shared declarations reject missing canonical source alias cycles and independent competing owners`() = runBlocking<Unit> {
         val f = fixture(shared = true)
         f.adopt()
         val text = f.bridge.doors.sourceText()
@@ -1367,7 +1367,7 @@ class AsmDoorSourceTest {
         assertTrue(f.editor.undoStack.isEmpty())
     }
 
-    @Test fun `opaque arrival code does not lock reciprocal connection fields and returning to a literal unlocks the address control`() = runBlocking {
+    @Test fun `opaque arrival code does not lock reciprocal connection fields and returning to a literal unlocks the address control`() = runBlocking<Unit> {
         val f = fixture(); f.adopt(); assertTrue(f.editor.createManagedDoorArrival(0), f.editor.statusMessage)
         val before = f.workspace.projectSourceText(PLM_SOURCE_FILE)
         val draft = before.replace("rts ; No previous arrival behavior.", "not_an_instruction ; unfinished custom code")

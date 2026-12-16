@@ -34,7 +34,7 @@ class MotherBrainDecompDiagnostic {
         val ilPc = rp.snesToPc(instrListAddr)
         println("MB brain instruction list at \$A9:5000, PC=$ilPc")
 
-        val outDir = File("/tmp/mb1_decomp")
+        val outDir = File(TestRomHelper.outputDir(), "mb1_decomp")
         outDir.mkdirs()
 
         // Parse instruction list entries (same format as standard enemy)

@@ -3,9 +3,11 @@ package com.supermetroid.editor.ui
 import com.supermetroid.editor.data.CommunitySamusSpriteSource
 import com.supermetroid.editor.data.CommunitySamusInjectionArtifact
 import com.supermetroid.editor.data.PatchSortOrder
+import com.supermetroid.editor.data.ProjectPaths
 import com.supermetroid.editor.data.ProjectRomBuildMode
 import com.supermetroid.editor.data.SmEditProject
 import com.supermetroid.editor.rom.RomParser
+import com.supermetroid.editor.rom.RomWritePlan
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -64,6 +66,160 @@ class ProjectFileServiceTest {
             assertFalse(state.projectSaveInProgress)
             assertEquals("newer", ProjectFileService.loadProject(file).buildName)
         } finally { release.complete(Unit); save.await() }
+    }
+
+    @Test
+    fun `a synchronous save cannot overtake a delayed save and an explicit save queues the newest revision`() = runBlocking<Unit> {
+        val file = File(tempDir, "Order.smedit")
+        val project = SmEditProject("base.smc").apply { buildName = "before" }
+        val state = EditorState().apply { testMode = true; initForProject(file, project); markDirty() }
+        val started = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val older = async {
+            state.saveProjectAsync { text, path ->
+                started.complete(Unit)
+                release.await()
+                ProjectFileService.saveSerializedProject(text, path, {})
+            }
+        }
+        try {
+            withTimeout(5_000) { started.await() }
+            state.setProjectBuildName("newer")
+            assertFalse(state.saveProject())
+            assertTrue(state.dirty)
+            val newer = async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { state.saveProjectAsync() }
+            assertFalse(newer.isCompleted)
+            release.complete(Unit)
+            assertTrue(older.await())
+            assertTrue(newer.await())
+            assertEquals("newer", ProjectFileService.loadProject(file).buildName)
+            assertFalse(state.dirty)
+        } finally {
+            release.complete(Unit)
+        }
+    }
+
+    @Test
+    fun `a project switch invalidates both in-flight and queued saves`() = runBlocking<Unit> {
+        val first = File(tempDir, "First.smedit")
+        val second = File(tempDir, "Second.smedit")
+        val state = EditorState().apply { testMode = true; initForProject(first, SmEditProject("a.smc")) }
+        val gate = CompletableDeferred<Unit>()
+        val writing = async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+            state.saveProjectAsync { _, _ -> gate.await(); true }
+        }
+        val queued = async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+            state.saveProjectAsync { _, _ -> error("A stale queued save must never run") }
+        }
+        state.initForProject(second, SmEditProject("b.smc"))
+        state.markDirty()
+        gate.complete(Unit)
+        assertFalse(writing.await())
+        assertFalse(queued.await())
+        assertTrue(state.dirty)
+        assertFalse(second.exists())
+    }
+
+    @Test
+    fun `failed project persistence blocks ROM and IPS publication`() = runBlocking<Unit> {
+        val base = File(tempDir, "base.smc").apply { writeBytes(ByteArray(0x8000)) }
+        val parser = RomParser(base.readBytes())
+        val state = EditorState().apply {
+            testMode = true
+            initForProject(File(tempDir, "bad.smedit").apply { mkdir() }, SmEditProject(base.absolutePath))
+            markDirty()
+        }
+        assertNull(state.exportToRom(parser))
+        assertNull(state.exportToIps(parser))
+        assertNull(state.exportToIpsAsync(parser))
+        assertFalse(state.romBuildInProgress)
+        assertTrue(state.dirty)
+        val output = ProjectPaths(File(state.projectFilePath)).romOutput(state.project)
+        assertFalse(output.exists())
+        assertFalse(File(tempDir, "${output.nameWithoutExtension}.ips").exists())
+    }
+
+    @Test
+    fun `IPS publication stages both files from the verified bytes before replacing the existing ROM`() {
+        val original = ByteArray(0x8000)
+        val patched = original.copyOf().apply { this[42] = 7 }
+        val base = File(tempDir, "base.sfc").apply { writeBytes(original) }
+        val project = SmEditProject(base.path)
+        val file = File(tempDir, "test.smedit")
+        val rom = ProjectPaths(file).romOutput(project).apply { writeText("previous build") }
+        val ips = File(tempDir, "${rom.nameWithoutExtension}.ips").apply { mkdir() }
+        val exporter = RomExporter(project, RomParser(original), projectFilePath = file.path)
+        val verified = RomBuildResult(
+            original, original, patched, 0, RomWritePlan(original).report(),
+            roomsPatched = 0, patchesApplied = 1, musicPatched = 0, graphicsPatched = 0,
+            samusPatched = 0, minimapPatched = 0, textPatched = 0, asmPatched = 0,
+        )
+        assertNull(exporter.export(verified, includeIps = true))
+        assertEquals("previous build", rom.readText())
+        assertTrue(ips.delete())
+        assertEquals(ips.path, exporter.export(verified, includeIps = true))
+        assertTrue(base.readBytes().contentEquals(original))
+        assertTrue(rom.readBytes().contentEquals(patched))
+        assertTrue(ips.readBytes().contentEquals(buildIpsPatch(original, patched)))
+    }
+
+    @Test
+    fun `async ROM export stops if the selected project changes before suspension resumes`() = runBlocking<Unit> {
+        val first = File(tempDir, "First.smedit").apply { writeText("{}") }
+        val second = File(tempDir, "Second.smedit").apply { writeText("{}") }
+        val state = EditorState().apply { testMode = true; initForProject(first, SmEditProject("one.smc")) }
+        val output = state.exportToRomAsync(RomParser(ByteArray(0x8000))) {
+            state.initForProject(second, SmEditProject("two.smc"))
+        }
+        assertNull(output)
+        assertFalse(state.romBuildInProgress)
+        assertEquals(second.absolutePath, state.projectFilePath)
+        assertEquals("{}", first.readText())
+        assertEquals("{}", second.readText())
+    }
+
+    @Test
+    fun `execution keeps a clean build mode and persists an ASM draft before snapshotting`() = runBlocking<Unit> {
+        val sources = asmEditorTestWorkspace(tempDir, "; original")
+        val file = File(tempDir, "Test.smedit")
+        val project = SmEditProject("base.sfc").apply {
+            asmWorkspace.enabled = true
+            asmWorkspace.buildMode = ProjectRomBuildMode.PATCHED_ROM
+        }
+        val state = EditorState().apply {
+            testMode = true
+            initForProject(file, project)
+            attachAsmWorkspaceState(sources)
+        }
+        assertTrue(state.saveForExecution())
+        assertEquals(ProjectRomBuildMode.PATCHED_ROM, ProjectFileService.loadProject(file).asmWorkspace.buildMode)
+        val bank = "bank_8F.asm"
+        sources.openSource(bank, 0)
+        assertTrue(sources.updateSourceEditText(bank, "; draft"))
+        val parser = RomParser(ByteArray(0x8000))
+        assertNull(state.exportToIps(parser))
+        assertTrue(sources.hasUnsavedSourceChanges(bank))
+        assertTrue(state.saveProjectWithSources(parser))
+        assertEquals("; draft", File(tempDir, "asm/overrides/src/$bank").readText())
+        assertEquals(ProjectRomBuildMode.ASM_SOURCE, ProjectFileService.loadProject(file).asmWorkspace.buildMode)
+        assertFalse(sources.hasUnsavedSourceChanges(bank))
+        assertFalse(state.dirty)
+    }
+
+    @Test
+    fun `execution cannot adopt an ASM buffer from a previously bound project`() = runBlocking<Unit> {
+        val sources = asmEditorTestWorkspace(tempDir, "; original")
+        sources.openSource("bank_8F.asm", 0)
+        assertTrue(sources.updateSourceEditText("bank_8F.asm", "; work in progress"))
+        val file = File(tempDir, "New.smedit")
+        val state = EditorState().apply {
+            testMode = true
+            initForProject(file, SmEditProject("base.sfc").apply { asmWorkspace.enabled = true })
+            attachAsmWorkspaceState(sources)
+        }
+        assertFalse(state.saveForExecution())
+        assertTrue(sources.hasUnsavedSourceChanges("bank_8F.asm"))
+        assertFalse(file.exists())
     }
 
     @Test

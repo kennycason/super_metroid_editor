@@ -1,6 +1,8 @@
 package com.supermetroid.editor.ui
 
 import com.supermetroid.editor.asm.AsmCompiledBuildBase
+import com.supermetroid.editor.data.ProjectPaths
+import com.supermetroid.editor.util.StagedOutputs
 import com.supermetroid.editor.data.RoomRepository
 import com.supermetroid.editor.data.PatchRepository
 import com.supermetroid.editor.data.PatchWrite
@@ -533,7 +535,8 @@ internal class RomExporter(
         val roomsPatched = mutableSetOf<String>()
         var newRoomIds = compiledAsmBase?.generatedNewRoomIds.orEmpty()
 
-        val validationRoomIds = RoomRepository().getAllRooms().map { it.getRoomIdAsInt() }
+        val inventory = RomValidator.captureRoomInventory(buildBaseParser, project)
+        val validationRoomIds = inventory.roomIds
         val baselineIssues = RomValidator.validate(
             parser = buildBaseParser,
             roomIds = validationRoomIds,
@@ -849,9 +852,10 @@ internal class RomExporter(
             return null
         }
 
-        val postflightErrors = RomValidator.validate(
-            parser = RomParser(romData),
-            roomIds = validationRoomIds,
+        val postflightParser = RomParser(romData)
+        val postflightErrors = inventory.verify(postflightParser, newRoomIds.values) + RomValidator.validate(
+            parser = postflightParser,
+            roomIds = (validationRoomIds + newRoomIds.values).distinct(),
         ).filter { issue ->
             issue.severity == RomValidator.Severity.ERROR && issue !in baselineIssues
         }
@@ -903,12 +907,32 @@ internal class RomExporter(
         }
     }
 
-    fun export(preparedBuild: RomBuildResult? = build()): String? {
-        val path = projectFilePath.ifBlank { File(project.romPath).resolveSibling("${File(project.romPath).nameWithoutExtension}.smedit").path }
-        val out = com.supermetroid.editor.data.ProjectPaths.forProject(path).romOutput(project)
+    /** IPS is derived from the same verified bytes as the ROM. Never read
+     * back an intermediate output that another export could have replaced. */
+    fun export(preparedBuild: RomBuildResult? = build(), includeIps: Boolean = false): String? {
         val build = preparedBuild ?: return null
+        val path = projectFilePath.ifBlank { File(project.romPath).resolveSibling("${File(project.romPath).nameWithoutExtension}.smedit").path }
+        val paths = ProjectPaths.forProject(path)
+        val out = paths.romOutput(project)
+        val ips = if (includeIps) File(out.parentFile, "${out.nameWithoutExtension}.ips") else null
         try {
-            writeBytesAtomically(out, build.resultRom)
+            val outputs = StagedOutputs(
+                inputs = listOf(paths.projectFile, paths.resolveBaseRom(project.romPath)),
+                destinations = listOfNotNull(out, ips),
+            )
+            val patch = ips?.let { buildIpsPatch(build.loadedRom, build.resultRom) }
+            outputs.publish { target, temp ->
+                FileOutputStream(temp).use { stream ->
+                    stream.write(if (target == out) build.resultRom else checkNotNull(patch))
+                    stream.fd.sync()
+                }
+            }
+            if (ips != null) {
+                val message = "Exported IPS: ${ips.absolutePath} (${checkNotNull(patch).size} bytes)"
+                onLog(message)
+                onStatus(message)
+                return ips.absolutePath
+            }
         } catch (e: Exception) {
             val message = "Export failed safely while writing output: ${e.message ?: e::class.simpleName}"
             onLog("ERROR: $message")
@@ -2760,34 +2784,4 @@ internal class RomExporter(
         onLog("=== End Verification ===\n")
         return verifyErrors
     }
-
-    /**
-     * Export an IPS patch by diffing the patched ROM against the original.
-     * Reuses [exportToRom] to build the patched data, then generates IPS records
-     * for every changed byte range.
-     */
-    fun exportIps(): String? {
-        val romPath = project.romPath
-        if (romPath.isEmpty()) return null
-
-        val original = romParser.getRomData()
-        val smcPath = export() ?: return null
-        val patched = File(smcPath).readBytes()
-
-        val ipsData = buildIpsPatch(original, patched)
-        val ipsFile = File(smcPath).let { File(it.parentFile, "${it.nameWithoutExtension}.ips") }
-        try {
-            writeBytesAtomically(ipsFile, ipsData)
-        } catch (e: Exception) {
-            val msg = "Export failed safely while writing IPS: ${e.message ?: e::class.simpleName}"
-            onLog("ERROR: $msg")
-            onStatus(msg)
-            return null
-        }
-        val msg = "Exported IPS: ${ipsFile.absolutePath} (${ipsData.size} bytes)"
-        onLog(msg)
-        onStatus(msg)
-        return ipsFile.absolutePath
-    }
-
 }

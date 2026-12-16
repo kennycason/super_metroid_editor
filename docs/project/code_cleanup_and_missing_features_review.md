@@ -48,7 +48,7 @@ Done when:
   - [`ProjectRoomExporter.kt`](../../shared/src/commonMain/kotlin/com/supermetroid/editor/rom/ProjectRoomExporter.kt)
   - [`ProjectRoomExporterTest.kt`](../../shared/src/jvmTest/kotlin/com/supermetroid/editor/rom/ProjectRoomExporterTest.kt)
 
-When expanded scroll data cannot be relocated, export now throws `ProjectRoomExportException` before a ROM file is written. A regression test exhausts bank `$8F` free space and verifies the export aborts instead of writing expanded scroll data in place.
+When expanded scroll data cannot be relocated, the typed allocator throws `RomSegmentAllocationException` with the requested owner, capacity and bank before a ROM file is written. A regression test exhausts bank `$8F` free space and verifies the export aborts instead of writing expanded scroll data in place.
 
 Done when:
 
@@ -161,8 +161,7 @@ Done when:
 - Status: Open
 - Area: test reliability
 - References:
-  - [`TestRomHelper.kt`](../../shared/src/jvmTest/kotlin/com/supermetroid/editor/rom/TestRomHelper.kt#L10)
-  - [`TestRomHelper.kt`](../../desktopApp/src/jvmTest/kotlin/com/supermetroid/editor/rom/TestRomHelper.kt#L10)
+  - [`TestRomHelper.kt`](../../parity/test-support/src/main/kotlin/com/supermetroid/editor/rom/TestRomHelper.kt)
 
 The test tree is large, but many ROM-dependent tests return early when the local ROM is unavailable. The local test ROM is not tracked in `test-resources`, so CI can pass while skipping important ROM behavior. There are also many diagnostic tests and `println()` outputs in normal test sources.
 

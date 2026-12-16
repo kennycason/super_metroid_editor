@@ -433,10 +433,9 @@ private enum class PatchResponseFormat {
 private fun serviceMetadata(): SmeditServiceMetadataResponse {
     val schemas = SmeditPatchCatalog.configSchemas()
     val schemasByConfigType = schemas.associateBy { it.configType }
-    val schemasByPatchId = schemas.associateBy { it.patchId }
     val patches = SmeditPatchCatalog.defaultPatches()
         .map { patch ->
-            val schema = patch.configType?.let(schemasByConfigType::get) ?: schemasByPatchId[patch.id]
+            val support = SmeditPatchCatalog.support(patch, schemasByConfigType[patch.configType])
             SmeditServicePatchMetadata(
                 id = SmeditPatchCatalog.publicPatchId(patch),
                 internalId = patch.id,
@@ -446,9 +445,9 @@ private fun serviceMetadata(): SmeditServiceMetadataResponse {
                 incompatiblePatchIds = patch.incompatiblePatchIds.map { it.removePrefix("bundled_").removePrefix("hex_") },
                 configType = patch.configType,
                 aliases = SmeditPatchCatalog.patchAliasesFor(patch.id),
-                headlessSupported = schema?.headlessSupported ?: true,
-                supportsPatchOnly = schema?.supportsPatchOnly ?: true,
-                requiresRom = schema?.requiresRom ?: false,
+                headlessSupported = support.headlessSupported,
+                supportsPatchOnly = support.supportsPatchOnly,
+                requiresRom = support.requiresRom,
             )
         }
         .distinctBy { it.id }

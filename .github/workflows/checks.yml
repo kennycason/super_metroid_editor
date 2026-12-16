@@ -1,0 +1,50 @@
+name: Pull request checks
+
+on: pull_request
+
+permissions:
+  contents: read
+
+jobs:
+  contracts:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    env:
+      JAVA_TOOL_OPTIONS: -Djava.awt.headless=true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Check source routes and ROM-free diagnostics
+        run: |
+          python3 tools/context.py --check
+          python3 -m unittest discover -s docs/code
+          PYTHONPATH=room_model/src python3 -m unittest discover -s room_model/tests -p test_format.py
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Check Lite patch selection and production build
+        working-directory: smedit-service-app
+        run: |
+          npm ci
+          npm test
+          npm run build
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: temurin
+          cache: gradle
+      - name: Initialize the shared native audio dependency
+        run: git submodule update --init --depth=1 tools/snes_spc
+      - name: Check JVM contracts without a private ROM or emulator
+        run: |
+          ./gradlew --console=plain --continue -x :desktopApp:copyAsarToAppResources -x :desktopApp:copyLibretroToAppResources -x :buildLibretroCore \
+            :cli:jvmTest :smedit-service:jvmTest \
+            :shared:jvmTest --tests '*.ProjectRoomStatesTest' --tests '*.RomWritePlanTest' --tests '*.SmeditBuildServiceTest' \
+            :desktopApp:jvmTest --tests '*.AsmEditorViewportTest' --tests '*.AsmSourceEditPageTest' \
+            --tests '*.AsmSourcePresentationTest' --tests '*.AsmIntegrationContractTest' \
+            --tests '*.ProjectFileServiceTest' --tests '*.SmeditToolRegistryTest' --tests '*.DesktopSmeditWorkspaceAccessTest'
+      - name: Report discovered and skipped cases
+        if: always()
+        run: python3 tools/test_results.py

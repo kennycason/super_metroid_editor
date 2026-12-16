@@ -58,6 +58,17 @@ GFX, initial scrolls and scroll triggers, doors, FX, palettes, patches, music
 tracks and instruments, project changes, validation, documentation, project
 notes, and live ASM source.
 
+`search_docs` and `read_doc` use the versioned references listed in
+[the packaged index](../../desktopApp/src/jvmMain/resources/smedit-docs/index.txt).
+Rebuild the application after editing a reference. Search accepts short terms
+such as `FX` and `L2` and limits repeated results from the same section.
+Project notes have separate project-file tools.
+
+`write_asm_module` can propose creating a module or replacing a unique text
+match at an inspected revision. `copy_asm_module` can propose copying a
+module with its dependencies. Both require approval. New project modules
+start disabled. Changes to existing project modules enter the shared draft.
+
 Approval-backed mutations include:
 
 - blank room creation and cloning one explicit effective room state;
@@ -91,7 +102,7 @@ not a substitute for project validation, building, or gameplay testing.
 
 The assistant cannot currently:
 
-- write arbitrary ASM source;
+- write arbitrary bank source or modify bundled modules in place;
 - add, remove, or edit save stations;
 - add/remove structural or reciprocal door connections;
 - move, resize, or delete rooms;

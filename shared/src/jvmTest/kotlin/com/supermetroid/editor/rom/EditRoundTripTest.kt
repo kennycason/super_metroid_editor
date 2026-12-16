@@ -168,7 +168,7 @@ class EditRoundTripTest {
 
         // Landing Site has E612+E669+E612+E5E6 = 4 states
         val landingStates = parser.findAllStateDataOffsets(0x91F8)
-        File("/tmp/sm_states_debug.txt").writeText(
+        File(TestRomHelper.outputDir(), "sm_states_debug.txt").writeText(
             "Landing Site: ${landingStates.size} states\n" +
             landingStates.mapIndexed { i, off -> "  #$i at PC 0x${off.toString(16)}" }.joinToString("\n")
         )

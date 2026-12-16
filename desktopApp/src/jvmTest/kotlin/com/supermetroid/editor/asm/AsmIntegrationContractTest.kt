@@ -17,6 +17,17 @@ import kotlin.test.assertTrue
 
 class AsmIntegrationContractTest {
     @Test
+    fun `navigation manifest reflects every compiled contract and proof suite`() {
+        val root = File(checkNotNull(System.getProperty("smedit.repositoryRoot")))
+        val checked = File(root, "tools/asm-context.json")
+        assertEquals(
+            AsmContextManifest.current(),
+            kotlinx.serialization.json.Json.parseToJsonElement(checked.readText()),
+            "Refresh the navigation index using ./gradlew :desktopApp:generateAsmContext",
+        )
+    }
+
+    @Test
     fun `every integration has complete capability and conformance decisions`() {
         assertEquals(emptyList(), AsmIntegrationContracts.validationErrors())
         assertEquals(21, AsmIntegrationContracts.all.size)
@@ -27,12 +38,14 @@ class AsmIntegrationContractTest {
     fun `every declared proof suite is compiled and callable`() {
         val suites = AsmIntegrationContracts.fastProofSuites + AsmIntegrationContracts.coldBuildProofSuites
         assertTrue(suites.isNotEmpty())
-        fun hasFocusedTestEvidence(type: Class<*>): Boolean =
-            type.declaredMethods.any { method ->
-                method.annotations.any { annotation ->
-                    annotation.annotationClass.qualifiedName == "org.junit.jupiter.api.Test"
-                }
-            } || type.declaredClasses.any(::hasFocusedTestEvidence)
+        fun hasFocusedTestEvidence(type: Class<*>): Boolean {
+            val tests = type.declaredMethods.filter { it.isAnnotationPresent(Test::class.java) }
+            tests.forEach { method ->
+                assertEquals(Void.TYPE, method.returnType, "JUnit cannot discover $method. Use runBlocking<Unit>.")
+            }
+            val nested = type.declaredClasses.map(::hasFocusedTestEvidence)
+            return tests.isNotEmpty() || nested.any { it }
+        }
 
         val typedEvidence = PROOF_TYPES.associateBy(Class<*>::getName)
         assertEquals(suites, typedEvidence.keys, "Runtime proof IDs must exactly match compiler-checked test types")

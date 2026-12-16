@@ -41,7 +41,7 @@ class TorizoTileDiagnostic {
         val pose = poses.first()
         println("\nPose '${pose.name}': ${pose.entryCount} entries")
 
-        val outDir = File("/tmp/torizo_debug")
+        val outDir = File(TestRomHelper.outputDir(), "torizo_debug")
         outDir.mkdirs()
 
         // Dump each OAM entry
@@ -148,7 +148,7 @@ class TorizoTileDiagnostic {
         if (poses.isEmpty()) return
 
         val pose = poses.first()
-        val outDir = File("/tmp/torizo_debug")
+        val outDir = File(TestRomHelper.outputDir(), "torizo_debug")
         outDir.mkdirs()
 
         // Theory: if tile data is split 50/50 between NT0 and NT1,

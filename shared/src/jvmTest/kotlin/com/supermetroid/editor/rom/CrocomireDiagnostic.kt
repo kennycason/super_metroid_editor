@@ -188,7 +188,7 @@ class CrocomireDiagnostic {
         println("Found ${allSpritemaps.size} unique spritemaps across ${instrListPtrs.size} instruction lists")
 
         // Render each and save
-        val outDir = File("/tmp/crocomire_spritemaps")
+        val outDir = File(TestRomHelper.outputDir(), "crocomire_spritemaps")
         outDir.mkdirs()
 
         for ((i, sm) in allSpritemaps.withIndex()) {

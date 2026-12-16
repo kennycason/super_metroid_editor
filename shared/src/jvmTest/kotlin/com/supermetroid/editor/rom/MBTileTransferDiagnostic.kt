@@ -75,7 +75,7 @@ class MBTileTransferDiagnostic {
         val rp = loadTestRom() ?: return
         val rom = rp.getRomData()
         val smap = EnemySpritemap(rp)
-        val outDir = File("/tmp/mb_tile_transfer")
+        val outDir = File(TestRomHelper.outputDir(), "mb_tile_transfer")
         outDir.mkdirs()
 
         // Load MB P1 base tile data

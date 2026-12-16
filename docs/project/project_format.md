@@ -260,6 +260,27 @@ authored data. Existing rooms remain keyed by their source room-header ID. Proje
 IDs such as `room-1`; their `previewRoomId` is a rebuildable workspace adapter and is never used to
 resolve exported doors or treated as persistent identity.
 
+## Save and export ordering
+
+UI saves queue behind one another. Each save captures a detached project under
+the save lock. A completed write clears the dirty indicator only for the same
+project, path and edit revision. A synchronous caller that cannot take the lock
+returns a failure and leaves the user's pending changes intact.
+
+Export ROM and Export IPS first save pending project ASM buffers. A draft
+requires ASM source mode. A clean workspace retains its selected mode. A failed
+save, project switch or newer edits during persistence stop the export. Background
+work receives a project snapshot and its matching file path together.
+
+Export IPS stages the companion ROM and patch from the same verified build
+before replacing either file. The CLI and desktop both reject input aliases,
+symbolic-link outputs and conflicting destinations. Replacement is atomic
+per file when supported. A failure after a move lists already published paths.
+
+Offline normalization preserves authored scene identities. If an older project
+omits the scene list or an individual ID, the converter derives the missing
+identity from project ID and scene position. New scenes still get fresh IDs.
+
 ## Project Format and Versioning
 
 There is one development format, identified by an explicit envelope:

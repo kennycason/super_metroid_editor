@@ -50,7 +50,13 @@ but Tourian's song-dependent audio constraint still applies. Any Tourian music
 change requires `overwrite_audio_sensitive_music=true` and carries the same
 runtime warning as the bulk music tool.
 
-## Unified room runtime inspection
+## Room runtime inspector
+
+The UI and `inspect_room_runtime` both describe a specific room and state. For
+questions about current data, inspect the live project first. The assistant's
+tool definitions use a local recursive JSON Schema reference for conditions.
+The mutation planner independently checks the depth and node limits and exact
+expected values before approval.
 
 `inspect_room_runtime` is the preferred first read for a room-wide request or
 diagnosis. In one bounded response it joins the ordered selector graph, typed

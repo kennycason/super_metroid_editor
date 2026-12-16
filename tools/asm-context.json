@@ -1,0 +1,474 @@
+{
+    "room-records": {
+        "title": "Room headers, states, properties, and selectors",
+        "authority": "Typed declarations in bank_8F.asm",
+        "boundary": "Arbitrary state code and untagged predicates remain ASM only",
+        "editors": [
+            "Rooms · Room Info"
+        ],
+        "sources": [
+            "bank_8F.asm"
+        ],
+        "implementations": [
+            "AsmRoomPropertiesBridge.kt",
+            "AsmRoomPropertiesSource.kt",
+            "AsmRoomSelectorsBridge.kt",
+            "AsmRoomSelectorsSource.kt"
+        ],
+        "fast": [
+            "com.supermetroid.editor.asm.AsmRoomGenerationSourceTest",
+            "com.supermetroid.editor.asm.AsmRoomPropertiesSourceTest",
+            "com.supermetroid.editor.asm.AsmRoomSelectorsSourceTest"
+        ],
+        "cold": [
+            "com.supermetroid.editor.asm.AsmProjectCompilerTest"
+        ]
+    },
+    "room-layouts": {
+        "title": "Room layout, BTS, layer 2, and themes",
+        "authority": "Typed room layout asset plus bank_8F declarations",
+        "boundary": "Unknown compression/source declarations remain ASM only",
+        "editors": [
+            "Rooms · Layout canvas"
+        ],
+        "sources": [
+            "bank_8F.asm"
+        ],
+        "implementations": [
+            "AsmRoomLayoutBridge.kt",
+            "AsmRoomLayoutSource.kt",
+            "AsmRoomThemeSource.kt"
+        ],
+        "fast": [
+            "com.supermetroid.editor.asm.AsmRoomLayoutSourceTest",
+            "com.supermetroid.editor.asm.AsmRoomThemeSourceTest"
+        ],
+        "cold": [
+            "com.supermetroid.editor.asm.AsmProjectCompilerTest"
+        ]
+    },
+    "placed-objects": {
+        "title": "Placed objects and PLM populations",
+        "authority": "Typed bank_8F PLM records and managed object macros",
+        "boundary": "Custom handwritten population shapes remain ASM only",
+        "editors": [
+            "Rooms · Objects"
+        ],
+        "sources": [
+            "bank_8F.asm",
+            "macros.asm"
+        ],
+        "implementations": [
+            "AsmPlmSourceBridge.kt",
+            "AsmRoomObjectSource.kt"
+        ],
+        "fast": [
+            "com.supermetroid.editor.asm.AsmPlmSourceBridgeTest",
+            "com.supermetroid.editor.asm.AsmRoomObjectSourceTest"
+        ],
+        "cold": [
+            "com.supermetroid.editor.asm.AsmProjectCompilerTest"
+        ]
+    },
+    "doors-arrivals-saves": {
+        "title": "Doors, arrivals, entrance FX, and save spawns",
+        "authority": "Symbolic DoorDef/arrival/save declarations",
+        "boundary": "Indexed/special loads and arbitrary arrival code remain ASM only",
+        "editors": [
+            "Rooms · Door connections"
+        ],
+        "sources": [
+            "bank_83.asm",
+            "bank_8F.asm"
+        ],
+        "implementations": [
+            "AsmDoorArrivalsSource.kt",
+            "AsmDoorSourceBridge.kt"
+        ],
+        "fast": [
+            "com.supermetroid.editor.asm.AsmDoorArrivalsSourceTest",
+            "com.supermetroid.editor.asm.AsmDoorSourceTest",
+            "com.supermetroid.editor.asm.AsmSaveStationSourceTest"
+        ],
+        "cold": [
+            "com.supermetroid.editor.asm.AsmProjectCompilerTest"
+        ]
+    },
+    "room-fx": {
+        "title": "Room FX records",
+        "authority": "Typed bank_83 FX declarations",
+        "boundary": "Custom indexed FX programs remain ASM only",
+        "editors": [
+            "Rooms · FX"
+        ],
+        "sources": [
+            "bank_83.asm"
+        ],
+        "implementations": [
+            "AsmFxBridge.kt",
+            "AsmFxSource.kt"
+        ],
+        "fast": [
+            "com.supermetroid.editor.asm.AsmFxSourceTest"
+        ],
+        "cold": [
+            "com.supermetroid.editor.asm.AsmProjectCompilerTest"
+        ]
+    },
+    "room-enemies": {
+        "title": "Enemy populations and graphics sets",
+        "authority": "Typed bank_A1/B4 population and graphics declarations",
+        "boundary": "Custom record shapes and runtime AI code remain ASM only",
+        "editors": [
+            "Rooms · Enemies"
+        ],
+        "sources": [
+            "bank_A1.asm",
+            "bank_B4.asm"
+        ],
+        "implementations": [
+            "AsmEnemyBridge.kt",
+            "AsmEnemySource.kt"
+        ],
+        "fast": [
+            "com.supermetroid.editor.asm.AsmEnemySourceTest"
+        ],
+        "cold": [
+            "com.supermetroid.editor.asm.AsmProjectCompilerTest"
+        ]
+    },
+    "room-scrolls": {
+        "title": "Initial scroll grids and scroll commands",
+        "authority": "Typed bank_8F scroll declarations and command records",
+        "boundary": "Arbitrary scroll PLM code remains ASM only",
+        "editors": [
+            "Rooms · Scrolls"
+        ],
+        "sources": [
+            "bank_8F.asm"
+        ],
+        "implementations": [
+            "AsmInitialScrollBridge.kt",
+            "AsmScrollCommandSource.kt"
+        ],
+        "fast": [
+            "com.supermetroid.editor.asm.AsmInitialScrollSourceTest",
+            "com.supermetroid.editor.asm.AsmScrollCommandSourceTest"
+        ],
+        "cold": [
+            "com.supermetroid.editor.asm.AsmProjectCompilerTest"
+        ]
+    },
+    "minimap": {
+        "title": "Pause-map tilemaps and reveal data",
+        "authority": "Exact bank_B5 map/reveal source arrays",
+        "boundary": "Pause-map graphics tiles remain inspect-only",
+        "editors": [
+            "Minimap"
+        ],
+        "sources": [
+            "bank_82.asm",
+            "bank_B5.asm"
+        ],
+        "implementations": [
+            "AsmMinimapSourceBridge.kt"
+        ],
+        "fast": [
+            "com.supermetroid.editor.asm.AsmMinimapSourceBridgeTest",
+            "com.supermetroid.editor.ui.MinimapEditorStateTest"
+        ],
+        "cold": [
+            "com.supermetroid.editor.asm.AsmProjectCompilerTest"
+        ]
+    },
+    "tileset-graphics": {
+        "title": "Tileset graphics and metatiles",
+        "authority": "Exact incbin asset or managed source asset",
+        "boundary": "Animated-tile programs and unknown asset declarations remain ASM only",
+        "editors": [
+            "Tilesets · Graphics"
+        ],
+        "sources": [
+            "bank_8F.asm",
+            "bank_B9..CE.asm"
+        ],
+        "implementations": [
+            "AsmTilesetGraphicsBridge.kt"
+        ],
+        "fast": [
+            "com.supermetroid.editor.asm.AsmTilesetGraphicsBridgeTest",
+            "com.supermetroid.editor.ui.AsmTilesetGraphicsEditorStateTest"
+        ],
+        "cold": [
+            "com.supermetroid.editor.asm.AsmManagedAssetCompilerTest",
+            "com.supermetroid.editor.asm.AsmManagedAssetPointerTest"
+        ]
+    },
+    "tileset-palettes": {
+        "title": "Tileset and CRE palettes",
+        "authority": "Exact incbin palette asset or managed source asset",
+        "boundary": "Runtime palette effects remain ASM only",
+        "editors": [
+            "Tilesets · Palettes"
+        ],
+        "sources": [
+            "bank_8F.asm",
+            "bank_B9..CE.asm"
+        ],
+        "implementations": [
+            "AsmTilesetPaletteBridge.kt"
+        ],
+        "fast": [
+            "com.supermetroid.editor.asm.AsmTilesetPaletteBridgeTest",
+            "com.supermetroid.editor.ui.AsmTilesetPaletteEditorStateTest"
+        ],
+        "cold": [
+            "com.supermetroid.editor.asm.AsmManagedAssetCompilerTest"
+        ]
+    },
+    "native-sprite-graphics": {
+        "title": "Native sprite graphics",
+        "authority": "Pinned incbin asset or managed compressed asset",
+        "boundary": "OAM composition, animation, and DMA programs remain read-only",
+        "editors": [
+            "Sprites · Graphics"
+        ],
+        "sources": [
+            "bank_95.asm",
+            "bank_A0.asm"
+        ],
+        "implementations": [
+            "AsmNativeSpriteAssetBridge.kt"
+        ],
+        "fast": [
+            "com.supermetroid.editor.asm.AsmNativeSpriteAssetBridgeTest",
+            "com.supermetroid.editor.ui.AsmNativeSpriteEditorStateTest"
+        ],
+        "cold": [
+            "com.supermetroid.editor.asm.AsmNativeSpriteCompilerTest"
+        ]
+    },
+    "native-sprite-palettes": {
+        "title": "Native sprite palettes",
+        "authority": "Strict contiguous literal-dw palette lens",
+        "boundary": "Expressions, macros, and ambiguous rows remain ASM only. Packed boss fight palettes use the project palette exporter.",
+        "editors": [
+            "Sprites · Palettes"
+        ],
+        "sources": [
+            "bank_8C.asm"
+        ],
+        "implementations": [
+            "AsmNativeSpritePaletteBridge.kt"
+        ],
+        "fast": [
+            "com.supermetroid.editor.asm.AsmNativeSpritePaletteBridgeTest",
+            "com.supermetroid.editor.ui.AsmNativeSpriteEditorStateTest"
+        ],
+        "cold": [
+            "com.supermetroid.editor.asm.AsmNativeSpriteCompilerTest"
+        ]
+    },
+    "cinematic-maps": {
+        "title": "Title, intro, ending, and cinematic maps",
+        "authority": "Frame-aware exact source map asset",
+        "boundary": "Cinematic programs, regional branches, and flattened rendered pixels remain read-only",
+        "editors": [
+            "Text / Scenes"
+        ],
+        "sources": [
+            "bank_8B.asm",
+            "bank_94..99.asm"
+        ],
+        "implementations": [
+            "AsmCinematicMapAssetBridge.kt"
+        ],
+        "fast": [
+            "com.supermetroid.editor.asm.AsmCinematicMapAssetBridgeTest",
+            "com.supermetroid.editor.ui.AsmCinematicMapEditorStateTest"
+        ],
+        "cold": [
+            "com.supermetroid.editor.asm.AsmCinematicMapCompilerTest"
+        ]
+    },
+    "fixed-text": {
+        "title": "Fixed tilemap text",
+        "authority": "Exact literal-dw source fields",
+        "boundary": "Custom expressions/macros and regional encodings remain ASM only",
+        "editors": [
+            "Text"
+        ],
+        "sources": [
+            "bank_85.asm"
+        ],
+        "implementations": [
+            "AsmTextSourceBridge.kt"
+        ],
+        "fast": [
+            "com.supermetroid.editor.asm.AsmTextSourceBridgeTest",
+            "com.supermetroid.editor.ui.AsmTextEditorStateTest"
+        ],
+        "cold": [
+            "com.supermetroid.editor.asm.AsmTextCompilerTest"
+        ]
+    },
+    "typewriter-text": {
+        "title": "Ceres and Zebes typewriter streams",
+        "authority": "Typed text/control stream in bank_A6",
+        "boundary": "Unknown controls and regional encodings remain ASM only",
+        "editors": [
+            "Text"
+        ],
+        "sources": [
+            "bank_A6.asm"
+        ],
+        "implementations": [
+            "AsmTypewriterTextBridge.kt"
+        ],
+        "fast": [
+            "com.supermetroid.editor.asm.AsmTypewriterTextBridgeTest"
+        ],
+        "cold": [
+            "com.supermetroid.editor.asm.AsmTypewriterTextCompilerTest"
+        ]
+    },
+    "intro-story-text": {
+        "title": "English NTSC intro story pages",
+        "authority": "Strict symbolic-glyph fixed-slot source lens",
+        "boundary": "Structural changes and Japanese/regional paths remain ASM only",
+        "editors": [
+            "Text"
+        ],
+        "sources": [
+            "bank_8B.asm"
+        ],
+        "implementations": [
+            "AsmIntroStoryTextBridge.kt"
+        ],
+        "fast": [
+            "com.supermetroid.editor.asm.AsmIntroStoryTextBridgeTest"
+        ],
+        "cold": [
+            "com.supermetroid.editor.asm.AsmIntroStoryTextCompilerTest"
+        ]
+    },
+    "end-credits": {
+        "title": "English NTSC end-credit groups",
+        "authority": "Managed declarations in project/smedit_credits.asm",
+        "boundary": "Native sections, arbitrary instruction programs, unsupported glyphs, and PAL/regional branches remain ASM only",
+        "editors": [
+            "Text"
+        ],
+        "sources": [
+            "project/smedit_credits.asm"
+        ],
+        "implementations": [
+            "AsmCreditsSourceBridge.kt"
+        ],
+        "fast": [
+            "com.supermetroid.editor.asm.AsmCreditsSourceBridgeTest",
+            "com.supermetroid.editor.ui.CreditsEditorStateTest"
+        ],
+        "cold": [
+            "com.supermetroid.editor.asm.AsmCreditsSourceCompilerTest"
+        ]
+    },
+    "gameplay-tuning": {
+        "title": "Enemy, projectile, boss, environment, and patch values",
+        "authority": "Strict literal source lenses in their native banks",
+        "boundary": "Computed expressions and custom record shapes remain ASM only",
+        "editors": [
+            "Boss tuning",
+            "Enemy tuning",
+            "Patches"
+        ],
+        "sources": [
+            "bank_8D.asm",
+            "bank_90.asm",
+            "bank_93.asm",
+            "bank_A0.asm",
+            "bank_B4.asm"
+        ],
+        "implementations": [
+            "AsmBeamDamageBridge.kt",
+            "AsmBossStatsBridge.kt",
+            "AsmDataPatchBridge.kt",
+            "AsmEnemyTuningBridge.kt",
+            "AsmEnvironmentalDamageBridge.kt",
+            "AsmPatchToggleController.kt"
+        ],
+        "fast": [
+            "com.supermetroid.editor.asm.AsmBeamDamageSourceTest",
+            "com.supermetroid.editor.asm.AsmBossStatsSourceTest",
+            "com.supermetroid.editor.asm.AsmDataPatchSourceTest",
+            "com.supermetroid.editor.asm.AsmEnemyTuningSourceTest",
+            "com.supermetroid.editor.asm.AsmEnvironmentalDamageSourceTest"
+        ],
+        "cold": [
+            "com.supermetroid.editor.asm.AsmProjectCompilerTest"
+        ]
+    },
+    "fast-doors": {
+        "title": "Fast Doors curated code module",
+        "authority": "Literal enable gate and authored helper code in project/fast_doors.asm",
+        "boundary": "Other code patches and arbitrary project modules do not become reciprocal based on their filename",
+        "editors": [
+            "Patches"
+        ],
+        "sources": [
+            "project/fast_doors.asm"
+        ],
+        "implementations": [
+            "AsmFastDoorsModule.kt"
+        ],
+        "fast": [
+            "com.supermetroid.editor.asm.AsmFastDoorsModuleTest"
+        ],
+        "cold": [
+            "com.supermetroid.editor.asm.AsmFastDoorsCompilerTest"
+        ]
+    },
+    "sound-music": {
+        "title": "Sound and music source",
+        "authority": "Authored ASM/assets for build; visual tools are independent inspectors/exporters",
+        "boundary": "Reciprocal sound/music authoring is intentionally not supported",
+        "editors": [
+            "Sound tools · independent"
+        ],
+        "sources": [
+            "bank_CF..DE.asm",
+            "data/Music_*.bin"
+        ],
+        "implementations": [
+            "AsmSemanticBridge.kt"
+        ],
+        "fast": [
+            "com.supermetroid.editor.ui.MusicBankTransitionsTest"
+        ],
+        "cold": [
+        ]
+    },
+    "custom-source": {
+        "title": "Arbitrary handwritten ASM and project modules",
+        "authority": "Authored source",
+        "boundary": "SMEDIT does not decompile arbitrary code into Visual Editor models or auto-relocate native routines",
+        "editors": [
+            "No Visual Editor · intentional"
+        ],
+        "sources": [
+            "main.asm",
+            "project/*.asm"
+        ],
+        "implementations": [
+            "AsmCheckedHook.kt",
+            "AsmProjectWorkspace.kt"
+        ],
+        "fast": [
+            "com.supermetroid.editor.asm.AsmCheckedHookTest",
+            "com.supermetroid.editor.asm.AsmLibraryTest",
+            "com.supermetroid.editor.asm.AsmProjectWorkspaceTest"
+        ],
+        "cold": [
+        ]
+    }
+}

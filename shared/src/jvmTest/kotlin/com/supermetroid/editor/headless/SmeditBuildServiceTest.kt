@@ -38,6 +38,50 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class SmeditBuildServiceTest {
+    @Test fun `postflight rejects a newly unreadable room and a lost selector graph`() {
+        val input = TestRomHelper.requireRomBytes()
+        val service = SmeditBuildService()
+        val room = RomParser(input).snesToPc(0x8F91F8)
+        for ((offset, bytes) in listOf(4 to listOf(0), 11 to listOf(0xE6, 0xE5))) {
+            val pc = room + offset
+            val write = SmeditRawWriteRequest(
+                pcOffset = pc, bytes = bytes, expectedBytes = bytes.indices.map { input[pc + it].toInt() and 255 },
+            )
+            val error = assertFailsWith<IllegalStateException> {
+                service.build(input, SmeditBuildRequest(rawWrites = listOf(write)))
+            }
+            assertTrue("91F8" in error.message.orEmpty(), error.message)
+        }
+    }
+
+    @Test fun `project base identity is independent of filename and copier header`() {
+        val input = ByteArray(0x300000)
+        val hash = java.security.MessageDigest.getInstance("SHA-256").digest(input).joinToString("") { "%02x".format(it) }
+        val base = com.supermetroid.editor.data.ProjectBaseRom("original.sfc", hash, input.size)
+        val service = SmeditBuildService()
+        val project = SmEditProject("renamed.sfc", baseRom = base)
+        val headered = ByteArray(512) { 42 } + input
+        assertContentEquals(headered, service.build(headered, SmeditBuildRequest(), project).romBytes)
+        for (wrong in listOf(base.copy(sha256 = "0".repeat(64)), base.copy(size = 1))) {
+            assertFailsWith<IllegalArgumentException> { service.build(input, SmeditBuildRequest(), project.copy(baseRom = wrong)) }
+        }
+    }
+
+    @Test fun `desktop only project requests cannot succeed silently`() {
+        val service = SmeditBuildService()
+        val input = ByteArray(0x300000)
+        for (project in listOf(
+            SmEditProject("base.sfc").apply { asmWorkspace.buildMode = com.supermetroid.editor.data.ProjectRomBuildMode.ASM_SOURCE },
+            SmEditProject("base.sfc").apply { asmWorkspace.expandRomTo4MiB = true },
+            SmEditProject("base.sfc").apply { customGfx.visualPalettes["8CE1E9"] = Base64.getEncoder().encodeToString(ByteArray(32)) },
+            SmEditProject("base.sfc").apply { customGfx.visualTileBlocks["8CE1E9"] = "AQID" },
+        )) {
+            assertFailsWith<IllegalArgumentException> { service.build(input, SmeditBuildRequest(), project) }
+            assertFailsWith<IllegalArgumentException> { service.buildPatch(SmeditBuildRequest(), project) }
+        }
+    }
+
+
     @Test fun `headless ROM and IPS exports cannot omit an authored code patch even when disabled`() {
         val project = SmEditProject("source.sfc").apply {
             asmWorkspace.patchSourceKeys.add("code_patch:fast_doors")

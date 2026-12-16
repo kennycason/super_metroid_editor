@@ -1,9 +1,20 @@
 # Super Metroid ROM — Master Documentation Index
 
-> **This is THE reference for the SMEDIT project.**
-> All knowledge about the Super Metroid ROM format, game engine internals,
-> sprite systems, and editor architecture lives here (or is linked from here).
-> If it's not documented, it's not known.
+Start with [the contributor guide](../AGENTS.md) or `python3 tools/context.py` for task-specific source paths and tests. Treat plans and old reviews as history. Check current behavior against the implementation and focused tests.
+
+## Fast paths
+
+| Task | References |
+|---|---|
+| Choose the owner of a visual or source edit | [Capability matrix](asm/capability_matrix.md), [patch support](asm/patch_support.md), [crawler reference](asm/crawler_enrichment.md) |
+| Edit a large ASM document | [Caret, paging, annotations and raw offsets](asm/source_presentation.md). Use `python3 tools/context.py --sections asm/reference_workspace.md` for the longer guide. |
+| Diagnose Layer 2, FX or metatiles | [Layer 2](project/layer2_editing_test_notes.md), [lava and acid](rom/lava_acid_fx_rendering.md), [metatile composer](project/metatile_composer_test_notes.md) |
+| Inspect boss graphics and enemies | [Crocomire](bosses/crocomire.md), [Ridley](bosses/ridley.md), [Spore Spawn](bosses/spore_spawn.md), [sprite checks](project/enemy_sprite_hardening_test_notes.md) |
+| Work on music | [Native payload tests](sound/music-import-native-payload-testing.md), [encoding plan](sound/sound_encode.md) |
+| Test changes | [Diagnostic scripts](code/README.md), [write safety](project/rom_write_safety_test_notes.md), [save stations](project/save_station_spawn_test_notes.md), [validation](project/validation_suite_test_notes.md) |
+| Review feature-specific decisions | [Baby Metroid](rom/baby_metroid.md), [Hyper Beam](project/hyper_beam_item.md), [minimap](project/minimap_editor_hardening.md), [Spider Ball plan](project/spider_ball_behavior_plan.md) |
+| Review proposals and historical audits | [Generation plan](project/creative_room_generation_plan.md), [biome backlog](project/procgen_remaining.md), [OpenAI tracker](project/OPENAI_REVIEW.md), [previous code review](project/code_cleanup_and_missing_features_review.md) |
+| Package dependencies | [Asar distribution notice](licenses/asar.md) |
 
 ---
 

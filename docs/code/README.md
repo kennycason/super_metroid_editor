@@ -13,7 +13,7 @@ our Kotlin parser doesn't handle.
 
 ```bash
 python3 scan_state_selectors.py <rom_path> [--verbose]
-python3 scan_state_selectors.py "test-resources/Super Metroid (JU) [!].smc"
+python3 scan_state_selectors.py "$SMEDIT_TEST_ROM"
 ```
 
 ### `compare_doors.py`
@@ -35,11 +35,28 @@ python3 dump_room_data.py vanilla.smc 0x91F8   # Landing Site
 python3 dump_room_data.py edited.smc 0xDD58     # Mother Brain
 ```
 
-## Dependencies
+### Other diagnostics
 
-- Python 3.8+
-- No external packages (stdlib only)
-- Requires `room_mapping_complete.json` from the editor's resources
+- `scan_enemies.py <rom_path> --json` lists enemy headers.
+- `check_xor_cmds.py`, `dump_tileset_table.py`, `verify_ceres_gfx.py` and `verify_ceres_lz5.py` inspect graphics and compression.
+- `try_all_formats.py` and `verify_noninterleaved.py` are image experiments and require Pillow.
+- `dump_and_compare.py` compares the independent [Python LZ5 decoder](../../parity/lz5_oracle.py) against `CeresGfxDumpTest`. Run that test first. Kotlin and Python use `shared/build/test-output` by default.
+
+The seven graphics utilities take a positional ROM path or use `SMEDIT_TEST_ROM`.
+Use `--output-dir` to select a different comparison or image directory. The
+room tools use the editor's `room_mapping_complete.json` and the shared Python
+reader in `room_state.py`. The native pointer spans three bytes. Tileset and
+music start at offsets 3, 4 and 5.
+
+From the repository root, with Python 3.9 or later, run the synthetic checks
+without a ROM or compare the tools using a configured local fixture.
+
+```sh
+python3 -m unittest discover -s docs/code
+python3 docs/code/dump_room_data.py "$SMEDIT_TEST_ROM" 0x91F8
+./gradlew :shared:jvmTest --tests '*.CeresGfxDumpTest'
+python3 docs/code/dump_and_compare.py
+```
 
 ## Key References
 

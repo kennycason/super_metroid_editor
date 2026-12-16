@@ -52,3 +52,32 @@ and Backspace handling, clipboard copying, comment edits, undo/redo, saved raw
 overrides, and gutter row alignment at the largest font size.
 Gutter interaction tests cover clicks below EOF, missing-address rows, both
 columns, focus/selection preservation, wheel scrolling, and horizontal clipping.
+
+## Scrolling and selection
+
+The editable view lays out 64 lines at a time. Wheel motion and scrollbar drags
+change the viewport. They must preserve the selection anchor and active end in
+full source coordinates, including the direction of a selection. A click on a
+different line or explicit navigation moves the caret.
+
+Each pane uses `AsmSourcePageIndex` to look up line starts. Changing the page
+reuses that index while the immutable document is unchanged. After typing,
+the next page request rebuilds the index from the current source.
+
+`AsmEditorSelection` retains the owning page and its raw starting offset. When
+both endpoints fit on the visible page, the field uses their local offsets.
+Otherwise `AsmOffscreenInput` keeps the projected caret window available to
+native input outside the rendered range. Only the edited window is reconciled
+with raw source. `updateSourceEditChange` verifies its expected bytes before
+applying a delta. The temporary boundary can never be saved.
+
+To check a large bank, place the caret within the first line, scroll until the
+first page is gone, and type without clicking. The first line should receive
+the edit once. Undo should restore the original bytes. Repeat with Down before
+typing. The edit should land one line below the original caret in the same
+visible column, bounded by that line's length. Repeat with a selection,
+drag the thumb to the end and back, and check that the same range is selected.
+Request explicit completion after scrolling away from a partial symbol. Accept
+the suggestion and verify that it replaces the original token. Then click
+another page and verify that typing follows the click. The focused
+Compose cases live in `AsmEditorViewportTest` and require no ROM.

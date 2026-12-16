@@ -517,12 +517,7 @@ fun main() = application {
                 } else {
                     val parser = romParser
                     if (parser?.roomCatalog?.editable == true) {
-                        scope.launch {
-                            if (asmWorkspaceState.saveAllSources()) {
-                                if (editorState.project.asmWorkspace.enabled) editorState.saveProjectAsync(parser, true)
-                                else editorState.saveProject(parser)
-                            }
-                        }
+                        scope.launch { editorState.saveProjectWithSources(parser) }
                     }
                 }
                 true
@@ -1069,13 +1064,6 @@ fun main() = application {
                 }
             }
 
-            suspend fun saveAsmForExecution(): Boolean {
-                if (!editorState.project.asmWorkspace.enabled) return true
-                editorState.setProjectRomBuildMode(ProjectRomBuildMode.ASM_SOURCE)
-                if (!asmWorkspaceState.saveAllSources()) return false
-                return editorState.saveProjectAsync()
-            }
-
             fun buildAsmProject() {
                 if (leftTab == TAB_ASM && asmWorkspaceState.isLibrarySourceSelected) {
                     scope.launch { asmWorkspaceState.assembleLibraryModule(romParser) }
@@ -1083,7 +1071,7 @@ fun main() = application {
                 }
                 val parser = romParser ?: return
                 scope.launch {
-                    if (saveAsmForExecution()) {
+                    if (editorState.saveForExecution()) {
                         val succeeded = asmWorkspaceState.validateProjectBuild { onBuildOutput ->
                             editorState.buildRomPreview(parser, onBuildOutput)
                         }
@@ -1103,7 +1091,7 @@ fun main() = application {
                 asmWorkspaceState.openRomSpaceBank(bank)
                 val parser = romParser ?: return
                 scope.launch {
-                    if (saveAsmForExecution()) {
+                    if (editorState.saveForExecution()) {
                         asmWorkspaceState.buildRomPreview {
                             editorState.buildRomPreview(parser)
                         }
@@ -1113,7 +1101,7 @@ fun main() = application {
 
             fun runProjectInEmulator() {
                 scope.launch {
-                    if (!saveAsmForExecution()) return@launch
+                    if (!editorState.saveForExecution()) return@launch
                     emulatorWorkspaceState.requestRun()
                     emulatorEnabled = true
                 }
@@ -1332,14 +1320,8 @@ fun main() = application {
                                         asmWorkspaceState.saveSource()
                                         return@launch
                                     }
-                                    if (asmWorkspaceState.unsavedSourceFileIds.isNotEmpty()) {
-                                        editorState.setProjectRomBuildMode(ProjectRomBuildMode.ASM_SOURCE)
-                                    }
-                                    if (asmWorkspaceState.saveAllSources()) {
-                                        val parser = romParser
-                                        if (editorState.project.asmWorkspace.enabled) editorState.saveProjectAsync(parser, true)
-                                        else editorState.saveProject(parser)
-                                    }
+                                    val parser = romParser ?: return@launch
+                                    editorState.saveProjectWithSources(parser)
                                 }
                             },
                             enabled = romEditable || savingLibraryModule,
@@ -1354,18 +1336,20 @@ fun main() = application {
                             modifier = Modifier.defaultMinSize(minWidth = ProjectToolbarActionMinWidth),
                             contentPadding = ProjectToolbarActionPadding,
                             onClick = {
-                                romParser?.let { editorState.exportToRom(it) }
+                                val parser = romParser ?: return@Button
+                                scope.launch { editorState.exportToRomAsync(parser) }
                             },
-                            enabled = romEditable,
+                            enabled = romEditable && !editorState.romBuildInProgress && !asmWorkspaceState.busy,
                             shape = RoundedCornerShape(6.dp),
                         ) { Text("Export ROM", fontSize = fs.body, softWrap = false) }
                         Button(
                             modifier = Modifier.defaultMinSize(minWidth = ProjectToolbarActionMinWidth),
                             contentPadding = ProjectToolbarActionPadding,
                             onClick = {
-                                romParser?.let { editorState.exportToIps(it) }
+                                val parser = romParser ?: return@Button
+                                scope.launch { editorState.exportToIpsAsync(parser) }
                             },
-                            enabled = romEditable,
+                            enabled = romEditable && !editorState.romBuildInProgress && !asmWorkspaceState.busy,
                             shape = RoundedCornerShape(6.dp),
                         ) { Text("Export IPS", fontSize = fs.body, softWrap = false) }
                         Box {

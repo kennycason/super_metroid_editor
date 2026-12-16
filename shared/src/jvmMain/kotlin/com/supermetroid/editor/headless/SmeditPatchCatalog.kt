@@ -114,6 +114,18 @@ object SmeditPatchCatalog {
             .sorted()
     }
 
+    data class Support(val headlessSupported: Boolean, val supportsPatchOnly: Boolean, val requiresRom: Boolean)
+
+    fun support(patch: SmPatch, schema: SmeditConfigSchema?): Support {
+        val supported = patch.writes.isNotEmpty() ||
+            (patch.configType in supportedConfigTypes() && schema?.headlessSupported == true)
+        return Support(
+            headlessSupported = supported,
+            supportsPatchOnly = supported && (schema?.supportsPatchOnly ?: patch.writes.isNotEmpty()),
+            requiresRom = schema?.requiresRom ?: false,
+        )
+    }
+
     fun supportedConfigTypes(): Set<String> =
         setOf(
             CERES_ESCAPE_CONFIG_TYPE,

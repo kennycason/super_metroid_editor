@@ -1,5 +1,6 @@
 package com.supermetroid.editor.ui
 
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.input.TextFieldValue
@@ -19,7 +20,7 @@ class AsmSourceEditPageTest {
     fun `page isolates bounded lines and merges edits into the complete source`() {
         val source = (1..1_205).joinToString("\n") { "line $it" }
 
-        val page = asmSourceEditPage(source, requestedStartLine = 500, maxLines = 500)
+        val page = AsmSourcePageIndex().page(source, requestedStartLine = 500, maxLines = 500)
 
         assertEquals(500, page.startLine)
         assertEquals(500, page.lineCount)
@@ -38,15 +39,41 @@ class AsmSourceEditPageTest {
     @Test
     fun `last page preserves a trailing newline and accepts inserted lines`() {
         val source = "one\ntwo\nthree\n"
-        val page = asmSourceEditPage(source, requestedStartLine = 2, maxLines = 500)
+        val page = AsmSourcePageIndex().page(source, requestedStartLine = 2, maxLines = 500)
 
         assertEquals("three\n", page.text)
         assertEquals("one\ntwo\nthree\ninserted\n", page.merge(page.text + "inserted\n"))
     }
 
     @Test
+    fun `paging reuses a bank and invalidates offsets after same length edits`() {
+        val index = AsmSourcePageIndex()
+        val original = "abc\r\nd\n"
+        assertEquals("abc\r", index.page(original, 0, 1).text)
+        assertEquals(5, index.page(original, 1, 1).startOffset)
+        assertEquals("", index.page(original, 2, Int.MAX_VALUE).text)
+        val changed = "a\r\nbcd\n"
+        assertEquals(3, index.page(changed, 1, 1).startOffset)
+        assertEquals("bcd", index.page(changed, 1, 1).text)
+        assertEquals("", index.page("", 42, 64).text)
+    }
+
+    @Test
     fun `page size must be positive`() {
-        assertFailsWith<IllegalArgumentException> { asmSourceEditPage("source", 0, 0) }
+        assertFailsWith<IllegalArgumentException> { AsmSourcePageIndex().page("source", 0, 0) }
+    }
+
+    @Test
+    fun `parked selection moves between raw windows without losing direction or exposing the separator`() {
+        val bank = "first\nabc\nlast"
+        val index = AsmSourcePageIndex()
+        val selection = AsmEditorSelection(1, 6, TextFieldValue("abc", TextRange(2, 0)))
+        assertEquals(TextRange(8, 6), selection.onPage(0, bank)?.selection)
+        val left = assertNotNull(selection.navigate(Key.DirectionLeft, true, 1, bank, index))
+        assertEquals(TextRange(8, 5), left.value.selection)
+        val up = assertNotNull(selection.navigate(Key.DirectionUp, false, 1, bank, index))
+        assertEquals(TextRange.Zero, up.value.selection)
+        assertEquals(TextRange.Zero, up.navigate(Key.DirectionLeft, false, 1, bank, index)?.value?.selection)
     }
 
     @Test

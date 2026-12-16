@@ -163,6 +163,10 @@ class DesktopSmeditWorkspaceAccessTest {
         val matches = access.searchDocs("state-sensitive room music", limit = 10)
         assertTrue(matches.any { it.path == "ai/semantic_safety.md" })
 
+        assertTrue(access.searchDocs("FX", 5).any { "FX" in it.text })
+        assertEquals("project/layer2_editing_test_notes.md", access.searchDocs("L2", 1).single().path)
+        assertEquals("ai/semantic_safety.md", access.searchDocs("room runtime inspector", 1).single().path)
+        assertNull(access.readDoc("project/codebase_notes.md", 1, 10))
         val excerpt = access.readDoc("ai/semantic_safety.md", startLine = 1, maxLines = 40)
         assertTrue(excerpt?.text?.contains("State-sensitive room music") == true)
         assertNull(access.readDoc("../README.md", startLine = 1, maxLines = 20))

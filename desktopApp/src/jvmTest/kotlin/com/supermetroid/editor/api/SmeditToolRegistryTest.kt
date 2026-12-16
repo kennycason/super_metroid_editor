@@ -19,6 +19,36 @@ class SmeditToolRegistryTest {
     private val registry = SmeditToolRegistry(access)
 
     @Test
+    fun `all tool definitions fit within the provider request budget`() = kotlinx.coroutines.runBlocking<Unit> {
+        var toolBytes = 0
+        val transport = com.supermetroid.editor.ai.AiHttpTransport { _, _, _, body ->
+            val payload = Json.parseToJsonElement(checkNotNull(body)).jsonObject
+            toolBytes = payload.getValue("tools").toString().toByteArray().size
+            com.supermetroid.editor.ai.AiHttpResponse(200, """{"id":"test","output_text":"ok"}""")
+        }
+        com.supermetroid.editor.ai.OpenAiProvider(transport, "https://example.invalid/v1").createResponse(
+            apiKey = "dummy", modelId = "test", prompt = "hello", toolDefinitions = registry.definitions,
+        )
+        println("Serialized tools: $toolBytes UTF-8 bytes")
+        assertTrue(toolBytes in 1..100_000, "Unexpected tool payload size $toolBytes")
+    }
+
+    @Test
+    fun `condition tools share a bounded size recursive schema with local references`() {
+        val definitions = registry.definitions.filter { "\$defs" in it.inputSchema }
+        assertEquals(5, definitions.size)
+        definitions.forEach { tool ->
+            val schema = tool.inputSchema
+            val definition = schema.getValue("\$defs").jsonObject.getValue("roomCondition").jsonObject
+            val properties = definition.getValue("properties").jsonObject
+            val child = properties.getValue("children").jsonObject.getValue("items").jsonObject
+            assertEquals("#/\$defs/roomCondition", child.getValue("\$ref").jsonPrimitive.content)
+            assertTrue("source_door" in properties)
+            assertTrue(schema.toString().length < 5000, tool.name)
+        }
+    }
+
+    @Test
     fun `registry publishes transport neutral read and approval backed mutation schemas`() {
         assertEquals(
             setOf(

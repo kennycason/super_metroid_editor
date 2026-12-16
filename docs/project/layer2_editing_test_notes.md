@@ -1,4 +1,4 @@
-# Layer 2 Editing Test Notes
+# Layer 2 (L2) editing test notes
 
 Use these checks for room tiles and Library BG programs.
 

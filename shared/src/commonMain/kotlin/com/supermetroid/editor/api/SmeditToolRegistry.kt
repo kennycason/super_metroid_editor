@@ -2576,6 +2576,9 @@ class SmeditToolRegistry(private val access: SmeditWorkspaceAccess) {
         ) = buildJsonObject {
             put("type", "object")
             put("properties", JsonObject(properties))
+            if (properties.values.any { it["\$ref"] == JsonPrimitive(CONDITION_REF) }) {
+                put("\$defs", buildJsonObject { put("roomCondition", conditionDefinition()) })
+            }
             put("required", JsonArray(required.map(::JsonPrimitive)))
             put("additionalProperties", false)
         }
@@ -2704,9 +2707,18 @@ class SmeditToolRegistry(private val access: SmeditWorkspaceAccess) {
             })
         }
 
-        private fun stateConditionSchema(description: String, depth: Int = 0): JsonObject = buildJsonObject {
-            put("type", "object")
+        // Each tool is its own JSON Schema document. Share one recursive
+        // definition inside it, keeping argument and approval validation local.
+        private const val CONDITION_REF = "#/\$defs/roomCondition"
+
+        private fun stateConditionSchema(description: String) = buildJsonObject {
+            put("\$ref", CONDITION_REF)
             put("description", description)
+        }
+
+        private fun conditionDefinition() = buildJsonObject {
+            put("type", "object")
+            put("description", "Typed condition. At most 64 nodes and 8 levels of nesting.")
             put("properties", buildJsonObject {
                 put("kind", enumSchema("Typed condition kind.", ProjectRoomStateConditionKind.entries.filter { it.isRoomSelectorKind }.map { it.name }))
                 put("argument", integerSchema("Optional native/semantic argument word.", 0, 0xFFFF))
@@ -2726,11 +2738,7 @@ class SmeditToolRegistry(private val access: SmeditWorkspaceAccess) {
                     put("type", "array")
                     put("description", "Child trees for ALL_OF/ANY_OF; omit or use an empty list for leaf conditions.")
                     put("maxItems", 64)
-                    put("items", if (depth < 8) stateConditionSchema("Nested typed condition.", depth + 1) else buildJsonObject {
-                        put("type", "object")
-                        put("properties", buildJsonObject {})
-                        put("additionalProperties", false)
-                    })
+                    put("items", buildJsonObject { put("\$ref", CONDITION_REF) })
                 })
             })
             put("required", JsonArray(listOf("kind").map(::JsonPrimitive)))

@@ -4,7 +4,7 @@
 **See also:** `plan.md` for detailed implementation notes per feature.
 **See also:** `room_model.md` for the current state model and delivery chunks, and
 `project_format.md` for the native `.smedit` boundary.
-**Last updated:** 2026-12-14
+Updated 2026-12-16
 
 ---
 
@@ -142,8 +142,8 @@ build authority. Source/Assets expose direct layout editing, not an enable promp
 
 | # | Feature | Effort | Why |
 |---|---------|--------|-----|
-| 1 | **Room Runtime Inspector + Unified Problems** | Medium | Explain the effective state, resources, PLMs, ASM, FX, scrolls, doors, and saves for the selected room in one inspectable runtime view; aggregate actionable warnings without treating intentional one-way/orphan topology as an error. |
-| 2 | **Tileset/Metatile Composer** | Large | Define 16x16 metatiles from 4 8x8 tiles with palette/flip per sub-tile. Enables truly custom tilesets. |
+| 1 | **Explain this build** | Medium | Extend the existing Room Runtime Inspector with saved and draft ownership, target exclusions, allocated addresses and links to the editor or source. |
+| 2 | **Metatile composer follow-up** | Medium | The composer edits quadrants today. [Check shared CRE ownership](metatile_composer_test_notes.md) and document safe relocation limits. |
 | 3 | **Room JSON Import** | Small | Export done; import should create semantic project-owned rooms rather than address-keyed legacy deltas. This is also the foundation for importing rooms from other hacks into expanded ROM space. |
 | 4 | **AreaSave Expansion / Conflict UI** | Small-Medium | Save station spawn editing and cross-area moves safely allocate existing empty slots; table expansion and manual collision resolution remain. |
 
@@ -151,7 +151,7 @@ build authority. Source/Assets expose direct layout editing, not an enable promp
 
 | # | Feature | Effort | Why |
 |---|---------|--------|-----|
-| 5 | **Managed ROM Expansion / Shared Allocator** | Medium-Large | Replace independent free-space scanners with one ownership-aware registry, then extend beyond 3MB without invalid pointer or mapper assumptions. |
+| 5 | **Allocation diagnostics** | Medium | The shared allocator and 4 MiB expansion already exist. Link failed allocation requests to their owners and show the largest compatible block. |
 | 6 | **Palette Blending / FX Tint** | Medium | SNES color math register editing for transparency/blending effects. |
 | 7 | **Layer 2/BG Scrolling Hardening** | Medium | Embedded L2 editing exists; still need richer parallax mode, BG pointer, and door-dependent transfer workflows. |
 | 8 | **Generated Room Output** | Medium | Send biome/generator results into the same project-owned-room lifecycle. Dedicated static templates are deferred because Clone current state already covers the immediate workflow. |

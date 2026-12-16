@@ -437,6 +437,7 @@ internal class AsmWorkspaceState(
         get() = currentRomSha256 != null && currentRomSha256 == referenceWorkspace?.metadata?.romSha256
     val hasReferenceWorkspace: Boolean get() = referenceWorkspace != null
     val hasProjectWorkspace: Boolean get() = projectWorkspace != null
+    internal fun isBoundToProject(path: String): Boolean = boundProjectEnabled && boundProjectFilePath == path
     val projectAsmUpdateAvailable: Boolean
         get() = projectWorkspace?.baselineRevision?.let { it != baselineUpdater.targetRevision } == true
     val projectModifiedFileIds: Set<String>
