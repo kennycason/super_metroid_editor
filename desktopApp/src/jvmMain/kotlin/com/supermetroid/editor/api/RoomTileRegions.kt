@@ -19,6 +19,8 @@ internal data class RegionStamp(val id: RegionSource, val projectId: String?, va
                                 val tileset: Int, val digest: String)
 private data class Donor(val stamp: RegionStamp, val data: ByteArray)
 
+private class BlockSource(val data: ByteArray, val width: Int, val height: Int, val label: String)
+
 private fun EditorState.readDonor(parser: RomParser, id: RegionSource): Donor {
     requireIdleRoomCanvas(id.room)
     val header = requireNotNull(parser.readRoomHeader(id.room)) { "Unknown donor room." }
@@ -42,7 +44,14 @@ internal fun EditorState.checkRegionSources(parser: RomParser, stamps: List<Regi
 }
 
 /** Read each donor once. All reads precede writes, including an overlapping copy within one room. */
-internal class RoomTileRegions(editor: EditorState, parser: RomParser, input: JsonElement, private val width: Int, private val height: Int) {
+internal class RoomTileRegions(
+    editor: EditorState,
+    parser: RomParser,
+    input: JsonElement,
+    private val width: Int,
+    private val height: Int,
+    selected: SelectedBlocks? = null,
+) {
     private val donors = mutableMapOf<RegionSource, Donor>()
     val sources get() = donors.values.map { it.stamp }
     val summary = mutableListOf<String>()
@@ -65,8 +74,14 @@ internal class RoomTileRegions(editor: EditorState, parser: RomParser, input: Js
                 "regions[$i].$key is required."
             }
             val op = text("op")
-            require(op in setOf("copy", "tile", "fill")) { "Use copy, tile or fill." }
-            val layers = when (text("layers")) {
+            val attachment = if (op == "copy_selection" || op == "tile_selection")
+                requireNotNull(selected) { "Attach a preview selection to this revision first." } else null
+            require(attachment != null || op in setOf("copy", "tile", "fill")) { "Use copy, tile or fill." }
+            val plane = text("layers")
+            if (selected != null) require(selected.selection.layers == "both" || selected.selection.layers == plane) {
+                "The attached region covers ${selected.selection.layers} only. Change layers and reselect to edit another plane."
+            }
+            val layers = when (plane) {
                 "l1" -> 1..1
                 "l2" -> 2..2
                 "both" -> 1..2
@@ -84,31 +99,44 @@ internal class RoomTileRegions(editor: EditorState, parser: RomParser, input: Js
                 fields += "block_word"
                 if (1 in layers) fields += "bts"
                 null
+            } else if (attachment != null) {
+                fields += "graphics_only"
+                val bounds = attachment.selection.bounds
+                require(op != "copy_selection" || (w == bounds.width && h == bounds.height)) {
+                    "Copy the whole ${bounds.width}×${bounds.height} selection or use tile_selection."
+                }
+                val layout = attachment.layout
+                require(layout.width == width && layout.height == height) { "The selected layout has changed size." }
+                BlockSource(layout.data, layout.width, layout.height, "selection ${attachment.selection.label}")
             } else {
                 fields += listOf("source_room_id", "source_state_id", "source_x", "source_y", "graphics_only")
                 if (op == "tile") fields += listOf("source_width", "source_height")
                 val hex = text("source_room_id").trim().uppercase().removePrefix("0X").removePrefix("\$")
                 require(hex.matches(Regex("[0-9A-F]{1,4}"))) { "Invalid donor room ID." }
                 val id = RegionSource(hex.toInt(16), text("source_state_id"))
-                donors.getOrPut(id) { editor.readDonor(parser, id) }
+                val donor = donors.getOrPut(id) { editor.readDonor(parser, id) }
+                with(donor.stamp) {
+                    BlockSource(donor.data, this.width, this.height, "${id.room.toString(16).uppercase()} ${id.state} · tileset $tileset")
+                }
             }
             require((r.keys - fields).isEmpty()) { "Unexpected $op fields in region $i: ${r.keys - fields}" }
             val graphicsOnly = if ("graphics_only" !in r) false else requireNotNull(
                 (r["graphics_only"] as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull)
-            val sx = if (donor == null) 0 else number("source_x")
-            val sy = if (donor == null) 0 else number("source_y")
-            val sw = if (op == "tile") number("source_width", 1, 256) else w
-            val sh = if (op == "tile") number("source_height", 1, 256) else h
+            val bounds = attachment?.selection?.bounds
+            val sx = bounds?.x ?: if (donor == null) 0 else number("source_x")
+            val sy = bounds?.y ?: if (donor == null) 0 else number("source_y")
+            val sw = bounds?.width ?: if (op == "tile") number("source_width", 1, 256) else w
+            val sh = bounds?.height ?: if (op == "tile") number("source_height", 1, 256) else h
             val fill = if (donor == null) number("block_word", 0, 65535) else 0
             val bts = if ("bts" in r) number("bts") else null
             val source = if (donor == null) {
                 "word ${fill.toString(16).uppercase().padStart(4, '0')}" + if (1 in layers) " · BTS ${bts ?: "unchanged"}" else ""
-            } else with(donor.stamp) {
+            } else with(donor) {
                 require(sx + sw <= this.width && sy + sh <= this.height) { "Region $i exceeds donor bounds ${this.width}×${this.height}." }
                 if (2 in layers) require(embeddedLayer2StartOffset(donor.data, this.width * this.height) != null) {
                     "Donor has no embedded Layer 2. A library background is a separate resource."
                 }
-                "${id.room.toString(16).uppercase()} ${id.state} ($sx,$sy) $sw×$sh · tileset $tileset" +
+                (if (attachment == null) "$label ($sx,$sy) $sw×$sh" else label) +
                     if (1 !in layers) "" else if (graphicsOnly) " · graphics only" else " · includes collision and BTS"
             }
             summary += "$op ${text("layers")} · $source → ($x,$y) $w×$h"
@@ -123,13 +151,13 @@ internal class RoomTileRegions(editor: EditorState, parser: RomParser, input: Js
                     val u = sx + dx % sw
                     val v = sy + dy % sh
                     val word = if (donor == null) fill else requireNotNull(levelWordAt(
-                        donor.data, u, v, layer, donor.stamp.width, donor.stamp.height))
+                        donor.data, u, v, layer, donor.width, donor.height))
                     output[offset] = word.toByte()
                     output[offset + 1] = if (graphicsOnly && layer == 1)
                         ((output[offset + 1].toInt() and 0xF0) or ((word ushr 8) and 15)).toByte()
                     else (word ushr 8).toByte()
                     if (layer == 1 && !graphicsOnly) {
-                        val value = if (donor == null) bts else requireNotNull(levelBtsAt(donor.data, u, v, donor.stamp.width))
+                        val value = if (donor == null) bts else requireNotNull(levelBtsAt(donor.data, u, v, donor.width))
                         if (value != null) output[btsStart + index] = value.toByte()
                     }
                 }

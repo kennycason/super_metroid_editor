@@ -2723,13 +2723,26 @@ class SmeditToolRegistry(private val access: SmeditWorkspaceAccess) {
             "state_id" to stringSchema("Stable donor state ID."),
         ), listOf("room_id", "state_id"))
 
-        private fun roomRegionsSchema() = buildJsonObject {
+        const val EDIT_DRAFT_REGIONS = "edit_draft_regions"
+
+        /** Supplied by the desktop only during a draft revision. Never part of the ordinary tool list. */
+        fun draftRegionsTool(attached: Boolean) = SmeditToolDefinition(
+            name = EDIT_DRAFT_REGIONS,
+            description = "Apply ordered region edits to the current pending draft. Keep everything else. Requires approval." +
+                if (attached) " copy_selection and tile_selection read the attached rectangle locally. Omit all source_* fields for these operations. For copy_selection match the exact selection size." else "",
+            inputSchema = objectSchema(mapOf("regions" to roomRegionsSchema(attached)), listOf("regions")),
+            effect = SmeditToolEffect.MUTATION,
+        )
+
+        private fun roomRegionsSchema(attached: Boolean = false) = buildJsonObject {
             put("type", "array")
             put("minItems", 1)
             put("maxItems", 32)
             put("description", "Ordered rectangles in zero-based blocks. Last write wins. Donors are frozen before any writes. Up to 65536 block-layer writes. L1 includes collision and BTS unless graphics_only. L2 is embedded only. No objects or door connections.")
             put("items", objectSchema(mapOf(
-                "op" to enumSchema("Copy once, tile a repeating rectangle or fill with a word.", listOf("copy", "tile", "fill")),
+                "op" to enumSchema("Copy once, tile a repeating rectangle or fill with a word.",
+                    if (attached) listOf("copy_selection", "tile_selection", "copy", "tile", "fill")
+                    else listOf("copy", "tile", "fill")),
                 "layers" to enumSchema("Layers to edit.", listOf("l1", "l2", "both")),
                 "x" to integerSchema("Destination left.", 0, 255),
                 "y" to integerSchema("Destination top.", 0, 255),

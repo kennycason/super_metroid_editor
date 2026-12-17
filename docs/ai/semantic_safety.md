@@ -500,13 +500,14 @@ and layout bytes stay out of the provider payload and conversation store.
 Door-dependent library programs use the renderer’s default variant. Compare
 actual entrances and effects in the editor or emulator.
 
-**Revise** authorizes one complete replacement request with the same tool.
+Until the first selection edit, **Revise** without an attachment authorizes
+one complete replacement request with the same tool.
 Keep the target room and state scope for tile edits and the source room and
 state for clones. In a `create_room` revision include every region and
 background choice to retain. The draft has no live address. Read tools
 continue to inspect the project as it was before the draft.
 
-SMEDIT supplies the previous tool arguments as user-level data up to 16,384
+For a full replacement, SMEDIT supplies the previous arguments up to 16,384
 characters. For larger requests, consult the prior tool call or ask for
 clarification. The desktop rechecks the original plan before planning a
 replacement, checks both snapshots again after the provider reply and swaps
@@ -514,6 +515,38 @@ the pending ID only on success. Stale IDs cannot approve the replacement.
 Invalid calls, cancellation, timeouts and provider failures preserve the
 original proposal. Approval still checks current revisions. Only approval
 affects the project and AI undo history.
+
+### Revise a selected region
+
+When SMEDIT offers `edit_draft_regions`, send one `regions` array describing
+only the changes. The pending draft fixes the destination room, dimensions
+and state scope. Never replay earlier regions or supply a plan ID. Read tools
+still see the live project. The attachment names a single frozen state and
+view, including the original layout when the user selects **Before**. An
+`all_states` proposal writes the chosen pattern across all target layouts.
+
+For a terrain selection 4 blocks wide and 2 high beginning at (8, 12) in an
+80-block-wide draft, “repeat this to the right edge” can use this request.
+
+```json
+{"regions":[{"op":"tile_selection","layers":"l1","x":8,"y":12,"width":72,"height":2}]}
+```
+
+- `copy_selection` copies once at the exact selection size. `tile_selection`
+  repeats the selection within the destination, including partial repeats at
+  the edges. Omit all `source_*` fields for either operation.
+- For a fill or external copy into the selection, use its destination bounds.
+  Keep every write within the attached layers. Combined includes embedded L2
+  only when the preview shows it. Library background programs cannot be tiled
+  as blocks. L1 copies include collision and BTS unless `graphics_only` is true.
+- All reads use the frozen sources. Writes run in order, including overlaps.
+  Keep to 32 regions and 65,536 block-layer writes per request across layouts.
+  Normal bounds, door, donor and stale-plan checks still apply.
+- A selection lasts one turn. Later revisions retain the latest layout and
+  offer `fill`, `copy` and `tile` without a new attachment. Request a new selection
+  for further local copies. The attachment adds only coordinates, dimensions,
+  state, view, layers and tileset to the user prompt. The conversation stores
+  the user's message and approval summaries, which can include coordinates.
 
 ## Context hierarchy
 

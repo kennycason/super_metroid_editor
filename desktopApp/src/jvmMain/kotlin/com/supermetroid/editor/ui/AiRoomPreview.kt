@@ -2,6 +2,9 @@ package com.supermetroid.editor.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
@@ -20,6 +23,8 @@ import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.toComposeImageBitmap
+import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
@@ -30,6 +35,9 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.supermetroid.editor.api.DraftRectangle
+import com.supermetroid.editor.api.DraftSelection
+import com.supermetroid.editor.api.selectableLayers
 import com.supermetroid.editor.api.RoomDraftAccess
 import com.supermetroid.editor.api.SmeditMutationPlan
 import com.supermetroid.editor.api.previewStates
@@ -40,7 +48,12 @@ import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun AiRoomPreview(plan: SmeditMutationPlan, access: RoomDraftAccess) {
+internal fun AiRoomPreview(
+    plan: SmeditMutationPlan,
+    access: RoomDraftAccess,
+    attachEnabled: Boolean,
+    onAttach: (DraftSelection) -> Unit,
+) {
     val fs = LocalEditorTheme.current.fontSize.value
     val states = plan.previewStates
     var stateId by remember(plan.id) { mutableStateOf(states.first()) }
@@ -105,7 +118,15 @@ internal fun AiRoomPreview(plan: SmeditMutationPlan, access: RoomDraftAccess) {
             val description = "${if (before) "Before" else "Proposed"} · $stateId · ${layer.label}"
             val viewport = if (large) Modifier.weight(1f) else Modifier.height(180.dp)
             Box(viewport.fillMaxWidth().background(Color(0xff10131a)).clipToBounds(), contentAlignment = Alignment.Center) {
-                key(draft) { DraftCanvas(image, layout, marks, description, large) }
+                key(draft) {
+                    val editable = large && (plan.roomCreation != null || plan.roomTiles != null)
+                    val layers = if (editable) layout.selectableLayers(layer) else null
+                    DraftCanvas(image, layout, marks, description, large, layers, attachEnabled) { bounds ->
+                        onAttach(DraftSelection(plan.id, stateId, before, layer, bounds, layout.width,
+                            layout.height, layout.room.tileset, requireNotNull(layers)))
+                        expanded = false
+                    }
+                }
                 when {
                     problem != null -> Text("Preview unavailable. $problem", Modifier.padding(12.dp),
                         color = Color.White, fontSize = fs.detail)
@@ -122,7 +143,13 @@ internal fun AiRoomPreview(plan: SmeditMutationPlan, access: RoomDraftAccess) {
             }
             Text(details.joinToString("  ·  "), fontSize = fs.detail, fontWeight = FontWeight.SemiBold)
             if (large) {
-                Text("${layout.width} × ${layout.height} blocks · Layout only. Objects, enemies and effects are hidden.",
+                val note = when {
+                    plan.roomRestore != null -> "Restore previews are read-only."
+                    layout.selectableLayers(layer) == null -> "Only terrain and embedded L2 blocks can be attached."
+                    plan.roomTiles?.stateScope == "all_states" -> "The selected state supplies the blocks. Edits apply to all states."
+                    else -> "Layout only. Objects, enemies and effects are hidden."
+                }
+                Text("${layout.width} × ${layout.height} blocks · $note",
                     fontSize = fs.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
@@ -167,29 +194,67 @@ internal class DraftViewport(view: IntSize, val columns: Int, val rows: Int, zoo
         val x = position.x - origin.x
         val y = position.y - origin.y
         if (x < 0 || x >= size.width || y < 0 || y >= size.height) return null
-        return (y / cell.height).toInt() * columns + (x / cell.width).toInt()
+        return nearestBlock(position)
+    }
+
+    fun nearestBlock(position: Offset): Int {
+        val column = ((position.x - origin.x) / cell.width).toInt().coerceIn(0, columns - 1)
+        val row = ((position.y - origin.y) / cell.height).toInt().coerceIn(0, rows - 1)
+        return row * columns + column
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun DraftCanvas(image: ImageBitmap?, layout: DraftLayout, changes: List<Int>, description: String, expanded: Boolean) {
+private fun DraftCanvas(
+    image: ImageBitmap?,
+    layout: DraftLayout,
+    changes: List<Int>,
+    description: String,
+    expanded: Boolean,
+    layers: String?,
+    attachEnabled: Boolean,
+    onAttach: (DraftRectangle) -> Unit,
+) {
     var zoom by remember { mutableStateOf(1f) }
     var pan by remember { mutableStateOf(Offset.Zero) }
-    var selected by remember { mutableStateOf<Int?>(null) }
+    var panMode by remember { mutableStateOf(false) }
+    var selected by remember(image) { mutableStateOf<Int?>(null) }
+    var rectangle by remember(image) { mutableStateOf<DraftRectangle?>(null) }
     if (image == null) return
     val fs = LocalEditorTheme.current.fontSize.value
     fun viewport(size: IntSize, offset: Offset = pan) = DraftViewport(size, layout.width, layout.height, zoom, offset)
     Column(Modifier.fillMaxSize()) {
-        val inspect = if (!expanded) Modifier else Modifier.pointerInput(image, zoom) {
-            detectTapGestures { position -> selected = viewport(size).blockAt(position) }
-        }
-        val drag = if (!expanded || zoom == 1f) Modifier else Modifier.pointerInput(zoom, image) {
-            detectDragGestures { change, delta ->
-                change.consume()
-                pan = viewport(size, pan + delta).centerOffset
+        val gestures = when {
+            !expanded -> Modifier
+            layers != null && !panMode -> Modifier.pointerInput(image, zoom, panMode) {
+                awaitEachGesture {
+                    val down = awaitFirstDown()
+                    if (down.type == PointerType.Mouse && !currentEvent.buttons.isPrimaryPressed) return@awaitEachGesture
+                    val bounds = viewport(size)
+                    val anchor = bounds.blockAt(down.position) ?: return@awaitEachGesture
+                    down.consume()
+                    fun select(end: Int) {
+                        selected = end
+                        rectangle = DraftRectangle.between(anchor, end, layout.width)
+                    }
+                    select(anchor)
+                    drag(down.id) { change ->
+                        change.consume()
+                        select(bounds.nearestBlock(change.position))
+                    }
+                }
+            }
+            else -> Modifier.pointerInput(image, zoom, panMode) {
+                detectTapGestures { position -> selected = viewport(size).blockAt(position) }
+            }.pointerInput(image, zoom) {
+                if (zoom > 1f) detectDragGestures { change, delta ->
+                    change.consume()
+                    pan = viewport(size, pan + delta).centerOffset
+                }
             }
         }
-        Canvas(Modifier.weight(1f).fillMaxWidth().clipToBounds().then(inspect).then(drag)
+        Canvas(Modifier.weight(1f).fillMaxWidth().clipToBounds().then(gestures)
             .testTag("ai-preview-image").semantics { contentDescription = description }) {
             val bounds = viewport(IntSize(size.width.roundToInt(), size.height.roundToInt()))
             drawImage(image, dstOffset = bounds.origin, dstSize = bounds.size, filterQuality = FilterQuality.None)
@@ -199,7 +264,14 @@ private fun DraftCanvas(image: ImageBitmap?, layout: DraftLayout, changes: List<
                 drawRect(tint.copy(alpha = 0.20f), corner, bounds.cell)
                 drawRect(tint, corner, bounds.cell, style = Stroke(width = 1f))
             }
-            selected?.let {
+            val area = rectangle
+            if (area != null) {
+                val corner = bounds.corner(area.y * layout.width + area.x)
+                val extent = Size(bounds.cell.width * area.width, bounds.cell.height * area.height)
+                drawRect(Color.Cyan.copy(alpha = 0.18f), corner, extent)
+                drawRect(Color.Black, corner, extent, style = Stroke(width = 4f))
+                drawRect(Color.Cyan, corner, extent, style = Stroke(width = 2f))
+            } else selected?.let {
                 drawRect(Color.Black, bounds.corner(it), bounds.cell, style = Stroke(width = 4f))
                 drawRect(Color.Cyan, bounds.corner(it), bounds.cell, style = Stroke(width = 2f))
             }
@@ -207,14 +279,34 @@ private fun DraftCanvas(image: ImageBitmap?, layout: DraftLayout, changes: List<
         if (expanded) {
             Surface(Modifier.fillMaxWidth()) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(selected?.let(layout::describeBlock) ?: "Click a block to inspect its coordinates and values",
-                        fontSize = fs.detail, modifier = Modifier.padding(top = 4.dp))
-                    Row(horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                    val hint = if (layers == null || panMode) "Click a block to inspect its coordinates and values"
+                        else "Click to inspect a block or drag to select a rectangle"
+                    Text(selected?.let(layout::describeBlock) ?: hint, fontSize = fs.detail,
+                        modifier = Modifier.padding(top = 4.dp).horizontalScroll(rememberScrollState()))
+                    Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (layers != null) {
+                            FilterChip(!panMode, { panMode = false }, { Text("Select", fontSize = fs.detail) })
+                            FilterChip(panMode, { panMode = true }, { Text("Pan", fontSize = fs.detail) })
+                        }
                         TextButton(onClick = { zoom = 1f; pan = Offset.Zero }) { Text("Fit") }
                         TextButton(onClick = { zoom /= 2; pan = Offset.Zero }, enabled = zoom > 1f) { Text("−") }
                         Text("${zoom.toInt()}×", fontSize = fs.detail)
                         TextButton(onClick = { zoom *= 2; pan *= 2f }, enabled = zoom < 16f) { Text("+") }
-                        Text("Drag to pan", fontSize = fs.detail)
+                        if (layers == null || panMode) Text("Drag to pan", fontSize = fs.detail)
+                    }
+                    if (layers != null) {
+                        val area = rectangle
+                        Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(layers.uppercase() + (area?.let { " · ${it.label}" } ?: ""), fontSize = fs.detail)
+                            TextButton(onClick = { rectangle = null; selected = null }, enabled = area != null) {
+                                Text("Clear", fontSize = fs.detail)
+                            }
+                            Button(onClick = { area?.let(onAttach) }, enabled = attachEnabled && area != null) {
+                                Text("Attach selection", fontSize = fs.body)
+                            }
+                        }
                     }
                 }
             }

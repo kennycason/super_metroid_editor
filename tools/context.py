@@ -47,8 +47,11 @@ EXTRA = {
         "RoomDraftAccess.kt@interface RoomDraftAccess|SmeditMutationController.kt@fun checkRoomDraft|"
         "SmeditMutationController.kt@override fun roomDraft|AiRoomDraft.kt@class DraftChanges|"
         "AiRoomDraft.kt@class AiRoomDraft|AiRoomPreview.kt@fun AiRoomPreview|"
-        "AiWorkspace.kt@fun requestRoomChanges|RoomRevisionTurn.kt@class RoomRevisionTurn|"
-        "SmeditMutationController.kt@override fun reviseRoom|AiWorkspace.kt@candidate.publish()|"
+        "AiRoomPreview.kt@class DraftViewport|DraftSelection.kt@class DraftSelection|"
+        "AiWorkspace.kt@fun attachSelection|AiWorkspace.kt@fun requestRoomChanges|RoomRevisionTurn.kt@class RoomRevisionTurn|"
+        "SmeditToolRegistry.kt@fun draftRegionsTool|RoomTileRegions.kt@class RoomTileRegions|"
+        "SmeditMutationController.kt@override fun reviseRoom|SmeditMutationController.kt@fun reviseDraftRegions|"
+        "AiWorkspace.kt@candidate.publish()|"
         "SmeditMutationController.kt@override fun approve",
         "docs/ai/README.md docs/ai/semantic_safety.md",
         "AiRoomDraftTest AiWorkspaceMutationTest SmeditMutationControllerTest"),

@@ -94,8 +94,9 @@ links when the matching editor surface is available.
 
 Try “Create a 5×5-screen Brinstar room with Parlor’s tileset and library
 background. Add a floor and two platforms.” Open **Expand** on the approval
-card, zoom in, drag to pan and click a block to see its zero-based coordinates
-and hexadecimal tile values. Each screen spans 16×16 blocks.
+card and click a block to see its zero-based coordinates and hexadecimal
+tile values. Zoom in and use **Pan** to move around the layout. Each screen
+spans 16×16 blocks.
 
 For edits to existing layouts, choose an affected state and switch between
 **Before** and **After**. **Highlight** marks changed blocks, including
@@ -110,6 +111,31 @@ keep both platforms.” Review the replacement before approving it. To ask a
 question without requesting a replacement, use the regular composer.
 Layout resets also have a preview. To change a reset, reject it and request a
 different scope.
+
+### Use a selection in a revision
+
+1. In **Expand**, choose a state and layer. For an existing room, **Before**
+   supplies the original blocks and **After** supplies the proposed ones.
+2. Choose **Select** and drag across the blocks you want. Both corners count.
+   A click selects one block. The cyan outline shows the rectangle. Check the
+   layer and size, then choose **Attach selection**.
+3. In the composer, try “Repeat this strip to the right edge at the same
+   height” or “Copy this platform four blocks higher, keeping the original.”
+   Check the state scope. In an all-states proposal the selected state supplies
+   the blocks for every destination state.
+4. Choose **Revise draft** and inspect the result. **Remove** detaches the
+   rectangle while keeping your text. **Cancel revision** exits revision mode.
+
+The attachment lasts for one request. The provider receives the rectangle,
+state, view, layers, room dimensions and tileset. SMEDIT reads the blocks
+locally, including for a new room that has no address yet. **Combined** selects
+both planes when the background is embedded. With a library background it
+selects terrain only. Library backgrounds are separate assets.
+
+After a successful selection edit, **Revise** keeps the current draft and
+accepts further tile regions. Attach a fresh rectangle to copy from the
+updated draft. To change the room size, tileset or clone source at that point,
+reject the proposal and request a new one.
 
 ## Approval and recovery
 
@@ -164,8 +190,10 @@ Before publishing a build with AI changes:
 4. Stage a tile fill. Compare the preview with the active room, then revise
    the rectangle. Confirm the previous card is marked **Replaced draft**.
 5. Reject it and verify the room and undo history are unchanged.
-6. Stage and revise another fill. Approve once and confirm a single AI Undo
-   restores the original layout. Redo should restore the final proposal.
+6. Stage another fill. In **Expand**, drag across the pattern and attach it.
+   Ask for a horizontal repeat. Check that the fill and repeat both appear.
+   Approve once and confirm a single AI Undo restores the original layout.
+   Redo should restore the final proposal.
 7. Start a new conversation, reopen the previous conversation, and restart the
    app to verify local history and model selection.
 8. Run project validation and build/playtest the resulting project separately.

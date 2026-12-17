@@ -6,7 +6,7 @@ import kotlinx.serialization.json.JsonObject
 /** Desktop-only, ephemeral access. Neither layouts nor render buffers belong in the chat DTOs. */
 internal interface RoomDraftAccess {
     fun roomDraft(planId: String, stateId: String): AiRoomDraft
-    fun reviseRoom(planId: String, tool: String, arguments: JsonObject): RoomRevision
+    fun reviseRoom(planId: String, tool: String, arguments: JsonObject, selection: DraftSelection? = null): RoomRevision
 }
 
 /** Publish only after the entire provider turn succeeds, including the reply after the tool call. */

@@ -33,6 +33,8 @@ import com.supermetroid.editor.rom.ensureStateManifest
 import com.supermetroid.editor.rom.projectRoomStateCondition
 import com.supermetroid.editor.asm.objectSourceTestRom
 import com.supermetroid.editor.ui.DraftLayer
+import com.supermetroid.editor.ui.DraftLayout
+import com.supermetroid.editor.ui.levelWordAt
 import com.supermetroid.editor.ui.EditorState
 import com.supermetroid.editor.ui.MusicAiSupport
 import com.supermetroid.editor.ui.MusicEditConversion
@@ -50,6 +52,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -1000,9 +1003,17 @@ class SmeditMutationControllerTest {
         assertNull(draft.before)
         assertEquals(nativeState.tileset, draft.after.room.tileset)
         assertTrue(editor.project.newRooms.isEmpty())
-        controller.approve(planning.plan!!.id)
+        val revision = controller.reviseRoom(planning.plan!!.id, SmeditToolRegistry.EDIT_DRAFT_REGIONS, regionArgs(
+            """{"op":"fill","layers":"l1","x":0,"y":0,"width":1,"height":1,"block_word":32790,"bts":4}"""
+        ), draft.after.select(planning.plan!!.id, DraftRectangle(0, 0, 1, 1)))
+        revision.publish()
+        val updated = revision.planning.plan!!
+        assertEquals(preview, updated.roomCreation)
+        val finalDraft = controller.roomDraft(updated.id, "state-1")
+        assertEquals(32790, levelWord(finalDraft.after.data, 0, 0))
+        controller.approve(updated.id)
         val clone = editor.project.newRooms.single()
-        assertContentEquals(java.util.Base64.getDecoder().decode(clone.initialState.levelDataBase64), draft.after.data)
+        assertContentEquals(java.util.Base64.getDecoder().decode(clone.initialState.levelDataBase64), finalDraft.after.data)
         assertEquals(0x24, clone.initialState.musicData)
         assertEquals(3, clone.initialState.musicTrack)
         assertEquals(preview.copiedDoorCount, clone.doors.size)
@@ -2218,10 +2229,19 @@ class SmeditMutationControllerTest {
         val draft = controller.roomDraft(first, "state-1")
         assertEquals(3, draft.changes.embeddedCount)
         assertEquals(listOf(34, 36, 38), draft.changes.visible(DraftLayer.BACKGROUND, draft.after))
+        val background = draft.after.select(first, DraftRectangle(2, 2, 1, 1), DraftLayer.BACKGROUND)
+        val revision = controller.reviseRoom(first, SmeditToolRegistry.EDIT_DRAFT_REGIONS, regionArgs(
+            """{"op":"tile_selection","layers":"l2","x":0,"y":4,"width":16,"height":1}"""
+        ), background)
+        revision.publish()
+        val updated = revision.planning.plan!!.id
+        val after = controller.roomDraft(updated, "state-1")
+        assertEquals(19, after.changes.embeddedCount)
+        assertEquals(draft.changes.terrainCount, after.changes.terrainCount)
         paint(0x8112)
-        assertFails { controller.roomDraft(first, "state-1") }
-        assertContains(assertFails { controller.approve(first) }.message.orEmpty(), "source layout changed")
-        controller.reject(first)
+        assertFails { controller.roomDraft(updated, "state-1") }
+        assertContains(assertFails { controller.approve(updated) }.message.orEmpty(), "source layout changed")
+        controller.reject(updated)
         load(target.previewRoomId)
         val original = editor.readBlockWord(6, 2)
         assertEquals(0, editor.readLayer2BlockWord(6, 2))
@@ -2236,6 +2256,106 @@ class SmeditMutationControllerTest {
         assertFails { controller.redo() }
         load(target.previewRoomId)
         assertEquals(original, editor.readBlockWord(6, 2))
+    }
+
+    private fun DraftLayout.select(
+        id: String, bounds: DraftRectangle, layer: DraftLayer = DraftLayer.TERRAIN, before: Boolean = false,
+    ) = DraftSelection(id, "state-1", before, layer, bounds, width, height, room.tileset, requireNotNull(selectableLayers(layer)))
+
+    private fun regionArgs(commands: String) = Json.parseToJsonElement("""{"regions":[$commands]}""").jsonObject
+
+    @Test
+    fun `room draft all-state repeat reads only the selected state and preserves earlier state differences`() {
+        val editor = editor()
+        val parser = RomParser(roomTileTestRom())
+        val room = editor.project.getOrCreateRoom(0x91F8)
+        val local = EditOperation("State two", listOf(TileEdit(0, 0, 0x8003, 0x8123, 0, 17)))
+        room.ensureStateManifest(parser).last().operations += local
+        val controller = DesktopSmeditMutationController(editor, FakeWorkspace(), parser = { parser })
+        val first = controller.plan("set_room_tiles", Json.parseToJsonElement("""
+            {"room_id":"91F8","state_scope":"all_states","tile_edits":[{"x":1,"y":0,"bts":7}]}
+        """).jsonObject).plan!!
+        val secondState = controller.roomDraft(first.id, "state-2").after
+        val donor = secondState.select(first.id, DraftRectangle(0, 0, 2, 1)).copy(stateId = "state-2")
+        val revision = controller.reviseRoom(first.id, "edit_draft_regions", regionArgs(
+            """{"op":"tile_selection","layers":"l1","x":0,"y":1,"width":16,"height":1}"""
+        ), donor)
+        revision.publish()
+        val updated = assertNotNull(revision.planning.plan)
+        assertEquals(listOf("state-1", "state-2"), updated.previewStates)
+        for (id in updated.previewStates) {
+            val data = controller.roomDraft(updated.id, id).after.data
+            assertEquals(if (id == "state-2") 17 else 0, levelBts(data, 0, 0))
+            assertEquals(7, levelBts(data, 1, 0))
+            assertEquals(0x8123, levelWord(data, 14, 1))
+            assertEquals(17, levelBts(data, 14, 1))
+            assertEquals(7, levelBts(data, 15, 1))
+        }
+        controller.approve(updated.id)
+        controller.undo()
+        assertEquals(listOf(local), editor.project.rooms.getValue("91F8").states.last().operations.toList())
+        assertFalse(controller.canUndo)
+    }
+
+    @Test
+    fun `room draft selection uses frozen before and proposed blocks and refuses stale or malformed inputs`() {
+        val editor = editor()
+        val parser = RomParser(roomTileTestRom())
+        val controller = DesktopSmeditMutationController(editor, FakeWorkspace(), parser = { parser })
+        val initial = controller.plan("set_room_tiles", Json.parseToJsonElement("""
+            {"room_id":"91F8","state_scope":"single_state","state_id":"state-1","tile_edits":[
+            {"x":0,"y":0,"block_word":291,"bts":33},{"x":1,"y":0,"block_word":292,"bts":34}]}
+        """).jsonObject).plan!!
+        val tool = SmeditToolRegistry.EDIT_DRAFT_REGIONS
+        val draft = controller.roomDraft(initial.id, "state-1")
+        val selection = draft.after.select(initial.id, DraftRectangle(0, 0, 2, 1))
+        val copy = """{"op":"copy_selection","layers":"l1","x":1,"y":0,"width":2,"height":1}"""
+        fun invalid(value: DraftSelection? = selection, command: String = copy) {
+            val result = controller.reviseRoom(initial.id, tool, regionArgs(command), value)
+            assertTrue(result.planning.result.isError, result.planning.result.output.toString())
+            assertNull(result.planning.plan)
+        }
+        invalid(null)
+        invalid(selection.copy(planId = "stale"))
+        invalid(selection.copy(stateId = "state-2"))
+        invalid(selection.copy(tileset = 100))
+        invalid(selection.copy(columns = 32))
+        invalid(selection.copy(bounds = DraftRectangle(15, 15, 2, 2)))
+        invalid(selection.copy(layer = DraftLayer.BACKGROUND))
+        invalid(selection.copy(layers = "both"))
+        invalid(command = copy.replace("l1", "l2"))
+        invalid(command = copy.replace("}", ""","source_x":0}"""))
+        invalid(command = copy.replace("2,", "3,"))
+        invalid(command = copy.replace("2,", "17,").replace("copy_selection", "tile_selection"))
+        invalid(command = """{"op":"fill","layers":"l1","x":2,"y":2,"width":1,"height":1,"block_word":36864,"bts":127}""")
+        val override = JsonObject(regionArgs(copy) + ("room_id" to JsonPrimitive("92FD")))
+        assertTrue(controller.reviseRoom(initial.id, tool, override, selection).planning.result.isError)
+        val graphics = """{"op":"copy_selection","layers":"l1","x":4,"y":0,"width":2,"height":1,"graphics_only":true}"""
+        val staged = controller.reviseRoom(initial.id, tool, regionArgs("$copy,$graphics"), selection)
+        val next = assertNotNull(staged.planning.plan, staged.planning.result.output.toString())
+        assertEquals(listOf("state-1"), next.roomTiles!!.forkedStateIds)
+        staged.publish()
+        val revised = controller.roomDraft(next.id, "state-1")
+        val blocks = revised.after.data
+        assertEquals(listOf(291, 291, 292, 0x8003, 0x8123, 0x8124), (0..5).map { levelWord(blocks, it, 0) })
+        assertEquals(listOf(33, 33, 34, 0, 0, 0), (0..5).map { levelBts(blocks, it, 0) })
+        assertTrue(controller.reviseRoom(next.id, tool, regionArgs(copy), selection).planning.result.isError)
+        val before = revised.before!!.select(next.id, selection.bounds, before = true)
+        val restore = controller.reviseRoom(next.id, tool, regionArgs(copy), before)
+        restore.publish()
+        val last = restore.planning.plan!!.id
+        val restored = controller.roomDraft(last, "state-1").after.data
+        assertEquals(listOf(33, 0, 0), (0..2).map { levelBts(restored, it, 0) })
+        assertEquals(0x8003, levelWord(restored, 2, 0))
+        assertEquals(0x8123, levelWord(restored, 4, 0))
+        assertTrue(editor.project.rooms.isEmpty())
+        controller.approve(last)
+        val room = editor.project.rooms.getValue("91F8")
+        assertContentEquals(restored, editor.effectiveLevelDataForAi(room, room.states.first(), parser))
+        assertContentEquals(draft.before!!.data, editor.effectiveLevelDataForAi(room, room.states.last(), parser))
+        controller.undo()
+        assertTrue(editor.project.rooms.isEmpty())
+        assertFalse(controller.canUndo)
     }
 
     @Test
@@ -2389,11 +2509,24 @@ class SmeditMutationControllerTest {
         assertNull(draft.before)
         assertTrue(draft.after.embedded)
         assertEquals(1280, draft.render(draft.after, DraftLayer.COMBINED).width)
+        val area = draft.after.select(id, DraftRectangle(0, 78, 3, 2), DraftLayer.COMBINED)
+        assertEquals("both", area.layers)
+        val args = regionArgs("""{"op":"tile_selection","layers":"both","x":0,"y":40,"width":80,"height":2}""")
+        assertTrue(controller.reviseRoom(id, "edit_draft_regions", args, area.copy(before = true)).planning.result.isError)
+        val revision = controller.reviseRoom(id, "edit_draft_regions", args, area)
+        revision.publish()
+        val updated = revision.planning.plan!!
+        assertEquals(staged.plan!!.roomCreation, updated.roomCreation)
+        val after = controller.roomDraft(updated.id, "state-1").after
         assertTrue(editor.project.newRooms.isEmpty())
-        controller.approve(id)
+        controller.approve(updated.id)
         val room = editor.project.newRooms.single()
         val data = java.util.Base64.getDecoder().decode(room.initialState.levelDataBase64)
-        assertContentEquals(draft.after.data, data)
+        assertContentEquals(after.data, data)
+        for (x in 0 until 80) for (dy in 0..1) for (layer in 1..2) {
+            assertEquals(levelWordAt(draft.after.data, x % 3, 78 + dy, layer, 80, 80),
+                levelWordAt(data, x, 40 + dy, layer, 80, 80))
+        }
         fun word(x: Int, y: Int, layer: Int) = com.supermetroid.editor.ui.levelWordAt(data, x, y, layer, 80, 80)
         assertNotNull(word(0, 0, 2))
         assertEquals(word(0, 0, 2), word(64, 64, 2))
@@ -2436,7 +2569,18 @@ class SmeditMutationControllerTest {
         assertFalse(embedded.contentEquals(library))
         assertContentEquals(embedded, draft.render(draft.before!!, DraftLayer.BACKGROUND).getRGB(0, 0, 256, 256, null, 0, 256))
         assertEquals(0, pointer())
-        controller.approve(plan.plan!!.id)
+        assertNull(draft.after.selectableLayers(DraftLayer.BACKGROUND))
+        assertEquals("l1", draft.after.selectableLayers(DraftLayer.COMBINED))
+        val area = draft.after.select(plan.plan!!.id, DraftRectangle(0, 1, 1, 1), DraftLayer.EMBEDDED)
+        val revision = controller.reviseRoom(plan.plan!!.id, "edit_draft_regions", regionArgs(
+            """{"op":"fill","layers":"l2","x":0,"y":1,"width":1,"height":1,"block_word":19}"""
+        ), area)
+        revision.publish()
+        val updated = revision.planning.plan!!.id
+        val current = controller.roomDraft(updated, "state-1")
+        assertEquals(donor.bgDataPtr, current.after.room.bgDataPtr)
+        assertEquals(1, current.changes.embeddedCount)
+        controller.approve(updated)
         assertEquals(donor.bgDataPtr, pointer())
         assertEquals(before.copy(reusableLibraryBackground = true), inspect(id))
         controller.undo()
