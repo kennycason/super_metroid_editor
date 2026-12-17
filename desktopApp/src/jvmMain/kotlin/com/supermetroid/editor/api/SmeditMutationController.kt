@@ -76,6 +76,8 @@ import com.supermetroid.editor.asm.AsmWorkspaceState
 import com.supermetroid.editor.asm.normalizeProjectModuleName
 import com.supermetroid.editor.ui.suggestRoomPosition
 import com.supermetroid.editor.ui.resolveRoomDoors
+import com.supermetroid.editor.ui.AiRoomDraft
+import com.supermetroid.editor.ui.draftLayout
 import com.supermetroid.editor.ui.EditorState
 import com.supermetroid.editor.ui.NewRoomCreationRequest
 import com.supermetroid.editor.ui.AiPaletteMutation
@@ -420,7 +422,7 @@ internal class DesktopSmeditMutationController(
     private val workspaceRebuilt: (RomParser) -> Unit = {},
     private val asmWorkspaceState: AsmWorkspaceState? = null,
     private val parser: () -> RomParser? = { editorState.roomSourceParser },
-) : SmeditMutationController {
+) : SmeditMutationController, RoomDraftAccess {
     private sealed interface PendingPlan {
         val presentation: SmeditMutationPlan
         val projectId: String
@@ -672,7 +674,7 @@ internal class DesktopSmeditMutationController(
         override val projectId: String,
         val before: RoomModelSnapshot,
         val after: RoomModelSnapshot,
-        val sourceRomDigest: String? = null,
+        val sourceRomDigest: String,
         val donors: List<RegionStamp> = emptyList(),
         val background: RegionBackground? = null,
     ) : PendingPlan
@@ -1788,7 +1790,11 @@ internal class DesktopSmeditMutationController(
         )
     }
 
-    private fun planRoomCreation(operation: String, arguments: JsonObject): SmeditMutationPlanningResult {
+    private fun planRoomCreation(
+        operation: String,
+        arguments: JsonObject,
+        stage: (PendingPlan) -> Unit = { pending = it },
+    ): SmeditMutationPlanningResult {
         require(operation == "blank" || operation == "clone")
         val toolName = if (operation == "clone") CLONE_ROOM else CREATE_ROOM
         val summary = workspace.workspaceSummary()
@@ -1978,14 +1984,14 @@ internal class DesktopSmeditMutationController(
                 "Live ASM source changed while the room plan was being staged. Reinspect the source room and try again.",
             )
         }
-        pending = RoomCreationPlan(
+        stage(RoomCreationPlan(
             presentation = presentation,
             projectId = project.projectId,
             before = before,
             after = after,
             sourceRomDigest = romDigest(currentParser),
             workspaceRevisionDigest = sourceWorkspaceRevision,
-        )
+        ))
         return SmeditMutationPlanningResult(
             SmeditToolResult(buildJsonObject {
                 put("ok", true)
@@ -4402,7 +4408,10 @@ internal class DesktopSmeditMutationController(
         )
     }
 
-    private fun planRoomTiles(arguments: JsonObject): SmeditMutationPlanningResult {
+    private fun planRoomTiles(
+        arguments: JsonObject,
+        stage: (PendingPlan) -> Unit = { pending = it },
+    ): SmeditMutationPlanningResult {
         val rawRoomId = arguments.string("room_id")
             ?: return failure("invalid_arguments", "room_id is required.")
         val roomId = parseRoomId(rawRoomId)
@@ -4616,7 +4625,7 @@ internal class DesktopSmeditMutationController(
                     addAll(regions.summary)
                     if (regions.sources.isNotEmpty()) add("Copies block indices. Different tilesets can render differently. Doors and objects are separate.")
                 }
-                if (changePreview.size < changedBlockCount) add("Only the first changes are previewed.")
+                if (changePreview.size < changedBlockCount) add("The text list samples the first changes.")
             },
             kind = SmeditMutationPlanKind.ROOM_TILES,
             roomTiles = SmeditRoomTilesMutationPlan(
@@ -4628,8 +4637,8 @@ internal class DesktopSmeditMutationController(
                 changes = changePreview,
             ),
         )
-        pending = RoomContentPlan(presentation, project.projectId, before, after,
-            if (regions == null && background == null) null else romDigest(currentParser), regions?.sources.orEmpty(), background)
+        stage(RoomContentPlan(presentation, project.projectId, before, after,
+            romDigest(currentParser), regions?.sources.orEmpty(), background))
         return SmeditMutationPlanningResult(
             result = SmeditToolResult(buildJsonObject {
                 put("ok", true)
@@ -5559,6 +5568,91 @@ internal class DesktopSmeditMutationController(
         )
     }
 
+    /** Check the same inputs before preview, replacement and publication. Never materialize a live room here. */
+    private fun checkRoomDraft(plan: PendingPlan, operation: String): RomParser {
+        requireProject(plan.projectId)
+        val current = requireNotNull(parser()) { "The room source ROM is unavailable." }
+        when (plan) {
+            is RoomCreationPlan -> {
+                requireProjectSnapshot(plan.before, operation)
+                require(romDigest(current) == plan.sourceRomDigest) {
+                    "AI $operation was blocked because the room workspace changed after this clone/create plan was staged. Nothing was changed."
+                }
+                require(workspace.mutationRevision() == plan.workspaceRevisionDigest) {
+                    "AI $operation was blocked because live ASM source changed after this clone/create plan was staged. Nothing was changed."
+                }
+            }
+            is RoomContentPlan -> {
+                require(romDigest(current) == plan.sourceRomDigest) { "The source ROM changed. Stage the room edit again." }
+                editorState.checkRegionSources(current, plan.donors, plan.background)
+                requireRoomModels(listOf(plan.before), operation)
+                editorState.requireIdleRoomCanvas(plan.before.roomId)
+            }
+            else -> error("This plan has no room layout.")
+        }
+        return current
+    }
+
+    override fun roomDraft(planId: String, stateId: String): AiRoomDraft {
+        val plan = checkNotNull(pending?.takeIf { it.presentation.id == planId }) { "This plan has expired." }
+        require(stateId in plan.presentation.previewStates) { "This state is outside the proposed layout." }
+        val current = checkRoomDraft(plan, "preview")
+        return when (plan) {
+            is RoomCreationPlan -> {
+                val id = requireNotNull(plan.presentation.roomCreation).projectRoomId
+                val room = plan.after.newRooms.single { it.id == id }
+                AiRoomDraft(editorState, current, null, room.draftLayout())
+            }
+            is RoomContentPlan -> {
+                fun layout(snapshot: RoomModelSnapshot) = editorState.draftLayout(
+                    current, snapshot.room?.let(::snapshotRoomForResize) ?: RoomEdits(snapshot.roomId), stateId,
+                )
+                AiRoomDraft(editorState, current, layout(plan.before), layout(plan.after))
+            }
+            else -> error("This plan has no room layout.")
+        }
+    }
+
+    override fun reviseRoom(planId: String, tool: String, arguments: JsonObject): RoomRevision {
+        val original = pending?.takeIf { it.presentation.id == planId }
+            ?: return RoomRevision(failure("expired_plan", "This proposal is no longer pending."))
+        val plan = original.presentation
+        val sameTarget = when {
+            plan.roomTiles != null -> with(plan.roomTiles) {
+                arguments.string("room_id")?.let(::parseRoomId) == parseRoomId(roomId) &&
+                    arguments.string("state_scope") == stateScope &&
+                    (stateScope == "all_states" || arguments.string("state_id")?.trim() == stateIds.singleOrNull())
+            }
+            plan.roomCreation != null -> with(plan.roomCreation) {
+                operation == "blank" || (arguments.string("source_room_id")?.let(::parseRoomId) == sourceRoomId?.let(::parseRoomId) &&
+                    arguments.string("source_state_id")?.trim() == sourceStateId)
+            }
+            else -> false
+        }
+        if (tool != plan.toolName || !sameTarget) {
+            return RoomRevision(failure("revision_target", "Revise only ${plan.toolName} with the same room and state scope."))
+        }
+        return try {
+            checkRoomDraft(original, "revision")
+            var replacement: PendingPlan? = null
+            val result = when (tool) {
+                SET_ROOM_TILES -> planRoomTiles(arguments) { replacement = it }
+                CREATE_ROOM -> planRoomCreation("blank", arguments) { replacement = it }
+                CLONE_ROOM -> planRoomCreation("clone", arguments) { replacement = it }
+                else -> error("This proposal cannot be revised.")
+            }
+            val candidate = replacement ?: return RoomRevision(result)
+            RoomRevision(result) {
+                check(pending === original) { "The proposal changed while the revision was being prepared." }
+                checkRoomDraft(original, "revision")
+                checkRoomDraft(candidate, "revision")
+                pending = candidate
+            }
+        } catch (problem: Exception) {
+            RoomRevision(failure("room_revision_failed", problem.message ?: "Could not revise the proposed layout."))
+        }
+    }
+
     override fun approve(planId: String): SmeditMutationTransition {
         val plan = pending?.takeIf { it.presentation.id == planId }
             ?: error("The pending AI plan is no longer available.")
@@ -5653,15 +5747,7 @@ internal class DesktopSmeditMutationController(
                 transition(plan.presentation, "Applied")
             }
             is RoomCreationPlan -> {
-                requireProject(plan.projectId)
-                val currentParser = parser() ?: error("The room source ROM is unavailable.")
-                requireProjectSnapshot(plan.before, "approval")
-                require(romDigest(currentParser) == plan.sourceRomDigest) {
-                    "AI approval was blocked because the room workspace changed after this clone/create plan was staged. Nothing was changed."
-                }
-                require(workspace.mutationRevision() == plan.workspaceRevisionDigest) {
-                    "AI approval was blocked because live ASM source changed after this clone/create plan was staged. Nothing was changed."
-                }
+                val currentParser = checkRoomDraft(plan, "approval")
                 val rollback = snapshotProject(editorState.project)
                 val rebuilt = try {
                     restoreRoomCreationFields(plan.after)
@@ -5803,13 +5889,8 @@ internal class DesktopSmeditMutationController(
                 transition(plan.presentation, "Applied")
             }
             is RoomContentPlan -> {
-                requireProject(plan.projectId)
-                plan.sourceRomDigest?.let { expected ->
-                    val current = requireNotNull(parser()) { "Room workspace is unavailable." }
-                    require(romDigest(current) == expected) { "The source ROM changed. Stage the room edit again." }
-                    editorState.checkRegionSources(current, plan.donors, plan.background)
-                }
-                applyRoomContent(plan.before, plan.after, "approval")
+                checkRoomDraft(plan, "approval")
+                replaceRoomContent(plan.before, plan.after)
                 undoStack += AppliedRoomContentAction(plan)
                 redoStack.clear()
                 pending = null
@@ -6217,13 +6298,8 @@ internal class DesktopSmeditMutationController(
                 editorState.recordExternalDoorMutation(plan.roomId)
             }
             is AppliedRoomContentAction -> {
-                requireProject(action.projectId)
-                action.plan.sourceRomDigest?.let { expected ->
-                    val current = requireNotNull(parser()) { "Room workspace is unavailable." }
-                    require(romDigest(current) == expected) { "The source ROM changed. Stage the room edit again." }
-                    editorState.checkRegionSources(current, action.plan.donors, action.plan.background)
-                }
-                applyRoomContent(action.plan.before, action.plan.after, "redo")
+                checkRoomDraft(action.plan, "redo")
+                replaceRoomContent(action.plan.before, action.plan.after)
             }
             is AppliedMusicCatalogAction -> {
                 requireProject(action.projectId)
@@ -6286,6 +6362,10 @@ internal class DesktopSmeditMutationController(
     private fun applyRoomContent(expected: RoomModelSnapshot, target: RoomModelSnapshot, operation: String) {
         requireRoomModels(listOf(expected), operation)
         editorState.requireIdleRoomCanvas(target.roomId)
+        replaceRoomContent(expected, target)
+    }
+
+    private fun replaceRoomContent(expected: RoomModelSnapshot, target: RoomModelSnapshot) {
         try {
             restoreRoomModels(listOf(target))
         } catch (problem: Throwable) {
