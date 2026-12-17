@@ -5,6 +5,7 @@ import com.supermetroid.editor.rom.*
 import com.supermetroid.editor.ui.EditorState
 import com.supermetroid.editor.ui.LayoutEditScope
 import com.supermetroid.editor.ui.resizeLevelData
+import com.supermetroid.editor.ui.previewDoorCamera
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import org.junit.jupiter.api.io.TempDir
@@ -13,6 +14,30 @@ import kotlin.test.*
 
 class AsmRoomResizeSourceTest {
     @TempDir lateinit var directory: File
+    @Test fun `resizing keeps live camera policies without baking the old arrival into managed source`() = runBlocking<Unit> {
+        val f = fixture(incoming = true)
+        val entrance = f.project.getOrCreateRoom(0x9C89)
+        entrance.cameraEntries[cameraDoorKey(0x8000, 0)] = DoorCameraSetup()
+        assertTrue(f.editor.resizeRoom(2, 2, 3, 2), f.editor.statusMessage)
+        assertEquals(0, entrance.asmDoorSourceVersion)
+        assertFalse(f.bridge.sourceText().contains("macro SmeditArrival_9C89"))
+        assertEquals(DoorCameraSetup(), entrance.cameraEntries[cameraDoorKey(0x8000, 0)])
+        assertTrue(f.editor.undo(), f.editor.statusMessage)
+        assertEquals(DoorCameraSetup(), entrance.cameraEntries[cameraDoorKey(0x8000, 0)])
+    }
+
+    @Test fun `camera preview stops trusting baseline bytes after native arrival source changes`() = runBlocking<Unit> {
+        val f = fixture(adopt = false, incoming = true)
+        val parser = f.bridge.catalog.parser
+        val door = parser.parseDoorList(assertNotNull(parser.readRoomHeader(0x9C89)).doorOut).single()
+        val preset = RoomCameraPreset("p", "Upper", 2, 2, listOf(2, 1, 1, 1))
+        f.project.getOrCreateRoom(0x91F8).cameraPresets += preset
+        val setup = DoorCameraSetup(CameraMode.PRESET, preset.id)
+        assertNull(f.editor.previewDoorCamera(0x9C89, 0, door, parser, setup).problem)
+        val before = f.bridge.sourceText()
+        f.workspace.replaceProjectSource(PLM_SOURCE_FILE, before, before.replace("sta.l ${'$'}7ECD23", "sta.l ${'$'}7E0E1E"))
+        assertNotNull(f.editor.previewDoorCamera(0x9C89, 0, door, parser, setup).problem)
+    }
     private data class Fixture(val workspace: AsmWorkspaceState, val bridge: AsmPlmSourceBridge,
                                val project: SmEditProject, val editor: EditorState, val file: File)
     private suspend fun fixture(adopt: Boolean = true, nativeTrigger: Boolean = false, incoming: Boolean = false,

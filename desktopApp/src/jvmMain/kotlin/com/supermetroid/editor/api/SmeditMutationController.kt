@@ -2028,6 +2028,9 @@ internal class DesktopSmeditMutationController(
         mapY: Int,
         copyDoors: Boolean,
     ): ProjectNewRoom {
+        require(!copyDoors || runtime.doors.none { it.camera?.setup?.mode?.let { mode -> mode != com.supermetroid.editor.data.CameraMode.PRESERVE } == true }) {
+            "Camera-managed outgoing connections depend on their destination project. Choose Keep existing camera behavior before copying those doors, or clone with copy_doors=false."
+        }
         val errors = runtime.problems.filter { it.severity.equals("error", ignoreCase = true) }
         require(errors.isEmpty()) {
             "Clone blocked by ${errors.first().category}: ${errors.first().message}"
@@ -2092,6 +2095,15 @@ internal class DesktopSmeditMutationController(
                 },
                 greyDoorUnlock = objectEntry.greyDoorUnlock,
             )
+        }.toMutableList()
+        val camera = detached.project.rooms[detached.project.roomKey(sourceRoomId)]
+        val occupied = plms.mapTo(mutableSetOf()) { it.x to it.y }
+        camera?.cameraTriggers.orEmpty().filter { it.stateId == "*" || it.stateId == sourceStateId }.forEach { trigger ->
+            val preset = requireNotNull(camera?.cameraPresets?.singleOrNull { it.id == trigger.presetId }) { "Repair the camera trigger's preset before cloning this state." }
+            val entries = com.supermetroid.editor.rom.cameraTriggerEntries(trigger, preset, runtime.widthScreens, runtime.heightScreens, 0)
+            require(entries.all { occupied.add(it.x to it.y) }) { "The camera trigger overlaps another object. Move its activation area before cloning this state." }
+            scrollCommands[plms.size] = preset.values.mapIndexed { index, value -> ScrollCommand(index, value) }
+            plms.addAll(entries.map { ProjectPlmEntry(it.id, it.x, it.y, it.param) })
         }
         val enemies = sourceRuntime.enemies.sortedBy(SmeditPlacedEnemy::index).map { enemy ->
             ProjectEnemyEntry(
@@ -4273,6 +4285,9 @@ internal class DesktopSmeditMutationController(
         if (current.arrivalLabel != null && entryCode != current.entryCode) {
             return failure("managed_arrival_immutable", "Door ${doorIndex + 1} uses symbolic arrival '${current.arrivalLabel}'. Edit that ASM binding instead of replacing its numeric entry code.")
         }
+        if (entryCode != current.entryCode && current.camera?.setup?.mode?.let { it != com.supermetroid.editor.data.CameraMode.PRESERVE } == true) {
+            return failure("camera_owned_arrival", "This connection generates its arrival camera at build time. Choose Keep existing behavior in the editor before assigning custom arrival ASM.")
+        }
         val sourceRoom = workspace.room(roomId)
             ?: return failure("room_not_found", "No readable source room exists at ${formatRoomId(roomId)}.")
         val destinationRoom = workspace.room(destinationId)
@@ -4530,6 +4545,7 @@ internal class DesktopSmeditMutationController(
                 val pointer = requireNotNull(previous).states.single { it.id == state.id }.libraryBackgroundPointer
                 if (state.libraryBackgroundPointer != pointer) {
                     state.libraryBackgroundPointer = pointer
+                    state.reskinBackgroundPointer = null
                     affectedStates += state.id
                 }
             }
@@ -4545,6 +4561,7 @@ internal class DesktopSmeditMutationController(
                 val old = details.backgroundPointer ?: return failure("state_unreadable", "Missing background pointer.")
                 if (old == background.pointer) continue
                 state.libraryBackgroundPointer = background.pointer
+                state.reskinBackgroundPointer = null
                 affectedStates += state.id
                 backgroundChanges += "${state.id} · ${formatWord(old)} → ${formatWord(background.pointer)}"
             }

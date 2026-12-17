@@ -117,7 +117,7 @@ internal fun SmEditProject.doorDefinition(entry: RomParser.DoorEntry): ProjectDo
     val destination = newRoomForPreviewId(entry.destRoomPtr)?.let { newRoomDestination(it.id) }
         ?: romRoomDestination(entry.destRoomPtr)
     return ProjectDoorDefinition(destination, entry.bitflag, entry.doorCapCode, entry.screenX, entry.screenY,
-        entry.distFromDoor, entry.entryCode)
+        entry.distFromDoor, entry.entryCode, cameraIdentity = java.util.UUID.randomUUID().toString())
 }
 
 internal fun SmEditProject.requireEditableProjectDoors(roomId: Int) {
@@ -180,7 +180,16 @@ internal fun planDoorwayShifts(
 
 /** The pointer adapter must stay parallel so the next materialization remaps surviving connections by identity. */
 internal fun ProjectNewRoom.removeConnection(index: Int, edits: RoomEdits?) {
+    val identity = doors[index].cameraIdentity.ifBlank { "slot-$index" }
+    edits?.cameraEntries?.remove(com.supermetroid.editor.rom.cameraDoorKey(0, index, projectIdentity = identity))
     doors.removeAt(index)
+    // Older seeds predate durable per-connection IDs. Move their explicit choices
+    // with the surviving slots instead of letting the inferred default replace them.
+    for (slot in index until doors.size) if (doors[slot].cameraIdentity.isBlank()) {
+        edits?.cameraEntries?.remove("project-slot-${slot + 1}")?.let { setup ->
+            edits.cameraEntries["project-slot-$slot"] = setup
+        }
+    }
     if (index in previewDoorDefPtrs.indices) previewDoorDefPtrs.removeAt(index)
     val changes = edits?.doorChanges ?: return
     changes.removeAll { it.doorIndex == index }

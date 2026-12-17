@@ -36,6 +36,7 @@ internal data class RoomArrivalPreview(
     val fx: RomParser.FxEntry?,
     val fxReadable: Boolean,
     val problems: List<String>,
+    val cameraExplanation: String? = null,
 )
 
 internal fun entranceFx(entries: List<RomParser.FxEntry>, option: IncomingDoorConditionOption) =
@@ -53,7 +54,27 @@ internal fun arrivalScrolls(initial: List<Int>, analysis: DoorAsmScrollAnalysis)
     return initial.toMutableList().apply { analysis.writes.forEach { this[it.screenIndex] = it.scrollValue } }
 }
 
-internal fun RoomBuildInspection.arrivalPreview(entrance: RoomEntrance): RoomArrivalPreview? {
+internal fun RoomBuildInspection.initialCameraGrid(): List<Int>? = runCatching {
+    val selected = requireNotNull(state)
+    val native = requireNotNull(header)
+    val width = room.effectiveHeaderChange?.width ?: native.width
+    val height = room.effectiveHeaderChange?.height ?: native.height
+    require(width in 1..15 && height in 1..15 && width * height in 1..com.supermetroid.editor.data.MAX_ROOM_CAMERA_SCREENS)
+    val record = RoomStateLoader.header(native, room, selected, requireNotNull(selected.baseSourceStateIndex()), parser)
+    if (room.asmInitialScrollSourceVersion != 0) {
+        AsmInitialScrollSource(requireNotNull(bank(PLM_SOURCE_FILE, true)), symbols, projectRoomId?.let { mapOf(id to it) }.orEmpty())
+            .resources(room, width, height).getValue(selected.id).values
+    } else {
+        val values = RoomStateLoader.initialScrolls(native, record.roomScrollsPtr, width, height, parser)
+        for (change in room.scrollChanges + selected.scrollChanges) {
+            require(change.screenX in 0 until width && change.screenY in 0 until height)
+            values[change.screenY * width + change.screenX] = change.newValue
+        }
+        values.toList()
+    }.also { require(it.size == width * height && it.all { value -> value in 0..2 }) }
+}.getOrNull()
+
+internal fun RoomBuildInspection.arrivalPreview(entrance: RoomEntrance, camera: RoomCameraResolution? = null): RoomArrivalPreview? {
     val selected = state ?: return null
     val native = header ?: return null
     val door = entrance.door
@@ -69,21 +90,10 @@ internal fun RoomBuildInspection.arrivalPreview(entrance: RoomEntrance): RoomArr
     val cap = if (door.direction < 4) null else (door.doorCapCode and 255 to (door.doorCapCode ushr 8))
         .takeIf { it.first in 0 until width * 16 && it.second in 0 until height * 16 }
     if (door.direction >= 4 && cap == null) problems += "Closing door cap is outside this room."
-    val initial = runCatching {
-        if (room.asmInitialScrollSourceVersion != 0) {
-            AsmInitialScrollSource(requireNotNull(bank(PLM_SOURCE_FILE, true)), symbols, identities)
-                .resources(room, width, height).getValue(selected.id).values
-        } else {
-            val values = RoomStateLoader.initialScrolls(native, record.roomScrollsPtr, width, height, parser)
-            for (change in room.scrollChanges + selected.scrollChanges) {
-                require(change.screenX in 0 until width && change.screenY in 0 until height)
-                values[change.screenY * width + change.screenX] = change.newValue
-            }
-            values.toList()
-        }
-    }.getOrNull()?.takeIf { it.size == width * height && it.all { value -> value in 0..2 } }
+    val initial = initialCameraGrid()
     if (initial == null) problems += "Initial scroll grid is unreadable."
     val after = when {
+        camera != null -> camera.grids[selected.id].takeIf { camera.problem == null }
         door.isElevator -> null
         entrance.arrivalLabel != null -> null
         door.entryCode == 0 -> initial
@@ -91,6 +101,7 @@ internal fun RoomBuildInspection.arrivalPreview(entrance: RoomEntrance): RoomArr
         else -> runCatching { arrivalScrolls(initial, analyzeDoorScrollAsm(parser, door.entryCode)) }.getOrNull()
     }
     if (after == null && initial != null) problems += when {
+        camera != null -> camera.problem ?: "Camera setup for this state is unavailable."
         door.isElevator -> "Elevator routing requires a runtime check."
         entrance.arrivalLabel != null -> "Arrival ASM ${entrance.arrivalLabel} requires a runtime check."
         else -> "Arrival ASM ${door.entryCode.buildHex(4)} cannot be reduced to verified scroll writes."
@@ -117,7 +128,7 @@ internal fun RoomBuildInspection.arrivalPreview(entrance: RoomEntrance): RoomArr
         else "No background transfer explicitly targets this entrance."
     }
     return RoomArrivalPreview(selected.id, width, height, screen, cap, initial, after, embedded, background, matched,
-        fx?.let { entranceFx(it, entrance.option) }, fx != null, problems)
+        fx?.let { entranceFx(it, entrance.option) }, fx != null, problems, camera?.explanation)
 }
 
 @Composable
@@ -135,13 +146,17 @@ internal fun RoomArrivalPanel(
     val inspection = remember(room.roomId, parser, stateId, editor.editVersion, editor.currentBuildStamp, editor.lastRoomBuild) {
         RoomBuildInspection.capture(editor, parser, room.roomId, stateId)
     }
+    val camera = remember(inspection, entrance) {
+        if (editor.doorCameraSetup(entrance.sourceRoomId, entrance.index, entrance.door, parser).mode == com.supermetroid.editor.data.CameraMode.PRESERVE) null
+        else editor.previewDoorCamera(entrance.sourceRoomId, entrance.index, entrance.door, parser)
+    }
     key(inspection, entrance, observation) {
         var comparison by remember { mutableStateOf<RoomArrivalVerification?>(null) }
         var result by remember { mutableStateOf<RoomArrivalPreview?>(null) }
         var loading by remember { mutableStateOf(true) }
         LaunchedEffect(Unit) {
             val (preview, verification) = withContext(Dispatchers.Default) {
-                val data = inspection.arrivalPreview(entrance)
+                val data = inspection.arrivalPreview(entrance, camera)
                 data to data?.let { inspection.compareArrival(entrance, it, observation) }
             }
             result = preview
@@ -180,6 +195,7 @@ private fun ArrivalDetails(
     Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = .55f)) {
         Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Text("Arrival · ${data.stateId}", style = MaterialTheme.typography.titleSmall)
+            data.cameraExplanation?.let { Text(it, fontSize = small) }
             val distance = if (door.distFromDoor == 0x8000) "default" else door.distFromDoor.buildHex(4)
             Text("Source ${entrance.sourceRoomId.buildHex(4)} · distance $distance", fontSize = small)
             Text("${door.directionName} · screen ${oneBasedRoomCoordinate(door.screenX, door.screenY)}" +

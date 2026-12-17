@@ -56,6 +56,10 @@ import com.supermetroid.editor.data.CustomItemDef
 import com.supermetroid.editor.data.CommunitySamusSpriteSource
 import com.supermetroid.editor.data.DoorChange
 import com.supermetroid.editor.data.DoorConnectionReset
+import com.supermetroid.editor.data.RoomCameraSnapshot
+import com.supermetroid.editor.data.RoomCameraChange
+import com.supermetroid.editor.data.cameraSnapshot
+import com.supermetroid.editor.data.restoreCamera
 import com.supermetroid.editor.data.EditOperation
 import com.supermetroid.editor.data.PatchRepository
 import com.supermetroid.editor.data.EnemyChange
@@ -534,7 +538,7 @@ class EditorState(
         private set
     var workingBlocksTall: Int = 0
         private set
-    var currentRoomId: Int = 0
+    var currentRoomId by mutableStateOf(0)
         private set
     var currentTilesetId by mutableStateOf(0)
         private set
@@ -680,6 +684,53 @@ class EditorState(
         if (room == null && project.rooms[key]?.hasEdits == false) {
             project.rooms.remove(key)
         }
+    }
+
+    private val roomReskinUndo = mutableMapOf<Int, ArrayDeque<RoomReskinHistory>>()
+    private val roomReskinRedo = mutableMapOf<Int, ArrayDeque<RoomReskinHistory>>()
+
+    internal fun canRestoreRoomReskin(undo: Boolean): Boolean {
+        val history = (if (undo) roomReskinUndo else roomReskinRedo)[currentRoomId]?.lastOrNull() ?: return false
+        return history.project === project && history.parser === currentRomParser
+    }
+
+    internal fun applyRoomReskin(history: RoomReskinHistory, previewVersion: Int): Boolean = runCatching {
+        require(previewVersion == editVersion) { "The project changed. Refresh the preview first." }
+        replaceRoomReskin(history, applying = true)
+        roomReskinUndo.getOrPut(currentRoomId, ::ArrayDeque).addLast(history)
+        roomReskinRedo.remove(currentRoomId)
+        postStatus("Reskinned room ${hex16(currentRoomId)}.")
+        true
+    }.getOrElse { postStatus(it.message ?: "Could not reskin this room."); false }
+
+    internal fun restoreRoomReskin(undo: Boolean): Boolean = runCatching {
+        require(canRestoreRoomReskin(undo)) { "No matching reskin for this room." }
+        val from = (if (undo) roomReskinUndo else roomReskinRedo).getValue(currentRoomId)
+        val to = if (undo) roomReskinRedo else roomReskinUndo
+        val history = from.last()
+        replaceRoomReskin(history, applying = !undo)
+        from.removeLast()
+        to.getOrPut(currentRoomId, ::ArrayDeque).addLast(history)
+        postStatus("${if (undo) "Undid" else "Redid"} the room reskin.")
+        true
+    }.getOrElse { postStatus(it.message ?: "Could not restore this room reskin."); false }
+
+    private fun replaceRoomReskin(history: RoomReskinHistory, applying: Boolean) {
+        val change = history.change
+        require(history.project === project && history.parser === currentRomParser && change.roomId == currentRoomId) {
+            "The active room changed. Reopen the preview."
+        }
+        requireIdleRoomCanvas(currentRoomId)
+        val key = project.roomKey(currentRoomId)
+        val expected = if (applying) change.before else change.after
+        val live = project.rooms[key]
+        require(live == expected || expected == null && live?.hasEdits == false) {
+            "This room has newer edits. Review them before changing its reskin."
+        }
+        val replacement = if (applying) change.after else change.before
+        if (replacement == null) project.rooms.remove(key)
+        else project.rooms[key] = com.supermetroid.editor.asm.snapshotRoomForResize(replacement)
+        recordExternalRoomLayoutMutation(currentRoomId)
     }
 
     internal fun updateAsmDebugWatches(watches: List<com.supermetroid.editor.data.ProjectAsmDebugWatch>): Boolean {
@@ -1169,8 +1220,15 @@ class EditorState(
             "Finish the current tile stroke or selection before creating arrival ASM."
         }
         val name = requireNotNull(currentRomParser?.readRoomHeader(currentRoomId)) { "Select a current room first." }.name
+        val door = requireNotNull(doorEntries.getOrNull(index))
+        val cameraWrites = if (doorCameraSetup(currentRoomId, index, door, requireNotNull(currentRomParser)).mode == com.supermetroid.editor.data.CameraMode.PRESERVE) null else {
+            require(hasManagedDoors()) { "Choose Keep existing camera behavior before adopting a custom arrival, or adopt the connection's source first." }
+            val plan = previewDoorCamera(currentRoomId, index, door, requireNotNull(currentRomParser))
+            require(plan.problem == null) { "Resolve the starting camera before handing it to ASM: ${plan.problem}" }
+            plan.writes.map { com.supermetroid.editor.rom.DoorScrollWrite(it.scrollValue, 0x20 + it.screenIndex) }
+        }
         recordRoomSourceOperation(currentRoomId, "Create managed arrival ASM") { bridge, undo, redo ->
-            bridge.doors.createManagedArrival(currentRoomId, index, name, undo, redo)
+            bridge.doors.createManagedArrival(currentRoomId, index, name, undo, redo, cameraWrites)
         }
         true
     }.getOrElse { postStatus("Arrival ASM blocked: ${it.message}"); false }
@@ -6444,7 +6502,8 @@ class EditorState(
         val bt = if (activeRoomLayer == RoomEditLayer.LAYER2) 0x8 else (word shr 12) and 0xF
         val sampledBts = if (activeRoomLayer == RoomEditLayer.LAYER2) 0 else readBts(bx, by)
         val btsMap = if (sampledBts != 0) mapOf(0L to sampledBts) else emptyMap()
-        brush = TileBrush(tiles = listOf(listOf(metatileIdx)), blockType = bt, hFlip = hf, vFlip = vf, btsOverrides = btsMap)
+        brush = TileBrush(tiles = listOf(listOf(metatileIdx)), blockType = bt,
+            flipOverrides = mapOf(0L to ((if (hf) 1 else 0) or (if (vf) 2 else 0))), btsOverrides = btsMap)
         floatingSelection = null
         tilesetSelStart = Pair(metatileIdx % gridCols, metatileIdx / gridCols)
         tilesetSelEnd = tilesetSelStart
@@ -6559,40 +6618,14 @@ class EditorState(
     /** Copy the current map selection into the brush without changing map tiles. */
     fun copyMapSelectionToBrush(): Boolean {
         val bounds = mapSelectionBounds() ?: return false
-        brush = if (bounds.minX == bounds.maxX && bounds.minY == bounds.maxY) {
-            val word = readBlockWord(bounds.minX, bounds.minY)
-            val bts = readBts(bounds.minX, bounds.minY)
-            val btsMap = if (bts != 0) mapOf(0L to bts) else emptyMap()
-            TileBrush(
-                tiles = listOf(listOf(word and 0x3FF)),
-                blockType = (word shr 12) and 0xF,
-                hFlip = (word shr 10) and 1 != 0,
-                vFlip = (word shr 11) and 1 != 0,
-                btsOverrides = btsMap,
-            )
-        } else {
-            brushFromMapSelection(bounds)
-        }
+        brush = brushFromMapSelection(bounds)
         return true
     }
 
     /** Lift the current selection into a floating preview. This does not modify room tiles. */
     fun beginFloatingSelectionFromMapSelection(): Boolean {
         val bounds = mapSelectionBounds() ?: return false
-        brush = if (bounds.minX == bounds.maxX && bounds.minY == bounds.maxY) {
-            val word = readBlockWord(bounds.minX, bounds.minY)
-            val bts = readBts(bounds.minX, bounds.minY)
-            val btsMap = if (bts != 0) mapOf(0L to bts) else emptyMap()
-            TileBrush(
-                tiles = listOf(listOf(word and 0x3FF)),
-                blockType = (word shr 12) and 0xF,
-                hFlip = (word shr 10) and 1 != 0,
-                vFlip = (word shr 11) and 1 != 0,
-                btsOverrides = btsMap,
-            )
-        } else {
-            brushFromMapSelection(bounds)
-        }
+        brush = brushFromMapSelection(bounds)
         mapSelStart = null
         mapSelEnd = null
         activeTool = EditorTool.SELECT
@@ -6647,6 +6680,8 @@ class EditorState(
     internal fun initForProject(file: File, loaded: SmEditProject) {
         saves.resetBuildHistory()
         layouts.reset()
+        roomReskinUndo.clear()
+        roomReskinRedo.clear()
         sourceRomData = null
         sourceRoomCatalog = null
         projectRoomWorkspaceParser = null
@@ -6670,6 +6705,8 @@ class EditorState(
     fun initForReadOnlyRom(romPath: String) {
         saves.resetBuildHistory()
         layouts.reset()
+        roomReskinUndo.clear()
+        roomReskinRedo.clear()
         sourceRomData = null
         sourceRoomCatalog = null
         projectRoomWorkspaceParser = null
@@ -7359,6 +7396,7 @@ class EditorState(
     private fun EditOperation.nonLayoutOnly(): EditOperation = copy(edits = emptyList())
 
     private fun historyOperations(room: RoomEdits, state: RoomStateEdits?, operation: EditOperation): MutableList<EditOperation> =
+        if (operation.cameraChange != null) room.operations else
         operation.plmHistory?.let { history ->
             history.stateId?.let(room::stateEditsForId)?.operations ?: room.operations
         } ?: (state?.operations ?: room.operations)
@@ -8554,7 +8592,7 @@ class EditorState(
             val edits = if (words.isEmpty()) null else LibraryBackgroundEdits(
                 live.source.pointer, source.widthTiles, source.heightTiles, words.toMap(),
             )
-            state.id to LibraryBackgroundState(state.libraryBackgroundPointer, edits)
+            state.id to LibraryBackgroundState(state.libraryBackgroundPointer, edits, state.reskinBackgroundPointer)
         }
         if (before == after) return false
         recordLibraryBackgroundChange("Edit $LIBRARY_BG_LABEL", before, after)
@@ -8570,12 +8608,15 @@ class EditorState(
         require(pointer == 0 || pointer == native.bgDataPtr || parser.readEditableLibraryBackground(pointer) != null) {
             "The selected $LIBRARY_BG_LABEL is unavailable."
         }
-        val updated = LibraryBackgroundState(pointer.takeUnless { it == native.bgDataPtr }, null)
+        // A deliberate clear must remain distinguishable from an untouched state on a later reskin.
+        val updated = LibraryBackgroundState(pointer.takeUnless { it != 0 && it == native.bgDataPtr }, null)
         recordLibraryBackgroundChange("Change $LIBRARY_BG_LABEL", mapOf(state.id to state.libraryBackgroundState()), mapOf(state.id to updated))
         return true
     }
 
-    private fun RoomStateEdits.libraryBackgroundState() = LibraryBackgroundState(libraryBackgroundPointer, libraryBackgroundEdits)
+    private fun RoomStateEdits.libraryBackgroundState() = LibraryBackgroundState(
+        libraryBackgroundPointer, libraryBackgroundEdits, reskinBackgroundPointer,
+    )
 
     internal fun setEmbeddedBackgroundEnabled(enabled: Boolean, parser: RomParser): Boolean {
         require(currentRomParser === parser) { "Reopen the room before changing its background." }
@@ -8643,6 +8684,7 @@ class EditorState(
         for ((id, background) in after) {
             val state = states.single { it.id == id }
             state.libraryBackgroundPointer = background.pointer
+            state.reskinBackgroundPointer = background.reskinPointer
             state.libraryBackgroundEdits = background.edits
         }
         undoStack.add(EditOperation(
@@ -8666,6 +8708,7 @@ class EditorState(
         states.forEach { state ->
             val background = edits.getValue(state.id)
             state.libraryBackgroundPointer = background.pointer
+            state.reskinBackgroundPointer = background.reskinPointer
             state.libraryBackgroundEdits = background.edits
         }
         from.removeAt(from.lastIndex)
@@ -10309,6 +10352,7 @@ class EditorState(
             room.doorChanges.filter { it.doorIndex >= change.doorIndex } == expected &&
             (undo || canAddDoorwayConnection(currentRoomId))) {
             if (undo) room.doorChanges.remove(change) else room.doorChanges.add(change)
+            if (undo) room.cameraEntries.remove("added-${change.doorIndex}")
             refreshDoorSource()
             return true
         }
@@ -10447,6 +10491,11 @@ class EditorState(
             return
         }
         if (_workingDoors[index] == entry) return
+        if (entry.entryCode != _workingDoors[index].entryCode &&
+            doorCameraSetup(currentRoomId, index, _workingDoors[index], requireNotNull(currentRomParser)).mode != com.supermetroid.editor.data.CameraMode.PRESERVE) {
+            postStatus("The camera controls own this arrival. Choose Keep existing behavior before assigning custom arrival ASM.")
+            return
+        }
         if (asmNavigationEnabled && sharedDoorRooms(entry.doorDefPtr).size > 1 && !canEditSharedDoor(entry.doorDefPtr)) {
             postStatus("This native DoorDef is shared. Choose Edit shared record after reviewing the affected rooms.")
             return
@@ -10564,6 +10613,33 @@ class EditorState(
         dirty = true
         editVersion++
     }
+
+    internal fun commitCameraEdit(description: String, before: RoomCameraSnapshot, after: RoomCameraSnapshot): Boolean {
+        requireIdleRoomCanvas(currentRoomId)
+        val live = project.rooms[project.roomKey(currentRoomId)]
+        require((live?.cameraSnapshot() ?: RoomCameraSnapshot()) == before) { "Camera setup changed. Reopen its controls." }
+        if (before == after) return false
+        val room = project.getOrCreateRoom(currentRoomId)
+        room.restoreCamera(after)
+        return pushEditOperation(EditOperation(description, cameraChange = RoomCameraChange(currentRoomId, before, after)))
+    }
+
+    internal var cameraTriggerFocusId by mutableStateOf<String?>(null)
+
+    private fun restoreCameraHistory(operation: EditOperation, undo: Boolean): Boolean = runCatching {
+        val change = requireNotNull(operation.cameraChange)
+        require(currentRoomId == change.roomId) { "Reopen the room that owns this camera edit." }
+        requireIdleRoomCanvas(change.roomId)
+        val room = requireNotNull(project.rooms[project.roomKey(change.roomId)])
+        require(room.cameraSnapshot() == if (undo) change.after else change.before) {
+            "Camera setup changed. Undo newer camera edits first."
+        }
+        room.restoreCamera(if (undo) change.before else change.after)
+        if (undo) { undoStack.removeAt(undoStack.lastIndex); removeRecordedOperationForCurrentScope(operation); redoStack.add(operation) }
+        else { redoStack.removeAt(redoStack.lastIndex); recordOperationForCurrentScope(operation); undoStack.add(operation) }
+        undoVersion++; scrollVersion++; dirty = true; editVersion++
+        true
+    }.getOrElse { postStatus("Camera Undo/Redo blocked: ${it.message}"); false }
 
     // ─── Scroll editing ─────────────────────────────────────────
 
@@ -11645,6 +11721,7 @@ class EditorState(
                 .mapValuesTo(linkedMapOf()) { it.value.toMutableList() },
             libraryBackgroundEdits = template.libraryBackgroundEdits,
             libraryBackgroundPointer = template.libraryBackgroundPointer,
+            reskinBackgroundPointer = template.reskinBackgroundPointer,
         )
         val templateIndex = roomEdits.states.indexOf(template)
         val defaultIndex = roomEdits.states.lastIndex
@@ -13379,6 +13456,11 @@ class EditorState(
     fun undo(): Boolean {
         if (undoStack.isEmpty()) return false
         val pending = undoStack.last()
+        if (pending.cameraChange != null) return restoreCameraHistory(pending, true)
+        if (pending.roomReskin) {
+            postStatus("Undo this reskin from Rooms → Generate → Reskin room in the session that applied it.")
+            return false
+        }
         if (pending.embeddedLayer2Change != null) return restoreEmbeddedBackground(pending, undo = true)
         if (pending.libraryBackgroundChange != null) return restoreLibraryBackground(pending, undo = true)
         if (pending in nativeSpriteSourceUndo) return restoreNativeSpriteSourceHistory(pending, true)
@@ -13484,6 +13566,7 @@ class EditorState(
     fun redo(): Boolean {
         if (redoStack.isEmpty()) return false
         val pending = redoStack.last()
+        if (pending.cameraChange != null) return restoreCameraHistory(pending, false)
         if (pending.embeddedLayer2Change != null) return restoreEmbeddedBackground(pending, undo = false)
         if (pending.libraryBackgroundChange != null) return restoreLibraryBackground(pending, undo = false)
         if (pending in nativeSpriteSourceUndo) return restoreNativeSpriteSourceHistory(pending, false)

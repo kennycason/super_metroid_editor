@@ -123,6 +123,13 @@ class SpritePixelEditorState(
 
     /** Copy the current selection into the clipboard. */
     fun captureSelection() {
+        val floating = floatingSelection
+        if (floating != null) {
+            clipboardPixels = floating.pixels.copyOf()
+            clipboardWidth = floating.width
+            clipboardHeight = floating.height
+            return
+        }
         if (!selActive) return
         val sx = selLeft(); val sy = selTop()
         val ex = selRight(); val ey = selBottom()
@@ -157,11 +164,31 @@ class SpritePixelEditorState(
         return batch.isNotEmpty()
     }
 
-    /** Paste clipboard at selection origin or (0,0). */
+    /** Preview a copy at the selected destination. Placement is one undoable edit. */
     fun pasteClipboard(): Boolean {
-        val sx = if (selActive) selLeft() else 0
-        val sy = if (selActive) selTop() else 0
-        return pasteAt(sx, sy)
+        val clip = clipboardPixels ?: return false
+        val previous = floatingSelection
+        val sx = previous?.x ?: if (selActive) selLeft() else 0
+        val sy = previous?.y ?: if (selActive) selTop() else 0
+        floatingSelection = FloatingPixelSelection(
+            sx, sy, clipboardWidth, clipboardHeight, clip.copyOf(),
+            selLeft(), selTop(), if (selActive) selRight() - selLeft() + 1 else 0,
+            if (selActive) selBottom() - selTop() + 1 else 0, clearsSource = false,
+        )
+        selActive = false
+        activeTool = PixelTool.SELECT
+        editVersion++
+        return true
+    }
+
+    fun cutSelection() {
+        val floating = floatingSelection
+        captureSelection()
+        if (floating != null) {
+            cancelFloatingSelection()
+            if (!floating.clearsSource) return
+        }
+        deleteSelection()
     }
 
     /** Delete (clear to transparent) all pixels in the current selection. */
@@ -207,8 +234,8 @@ class SpritePixelEditorState(
                 transform
             )
             floatingSelection = currentFloating.copy(
-                x = clampFloatingX(currentFloating.x, transformed.width),
-                y = clampFloatingY(currentFloating.y, transformed.height),
+                x = clampFloatingX(currentFloating.x, transformed.width, currentFloating.clearsSource),
+                y = clampFloatingY(currentFloating.y, transformed.height, currentFloating.clearsSource),
                 width = transformed.width,
                 height = transformed.height,
                 pixels = transformed.pixels
@@ -249,8 +276,8 @@ class SpritePixelEditorState(
 
     fun moveFloatingSelectionTo(x: Int, y: Int): Boolean {
         val floating = floatingSelection ?: return false
-        val nextX = clampFloatingX(x, floating.width)
-        val nextY = clampFloatingY(y, floating.height)
+        val nextX = clampFloatingX(x, floating.width, floating.clearsSource)
+        val nextY = clampFloatingY(y, floating.height, floating.clearsSource)
         if (nextX == floating.x && nextY == floating.y) return false
         floatingSelection = floating.copy(x = nextX, y = nextY)
         editVersion++
@@ -273,7 +300,7 @@ class SpritePixelEditorState(
             finalByCoord[key] = oldArgb to newArgb
         }
 
-        for (row in 0 until floating.sourceHeight) {
+        if (floating.clearsSource) for (row in 0 until floating.sourceHeight) {
             for (col in 0 until floating.sourceWidth) {
                 setFinal(floating.sourceX + col, floating.sourceY + row, 0x00000000)
             }
@@ -295,8 +322,8 @@ class SpritePixelEditorState(
 
         floatingSelection = null
         selActive = true
-        selX1 = floating.x
-        selY1 = floating.y
+        selX1 = floating.x.coerceIn(0, imageWidth - 1)
+        selY1 = floating.y.coerceIn(0, imageHeight - 1)
         selX2 = (floating.x + floating.width - 1).coerceIn(0, imageWidth - 1)
         selY2 = (floating.y + floating.height - 1).coerceIn(0, imageHeight - 1)
         if (batch.isNotEmpty()) {
@@ -310,7 +337,7 @@ class SpritePixelEditorState(
     fun cancelFloatingSelection(): Boolean {
         val floating = floatingSelection ?: return false
         floatingSelection = null
-        selActive = true
+        selActive = floating.sourceWidth > 0 && floating.sourceHeight > 0
         selX1 = floating.sourceX
         selY1 = floating.sourceY
         selX2 = floating.sourceX + floating.sourceWidth - 1
@@ -325,15 +352,13 @@ class SpritePixelEditorState(
             py in floating.y until floating.y + floating.height
     }
 
-    private fun clampFloatingX(x: Int, width: Int): Int {
-        val maxX = (imageWidth - width).coerceAtLeast(0)
-        return x.coerceIn(0, maxX)
-    }
+    private fun clampFloatingX(x: Int, width: Int, keepInside: Boolean = true): Int =
+        if (keepInside) x.coerceIn(0, (imageWidth - width).coerceAtLeast(0))
+        else x.coerceIn(1 - width, imageWidth - 1)
 
-    private fun clampFloatingY(y: Int, height: Int): Int {
-        val maxY = (imageHeight - height).coerceAtLeast(0)
-        return y.coerceIn(0, maxY)
-    }
+    private fun clampFloatingY(y: Int, height: Int, keepInside: Boolean = true): Int =
+        if (keepInside) y.coerceIn(0, (imageHeight - height).coerceAtLeast(0))
+        else y.coerceIn(1 - height, imageHeight - 1)
 
     private fun transformPixels(src: IntArray, width: Int, height: Int, transform: Transform): TransformedPixels {
         val dstW: Int
@@ -396,7 +421,8 @@ data class FloatingPixelSelection(
     val sourceX: Int,
     val sourceY: Int,
     val sourceWidth: Int,
-    val sourceHeight: Int
+    val sourceHeight: Int,
+    val clearsSource: Boolean = true,
 ) {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
@@ -409,7 +435,8 @@ data class FloatingPixelSelection(
             sourceX == other.sourceX &&
             sourceY == other.sourceY &&
             sourceWidth == other.sourceWidth &&
-            sourceHeight == other.sourceHeight
+            sourceHeight == other.sourceHeight &&
+            clearsSource == other.clearsSource
     }
 
     override fun hashCode(): Int {
@@ -422,6 +449,7 @@ data class FloatingPixelSelection(
         result = 31 * result + sourceY
         result = 31 * result + sourceWidth
         result = 31 * result + sourceHeight
+        result = 31 * result + clearsSource.hashCode()
         return result
     }
 }

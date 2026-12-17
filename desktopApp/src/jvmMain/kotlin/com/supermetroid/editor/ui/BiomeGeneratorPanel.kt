@@ -73,6 +73,7 @@ fun BiomeGeneratorPanel(
     rooms: List<RoomInfo>,
     modifier: Modifier = Modifier,
     scrollState: ScrollState = rememberScrollState(),
+    selectedRoomId: Int? = editorState.currentRoomId,
 ) {
     val styleChoices = remember {
         listOf(BiomeStyle.PIPE_MAZE) +
@@ -261,6 +262,8 @@ fun BiomeGeneratorPanel(
         modifier = modifier.padding(8.dp).verticalScroll(scrollState),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
+        RoomReskinButton(editorState, romParser,
+            enabled = roomLoaded && !bulkActionRunning && selectedRoomId == editorState.currentRoomId)
         Row(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,

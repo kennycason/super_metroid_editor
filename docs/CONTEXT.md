@@ -10,6 +10,7 @@ Start with [the contributor guide](../AGENTS.md) or `python3 tools/context.py` f
 | Understand a blocked ROM placement | [Allocation failures](rom/write_safety.md#diagnose-an-allocation-failure) and `python3 tools/context.py allocation` |
 | Compare an entrance with a bundled emulator transition | [Live arrivals](project/explain_build.md#compare-a-live-arrival) and `DoorArrivalRuntimeTest` |
 | Check which state, FX, background and scrolls an entrance selects | [Arrival preview](project/explain_build.md#preview-an-arrival) and `python3 tools/context.py arrival` |
+| Automate an entrance camera or author preset trigger areas | [Camera controls](project/camera_automation_plan.md) and `python3 tools/context.py camera` |
 | Trace a tile, door, PLM, enemy or FX row to an exported ROM or IPS | [Explain this build](project/explain_build.md) and `python3 tools/context.py explain` |
 | Edit a large ASM document | [Caret, paging, annotations and raw offsets](asm/source_presentation.md). Use `python3 tools/context.py --sections asm/reference_workspace.md` for the longer guide. |
 | Diagnose Layer 2, FX or metatiles | [Layer 2](project/layer2_editing_test_notes.md), [lava and acid](rom/lava_acid_fx_rendering.md), [metatile composer](project/metatile_composer_test_notes.md) |
@@ -123,6 +124,7 @@ $A1:8000 → PC 0x108000    $B4:8000 → PC 0x1A0000
 | [`project/roadmap.md`](project/roadmap.md)           | Feature roadmap, including the beam patch backlog. Consult when planning or adding bundled patches. |
 | [`project/smile_parity.md`](project/smile_parity.md) | Complete SMILE vs SMEDIT feature comparison matrix with priority tiers and implementation notes.   |
 | [`project/room_model.md`](project/room_model.md) | Current room/state model, verified runtime behavior, export invariants, and explicitly deferred extensions. |
+| [`project/camera_automation_plan.md`](project/camera_automation_plan.md) | Automatic entrance setup, named camera grids, trigger activation areas, ownership, shared export, and runtime evidence. |
 | [`project/project_format.md`](project/project_format.md) | Native `.smedit` boundary, project-root layout, NEW/OPEN and missing-ROM recovery, `tools/migrate_project.sh` backup/preview migration, internal schema marker, ROM-compatibility separation, and foreign-import rules. |
 | [`project/codebase_notes.md`](project/codebase_notes.md) | Local repo/codebase map, current sound branch architecture notes, and piano-roll editor implementation notes. |
 | [`project/parity_hardening_backlog.md`](project/parity_hardening_backlog.md) | Current quality-first priority order, completed hardening, and remaining SMILE-parity risks. |

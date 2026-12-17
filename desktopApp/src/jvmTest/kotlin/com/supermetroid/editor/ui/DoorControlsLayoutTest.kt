@@ -43,6 +43,50 @@ import kotlin.test.*
 class DoorControlsLayoutTest {
     @TempDir lateinit var directory: File
 
+    @Test fun `camera defaults are hidden until Advanced and selecting Automatic is a read only no op`() {
+        for (asm in listOf(false, true)) {
+            val fixture = fixture(asm)
+            val before = Json.encodeToString(SmEditProject.serializer(), fixture.editor.project)
+            val history = fixture.editor.undoStack.toList()
+            val dirty = fixture.editor.dirty
+            withScene(content = { tilePanel(fixture) }) { scene, render ->
+                assertTrue(nodes(scene).none { text(it).startsWith("Arrival camera:") })
+                assertTrue(nodes(scene).none { text(it) == "Review camera setup" })
+                click(nodes(scene).single { text(it) == "▸ Advanced" }); render()
+                val camera = nodes(scene).single { text(it) == "Arrival camera: Automatic ▾" }
+                val destination = fixture.rooms.single { it.getRoomIdAsInt() == fixture.editor.doorEntries.first().destRoomPtr }
+                assertTrue(nodes(scene).any { text(it) == "Camera when entering ${destination.name}" })
+                click(camera); render()
+                click(nodes(scene).single { text(it) == "Automatic (recommended)" }); render()
+                assertEquals(before, Json.encodeToString(SmEditProject.serializer(), fixture.editor.project))
+                assertEquals(history, fixture.editor.undoStack)
+                assertEquals(dirty, fixture.editor.dirty)
+            }
+        }
+    }
+
+    @Test fun `ambiguous inferred camera is visible normally and Review opens its Advanced override`() {
+        val fixture = fixture(asm = false)
+        val editor = fixture.editor
+        editor.loadRoom(0x91F8, fixture.parser, assertNotNull(fixture.parser.readRoomHeader(0x91F8)))
+        editor.updateDoor(0, editor.doorEntries.first().copy(destRoomPtr = 0x99BD, bitflag = 0x0400,
+            doorCapCode = 0x0601, screenX = 0, screenY = 0, entryCode = 0))
+        val reference = fixture.parser.parseDoorList(assertNotNull(fixture.parser.readRoomHeader(0x92FD)).doorOut).first()
+        editor.project.getOrCreateRoom(0x92FD).apply {
+            doorChanges += com.supermetroid.editor.data.DoorChange(0, 0x99BD, 0, 0, 0, 0, 0x8000, 0)
+            cameraEntries[com.supermetroid.editor.rom.cameraDoorKey(reference.doorDefPtr, 0)] =
+                com.supermetroid.editor.data.DoorCameraSetup(com.supermetroid.editor.data.CameraMode.PRESERVE)
+        }
+        val before = Json.encodeToString(SmEditProject.serializer(), editor.project)
+        withScene(content = { Column { RoomDoorsSection(0x91F8, fixture.parser, editor, fixture.rooms, null, null) } }) { scene, render ->
+            assertTrue(nodes(scene).any { text(it).startsWith("Arrival camera needs attention:") })
+            assertTrue(nodes(scene).none { text(it).startsWith("Arrival camera:") })
+            click(nodes(scene).single { text(it) == "Review camera setup" }); render()
+            assertTrue(nodes(scene).any { text(it) == "Arrival camera: Automatic ▾" })
+            assertEquals(before, Json.encodeToString(SmEditProject.serializer(), editor.project))
+        }
+    }
+
     @Test
     fun `long connection and destination names fit selected controls and wider menus at every font size`() {
         val fixture = fixture(asm = false)

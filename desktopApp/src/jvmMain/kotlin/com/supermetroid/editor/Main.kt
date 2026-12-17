@@ -15,6 +15,7 @@ import com.supermetroid.editor.ui.FollowLiveRoom
 import com.supermetroid.editor.ui.ProjectToolbarActionPadding
 import com.supermetroid.editor.ui.ProjectToolbarActionMinWidth
 import com.supermetroid.editor.ui.ProjectRunControls
+import com.supermetroid.editor.ui.ProjectToolbarBuildStatus
 import com.supermetroid.editor.asm.RoomAsmSourceRequest
 import com.supermetroid.editor.asm.RoomAsmSourceKind
 import com.supermetroid.editor.asm.AsmRoomSourceLink
@@ -33,7 +34,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowForward
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Gamepad
+// import androidx.compose.material.icons.filled.Gamepad
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
@@ -1188,61 +1189,32 @@ fun main() = application {
                             }
                         }
                         val libraryModuleActive = leftTab == TAB_ASM && asmWorkspaceState.isLibrarySourceSelected
-                        if (editorState.project.asmWorkspace.enabled || libraryModuleActive) {
-                            val assemblyReport = if (libraryModuleActive) {
-                                asmWorkspaceState.selectedFileId?.let(asmWorkspaceState::libraryBuildReport)
-                            } else asmWorkspaceState.buildReport
-                            val buildFailed = assemblyReport?.let {
-                                !it.succeeded && !it.validationOnly
-                            } == true && !asmWorkspaceState.previewBusy && !editorState.romBuildInProgress
-                            val running = if (libraryModuleActive) asmWorkspaceState.assemblingLibraryFileId != null
-                            else asmWorkspaceState.previewBusy
-                            OutlinedButton(
-                                onClick = ::buildAsmProject,
-                                modifier = Modifier.defaultMinSize(minWidth = ProjectToolbarActionMinWidth),
-                                contentPadding = ProjectToolbarActionPadding,
-                                enabled = (romEditable || libraryModuleActive) && !asmWorkspaceState.busy &&
-                                    !asmWorkspaceState.previewBusy && !editorState.romBuildInProgress,
-                                shape = RoundedCornerShape(6.dp),
-                                colors = ButtonDefaults.outlinedButtonColors(
-                                    containerColor = if (buildFailed) MaterialTheme.colorScheme.error.copy(alpha = 0.12f)
-                                        else androidx.compose.ui.graphics.Color.Transparent,
-                                    contentColor = if (buildFailed) MaterialTheme.colorScheme.error
-                                        else MaterialTheme.colorScheme.primary,
-                                ),
-                            ) {
-                                if (running) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(16.dp),
-                                        strokeWidth = 2.dp,
-                                    )
-                                    Spacer(Modifier.width(4.dp))
-                                }
-                                Text(
-                                    when {
-                                        libraryModuleActive && running -> "ASSEMBLING…"
-                                        libraryModuleActive && buildFailed -> "ASSEMBLY FAILED"
-                                        libraryModuleActive && assemblyReport?.succeeded == true -> "ASSEMBLE ✓"
-                                        libraryModuleActive -> "ASSEMBLE"
-                                        running -> "BUILDING…"
-                                        buildFailed -> "BUILD FAILED"
-                                        asmWorkspaceState.sourceBuildRequired -> "BUILD*"
-                                        asmWorkspaceState.projectBuildStatus == AsmProjectBuildStatus.SUCCEEDED -> "BUILD ✓"
-                                        else -> "BUILD"
-                                    },
-                                    fontSize = fs.detail,
-                                    softWrap = false,
-                                )
-                            }
+                        val assemblyReport = if (libraryModuleActive) {
+                            asmWorkspaceState.selectedFileId?.let(asmWorkspaceState::libraryBuildReport)
+                        } else asmWorkspaceState.buildReport
+                        val buildRunning = if (libraryModuleActive) asmWorkspaceState.assemblingLibraryFileId != null
+                            else asmWorkspaceState.previewBusy || editorState.romBuildInProgress
+                        val buildStatus = when {
+                            buildRunning -> ProjectToolbarBuildStatus.BUILDING
+                            assemblyReport?.let { !it.succeeded && !it.validationOnly } == true -> ProjectToolbarBuildStatus.FAILED
+                            libraryModuleActive && assemblyReport?.succeeded == true -> ProjectToolbarBuildStatus.SUCCEEDED
+                            libraryModuleActive -> ProjectToolbarBuildStatus.IDLE
+                            asmWorkspaceState.sourceBuildRequired -> ProjectToolbarBuildStatus.REQUIRED
+                            asmWorkspaceState.projectBuildStatus == AsmProjectBuildStatus.SUCCEEDED -> ProjectToolbarBuildStatus.SUCCEEDED
+                            else -> ProjectToolbarBuildStatus.IDLE
                         }
                         ProjectRunControls(
                             aiConfigured = aiWorkspaceState.hasAnyCredential,
                             aiOpen = aiWindowFloating,
                             onToggleAi = { aiWindowFloating = !aiWindowFloating },
+                            onBuild = ::buildAsmProject,
+                            buildEnabled = (romEditable || libraryModuleActive) && !asmWorkspaceState.busy &&
+                                !asmWorkspaceState.previewBusy && !editorState.romBuildInProgress,
+                            buildStatus = buildStatus,
+                            libraryModuleActive = libraryModuleActive,
                             onRun = ::runProjectInEmulator,
                             runEnabled = romEditable && !asmWorkspaceState.busy &&
                                 !asmWorkspaceState.previewBusy && !editorState.romBuildInProgress,
-                            running = editorState.romBuildInProgress,
                         )
                         OutlinedButton(
                             modifier = Modifier.defaultMinSize(minWidth = ProjectToolbarActionMinWidth),
@@ -1264,12 +1236,12 @@ fun main() = application {
                                     else MaterialTheme.colorScheme.surface,
                             ),
                         ) {
-                            Icon(
-                                Icons.Default.Gamepad,
-                                contentDescription = "Toggle emulator window",
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Spacer(Modifier.width(4.dp))
+                            // Icon(
+                            //     Icons.Default.Gamepad,
+                            //     contentDescription = "Toggle emulator window",
+                            //     modifier = Modifier.size(16.dp),
+                            // )
+                            // Spacer(Modifier.width(4.dp))
                             Text("EMU", fontSize = fs.detail, softWrap = false)
                         }
                         OutlinedButton(

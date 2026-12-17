@@ -70,6 +70,20 @@ class TileBrushTest {
         assertFalse(b2.tileVFlip(0, 0))
     }
 
+    @Test
+    fun `mirroring reverses extension offsets only along their own axis`() {
+        for ((type, original, horizontal, vertical) in listOf(
+            listOf(0x5, 0xFE, 0x02, 0xFE),
+            listOf(0xD, 0x03, 0x03, 0xFD),
+            listOf(0x9, 0x92, 0x92, 0x92),
+            listOf(0xC, 0x41, 0x41, 0x41),
+        )) {
+            val brush = TileBrush.single(0, type, original)
+            assertEquals(horizontal, brush.copy(hFlip = true).btsAt(0, 0))
+            assertEquals(vertical, brush.copy(vFlip = true).btsAt(0, 0))
+        }
+    }
+
     // ── blockWordAt encoding ─────────────────────────────────────
 
     @Test

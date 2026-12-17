@@ -9,6 +9,10 @@ Make rooms, runtime room states, shared resources, and newly created rooms first
 ROM addresses are build output, not project identity. The model must preserve standard game behavior,
 surface unsupported custom behavior explicitly, and reject unsafe builds rather than guessing.
 
+[Entrance camera policies and presets](camera_automation_plan.md) are resolved from
+current destination states at preview/build time. Camera-owned trigger areas and
+ordinary authored PLMs retain separate ownership and share the final room exporter.
+
 This work is intentionally staged: read and explain state logic first, then persist state-scoped
 changes, then author selectors and new rooms.
 
@@ -228,6 +232,10 @@ references. Legacy custom command maps migrate with undo; cache snapshots retain
 names, not allocation addresses. Build resolves pointers and checks command bytes
 against actual Asar output. Initial room scroll tables and Door ASM remain
 separate resources. See [scroll-trigger authoring](../asm/reference_workspace.md#reciprocal-scroll-trigger-commands).
+
+[Camera automation](camera_automation_plan.md) resolves added or retargeted entrances
+by default. Native/custom behavior is retained, advanced overrides and named
+presets express exceptions, and genuine ambiguity is shown in the normal door flow.
 
 Save stations now also pair PLM placement with source-owned fourteen-byte load
 records. GUI spawn fields and raw authored words are reciprocal, with one Apply/
@@ -552,6 +560,50 @@ Deferred extensions:
 The door/world graph is related but separate. Door edges connect rooms; a room's state list is an
 ordered decision tree that determines the content loaded at a node. The graph can eventually
 annotate a room with state-dependent door caps or traversal changes without conflating the models.
+
+## Room selection and paste
+
+Select a rectangle, copy it, then paste with Cmd/Ctrl+V. Move the preview or use the
+arrow keys, then click or press Enter to place it. Escape cancels the preview.
+A paste can cross any room edge. Only overlapping cells are written, and undo
+restores them together.
+
+Horizontal and vertical flips mirror slope collision through BTS bits 6 and 7 as
+well as the artwork. Existing artwork flips are independent of the collision
+orientation. Extension blocks reverse their signed offsets along the mirrored
+axis. Other BTS values, such as door indices, remain unchanged.
+
+## Reskin a room (experimental)
+
+Open a room and choose **Rooms → Generate → Reskin room…**. Select a tileset and
+inspect the before and after images. Try **Big Boy Room** for gold Tourian walls or
+**Metroid Room 2** for industrial trim. The style samples terrain from rooms that
+use the same background program. Turn off **Use a matching library background**
+to keep the current background while trying a different style.
+
+- **Preview state** switches the comparison. **Apply to this room** changes all
+  affected states shown in the dialog. Shared layouts are converted once. No other
+  room is edited. Switching rooms closes the preview.
+- Click an image to enlarge it or use **Hide background** to isolate Layer 1.
+  Approximate counts cover fallback choices such as sand and unmatched slopes.
+  Missing decorations and room-specific artwork can still escape detection.
+  Check doors, shafts and special terrain in game.
+- Open the same dialog to **Undo reskin** or **Redo reskin** in the current session.
+  Each room has its own history. A newer conflicting edit blocks restoration.
+  To try a different style, choose the same tileset again on a previously reskinned
+  room. Native layouts already using that tileset are left alone.
+
+Only Layer 1 metatile numbers and flips change in the layout. Block types, BTS,
+embedded Layer 2 bytes and state selectors stay intact. The tileset, library
+program and scrolling settings can change. Explicit clears, manual overrides,
+older pointers without automatic assignment records, custom library edits and
+edited embedded backgrounds are protected. Check retained backgrounds against
+the new graphics. Unsupported graphics, special rooms, shared state records and
+ASM-owned layouts or properties prevent application.
+
+Run `./gradlew :desktopApp:jvmTest --tests '*.RoomReskinTest'` with a private
+`SMEDIT_TEST_ROM`. Tests exercise room changes during preview, independent undo
+and ROM readback, including a comparison against every other room's state records.
 
 ## New Rooms
 

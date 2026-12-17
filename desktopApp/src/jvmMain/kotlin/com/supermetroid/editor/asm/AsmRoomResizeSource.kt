@@ -3,6 +3,8 @@ package com.supermetroid.editor.asm
 import com.supermetroid.editor.data.RoomEdits
 import com.supermetroid.editor.data.SmEditProject
 import com.supermetroid.editor.data.ScrollCommand
+import com.supermetroid.editor.data.cameraSnapshot
+import com.supermetroid.editor.data.restoreCamera
 import com.supermetroid.editor.rom.RomParser
 import kotlinx.serialization.json.Json
 
@@ -44,6 +46,7 @@ internal fun resizeScrollCommands(commands: List<ScrollCommand>, oldWidth: Int, 
     }
 
 internal fun applyRoomResizeModel(room: RoomEdits, snapshot: RoomEdits) {
+    room.restoreCamera(snapshot.cameraSnapshot())
     AsmRoomBank8FMetadata.capture(snapshot).applyTo(room)
     room.roomHeaderChange = snapshot.roomHeaderChange
     room.asmHeaderPropertiesProjection = snapshot.asmHeaderPropertiesProjection

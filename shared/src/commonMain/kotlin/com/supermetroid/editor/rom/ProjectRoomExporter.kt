@@ -128,6 +128,8 @@ class ProjectRoomExporter(
     }
 
     fun exportRooms(): ProjectRoomExportResult {
+        // Capture native entrance evidence before materialization or authored DoorDefs change the image.
+        val cameraBaseline = RomParser(romParser.copyRomData(), romParser.roomCatalog)
         val saves = sourcePlmSets.values.flatMap { it.values.flatMap(SourcePlmResource::saves) }
         saves.groupBy { it.area to it.slot }.forEach { (_, references) ->
             require(references.distinct().size == 1) { "Two source owners claim the same save slot." }
@@ -586,6 +588,14 @@ class ProjectRoomExporter(
                     header.width * 16, header.height * 16, level.map { it.toInt() and 255 }), count)
             }
         }
+
+        roomsPatched += ProjectCameraExporter(project, romData, cameraBaseline, materialized.roomIdsByProjectId, placedDoorRecords,
+            effectiveRooms = effectiveEdits.toMap(),
+            allocate = { bytes, label, sourceMacro ->
+                val placement = roomDataAllocator.allocate(bytes, listOf(0x8F), label, sourceMacro = sourceMacro)
+                    ?: failExport("$label does not fit in bank 8F.")
+                placement.snesAddress and 0xFFFF
+            }, log = onLog).export()
 
         return ProjectRoomExportResult(
             roomsPatched = roomsPatched,

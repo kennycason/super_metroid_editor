@@ -527,6 +527,7 @@ internal fun TilePropertiesPanel(
                     }
                 }
                 val arrivalBinding = editorState.doorArrivalBindings[connectionIndex]
+                val cameraOwned = currentDoor?.let { editorState.doorCameraSetup(roomId, connectionIndex, it, romParser).mode != com.supermetroid.editor.data.CameraMode.PRESERVE } == true
                 val declarationIdentity = editorState.doorSourceIdentities[connectionIndex]
                 val doorDefinitionAddress = currentDoor?.takeIf { it.isConnection }
                     ?.let { semanticAsmAddress(RomConstants.BANK_FX, it.doorDefPtr) }
@@ -607,7 +608,7 @@ internal fun TilePropertiesPanel(
                             bitflag = bitflag,
                             screenX = opening.screenX,
                             screenY = opening.screenY,
-                            entryCode = if (arrivalBinding != null) currentDoor.entryCode else match?.entryCode ?: 0,
+                            entryCode = if (arrivalBinding != null || cameraOwned) currentDoor.entryCode else match?.entryCode ?: 0,
                             doorCapCode = opening.doorCapCode,
                         ),
                         expectedIdentity = declarationIdentity,
@@ -748,8 +749,10 @@ internal fun TilePropertiesPanel(
                             "screen (${currentDoor.screenX + 1}, ${currentDoor.screenY + 1})",
                             fontSize = LocalEditorTheme.current.fontSize.value.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
+                    RoomDoorCameraProblem(editorState, romParser, connectionIndex, currentDoor) { advancedDoorFields = true }
                     AdvancedToggle()
                     if (advancedDoorFields) {
+                        RoomDoorCameraControls(editorState, romParser, connectionIndex, currentDoor, connectionFieldsEditable)
                         StoredConnectionPicker()
                         if (connectionFieldsEditable) {
                             // Human-facing, one-based screen selector. ROM values stay zero-based internally.
@@ -866,7 +869,7 @@ internal fun TilePropertiesPanel(
                                 editorState.updateDoor(connectionIndex, currentDoor.copy(
                                     screenX = v,
                                     bitflag = newBitflag,
-                                    entryCode = if (arrivalBinding != null) currentDoor.entryCode else match?.entryCode ?: currentDoor.entryCode,
+                                    entryCode = if (arrivalBinding != null || cameraOwned) currentDoor.entryCode else match?.entryCode ?: currentDoor.entryCode,
                                     doorCapCode = derivedCap ?: match?.doorCapCode ?: currentDoor.doorCapCode
                                 ), expectedIdentity = declarationIdentity)
                             }
@@ -884,7 +887,7 @@ internal fun TilePropertiesPanel(
                                 editorState.updateDoor(connectionIndex, currentDoor.copy(
                                     screenY = v,
                                     bitflag = newBitflag,
-                                    entryCode = if (arrivalBinding != null) currentDoor.entryCode else match?.entryCode ?: currentDoor.entryCode,
+                                    entryCode = if (arrivalBinding != null || cameraOwned) currentDoor.entryCode else match?.entryCode ?: currentDoor.entryCode,
                                     doorCapCode = derivedCap ?: match?.doorCapCode ?: currentDoor.doorCapCode
                                 ), expectedIdentity = declarationIdentity)
                             }
@@ -1005,7 +1008,7 @@ internal fun TilePropertiesPanel(
                                 )
                             }
                             Spacer(modifier = Modifier.height(2.dp))
-                            if (arrivalBinding == null) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                            if (arrivalBinding == null && !cameraOwned) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                                 Text("Entry ASM:", fontSize = LocalEditorTheme.current.fontSize.value.detail, color = labelColor, modifier = Modifier.width(tilePropertiesLabelWidth()))
                                 var asmText by remember(currentDoor) {
                                     mutableStateOf("0x${currentDoor.entryCode.toString(16).uppercase().padStart(4, '0')}")

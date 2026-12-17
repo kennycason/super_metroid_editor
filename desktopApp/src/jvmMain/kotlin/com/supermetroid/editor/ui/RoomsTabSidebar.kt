@@ -238,6 +238,7 @@ internal fun RoomsTabSidebar(
                                 rooms = rooms,
                                 modifier = Modifier.fillMaxSize(),
                                 scrollState = sidebarState.verticalScroll(RoomSidebarTab.GENERATE),
+                                selectedRoomId = selectedRoom?.getRoomIdAsInt(),
                             )
                         }
                     }

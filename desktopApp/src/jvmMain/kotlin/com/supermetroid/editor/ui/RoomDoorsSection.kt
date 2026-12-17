@@ -98,6 +98,7 @@ internal fun RoomDoorsSection(
     }
     editorState.doorEntries.forEachIndexed { index, door ->
         val identity = editorState.doorSourceIdentities[index]
+        var advanced by remember(roomId, index, identity) { mutableStateOf(false) }
         val destinationName = if (door.isElevatorPlaceholder) "Native elevator routing placeholder" else
             roomInfos.firstOrNull { it.getRoomIdAsInt() == door.destRoomPtr }?.name
                 ?: "Room 0x${door.destRoomPtr.toString(16).uppercase()}"
@@ -126,6 +127,13 @@ internal fun RoomDoorsSection(
                             oneBasedRoomCoordinate(door.screenX, door.screenY)
                     },
                         fontSize = ROOM_INFO_CAPTION_FONT_SIZE, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (door.isConnection) {
+                        RoomDoorCameraProblem(editorState, romParser, index, door) { advanced = true }
+                        TextButton(onClick = { advanced = !advanced }) {
+                            Text(if (advanced) "Hide advanced ▴" else "Advanced ▾", fontSize = ROOM_INFO_COMPACT_FONT_SIZE)
+                        }
+                        if (advanced) RoomDoorCameraControls(editorState, romParser, index, door, enabled = canPreview)
+                    }
                     if (door.isConnection && editorState.asmNavigationEnabled && editorState.sharedDoorRooms(door.doorDefPtr).size > 1) {
                         TextButton(enabled = editorState.doorPreviewProblem == null, onClick = {
                             if (!editorState.makeDoorIndependent(index, identity)) doorManagerError = editorState.statusMessage

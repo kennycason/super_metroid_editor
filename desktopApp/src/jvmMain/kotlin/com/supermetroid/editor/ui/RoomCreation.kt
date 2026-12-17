@@ -213,6 +213,9 @@ internal fun EditorState.createProjectRoom(request: NewRoomCreationRequest, romP
 
 /** Freeze the same selected state for a clone or for portable JSON. */
 internal fun EditorState.captureRoomSeed(sourceRoom: Room?, romParser: RomParser, request: NewRoomCreationRequest): RoomSeed {
+    if (sourceRoom != null && request.copyDoors) require(doorEntries.indices.none {
+        doorCameraSetup(currentRoomId, it, doorEntries[it], romParser).mode != com.supermetroid.editor.data.CameraMode.PRESERVE
+    }) { "Camera-managed outgoing connections depend on their destination project. Keep the full project, or choose Keep existing camera behavior before copying its doors." }
     val width = sourceRoom?.width ?: request.width
     val height = sourceRoom?.height ?: request.height
     val tileset = sourceRoom?.tileset ?: request.tileset
@@ -236,7 +239,19 @@ internal fun EditorState.captureRoomSeed(sourceRoom: Room?, romParser: RomParser
         if (workingScrolls.size == width * height) workingScrolls.toList()
         else romParser.parseScrollData(sourceRoom.roomScrollsPtr, width, height).toList()
     } else List(width * height) { 1 }
-    val clonedPlms = if (sourceRoom == null) emptyList() else workingPlms.filterNot { it.id == 0xB76F }
+    val clonedPlms = (if (sourceRoom == null) emptyList() else workingPlms.filterNot { it.id == 0xB76F }).toMutableList()
+    val cameraCommands = mutableMapOf<Int, List<com.supermetroid.editor.data.ScrollCommand>>()
+    if (sourceRoom != null) {
+        val roomEdits = project.rooms[project.roomKey(currentRoomId)]
+        val occupied = clonedPlms.mapTo(mutableSetOf()) { it.x to it.y }
+        roomEdits?.cameraTriggers.orEmpty().filter { it.stateId == "*" || it.stateId == currentStateId }.forEach { trigger ->
+            val preset = requireNotNull(roomEdits?.cameraPresets?.singleOrNull { it.id == trigger.presetId }) { "Repair the camera trigger's preset before copying this state." }
+            val entries = com.supermetroid.editor.rom.cameraTriggerEntries(trigger, preset, width, height, 0)
+            require(entries.all { occupied.add(it.x to it.y) }) { "The camera trigger overlaps another object. Move its activation area before copying this state." }
+            cameraCommands[clonedPlms.size] = preset.values.mapIndexed { index, value -> com.supermetroid.editor.data.ScrollCommand(index, value) }
+            clonedPlms.addAll(entries)
+        }
+    }
     require(clonedPlms.none { it.greyDoorUnlock?.asmPredicate != null }) {
         "Replace executable grey door conditions with guided conditions before using this state as a room seed."
     }
@@ -247,7 +262,7 @@ internal fun EditorState.captureRoomSeed(sourceRoom: Room?, romParser: RomParser
             val custom = if (plm.param and 0xFF00 == 0xCC00)
                 roomEdits?.stateEditsForId(currentPlmStateId())?.customScrollCommands?.get(key) ?: roomEdits?.customScrollCommands?.get(key) else null
             val bridge = asmPlmSourceBridge
-            val commands = if (hasManagedPlms() || custom != null) requireNotNull(scrollCommandsFor(plm)) {
+            val commands = cameraCommands[index] ?: if (hasManagedPlms() || custom != null) requireNotNull(scrollCommandsFor(plm)) {
                 "Clone needs a readable command resource for every scroll trigger; repair its source first."
             } else AsmScrollCommandSource.original(bridge?.sourceText().orEmpty(),
                 bridge?.catalog?.symbols.orEmpty(), plm.param, romParser, width * height, bridge?.catalog?.originalText)

@@ -130,10 +130,18 @@ internal class AsmSourceRoomMaterializer {
         val initialScrollTables = if (sourceInitialScrolls.isEmpty()) emptyList() else discoverAsmInitialScrollTables(placedProject, report, requireNotNull(plannedRom), place(sourceInitialScrolls))
         val enemyTables = if (sourceEnemies.isEmpty()) emptyList() else discoverAsmEnemyTables(placedProject, report, requireNotNull(plannedRom), place(sourceEnemies))
         val plannedParser = plannedRom?.let { com.supermetroid.editor.rom.RomParser(it) }
+        val generatedCameraOwners = mutableSetOf<Pair<Int, Int>>()
         val placedDoors = sourceDoors.mapValues { (roomId, doors) ->
             val entries = requireNotNull(plannedParser).parseDoorList(requireNotNull(plannedParser.readRoomHeader(previewToBuilt[roomId] ?: roomId)).doorOut)
             require(entries.size == doors.entries.size) { "Planned structural door count differs from source." }
-            doors.entries.mapIndexed { index, door -> door.copy(doorDefPtr = entries[index].doorDefPtr, change = door.change.copy(destRoomPtr = entries[index].destRoomPtr)) }
+            doors.entries.mapIndexed { index, door ->
+                val generatedCamera = door.arrival == null && entries[index].entryCode != door.change.entryCode
+                if (generatedCamera) generatedCameraOwners += roomId to door.identity
+                door.copy(doorDefPtr = entries[index].doorDefPtr,
+                    arrival = if (generatedCamera) null else door.arrival,
+                    change = door.change.copy(destRoomPtr = entries[index].destRoomPtr,
+                        entryCode = if (generatedCamera) entries[index].entryCode else door.change.entryCode))
+            }
         }
         val doorPointers = placedDoors.flatMap { (roomId, doors) -> doors.map { door ->
             com.supermetroid.editor.data.ProjectSourceDoorReference(if (sourceDoors.getValue(roomId).projectRoomId == null) roomId else 0, door.identity, sourceDoors.getValue(roomId).projectRoomId) to door.doorDefPtr
@@ -152,7 +160,8 @@ internal class AsmSourceRoomMaterializer {
             AsmRoomDoorListTable(previewToBuilt[roomId] ?: roomId, requireNotNull(plannedParser?.readRoomHeader(previewToBuilt[roomId] ?: roomId)).doorOut, placedDoors.getValue(roomId), sourceDoors.getValue(roomId).projectRoomId)
         }
         val doorTables = placedDoors.toSortedMap().flatMap { (roomId, doors) -> doors.map { door ->
-            AsmRoomDoorTable(AsmDoorSource.name(roomId, door.identity, sourceDoors.getValue(roomId).projectRoomId), door)
+            AsmRoomDoorTable(AsmDoorSource.name(roomId, door.identity, sourceDoors.getValue(roomId).projectRoomId), door,
+                generatedCamera = (roomId to door.identity) in generatedCameraOwners)
         } }.groupBy { it.door.doorDefPtr }.values.map { tables ->
             val first = tables.first()
             require(tables.all { it.door.entry() == first.door.entry() && it.door.arrival == first.door.arrival }) { "Conflicting source owners for one DoorDef." }

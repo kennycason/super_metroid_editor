@@ -1139,8 +1139,8 @@ class EditorStateTest {
 
             val b = state.brush!!
             assertEquals(0x42, b.primaryIndex)
-            assertTrue(b.hFlip)
-            assertFalse(b.vFlip)
+            assertTrue(b.tileHFlip(0, 0))
+            assertFalse(b.tileVFlip(0, 0))
             assertEquals(0xA, b.blockTypeAt(0, 0))
             assertEquals(0x0C, b.btsAt(0, 0))
             assertEquals(EditorTool.PAINT, state.activeTool)

@@ -58,9 +58,17 @@ data class EditOperation(
     @OptIn(ExperimentalSerializationApi::class)
     @EncodeDefault(EncodeDefault.Mode.NEVER)
     val plmHistory: RoomPlmHistory? = null,
+    /** Keep the original project key so earlier reskins retain their joint layout and state undo boundary. */
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    @kotlinx.serialization.SerialName("regionReskin")
+    val roomReskin: Boolean = false,
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val cameraChange: RoomCameraChange? = null,
 ) {
     fun hasNonLayoutChanges(): Boolean =
-        plmHistory != null || plmAdds.isNotEmpty() || plmRemoves.isNotEmpty() || enemyAdds.isNotEmpty() ||
+        cameraChange != null || plmHistory != null || plmAdds.isNotEmpty() || plmRemoves.isNotEmpty() || enemyAdds.isNotEmpty() ||
             enemyRemoves.isNotEmpty() || enemyUpdates.isNotEmpty() || scrollEdits.isNotEmpty() ||
             stateDataBefore != null || stateDataAfter != null || fxBefore != null || fxAfter != null
 }
@@ -96,7 +104,11 @@ data class LibraryBackgroundChange(
     val after: Map<String, LibraryBackgroundState>,
 )
 
-data class LibraryBackgroundState(val pointer: Int?, val edits: LibraryBackgroundEdits?)
+data class LibraryBackgroundState(
+    val pointer: Int?,
+    val edits: LibraryBackgroundEdits?,
+    val reskinPointer: Int? = null,
+)
 
 data class EmbeddedLayer2Change(val roomId: Int, val layoutId: String, val before: Boolean?, val after: Boolean)
 
@@ -231,6 +243,9 @@ data class ProjectDoorDefinition(
     val sourceDoorDefPtr: Int = 0,
     /** Checked bank-$8F symbol; no preview address is persisted for executable source. */
     val arrivalAsmLabel: String? = null,
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val cameraIdentity: String = "",
 )
 
 @Serializable
@@ -604,6 +619,10 @@ data class RoomStateEdits(
     @OptIn(ExperimentalSerializationApi::class)
     @EncodeDefault(EncodeDefault.Mode.NEVER)
     var libraryBackgroundPointer: Int? = null,
+    /** Only a matching, automatically chosen program may be replaced by another room reskin. */
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    var reskinBackgroundPointer: Int? = null,
 ) {
     val effectiveCondition: ProjectRoomStateCondition get() = asmConditionProjection ?: condition
     val effectiveStateDataChange: StateDataChange? get() = asmStatePropertiesProjection ?: stateDataChange
@@ -683,6 +702,15 @@ data class RoomEdits(
     @OptIn(ExperimentalSerializationApi::class)
     @EncodeDefault(EncodeDefault.Mode.NEVER)
     val embeddedLayer2Overrides: MutableMap<String, Boolean> = mutableMapOf(),
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val cameraEntries: MutableMap<String, DoorCameraSetup> = mutableMapOf(),
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val cameraPresets: MutableList<RoomCameraPreset> = mutableListOf(),
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val cameraTriggers: MutableList<RoomCameraTrigger> = mutableListOf(),
 ) {
     val effectiveDoorChanges: List<DoorChange> get() = asmDoorProjection ?: doorChanges
     val effectiveStates: List<RoomStateEdits> get() = asmSelectorOrderProjection?.mapNotNull { id -> states.firstOrNull { it.id == id } } ?: states
@@ -695,7 +723,7 @@ data class RoomEdits(
             embeddedLayer2Overrides.isNotEmpty() || states.any { it.hasEdits } || operations.isNotEmpty() || plmChanges.isNotEmpty() || doorChanges.isNotEmpty() ||
         enemyChanges.isNotEmpty() || scrollChanges.isNotEmpty() || fxChange != null ||
         stateDataChange != null || roomHeaderChange != null || customScrollCommands.isNotEmpty() ||
-        saveStationSpawns.isNotEmpty()
+        saveStationSpawns.isNotEmpty() || cameraEntries.isNotEmpty() || cameraPresets.isNotEmpty() || cameraTriggers.isNotEmpty()
 }
 
 /**

@@ -728,6 +728,18 @@ data class SmeditRoomScrollsDetails(
     val heightScreens: Int,
     val sourceManaged: Boolean,
     val states: List<SmeditRoomScrollState>,
+    val cameraPresets: List<com.supermetroid.editor.data.RoomCameraPreset> = emptyList(),
+    val cameraTriggers: List<com.supermetroid.editor.data.RoomCameraTrigger> = emptyList(),
+)
+
+@Serializable
+data class SmeditDoorCameraDetails(
+    val setup: com.supermetroid.editor.data.DoorCameraSetup,
+    val explanation: String,
+    val problem: String? = null,
+    val gridsByState: Map<String, List<Int>> = emptyMap(),
+    /** setup describes the effective behavior; true means no advanced override was authored. */
+    val usesDefault: Boolean = false,
 )
 
 @Serializable
@@ -769,6 +781,7 @@ data class SmeditRoomDoor(
     val arrivalLabel: String? = null,
     val shared: Boolean,
     val sharedConsumers: List<SmeditDoorConsumer> = emptyList(),
+    val camera: SmeditDoorCameraDetails? = null,
 )
 
 @Serializable
@@ -1332,7 +1345,7 @@ class SmeditToolRegistry(private val access: SmeditWorkspaceAccess) {
         ),
         SmeditToolDefinition(
             name = "list_room_scrolls",
-            description = "Inspect each room state's effective initial Red/Blue/Green screen-scroll grid. This is the room-entry camera grid, not scroll-trigger PLM command streams.",
+            description = "Inspect each room state's effective initial Red/Blue/Green screen-scroll grid, named camera presets and camera-owned trigger areas. Ordinary scroll-trigger PLM commands are inspected separately.",
             inputSchema = objectSchema(
                 properties = mapOf("room_id" to stringSchema("Room id in hexadecimal, such as 91F8, 0x91F8, or $91F8.")),
                 required = listOf("room_id"),
@@ -1341,7 +1354,7 @@ class SmeditToolRegistry(private val access: SmeditWorkspaceAccess) {
         ),
         SmeditToolDefinition(
             name = "list_room_doors",
-            description = "Inspect every existing door-list slot in one room, including exact compare-and-set fields, source declaration identity, destination semantics, shared-record consumers, and native elevator-routing placeholders.",
+            description = "Inspect every door-list slot, compare-and-set fields, stable identity, destination, shared consumers, elevator placeholders, and starting-camera policy with resolved state grids or a problem explanation.",
             inputSchema = objectSchema(
                 properties = mapOf("room_id" to stringSchema("Room id in hexadecimal, such as 91F8, 0x91F8, or $91F8.")),
                 required = listOf("room_id"),

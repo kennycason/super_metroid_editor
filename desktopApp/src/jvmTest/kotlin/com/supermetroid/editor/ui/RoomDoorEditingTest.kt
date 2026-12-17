@@ -1,10 +1,26 @@
 package com.supermetroid.editor.ui
 
 import com.supermetroid.editor.data.DoorChange
+import com.supermetroid.editor.data.*
 import com.supermetroid.editor.rom.TestRomHelper
 import kotlin.test.*
 
 class RoomDoorEditingTest {
+    @Test fun `legacy camera overrides follow surviving seed doors after a slot is removed`() {
+        val room = ProjectNewRoom(id = "legacy", name = "Legacy", handle = "legacy", origin = ProjectNewRoomOrigin.BLANK,
+            header = ProjectNewRoomHeader(0, 0, 1, 1, 1, 1), initialState = ProjectNewRoomState("", 0),
+            doors = MutableList(3) { ProjectDoorDefinition("rom:99BD", 0, 0, 0, 0, 0x8000, 0) })
+        val keep = DoorCameraSetup(CameraMode.PRESERVE)
+        val preset = DoorCameraSetup(CameraMode.PRESET, "upper")
+        val edits = RoomEdits(0xF100).apply {
+            cameraEntries["project-slot-0"] = DoorCameraSetup()
+            cameraEntries["project-slot-1"] = keep
+            cameraEntries["project-slot-2"] = preset
+        }
+        room.removeConnection(0, edits)
+        assertEquals(mapOf("project-slot-0" to keep, "project-slot-1" to preset), edits.cameraEntries)
+        assertEquals(2, room.doors.size)
+    }
     @Test fun `a single trigger on each edge predicts travel and completes without changing art or adjacent doorways`() {
         val parser = TestRomHelper.requireRomParser()
         val editor = EditorState().apply { testMode = true }

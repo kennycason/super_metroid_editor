@@ -64,6 +64,11 @@ current workspace contains that destination.
 | `end-credits` | Text | `project/smedit_credits.asm` | `AsmCreditsSourceBridge.kt` |
 | `gameplay-tuning` | Enemy tuning · Boss tuning · Patches | `bank_A0.asm`, `bank_B4.asm`, `bank_93.asm`, `bank_8D.asm`, `bank_90.asm` | `AsmEnemyTuningBridge.kt`, `AsmBeamDamageBridge.kt`, `AsmBossStatsBridge.kt`, `AsmEnvironmentalDamageBridge.kt`, `AsmDataPatchBridge.kt`, `AsmPatchToggleController.kt` |
 | `fast-doors` | Patches | `project/fast_doors.asm` | `AsmFastDoorsModule.kt` |
+
+Connections may explicitly assign their starting camera to the shared
+[camera resolver](../project/camera_automation_plan.md). That policy owns only the
+generated arrival camera word and routine. Custom arrival ASM retains its own
+authority; preset triggers are generated alongside ordinary authored object rows.
 | `sound-music` | Sound tools · independent | `bank_CF..DE.asm`, `data/Music_*.bin` | `AsmSemanticBridge.kt` |
 | `custom-source` | No Visual Editor · intentional | `main.asm`, `project/*.asm` | `AsmProjectWorkspace.kt`, `AsmCheckedHook.kt` |
 

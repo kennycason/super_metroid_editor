@@ -918,6 +918,11 @@ class SmeditMutationControllerTest {
         }
         val sourceEdits = editor.project.getOrCreateRoom(sourceRoomId).also { it.ensureStateManifest(source) }
         sourceEdits.states.first().stateDataChange = StateDataChange(musicData = 0x24, musicTrack = 3)
+        val cameraPreset = com.supermetroid.editor.data.RoomCameraPreset("camera", "Upper", sourceHeader.width, sourceHeader.height,
+            List(sourceHeader.width * sourceHeader.height) { 2 })
+        sourceEdits.cameraPresets += cameraPreset
+        sourceEdits.cameraTriggers += com.supermetroid.editor.data.RoomCameraTrigger("selected", "state-1", cameraPreset.id, 2, 3, 2, 1)
+        sourceEdits.cameraTriggers += com.supermetroid.editor.data.RoomCameraTrigger("other", "state-2", cameraPreset.id, 5, 3)
         val nativeState = source.parseRoomStatesWithData(sourceRoomId).first()
         val runtimeState = SmeditRoomRuntimeState(
             id = "state-1",
@@ -1017,6 +1022,8 @@ class SmeditMutationControllerTest {
         assertEquals(0x24, clone.initialState.musicData)
         assertEquals(3, clone.initialState.musicTrack)
         assertEquals(preview.copiedDoorCount, clone.doors.size)
+        assertEquals(listOf(0xB703, 0xB63B), clone.initialState.plms.map { it.id })
+        assertEquals(cameraPreset.values, clone.initialState.scrollCommands.getValue(0).map { it.scrollValue })
         if (clone.doors.isNotEmpty()) {
             assertNotEquals(source.parseDoorList(sourceHeader.doorOut).first().doorDefPtr, clone.previewDoorDefPtrs.first())
         }

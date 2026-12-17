@@ -17,7 +17,7 @@ internal fun allocationSources(
     if (sourceMacro != null) {
         val file = when (sourceMacro.substringBefore('_')) {
             "SmeditEnemies" -> ENEMY_SOURCE_FILE
-            "SmeditFx", "SmeditDoors" -> FX_SOURCE_FILE
+            "SmeditFx", "SmeditDoors", "SmeditSharedDoors" -> FX_SOURCE_FILE
             "SmeditLayout", "SmeditObjects", "SmeditScrolls", "SmeditSelectors" -> PLM_SOURCE_FILE
             else -> return emptyList()
         }

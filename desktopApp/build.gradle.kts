@@ -139,6 +139,7 @@ val asmFastProofSuites = listOf(
     "com.supermetroid.editor.asm.AsmPlmSourceBridgeTest",
     "com.supermetroid.editor.asm.AsmRoomObjectSourceTest",
     "com.supermetroid.editor.asm.AsmDoorSourceTest",
+    "com.supermetroid.editor.ui.RoomCameraEditingTest",
     "com.supermetroid.editor.asm.AsmDoorArrivalsSourceTest",
     "com.supermetroid.editor.asm.AsmSaveStationSourceTest",
     "com.supermetroid.editor.asm.AsmFxSourceTest",

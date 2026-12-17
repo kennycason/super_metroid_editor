@@ -27,6 +27,7 @@ class TilesetProfile private constructor(
     private val crumbles: WeightedPairs,
     private val hiddenShots: WeightedPairs,
     private val bombs: WeightedPairs,
+    private val slopes: Map<Int, Int>,
     /** Rooms sampled during learning; 0 means fallback-only profile. */
     val roomsSampled: Int,
 ) {
@@ -37,6 +38,19 @@ class TilesetProfile private constructor(
         return solidFallback
     }
 
+    /** Stable choices for redressing an existing layout without changing its collision. */
+    fun terrainVisual(grid: LevelGrid, x: Int, y: Int, type: Int): Int? = when (type) {
+        0x0 -> 0x00FF
+        0x1 -> slopes[grid.bts(x, y)]
+        0x8 -> {
+            val neighbors = NeighborMask.fromPredicate(grid.width, grid.height, x, y) { nx, ny ->
+                isSolidType(grid.resolvedType(nx, ny))
+            }
+            solidByMask[neighbors]?.mostFrequent ?: solidByMask4[neighbors and 0xF]?.mostFrequent ?: solidFallback
+        }
+        else -> null
+    }
+
     fun pickSpike(rng: Random): Int = spikes.pickOr(rng, (0xA shl 12) or CRE_SPIKE)
     fun pickCrumble(rng: Random): Pair<Int, Int> = crumbles.pickOr(rng, ((0xB shl 12) or CRE_CRUMBLE) to 0x00)
     fun pickHiddenShot(rng: Random): Pair<Int, Int> = hiddenShots.pickOr(rng, ((0xC shl 12) or CRE_SHOT_HIDDEN) to 0x04)
@@ -45,6 +59,7 @@ class TilesetProfile private constructor(
     /** Weighted multiset of block words. */
     private class WeightedWords(val counts: Map<Int, Int>) {
         val total = counts.values.sum()
+        val mostFrequent = counts.maxByOrNull { it.value }?.key
         fun pick(rng: Random): Int {
             var roll = rng.nextInt(total)
             for ((word, count) in counts) {
@@ -88,10 +103,10 @@ class TilesetProfile private constructor(
          * Learn tile vocabulary for [tilesetId] from every room in [rooms] that
          * uses that tileset.
          */
-        fun learn(romParser: RomParser, rooms: List<Room>, tilesetId: Int): TilesetProfile {
+        fun learn(romParser: RomParser, rooms: List<Room>, tilesetId: Int, graphics: TileGraphics? = null): TilesetProfile {
             // Words referencing undefined or placeholder "X" metatiles render
             // as junk (vanilla hides them behind layer 2) — skip them.
-            val tileGraphics = TileGraphics(romParser).takeIf { it.loadTileset(tilesetId) }
+            val tileGraphics = graphics ?: TileGraphics(romParser).takeIf { it.loadTileset(tilesetId) }
             val solidByMask = HashMap<Int, HashMap<Int, Int>>()
             val solidByMask4 = HashMap<Int, HashMap<Int, Int>>()
             val solidAll = HashMap<Int, Int>()
@@ -100,6 +115,7 @@ class TilesetProfile private constructor(
             val crumbleCounts = HashMap<Pair<Int, Int>, Int>()
             val hiddenShotCounts = HashMap<Pair<Int, Int>, Int>()
             val bombCounts = HashMap<Pair<Int, Int>, Int>()
+            val slopeCounts = HashMap<Int, HashMap<Int, Int>>()
             var sampled = 0
 
             for (room in rooms) {
@@ -119,6 +135,9 @@ class TilesetProfile private constructor(
                         val word = grid.word(x, y)
                         if (tileGraphics != null && tileGraphics.isPlaceholderMetatile(word and 0x3FF)) continue
                         val bts = grid.bts(x, y)
+                        if (grid.type(x, y) == 0x1 && (word and 0x3FF) >= 0x100) {
+                            slopeCounts.getOrPut(bts, ::HashMap).merge(word, 1, Int::plus)
+                        }
                         when (grid.resolvedType(x, y)) {
                             0x0 -> airCounts.merge(word, 1, Int::plus)
                             0x8 -> {
@@ -162,6 +181,7 @@ class TilesetProfile private constructor(
                 crumbles = WeightedPairs(crumbleCounts),
                 hiddenShots = WeightedPairs(hiddenShotCounts),
                 bombs = WeightedPairs(bombCounts),
+                slopes = slopeCounts.mapValues { (_, words) -> words.maxByOrNull { it.value }!!.key },
                 roomsSampled = sampled,
             )
         }
@@ -177,6 +197,7 @@ class TilesetProfile private constructor(
                 crumbles = WeightedPairs(emptyMap()),
                 hiddenShots = WeightedPairs(emptyMap()),
                 bombs = WeightedPairs(emptyMap()),
+                slopes = emptyMap(),
                 roomsSampled = 0,
             )
     }

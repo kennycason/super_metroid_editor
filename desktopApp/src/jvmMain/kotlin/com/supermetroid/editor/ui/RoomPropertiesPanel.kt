@@ -1118,6 +1118,8 @@ internal fun RoomPropertiesPanel(
         RoomDoorsSection(room.roomId, romParser, editorState, roomInfos, onNavigateToDoors, onWorkspaceChanged,
             observation, onSelectRoom, itemPickupOptions)
 
+        RoomCameraSection(editorState, romParser)
+
         Spacer(modifier = Modifier.height(4.dp))
 
         // ── Screen scrolls (editable) ──

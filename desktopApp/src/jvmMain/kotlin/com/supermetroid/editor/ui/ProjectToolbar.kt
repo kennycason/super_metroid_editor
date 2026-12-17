@@ -1,24 +1,38 @@
 package com.supermetroid.editor.ui
 
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.TooltipArea
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.layout.SubcomposeLayout
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.constrainWidth
@@ -29,17 +43,33 @@ internal val ProjectToolbarActionPadding = PaddingValues(horizontal = 10.dp, ver
 // Match the minimum interaction width so compact short/icon buttons remain visibly aligned.
 internal val ProjectToolbarActionMinWidth = 48.dp
 
+internal enum class ProjectToolbarBuildStatus {
+    IDLE, REQUIRED, BUILDING, SUCCEEDED, FAILED,
+}
+
 @Composable
 internal fun ProjectRunControls(
     aiConfigured: Boolean,
     aiOpen: Boolean,
     onToggleAi: () -> Unit,
+    onBuild: () -> Unit,
+    buildEnabled: Boolean,
+    buildStatus: ProjectToolbarBuildStatus,
+    libraryModuleActive: Boolean,
     onRun: () -> Unit,
     runEnabled: Boolean,
-    running: Boolean,
 ) {
-    val labelSize = LocalEditorTheme.current.fontSize.value.detail
+    val font = LocalEditorTheme.current.fontSize.value
+    val iconSize = (font.body.value + 9).dp
     val shape = RoundedCornerShape(6.dp)
+    val buildAction = if (libraryModuleActive) "Assemble library module" else "Build project"
+    val buildState = when (buildStatus) {
+        ProjectToolbarBuildStatus.IDLE -> "Ready"
+        ProjectToolbarBuildStatus.REQUIRED -> "Build needed"
+        ProjectToolbarBuildStatus.BUILDING -> if (libraryModuleActive) "Assembling…" else "Building ROM…"
+        ProjectToolbarBuildStatus.SUCCEEDED -> "Succeeded"
+        ProjectToolbarBuildStatus.FAILED -> "Failed; see build output"
+    }
     Row(horizontalArrangement = Arrangement.spacedBy(ProjectToolbarActionGap), verticalAlignment = Alignment.CenterVertically) {
         if (aiConfigured) {
             OutlinedButton(
@@ -50,22 +80,62 @@ internal fun ProjectRunControls(
                 colors = ButtonDefaults.outlinedButtonColors(
                     containerColor = if (aiOpen) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
                 ),
-            ) { Text("AI", fontSize = labelSize, softWrap = false) }
+            ) { Text("AI", fontSize = font.detail, softWrap = false) }
         }
-        Button(
-            onClick = onRun,
-            modifier = Modifier.defaultMinSize(minWidth = ProjectToolbarActionMinWidth),
-            contentPadding = ProjectToolbarActionPadding,
-            enabled = runEnabled,
-            shape = shape,
-        ) {
-            if (running) {
-                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                Spacer(Modifier.width(4.dp))
+        // Always reserve both actions, including during ROM/IPS exports and status changes.
+        ProjectActionTooltip("$buildAction — $buildState") {
+            OutlinedButton(
+                onClick = onBuild,
+                modifier = Modifier.width(ProjectToolbarActionMinWidth).semantics {
+                    contentDescription = buildAction
+                    stateDescription = buildState
+                },
+                contentPadding = ProjectToolbarActionPadding,
+                enabled = buildEnabled,
+                shape = shape,
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = if (buildStatus == ProjectToolbarBuildStatus.FAILED)
+                        MaterialTheme.colorScheme.error.copy(alpha = 0.12f) else Color.Transparent,
+                    contentColor = if (buildStatus == ProjectToolbarBuildStatus.FAILED)
+                        MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                ),
+            ) {
+                Box(Modifier.size(iconSize), contentAlignment = Alignment.Center) {
+                    if (buildStatus == ProjectToolbarBuildStatus.BUILDING) {
+                        CircularProgressIndicator(Modifier.size(iconSize), strokeWidth = 2.dp)
+                    } else {
+                        Icon(Icons.Default.Build, contentDescription = null, modifier = Modifier.size(iconSize))
+                        if (buildStatus == ProjectToolbarBuildStatus.REQUIRED) {
+                            Box(Modifier.align(Alignment.TopEnd).size(5.dp).background(MaterialTheme.colorScheme.primary, CircleShape))
+                        }
+                    }
+                }
             }
-            Text(if (running) "RUNNING…" else "RUN", fontSize = labelSize, softWrap = false)
+        }
+        ProjectActionTooltip("Build and run project in emulator") {
+            Button(
+                onClick = onRun,
+                modifier = Modifier.width(ProjectToolbarActionMinWidth).semantics {
+                    contentDescription = "Run project"
+                },
+                contentPadding = ProjectToolbarActionPadding,
+                enabled = runEnabled,
+                shape = shape,
+            ) {
+                Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(iconSize))
+            }
         }
     }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ProjectActionTooltip(text: String, content: @Composable () -> Unit) {
+    TooltipArea(tooltip = {
+        Surface(shape = RoundedCornerShape(4.dp), shadowElevation = 4.dp) {
+            Text(text, modifier = Modifier.padding(8.dp), fontSize = LocalEditorTheme.current.fontSize.value.body)
+        }
+    }, content = content)
 }
 
 private enum class ToolbarSlot { LEADING, ACTIONS }

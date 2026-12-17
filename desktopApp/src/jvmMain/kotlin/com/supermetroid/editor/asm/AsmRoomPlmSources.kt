@@ -108,7 +108,7 @@ internal fun discoverAsmRoomPlmTables(
                 val containsCompiledGreyDoors = rawEntries.any { SmEditGreyDoors.isCompiledCap(parser, it.id) }
                 AsmRoomPlmTable(
                     label, pc, rawEntries, listOf(statePc + 20 - header), authored,
-                    emitLiteralRows = containsCompiledGreyDoors,
+                    emitLiteralRows = containsCompiledGreyDoors || edits.cameraTriggers.isNotEmpty(),
                 )
             } else {
                 existing.copy(pointerPcOffsets = (existing.pointerPcOffsets + (statePc + 20 - header)).distinct())

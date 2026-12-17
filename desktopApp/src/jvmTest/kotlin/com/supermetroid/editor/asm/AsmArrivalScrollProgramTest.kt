@@ -79,6 +79,7 @@ class AsmArrivalScrollProgramTest {
     @Test fun `branches data unknown DB effects unbalanced stacks and unknown high accumulator bytes are opaque`() {
         val valid = "php\nsep #\$20\nlda.b #\$02\nsta.l \$7ECD23\nplp\nrts"
         for (body in listOf(valid.replace("sta.l", "sta.w"), valid.replace("sta.l \$7ECD23", "sta.l \$7E0E1E"),
+            valid.replace("\$7ECD23", "\$7ECD52"),
             valid.replace("lda.b #\$02", "jsr.w Other"), valid.replace("lda.b #\$02", "bra .else"),
             valid.replace("plp\n", ""), valid.replace("php\n", ""), "$valid\ndb \$00",
             valid.replace("sta.l", "rep #\$20\nsta.l"),

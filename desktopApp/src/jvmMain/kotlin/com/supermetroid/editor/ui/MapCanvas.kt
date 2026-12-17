@@ -103,7 +103,10 @@ import androidx.compose.ui.input.pointer.pointerHoverIcon
 import java.awt.event.MouseEvent
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -2051,24 +2054,30 @@ internal fun MapCanvas(
                                             }
                                         }
                                         if (previewBitmap != null) {
-                                            val tileSize = 16f * zoomLevel
-                                            val offX = hx * tileSize
-                                            val offY = hy * tileSize
-                                            Image(
-                                                bitmap = previewBitmap,
-                                                contentDescription = if (floating != null) "Selection preview" else "Brush preview",
+                                            Canvas(
                                                 modifier = Modifier
-                                                    .offset(x = (offX).dp, y = (offY).dp)
-                                                    .requiredWidth((b.cols * 16 * zoomLevel).dp)
-                                                    .requiredHeight((b.rows * 16 * zoomLevel).dp),
-                                                contentScale = ContentScale.FillBounds
-                                            )
+                                                    .requiredWidth((data.width * zoomLevel).dp)
+                                                    .requiredHeight((data.height * zoomLevel).dp)
+                                                    .semantics {
+                                                        contentDescription = if (floating != null) "Selection preview" else "Brush preview"
+                                                    }
+                                            ) {
+                                                clipRect {
+                                                    drawImage(
+                                                        previewBitmap,
+                                                        dstOffset = IntOffset((hx * size.width / data.blocksWide).roundToInt(), (hy * size.height / data.blocksTall).roundToInt()),
+                                                        dstSize = IntSize((b.cols * size.width / data.blocksWide).roundToInt(), (b.rows * size.height / data.blocksTall).roundToInt()),
+                                                        filterQuality = FilterQuality.None,
+                                                    )
+                                                }
+                                            }
                                         }
                                         if (floating != null) {
                                             Canvas(
                                                 modifier = Modifier
                                                     .requiredWidth((data.width * zoomLevel).dp)
                                                     .requiredHeight((data.height * zoomLevel).dp)
+                                                    .clipToBounds()
                                             ) {
                                                 val tileW = size.width / data.blocksWide
                                                 val tileH = size.height / data.blocksTall
@@ -2208,6 +2217,23 @@ internal fun MapCanvas(
                                                     pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(6f, 4f))
                                                 )
                                             )
+                                        }
+                                    }
+                                    val cameraTriggers = editorState?.let { es ->
+                                        es.project.rooms[es.project.roomKey(es.currentRoomId)]?.cameraTriggers.orEmpty().filter {
+                                            (it.stateId == "*" || it.stateId == es.currentStateId) &&
+                                                (TileOverlay.SCROLL_PLMS in activeOverlays || it.id == es.cameraTriggerFocusId)
+                                        }
+                                    }.orEmpty()
+                                    if (cameraTriggers.isNotEmpty()) Canvas(Modifier.requiredWidth((data.width * zoomLevel).dp)
+                                        .requiredHeight((data.height * zoomLevel).dp)) {
+                                        val tileW = size.width / data.blocksWide
+                                        val tileH = size.height / data.blocksTall
+                                        cameraTriggers.forEach { trigger ->
+                                            val origin = androidx.compose.ui.geometry.Offset(trigger.x * tileW, trigger.y * tileH)
+                                            val area = androidx.compose.ui.geometry.Size(trigger.width * tileW, trigger.height * tileH)
+                                            drawRect(Color(0xFFFFA040).copy(alpha = 0.25f), origin, area)
+                                            drawRect(Color(0xFFFFA040), origin, area, style = androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx()))
                                         }
                                     }
                                     // Keep the user's selection intact when locating an item or inspector tile.

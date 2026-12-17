@@ -73,7 +73,7 @@
     "doors-arrivals-saves": {
         "title": "Doors, arrivals, entrance FX, and save spawns",
         "authority": "Symbolic DoorDef/arrival/save declarations",
-        "boundary": "Indexed/special loads and arbitrary arrival code remain ASM only",
+        "boundary": "Camera automation replaces proven scroll-only behavior; indexed/special loads and arbitrary arrivals retain ASM ownership",
         "editors": [
             "Rooms · Door connections"
         ],
@@ -88,7 +88,8 @@
         "fast": [
             "com.supermetroid.editor.asm.AsmDoorArrivalsSourceTest",
             "com.supermetroid.editor.asm.AsmDoorSourceTest",
-            "com.supermetroid.editor.asm.AsmSaveStationSourceTest"
+            "com.supermetroid.editor.asm.AsmSaveStationSourceTest",
+            "com.supermetroid.editor.ui.RoomCameraEditingTest"
         ],
         "cold": [
             "com.supermetroid.editor.asm.AsmProjectCompilerTest"

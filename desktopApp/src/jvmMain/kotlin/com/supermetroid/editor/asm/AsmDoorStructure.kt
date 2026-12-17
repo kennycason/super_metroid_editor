@@ -51,6 +51,13 @@ internal class AsmDoorStructure(
             SourceRoomDoors(if (context.identities()[staged.roomId] == null) native.doorOut else 0, emptyList(), structural = true, projectRoomId = context.identities()[staged.roomId])
         else AsmDoorSource(text83, text8F, catalog.symbols, context.identities(), owner.newRooms).resource(staged, context.parser, ::dimensions)
         validateSourceDoorOwnership(staged.roomId, source, context.parser)
+        val policies = source.entries.mapIndexedNotNull { index, door ->
+            val definition = owner.newRoomForPreviewId(staged.roomId)?.doors?.getOrNull(door.identity)
+            val policy = cameraDoorOverride(staged, door.doorDefPtr, index, door.identity,
+                definition?.cameraIdentity?.ifBlank { "slot-${door.identity}" })
+            policy?.let { "source-${door.identity}" to it }
+        }.toMap()
+        staged.cameraEntries.clear(); staged.cameraEntries.putAll(policies)
         require(levels.keys == staged.states.map { it.id }.toSet()) { "All room states must be readable before editing door structure." }
         if (staged.asmLayoutSourceVersion == 0) {
             require(!Regex("(?m)^macro ${AsmRoomLayoutSource.prefix(staged.roomId, context.identities()[staged.roomId])}").containsMatchIn(text8F)) {
@@ -87,6 +94,8 @@ internal class AsmDoorStructure(
                 text8F = AsmRoomLayoutSource(text8F, context.identities()).edit(staged, stateId, width, height, edits)
             }
             entries.removeAt(removeIndex)
+            staged.cameraEntries.remove("source-${removed!!.identity}")
+            staged.cameraEntries.remove(cameraDoorKey(removed.doorDefPtr, removeIndex))
         } else {
             require(entries.size < 16) { "A room supports at most 16 connections." }
             val identity = AsmDoorSource(text83, projectRoomIds = context.identities(), projectRooms = owner.newRooms).nextIdentity(staged.roomId, context.parser.parseDoorList(native.doorOut).size)

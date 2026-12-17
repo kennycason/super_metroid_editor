@@ -36,6 +36,9 @@ import com.supermetroid.editor.rom.readSourceEnemyPopulation
 import com.supermetroid.editor.rom.nativeDoorConsumers
 import com.supermetroid.editor.asm.snapshotRoomForResize
 import com.supermetroid.editor.ui.EditorState
+import com.supermetroid.editor.ui.previewDoorCamera
+import com.supermetroid.editor.ui.doorCameraSetup
+import com.supermetroid.editor.ui.doorCameraOverride
 import com.supermetroid.editor.ui.RoomBuildInspection
 import com.supermetroid.editor.ui.RoomBuildResource
 import com.supermetroid.editor.ui.explainResource
@@ -1290,6 +1293,8 @@ internal class DesktopSmeditWorkspaceAccess(
             heightScreens = height,
             sourceManaged = sourceManaged,
             states = states,
+            cameraPresets = room.cameraPresets.toList(),
+            cameraTriggers = room.cameraTriggers.toList(),
         )
     }
 
@@ -1354,6 +1359,10 @@ internal class DesktopSmeditWorkspaceAccess(
                 arrivalLabel = source?.arrival?.label,
                 shared = shared,
                 sharedConsumers = sharedConsumers,
+                camera = if (!door.isConnection) null else editorState.previewDoorCamera(roomId, index, door, currentParser).let { plan ->
+                    SmeditDoorCameraDetails(editorState.doorCameraSetup(roomId, index, door, currentParser), plan.explanation, plan.problem, plan.grids,
+                        usesDefault = editorState.doorCameraOverride(roomId, index, door) == null)
+                },
             )
         }
         return SmeditRoomDoorsDetails(

@@ -2,7 +2,9 @@ package com.supermetroid.editor.asm
 
 import com.supermetroid.editor.rom.*
 
-internal data class AsmRoomDoorTable(val macro: String, val door: SourceRoomDoor, val aliases: List<String> = emptyList()) {
+internal data class AsmRoomDoorTable(
+    val macro: String, val door: SourceRoomDoor, val aliases: List<String> = emptyList(), val generatedCamera: Boolean = false,
+) {
     val label get() = macro.replaceFirst("SmeditDoors_", "SmeditRoom_") + "_DoorDef"
     fun claim() = AsmGeneratedRoomClaim(ASM_ROOM_GRAPH_OWNER, label,
         requireNotNull(snesLoRomToPc(0x830000 or door.doorDefPtr)), door.bytes())
@@ -12,7 +14,10 @@ internal data class AsmRoomDoorTable(val macro: String, val door: SourceRoomDoor
         appendLine("$label:")
         appendLine("${macro}_Entry:")
         aliases.forEach { alias -> appendLine("${alias.replaceFirst("SmeditDoors_", "SmeditRoom_")}_DoorDef:"); appendLine("${alias}_Entry:") }
-        appendLine("    %$macro()")
+        if (generatedCamera) {
+            appendLine("    ; Connection fields from authored source, camera entry from its explicit policy.")
+            door.bytes().forEach { appendLine("    db \$" + (it.toInt() and 255).toString(16).padStart(2, '0')) }
+        } else appendLine("    %$macro()")
         appendLine("${label}_End:")
         appendLine("assert ${label}_End-$label == 12")
     }

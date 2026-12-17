@@ -293,7 +293,7 @@ internal class AsmDoorSourceBridge(private val catalog: AsmPlmSourceCatalog, pri
 
     /** An explicit cross-bank transaction; no source/model mutation while preparing its scaffold. */
     fun createManagedArrival(roomId: Int, index: Int, roomName: String,
-                             afterUndo: () -> Unit = {}, afterRedo: () -> Unit = {}) {
+                             afterUndo: () -> Unit = {}, afterRedo: () -> Unit = {}, cameraWrites: List<DoorScrollWrite>? = null) {
         val owner = project()
         require(owner.asmWorkspace.enabled && owner.asmWorkspace.buildMode == ProjectRomBuildMode.ASM_SOURCE) { "Managed arrival ASM requires ASM mode." }
         val managed = isManaged(roomId)
@@ -307,7 +307,8 @@ internal class AsmDoorSourceBridge(private val catalog: AsmPlmSourceCatalog, pri
         } else effective(staged)
         val door = requireNotNull(source.entries.getOrNull(index)) { "This connection changed; reopen it." }
         require(door.arrival?.label?.startsWith("SmeditArrival_") != true) { "This door already uses a managed arrival routine." }
-        val originalLabel = door.arrival?.label ?: if (door.change.entryCode == 0) null else
+        require(cameraWrites == null || managed) { "Adopt door source before transferring camera ownership to ASM." }
+        val originalLabel = if (cameraWrites != null) null else door.arrival?.label ?: if (door.change.entryCode == 0) null else
             requireNotNull(catalog.symbols.entries.filter { it.key.startsWith("DoorASM_") && it.value == door.change.entryCode }.minByOrNull { it.key }?.key) {
                 "The existing numeric arrival has no verified native label. Preserve/review it in ASM before creating a managed routine."
             }
@@ -319,13 +320,28 @@ internal class AsmDoorSourceBridge(private val catalog: AsmPlmSourceCatalog, pri
             "The original arrival label is missing from bank_8F.asm; no behavior-preserving scaffold can be created."
         }
         val newline = if (before8F.contains("\r\n")) "\r\n" else "\n"
-        val after8F = before8F.trimEnd() + newline + newline + AsmDoorArrivalsSource.render(roomId, door.identity, originalLabel, context.identities()[roomId]).replace("\n", newline)
+        val scaffold = if (cameraWrites == null) AsmDoorArrivalsSource.render(roomId, door.identity, originalLabel, context.identities()[roomId])
+            else "; Camera setup transferred to custom ASM; later preset edits no longer change this routine.\n" + AsmArrivalScrollProgram.render(name, cameraWrites, null)
+        val after8F = before8F.trimEnd() + newline + newline + scaffold.replace("\n", newline)
         val after83 = document(planned83, after8F).withArrival(roomId, index, "${name}_Entry")
         AsmDoorArrivalsSource(after8F).routine("${name}_Entry")
         staged.doorChanges.clear(); staged.asmDoorSourceVersion = 1
         document(after83, after8F).resource(staged, context.parser, ::dimensions)
-        if (managed) workspace.replaceProjectSources(mapOf(PLM_SOURCE_FILE to (before8F to after8F), DOOR_SOURCE_FILE to (before83 to after83)),
-            afterUndo = afterUndo, afterRedo = afterRedo)
+        if (managed) {
+            val room = owner.rooms.getValue(owner.roomKey(roomId))
+            val cameraBefore = room.cameraEntries.toMap()
+            val definition = owner.newRoomForPreviewId(roomId)?.doors?.getOrNull(door.identity)
+            val cameraAfter = if (cameraWrites == null) cameraBefore else cameraEntriesWithSetup(cameraBefore, door.doorDefPtr,
+                index, DoorCameraSetup(CameraMode.PRESERVE), door.identity, definition?.cameraIdentity?.ifBlank { "slot-${door.identity}" })
+            fun camera(undo: Boolean) {
+                if (cameraWrites == null) return
+                require(project() === owner && room.cameraEntries == if (undo) cameraAfter else cameraBefore) { "Undo newer camera edits before restoring arrival ownership." }
+                room.cameraEntries.clear(); room.cameraEntries.putAll(if (undo) cameraBefore else cameraAfter)
+            }
+            workspace.replaceProjectSources(mapOf(PLM_SOURCE_FILE to (before8F to after8F), DOOR_SOURCE_FILE to (before83 to after83)),
+                beforeApply = { camera(false) }, beforeUndo = { camera(true) }, beforeRedo = { camera(false) },
+                afterUndo = afterUndo, afterRedo = afterRedo)
+        }
         else editUnmanaged(roomId, roomName, planned83, after83, afterUndo, afterRedo,
             additionalSources = mapOf(PLM_SOURCE_FILE to (before8F to after8F)))
         refreshAll()

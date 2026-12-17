@@ -8,6 +8,7 @@ import com.supermetroid.editor.ui.AsmTilesetGraphicsEditorStateTest
 import com.supermetroid.editor.ui.AsmTilesetPaletteEditorStateTest
 import com.supermetroid.editor.ui.MinimapEditorStateTest
 import com.supermetroid.editor.ui.MusicBankTransitionsTest
+import com.supermetroid.editor.ui.RoomCameraEditingTest
 import com.supermetroid.editor.ui.CreditsEditorStateTest
 import com.supermetroid.editor.ui.asmIntegrationCoverageRows
 import org.junit.jupiter.api.Test
@@ -170,6 +171,7 @@ class AsmIntegrationContractTest {
             AsmPlmSourceBridgeTest::class.java,
             AsmRoomObjectSourceTest::class.java,
             AsmDoorSourceTest::class.java,
+            RoomCameraEditingTest::class.java,
             AsmDoorArrivalsSourceTest::class.java,
             AsmSaveStationSourceTest::class.java,
             AsmFxSourceTest::class.java,

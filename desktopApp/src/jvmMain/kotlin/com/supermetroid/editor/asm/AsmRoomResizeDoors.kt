@@ -89,6 +89,15 @@ internal class AsmRoomResizeDoors(
             check(d.screenX < width && d.screenY < height, "An incoming door leads to a removed screen. Move its destination before shrinking.")
             if (d.bitflag ushr 8 >= 4) check((d.doorCapCode and 255) < width * 16 && (d.doorCapCode ushr 8) < height * 16,
                 "The closing-door cap would be outside the resized room. Move it before shrinking.")
+            val sourceEdits = owner.rooms[owner.roomKey(input.roomId)]
+            val sourceOwned = sourceEdits?.asmDoorSourceVersion != null && sourceEdits.asmDoorSourceVersion != 0
+            val identity = if (sourceOwned) door.identity else d.doorIndex
+            val definition = owner.newRoomForPreviewId(input.roomId)?.doors?.getOrNull(identity)
+            val cameraOverride = cameraDoorOverride(sourceEdits, door.doorDefPtr, d.doorIndex, door.identity.takeIf { sourceOwned },
+                definition?.cameraIdentity?.ifBlank { "slot-$identity" })
+            if (inferDoorCameraSetup(parser, door.entry(), cameraBaselineDoor(parser, input.roomId, d.doorIndex,
+                    door.identity.takeIf { sourceOwned }, owner.newRoomForPreviewId(input.roomId)), cameraOverride,
+                    symbolicArrival = door.arrival != null, shared = door.shared).mode != CameraMode.PRESERVE) continue
             sharedBindings[door.doorDefPtr]?.takeIf { door.shared }?.let { binding ->
                 plannedBindings[input.roomId to d.doorIndex] = binding
             }
@@ -114,7 +123,7 @@ internal class AsmRoomResizeDoors(
             val nativeProgram = if (!managed || parsed?.delegatesToNative == true) {
                 val analysis = analyzeDoorScrollAsm(parser, pointer ?: 0)
                 // Never infer "no scrolls" merely because decoding stopped at an unknown opcode.
-                val sourceProof = nativeLabel?.let { verifiedNativeProgram(before8F, it, analysis.writes) }
+                val sourceProof = nativeLabel?.let { verifiedNativeArrivalProgram(before8F, catalog.originalText, it, analysis.writes) }
                 if (analysis.decodedCompletely && analysis.terminatedWithRts && !analysis.hasOtherEffects && sourceProof != null) sourceProof else null
             } else null
             val program = if (managed && parsed?.delegatesToNative == false) parsed else nativeProgram
@@ -202,17 +211,4 @@ internal class AsmRoomResizeDoors(
             moves.dependencies(owner), moves.dependencies(prospective), null), incoming, after)
     }
 
-    private fun verifiedNativeProgram(text: String, label: String, expected: List<DoorScrollWrite>): AsmArrivalScrollProgram? {
-        fun body(source: String): String? {
-            val matches = Regex("(?m)^${Regex.escape(label)}:[^\\r\\n]*(?:\\r?\\n|$)").findAll(source).toList()
-            if (matches.size != 1) return null
-            val lines = source.substring(matches.single().range.last + 1).lineSequence().take(100).toList()
-            val end = lines.indexOfFirst { asmCodeBeforeComment(it).trim().equals("rts", true) }
-            return if (end < 0) null else lines.take(end + 1).joinToString("\n")
-        }
-        val original = body(catalog.originalText) ?: return null
-        val current = body(text) ?: return null
-        if (AsmArrivalScrollProgram.code(original) != AsmArrivalScrollProgram.code(current)) return null
-        return AsmArrivalScrollProgram.parse(current, allowContext = false)?.takeIf { it.writes == expected && !it.delegatesToNative }
-    }
 }

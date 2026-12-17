@@ -55,6 +55,16 @@ EXTRA = {
         "SmeditMutationController.kt@override fun approve",
         "docs/ai/README.md docs/ai/semantic_safety.md",
         "AiRoomDraftTest AiWorkspaceMutationTest SmeditMutationControllerTest"),
+    "camera": (
+        "Resolve current entrance intent after room resources. Keep later trigger effects separate from the initial grid and preserve custom ASM ownership.",
+        "RoomCameraEditing.kt@fun EditorState.previewDoorCamera|RoomCameraControls.kt@fun RoomCameraSection|"
+        "shared/src/commonMain/kotlin/com/supermetroid/editor/rom/RoomCamera.kt@fun inferDoorCameraSetup|"
+        "shared/src/commonMain/kotlin/com/supermetroid/editor/rom/RoomCamera.kt@fun resolveRoomCamera|"
+        "ProjectCameraExporter.kt@class ProjectCameraExporter|ProjectRoomExporter.kt@ProjectCameraExporter(|"
+        "AsmDoorStructure.kt@val policies =|AsmSourceRoomMaterializer.kt@val generatedCamera|"
+        "RoomArrivalPreview.kt@fun RoomBuildInspection.initialCameraGrid",
+        "docs/project/camera_automation_plan.md",
+        "RoomCameraTest ProjectCameraExporterTest RoomCameraEditingTest AsmDoorSourceTest RoomCameraRuntimeTest"),
     "arrival": (
         "Select an incoming door, evaluate the first matching state and trace its FX, background and scrolls. Keep unknown runtime effects explicit.",
         "RoomDoorsSection.kt@fun RoomDoorsSection|RoomPropertiesPanel.kt@RoomStateSimulatorDialog(|RoomStateConditionUi.kt@fun RoomStateSimulatorDialog|"

@@ -12,6 +12,12 @@ the loaded ROM remains the private asset source and comparison input. The curren
 tileset defaults, patches, custom graphics, patterns, minimap and map-station edits, text and room
 name overrides, custom ASM, music edits, project UI settings, and ROM build-label fields.
 
+Rooms may also store optional `cameraEntries`, `cameraPresets` and `cameraTriggers`.
+These hold semantic policies, grids and activation areas, never generated routine
+addresses. Missing entries use the inferred default: added or retargeted ordinary
+connections receive automatic setup; native and custom behavior is retained. See
+[camera ownership and export](camera_automation_plan.md#ownership-and-export).
+
 `customGfx.samusCommunitySource` is an optional project-owned SpriteSomething/MapRando
 Samus source. It embeds the original PNG with its layout ID, SHA-256, attribution, and
 catalog provenance so the project does not depend on a machine-local download cache.
