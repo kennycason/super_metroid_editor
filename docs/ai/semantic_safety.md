@@ -379,6 +379,15 @@ remain preview/approval backed and participate in AI undo/redo.
 
 ## Existing room-door fields
 
+For incoming/outgoing room links or a directed route, use
+[`inspect_room_connections`](../project/room_connections.md#ai-inspection).
+Its bounded lists include full counts and truncation flags. Search runs on the
+whole current graph. Invalid or unavailable managed sources are omitted with
+problems, so `graphComplete=false` limits negative and shortest-route claims.
+One-way links are allowed; a reverse room link is not proof of a reciprocal
+opening. The graph does not evaluate playability. Inspect `list_room_doors`
+again before any index-based edit.
+
 `list_room_doors` returns every native door-list slot, including connection
 index, stable authored identity, DoorDef pointer, destination, direction/flag
 word, packed closing-cap coordinate, destination screen, spawn distance, and

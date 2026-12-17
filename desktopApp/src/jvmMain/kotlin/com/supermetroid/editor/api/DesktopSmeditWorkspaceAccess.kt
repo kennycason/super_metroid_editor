@@ -36,6 +36,7 @@ import com.supermetroid.editor.rom.readSourceEnemyPopulation
 import com.supermetroid.editor.rom.nativeDoorConsumers
 import com.supermetroid.editor.asm.snapshotRoomForResize
 import com.supermetroid.editor.ui.EditorState
+import com.supermetroid.editor.ui.captureRoomConnections
 import com.supermetroid.editor.ui.previewDoorCamera
 import com.supermetroid.editor.ui.doorCameraSetup
 import com.supermetroid.editor.ui.doorCameraOverride
@@ -1296,6 +1297,11 @@ internal class DesktopSmeditWorkspaceAccess(
             cameraPresets = room.cameraPresets.toList(),
             cameraTriggers = room.cameraTriggers.toList(),
         )
+    }
+
+    override fun roomConnections(roomId: Int, destinationRoomId: Int?, limit: Int): SmeditRoomConnectionsDetails? {
+        val currentParser = parser() ?: return null
+        return editorState.captureRoomConnections(currentParser, roomInfos()).describeRoomConnections(roomId, destinationRoomId, limit)
     }
 
     override fun roomDoors(roomId: Int): SmeditRoomDoorsDetails? {

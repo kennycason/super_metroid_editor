@@ -11,6 +11,7 @@ Start with [the contributor guide](../AGENTS.md) or `python3 tools/context.py` f
 | Compare an entrance with a bundled emulator transition | [Live arrivals](project/explain_build.md#compare-a-live-arrival) and `DoorArrivalRuntimeTest` |
 | Check which state, FX, background and scrolls an entrance selects | [Arrival preview](project/explain_build.md#preview-an-arrival) and `python3 tools/context.py arrival` |
 | Automate an entrance camera or author preset trigger areas | [Camera controls](project/camera_automation_plan.md) and `python3 tools/context.py camera` |
+| Browse incoming/outgoing room links or find a directed route | [Connections and routes](project/room_connections.md) and `python3 tools/context.py connections` |
 | Trace a tile, door, PLM, enemy or FX row to an exported ROM or IPS | [Explain this build](project/explain_build.md) and `python3 tools/context.py explain` |
 | Edit a large ASM document | [Caret, paging, annotations and raw offsets](asm/source_presentation.md). Use `python3 tools/context.py --sections asm/reference_workspace.md` for the longer guide. |
 | Diagnose Layer 2, FX or metatiles | [Layer 2](project/layer2_editing_test_notes.md), [lava and acid](rom/lava_acid_fx_rendering.md), [metatile composer](project/metatile_composer_test_notes.md) |
@@ -238,7 +239,7 @@ export backend. See [compound themes](asm/reference_workspace.md#compound-biome-
 
 ## Background Programs and Embedded Layer 2
 
-Existing-room **Room Info → Layout → ASM** now adopts decoded L1/BTS/L2 into
+Existing-room **Info → Layout → ASM** now adopts decoded L1/BTS/L2 into
 editable `SmeditLayout_*` macros in project Bank `$8F`. Painting and raw source
 edit one asset; **Edit room** returns to a matching layout state. Schema 14 stores
 ownership/links only, retiring GUI tile deltas. Build validates and compresses the

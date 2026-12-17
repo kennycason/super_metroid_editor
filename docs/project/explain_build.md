@@ -1,12 +1,12 @@
 # Explain this build
 
-Use **Rooms → Room Info → Explain this build** to trace changes from the editor to the most recent export. Choose the state you want to check, then select **Tiles**, **Doors**, **PLMs**, **Enemies** or **FX**. Opening the inspector reads a snapshot. It leaves the project, source, undo history and last build untouched.
+Use **Rooms → Info → Explain this build** to trace changes from the editor to the most recent export. Choose the state you want to check, then select **Tiles**, **Doors**, **PLMs**, **Enemies** or **FX**. Opening the inspector reads a snapshot. It leaves the project, source, undo history and last build untouched.
 
 ## Preview an arrival
 
-From a source room, open **Room Info → Doors** and select the destination name. The simulator opens with that connection selected. For example, choose **Landing Site** from **Parlor and Alcatraz**. The room on the canvas stays selected while you inspect the result. Screen and cap coordinates in this view count from one.
+From a source room, open **Info → Doors** and select the destination name. The simulator opens with that connection selected. For example, choose **Landing Site** from **Parlor and Alcatraz**. The room on the canvas stays selected while you inspect the result. Screen and cap coordinates in this view count from one.
 
-From a destination room, click **Simulate** under **Room Info → Room States**. Under **Incoming door**, choose an entrance and set the other load conditions. The first matching branch wins. Later matches are listed so you can see when an earlier condition takes precedence.
+From a destination room, click **Simulate** under **Info → Room States**. Under **Incoming door**, choose an entrance and set the other load conditions. The first matching branch wins. Later matches are listed so you can see when an earlier condition takes precedence.
 
 Even a room with one state can load different FX and backgrounds depending on the entrance. Check the direction, destination screen, closing door cap, liquid surface and any matching background transfers. An entrance can have a symbolic identity before the build assigns it an address.
 

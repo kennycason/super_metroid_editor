@@ -471,6 +471,7 @@ fun main() = application {
     
     val appSettings = remember { AppConfig.load() }
     val roomsSidebarState = remember { RoomsSidebarState(appSettings.roomSidebarTab) }
+    var experimentalEnabled by remember { mutableStateOf(appSettings.experimentalEnabled) }
     var showRoomItemNames by remember { mutableStateOf(appSettings.roomEditorShowItemNames) }
     var showRoomMetaNames by remember { mutableStateOf(appSettings.roomEditorShowMetaNames) }
     var highlightRoomItems by remember { mutableStateOf(appSettings.roomEditorHighlightItems) }
@@ -1347,6 +1348,11 @@ fun main() = application {
                                     emulatorWorkspaceState = emulatorWorkspaceState,
                                     aiWorkspaceState = aiWorkspaceState,
                                     editorState = editorState,
+                                    experimentalEnabled = experimentalEnabled,
+                                    onExperimentalEnabledChange = { enabled ->
+                                        experimentalEnabled = enabled
+                                        AppConfig.update { copy(experimentalEnabled = enabled) }
+                                    },
                                     showRoomItemNames = showRoomItemNames,
                                     showRoomMetaNames = showRoomMetaNames,
                                     highlightRoomItems = highlightRoomItems,
@@ -1592,6 +1598,7 @@ fun main() = application {
                                             editorState = editorState,
                                             asmWorkspaceState = asmWorkspaceState,
                                             sidebarState = roomsSidebarState,
+                                            experimentalEnabled = experimentalEnabled,
                                             onCreateRoom = { request ->
                                                 runCatching {
                                                     val parser = checkNotNull(romParser) { "Open a ROM first" }

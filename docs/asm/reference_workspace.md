@@ -12,7 +12,7 @@ once a saved or unsaved source edit exists, source mode is required so the edit 
 never be silently omitted from an export.
 
 Editor-to-source **ASM** shortcuts appear only when **Project ASM** is enabled
-and **ASM source** is the active build mode. This rule covers Room Info, selected
+and **ASM source** is the active build mode. This rule covers Info, selected
 objects/doors/saves, scrolls, FX, tilesets, sprites, enemy stats, projectile damage, minimap, text and
 sound. Downloading the reference alone does not enable these links; returning a
 clean workspace to **Loaded ROM** hides them again. ROM edits can relocate data
@@ -2227,10 +2227,10 @@ Comparison uses decoded values, not whitespace, comments or literal spelling.
 Sharing is checked across every consumer, not only the currently selected room.
 Automatic ownership is derived from the documents rather than saved as another
 toggle. Source Undo back to the original values releases that automatic ownership.
-Build-time checks run independently of the GUI, so visiting Room Info first is
+Build-time checks run independently of the GUI, so visiting Info first is
 not required for either protection or correct export.
 
-**Room Info → State Data → Placed Objects → Edit objects…** opens compact field
+**Info → State Data → Placed Objects → Edit objects…** opens compact field
 controls for an unchanged or source-owned supported list. The dialog names the
 rooms/states sharing the list and the current fixed-size boundary. Changing
 a literal X/Y or parameter updates the actual `%PLMPopEntry` token in project
@@ -2655,7 +2655,7 @@ the copier-header offset, just like its target-record reads.
 
 ## Reciprocal initial screen scrolls
 
-**Room Info → Screen Scrolls → Initial grid → ASM** opens the selected state's
+**Info → Screen Scrolls → Initial grid → ASM** opens the selected state's
 actual authored table. Changing a grid cell automatically adopts the room in ASM
 mode; there is no Link step and no dependency on adopting PLMs. ROM-patching mode
 continues to use its existing state-scoped scroll edits.
@@ -2721,7 +2721,7 @@ future work.
 
 ## Reciprocal room FX
 
-**Room Info → Default FX → ASM** opens the selected state's authored header in
+**Info → Default FX → ASM** opens the selected state's authored header in
 `bank_83.asm`. Each existing door-specific row also has an **ASM** link. A visual
 FX edit automatically adopts the room's supported tables in ASM mode, independently
 of PLMs or initial scrolls. ROM-patching mode retains its normal FX overrides.
@@ -2784,7 +2784,7 @@ Project-created rooms remain guarded. Whole-room reset and biome themes have joi
 source transactions (below). Arbitrary expressions are not interpreted
 by this first FX lens.
 
-Acceptance: in an ASM project use **Room Info → Default FX**, change water/height,
+Acceptance: in an ASM project use **Info → Default FX**, change water/height,
 open **ASM**, edit a field, return and switch states. Check Undo/Redo, save/reopen,
 and Build/Run with an unrelated patch enabled. Also check a room with incoming-door
 FX: editing one branch must preserve Default and its siblings. `AsmFxSourceTest`
@@ -2797,7 +2797,7 @@ patches; fixtures are isolated and the base ROM remains immutable.
 ## Reciprocal enemy populations and GFX
 
 Existing-room actors now use the same source/GUI authority as objects and FX.
-In an ASM-source project, **Room Info → Enemy Actors / Enemy Graphics → ASM**, or
+In an ASM-source project, **Info → Enemy Actors / Enemy Graphics → ASM**, or
 an actor's **ASM** shortcut in tile properties, opens that room/state's authored
 data rather than the species header. The first GUI add/remove/update also adopts
 the effective lists automatically. ROM-only projects keep their established delta
@@ -2957,7 +2957,7 @@ object lists, enemy populations/GFX, FX and scripts.
 
 ## Compound room resize
 
-**Room Info → Size → Resize** now works with authored initial scroll grids.
+**Info → Size → Resize** now works with authored initial scroll grids.
 Room dimensions apply to every state: all Layer 1/BTS/embedded Layer 2 layouts
 and every physical initial grid resize together. Existing sharing and independent
 resource identities survive. New geometry is air and new camera cells are Blue;
@@ -3042,7 +3042,7 @@ patch conflicts and coordinated native Reset. Instruction-level tests also check
 the preserved accumulator, flags, return stack and split-word writes.
 
 Manual check: in ASM mode, open Map once to initialize its shared history, then
-open Landing Site and resize **9x5 → 10x5** using **Room Info → Size → Resize**.
+open Landing Site and resize **9x5 → 10x5** using **Info → Size → Resize**.
 Gauntlet Entrance's door into Landing Site should
 now bind a managed arrival; its scroll `$13` write becomes `$15`. Build, Undo in
 `bank_83.asm`, then Redo in Map. Save/reopen and resize back to 9x5: the write
@@ -3107,7 +3107,7 @@ effect selection does not implicitly delete an existing custom override.
 Canvas Undo/Redo or ASM Undo/Redo from a participating bank restores source,
 ownership, geometry, tileset and palette together. Newer raw source or room-model
 changes block the whole transition; prior GUI history remains usable after undo.
-Raw edits through **Room Info → Default FX → ASM** continue to update the GUI.
+Raw edits through **Info → Default FX → ASM** continue to update the GUI.
 Save/reopen and Build use the same projections. Added-room projects, bulk
 generation of source-owned rooms, and Mother Brain's indexed after-Default FX
 remain guarded.
@@ -3120,7 +3120,7 @@ ordinary ROM patches and base-ROM immutability.
 
 ## Reciprocal room layouts
 
-**Room Info → Layout → ASM** opens decoded data in the normal editable source
+**Info → Layout → ASM** opens decoded data in the normal editable source
 pane, with no **Create editable source** confirmation. Before the first actual
 text change this is an editor-only full-bank overlay: opening, navigating, selecting,
 saving unchanged text and building do not change project data, source buffers,
@@ -3168,7 +3168,7 @@ application retains its separate scope checks.
 
 Manual round trip:
 
-1. Generate Flyway, then open **Room Info → Layout → ASM**. No confirmation is
+1. Generate Flyway, then open **Info → Layout → ASM**. No confirmation is
    needed, and just opening the source does not require a build.
 2. Find an `L1 tiles` row. Copy a visibly different nearby tile's word into one
    ordinary wall cell to see an appearance change. Changing only `$8xxx` to
@@ -3186,7 +3186,7 @@ fork and restored sharing, checking decoded bytes and state-specific resources.
 
 ## Reciprocal room header/state fields
 
-In ASM source mode, **Room Info → Header → ASM** opens ordinary header/state fields
+In ASM source mode, **Info → Header → ASM** opens ordinary header/state fields
 directly in the editable source pane, without a **Create editable source** step.
 **State fields → ASM** opens the selected state's declaration. Like doors, an
 unowned room initially uses a staged full-bank editor view: opening, selecting,
@@ -3237,7 +3237,7 @@ projects now use durable source identities and the verified project workspace.
 
 Manual round trip:
 
-1. Open an existing room such as Flyway, select a state in **Room Info**, and
+1. Open an existing room such as Flyway, select a state in **Info**, and
    open **State fields → ASM**. It should already be editable, without changing
    the project or build status just by opening it.
 2. Change its music-track `db` literal, for example `$05` to `$07`. Use
@@ -3245,7 +3245,7 @@ Manual round trip:
 3. Change Music Track back using the GUI, then reopen **State fields → ASM**
    and inspect the same literal. The other state's fields should stay unchanged.
 4. Open **Header → ASM**, change the CRE-flags byte to `$01`, and return to
-   Room Info to inspect the flags. Check Undo/Redo, save/reopen and Build.
+   Info to inspect the flags. Check Undo/Redo, save/reopen and Build.
 
 `AsmRoomPropertiesSourceTest` covers pure first-edit overlays, reciprocal ownership
 Undo/Redo, GUI/native preview restoration, inherited scalar overrides, CRLF/notes,
@@ -3357,14 +3357,14 @@ private exit to an ordinary native list. It preserves the native pointer prefix 
 the same checked build allocations. Later ASM adoption includes these additions. The return
 picker reads an inactive room's authored preview layout and ignores invalid layout drafts.
 
-In ASM mode, **Room Info → Door Connections → Add connection** lets you choose a
+In ASM mode, **Info → Door Connections → Add connection** lets you choose a
 travel direction and an actual destination opening. Opening/canceling the chooser
 is read-only. The first completed addition automatically adopts door fields and
 all-state layouts in one cross-bank source/model action; there is no Enable ASM
 prompt. Selecting a destination on an unlinked doorway or a shared connection in
 the tile inspector creates and links a private connection in the same transaction.
 The normal shared-layout scope choice still applies to those tile changes. A
-standalone Room Info addition does not invent doorway tiles or a reciprocal door.
+standalone Info addition does not invent doorway tiles or a reciprocal door.
 Use **Advanced → Stored connection (BTS)** in the tile inspector to link a source
 opening to a previously added connection without entering a raw BTS index.
 Both views have unbuilt **ASM** links; Go to Definition on a list entry opens its
@@ -3825,7 +3825,7 @@ ABI, rather than overwriting that pointer with a native argument or state word.
 
 ## Symbolic entrance FX and save spawns
 
-**Room Info → FX Data → Add entrance FX** lists live incoming connections, including
+**Info → FX Data → Add entrance FX** lists live incoming connections, including
 unbuilt structural doors. The first completed edit automatically adopts FX source;
 opening/cancelling the picker does not change source or ownership. A new entrance
 header starts with the current Default values. Edit and Remove affect only the
@@ -3970,7 +3970,7 @@ labels, headless reopen, unchanged-padding patch conflicts and ABI/oversize fail
 
 ## Coordinated ASM area moves
 
-In ASM source mode, **Room Info → Area** and the minimap's **Move to area** action
+In ASM source mode, **Info → Area** and the minimap's **Move to area** action
 can move an existing room even when its header, outgoing/incoming DoorDefs or
 save objects are already source-owned. No preliminary adoption or setup clicks
 are needed. The action stages everything before publishing one shared source,
@@ -4036,7 +4036,7 @@ Raw ASM header edits intentionally do not trigger hidden map/save migrations;
 authors making those changes directly must maintain their dependent data.
 
 Manual check: select **Frog Savestation**, make a small ordinary ASM/GUI edit if
-desired, then choose **Brinstar** from Room Info's Area selector or the minimap
+desired, then choose **Brinstar** from Info's Area selector or the minimap
 area action. It should disappear from Norfair's map and appear at a free Brinstar
 position, with its save index updated. Check the header/DoorDef/save source, Build,
 then Undo from `bank_83.asm`; the room, both maps, reveal cells, flags and save
@@ -4159,7 +4159,7 @@ remaining integrations below still apply.
 
 ## Reciprocal conditions and selector order
 
-**Room Info → Selectors → ASM** previews an existing room's branch conditions
+**Info → Selectors → ASM** previews an existing room's branch conditions
 and order without setting `BUILD*`. **Create editable source** adopts them into
 `bank_8F.asm`. Existing owned selectors open directly. An ordinary GUI condition
 edit/reorder also adopts source when necessary because that is an explicit edit.
@@ -4200,7 +4200,7 @@ with stable IDs.
 
 ### Source-owned state lifecycle and projection status
 
-In **Room Info → Room States**, Add and Duplicate inherit the selected state's
+In **Info → Room States**, Add and Duplicate inherit the selected state's
 effective content and existing sharing, then insert a conditional branch directly
 after that state in the actual source selection order (or before ELSE when cloning
 the default). Nested AND/OR/NOT conditions use the existing typed condition model.
@@ -4302,7 +4302,7 @@ For example, retain the existing macro name and `endmacro`, replacing only its b
     rts
 ```
 
-Return to **Room Info**. The panel shows a recognized conversion proposal for
+Return to **Info**. The panel shows a recognized conversion proposal for
 “Morph collected AND maximum missiles at least 25” and offers **Review recognized
 predicates…**. Inspect the proposed condition summaries and confirm **Convert to
 typed selectors**. Conversion retains the original code/comments as non-executing
@@ -4351,7 +4351,7 @@ uses an explicit marker and locks only the visual selector section.
 
 #### Recommended: inline code with managed placement
 
-Open **Room Info → Selectors** (or navigate directly to that state's condition
+Open **Info → Selectors** (or navigate directly to that state's condition
 macro in ASM Source). Replace **only the non-default condition macro's body**:
 
 ```asm
@@ -4444,7 +4444,7 @@ checks still apply. Moving a routine between builds updates its adapter through
 symbols, not a fixed numeric GUI pointer. Missing labels, bad bounds, occupied
 reference data, changed engine ABI, and conflicting ROM patches fail the build.
 
-**Room Info** displays `Managed in ASM · MyRoomPredicate` with a neutral notice and
+**Info** displays `Managed in ASM · MyRoomPredicate` with a neutral notice and
 an **Open selector ASM** action. Valid custom logic is not an invalid-source error.
 Selector editing, state
 membership controls and simulation lock for that room; selecting known states,

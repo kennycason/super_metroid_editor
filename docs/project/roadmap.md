@@ -163,7 +163,7 @@ build authority. Source/Assets expose direct layout editing, not an enable promp
 | 8 | **Generated Room Output** | Medium | Send biome/generator results into the same project-owned-room lifecycle. Dedicated static templates are deferred because Clone current state already covers the immediate workflow. |
 | 9 | **Auto Item/Door ID Assignment** | Small | Scan all rooms, deduplicate collection bits, sequential ID assignment. |
 | 10 | **Cinematic + Regional Asset Coverage** | Medium | Source-link and visualize title/menu/intro/cutscene images and frame/control tables, Japanese font tiles and encoded Japanese text/intro streams, plus currently disconnected item-drop, weapon, beam, and projectile graphics/animations. Treat regional game content separately from SMEDIT UI localization. |
-| 11 | **Optional World Graph Viewer** | Small | Visualize and navigate door/save topology without requiring reciprocity or treating intentional disconnected hack content as invalid. |
+| 11 | **Optional graph canvas** | Medium | [Connections browsing and directed route search](room_connections.md) are implemented for the UI and AI. A spatial canvas and save topology remain optional follow-ups; one-way and disconnected content stays valid. |
 
 ### Tier 3: Backlog
 

@@ -45,7 +45,7 @@ current workspace contains that destination.
 
 | ID | Visual Editor | ASM source | Primary implementation |
 |---|---|---|---|
-| `room-records` | Rooms · Room Info | `bank_8F.asm` | `AsmRoomPropertiesBridge.kt`, `AsmRoomPropertiesSource.kt`, `AsmRoomSelectorsBridge.kt`, `AsmRoomSelectorsSource.kt` |
+| `room-records` | Rooms · Info | `bank_8F.asm` | `AsmRoomPropertiesBridge.kt`, `AsmRoomPropertiesSource.kt`, `AsmRoomSelectorsBridge.kt`, `AsmRoomSelectorsSource.kt` |
 | `room-layouts` | Rooms · Layout canvas | `bank_8F.asm` | `AsmRoomLayoutBridge.kt`, `AsmRoomLayoutSource.kt`, `AsmRoomThemeSource.kt` |
 | `placed-objects` | Rooms · Objects | `bank_8F.asm`, `macros.asm` | `AsmPlmSourceBridge.kt`, `AsmRoomObjectSource.kt` |
 | `doors-arrivals-saves` | Rooms · Door connections | `bank_83.asm`, `bank_8F.asm` | `AsmDoorSourceBridge.kt`, `AsmDoorArrivalsSource.kt` |

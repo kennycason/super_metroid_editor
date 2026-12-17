@@ -14,7 +14,7 @@ and custom arrival code retain their existing behavior automatically. Changing
 travel direction or a cap within the same destination screen keeps that setup.
 
 The override is under **Door Connection → Advanced**, also available from a door
-row's **Advanced** control in Room Info. It says **Camera when entering [room]**
+row's **Advanced** control in Info. It says **Camera when entering [room]**
 to identify which arrival it affects. Choose a named preset or **Keep existing**
 only to override the default. Choosing **Automatic (recommended)** removes that
 override. Clear cases add no project metadata or undo steps. A real conflict is
@@ -51,7 +51,7 @@ arrival code remains under its existing ASM owner.
 
 ## Creating camera behavior
 
-Open **Room Info → Camera presets** and create a named preset from the initial grid.
+Open **Info → Camera presets** and create a named preset from the initial grid.
 Click its screens to cycle Blue → Green → Red and save the whole edit once. Presets
 can then be selected as the starting camera on incoming connections.
 

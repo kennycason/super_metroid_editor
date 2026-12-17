@@ -4,7 +4,7 @@
         "authority": "Typed declarations in bank_8F.asm",
         "boundary": "Arbitrary state code and untagged predicates remain ASM only",
         "editors": [
-            "Rooms · Room Info"
+            "Rooms · Info"
         ],
         "sources": [
             "bank_8F.asm"

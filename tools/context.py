@@ -12,6 +12,15 @@ from urllib.parse import unquote
 # Handwritten additions describe only the seams outside the checked ASM registry.
 # Each path is resolved against tracked filenames. The text after @ is a literal anchor.
 EXTRA = {
+    "connections": (
+        "Capture current directed door links without changing the workspace. Missing source never proves disconnection or playability.",
+        "RoomConnections.kt@class RoomConnectionGraph|RoomConnectionSnapshot.kt@fun EditorState.captureRoomConnections|"
+        "RoomsTabSidebar.kt@fun RoomsTabSidebar|RoomsSidebarState.kt@class RoomsSidebarState|"
+        "RoomConnectionsPanel.kt@fun RoomRoutingTab|RoomConnectionsPanel.kt@fun RoomConnectionsPanel|"
+        "SmeditRoomConnections.kt@fun RoomConnectionGraph.describeRoomConnections|"
+        'SmeditToolRegistry.kt@name = "inspect_room_connections"|DesktopSmeditWorkspaceAccess.kt@override fun roomConnections',
+        "docs/project/room_connections.md docs/ai/semantic_safety.md",
+        "RoomConnectionsTest RoomConnectionSnapshotTest RoomConnectionsPanelTest RoomSidebarTabsTest RoomsSidebarStateTest AppLayoutSettingsTest SmeditToolRegistryTest AsmDoorSourceTest RoomListViewTest"),
     "asm-editor": (
         "A wheel gesture moves the viewport. Keep document selection in full source coordinates.",
         "AsmSourceEditPage.kt@class AsmSourcePageIndex|AsmWorkspace.kt@val pageKey = AsmEditPageKey|"
@@ -151,6 +160,7 @@ EXTRA = {
         "TileGraphicsTest"),
 }
 ALIASES = {
+    "routes":"connections", "graph":"connections",
     "json":"room-json", "room-import":"room-json", "tile-copy":"regions", "ai-preview":"room-drafts", "sync":"arrival",
     "l2":"room-layouts", "layer-2":"room-layouts", "bts":"room-layouts", "bg":"room-layouts",
     "fx":"room-fx", "plm":"placed-objects", "doors":"doors-arrivals-saves", "saves":"doors-arrivals-saves",

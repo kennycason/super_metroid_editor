@@ -42,7 +42,7 @@ internal data class AsmConformanceDecision(
 )
 
 internal enum class AsmIntegrationVisualEditor(val displayName: String) {
-    ROOM_INFO("Rooms · Room Info"),
+    ROOM_INFO("Rooms · Info"),
     ROOM_LAYOUT("Rooms · Layout canvas"),
     ROOM_OBJECTS("Rooms · Objects"),
     ROOM_CONNECTIONS("Rooms · Door connections"),

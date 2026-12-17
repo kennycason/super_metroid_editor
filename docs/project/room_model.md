@@ -85,7 +85,7 @@ the interface, not arbitrary code behavior or hidden references. See the lifecyc
 recorded UX questions in [the ASM workspace guide](../asm/reference_workspace.md#source-owned-state-lifecycle-and-projection-status).
 
 Existing-room enemy populations and their GFX lists are reciprocal in ASM mode.
-The first actor edit or **Room Info → Enemy Actors / Enemy Graphics → ASM** adopts
+The first actor edit or **Info → Enemy Actors / Enemy Graphics → ASM** adopts
 all effective state lists, retaining their ordering, eight per-actor words and
 required kill quota. Both resource types live in one authored `bank_A1.asm` buffer
 so an edit has one source/undo boundary; checked placements still target `$A1`
@@ -102,7 +102,7 @@ Project-created rooms and mixed old-ROM/source undo remain
 explicit guarded boundaries. This is byte/ownership parity, not simulation of AI
 or proof that arbitrary companion arrangements form a playable encounter.
 
-Room Info's **Edit Objects** dialog is a normal visual field editor, not an ASM
+Info's **Edit Objects** dialog is a normal visual field editor, not an ASM
 mode selector. A separate right-aligned **ASM** action opens source only with
 Project ASM enabled and the ASM source build selected. All editor-to-source links
 use that same boundary; ROM mode keeps the standalone ASM reference browser but
@@ -128,7 +128,7 @@ scroll trigger, and do not infer object movement from a tile selection. See
 [compound pattern strokes](../asm/reference_workspace.md#compound-tile--object-pattern-strokes).
 
 Ordinary room FX now uses the same reciprocal authority in ASM projects.
-**Room Info → Default FX → ASM** or a door row's **ASM** link adopts effective
+**Info → Default FX → ASM** or a door row's **ASM** link adopts effective
 values into `bank_83.asm`; `asmFxSourceVersion = 1` retains ownership only and
 common/state/door deltas retire with Undo/Redo. Complete ordered tables preserve
 incoming-door branches, Default and the two-byte no-FX stop. State-local visual
@@ -325,7 +325,7 @@ arrival execution, and room-only JSON export refuses to discard its source/code
 dependencies. See [managed arrival ASM](../asm/reference_workspace.md#managed-arrival-asm-and-symbolic-connections).
 
 Existing-room area moves are coordinated in ASM source mode.
-Room Info and minimap area actions automatically adopt supported headers and
+Info and minimap area actions automatically adopt supported headers and
 affected DoorDefs, then publish header/map placement, visible/reveal map cells,
 incoming/outgoing cross-area flags and ordinary save migration as one shared
 source/canvas/minimap Undo/Redo action. Save PLMs in every state retain their
@@ -370,7 +370,7 @@ Selector conditions/code, structural dimensions/pointers and map migrations
 remain independent workflows; no source values are duplicated in JSON. See
 [header/state fields](../asm/reference_workspace.md#reciprocal-room-headerstate-fields).
 
-**Room Info → Layout → ASM** adopts effective L1/BTS/L2 into editable decoded
+**Info → Layout → ASM** adopts effective L1/BTS/L2 into editable decoded
 `dw`/`db` macros, retiring JSON tile deltas with one undo boundary. Painting and
 raw code edit one asset; state wrappers retain complete shared/private resources.
 The source pane's **Edit room** link selects a state using that layout. Build
@@ -649,7 +649,7 @@ Loaded ROM can append connections to ordinary native lists from the tile inspect
 indices and native DoorDef addresses stay fixed. Header redirects, native elevator-routing
 slots and lists with 16 entries cannot take a new connection this way. Use Undo to reverse
 the addition and link together during the edit session. General removal and reordering of
-native connections require ASM mode. Room Info shows the list and arrival previews.
+native connections require ASM mode. Info shows the list and arrival previews.
 
 For project-owned rooms, door destinations are stored as `rom:91F8` or
 `project:room-1` references and resolved only after all new headers exist, including forward and

@@ -58,6 +58,11 @@ GFX, initial scrolls and scroll triggers, doors, FX, palettes, patches, music
 tracks and instruments, project changes, validation, documentation, project
 notes, and live ASM source.
 
+Ask “What links to Secret room 1?” or “Find a route from Landing Site to
+Parlor.” The [connections tool](../project/room_connections.md#ai-inspection)
+reads current door links, follows direction and reports missing source data.
+It describes topology; it cannot prove that Samus can traverse a route.
+
 Try asking “Does the first outgoing door in Landing Site match my last
 build?” The assistant can [compare a tile or record](../project/explain_build.md)
 in your working project, saved files and most recent desktop build. It reports

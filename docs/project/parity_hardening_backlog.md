@@ -53,8 +53,9 @@ This file captures the current SMILE/local-reference audit so the next work can 
   projects, but must extend the shared allocator and mapper/header/checksum
   rules rather than bypassing them.
 - Auto item/door ID assignment: reduce hand-maintained ID collisions.
-- Optional room-graph discovery: useful for navigation, minimap, and randomizer-style workflows,
-  but one-way or disconnected hack content must remain valid and at most advisory.
+- [Connection browsing and directed routes](room_connections.md) now share a read-only effective
+  door graph with the AI. An optional spatial canvas and save topology remain follow-ups;
+  one-way or disconnected hack content remains valid.
 
 ## Notes From Local References
 

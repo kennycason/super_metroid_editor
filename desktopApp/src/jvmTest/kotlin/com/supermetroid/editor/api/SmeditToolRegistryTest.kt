@@ -13,10 +13,39 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import com.supermetroid.editor.rom.RoomConnection
+import com.supermetroid.editor.rom.RoomConnectionGraph
+import com.supermetroid.editor.rom.RoomConnectionNode
 
 class SmeditToolRegistryTest {
     private val access = FakeWorkspaceAccess()
     private val registry = SmeditToolRegistry(access)
+
+    @Test fun `connection inspection validates ids and limits and returns a bounded directed route`() {
+        val result = registry.execute("inspect_room_connections", Json.parseToJsonElement(
+            """{"room_id":"${'$'}91F8","destination_room_id":"0x9E52","limit":1}""",
+        ).jsonObject)
+        assertFalse(result.isError, result.outputJson())
+        assertEquals(Triple(0x91F8, 0x9E52, 1), access.lastConnectionsRequest)
+        val data = result.output.getValue("data").jsonObject
+        assertEquals("0x91F8", data.getValue("roomId").jsonPrimitive.content)
+        assertEquals("found", data.getValue("route").jsonObject.getValue("status").jsonPrimitive.content)
+        assertEquals(2, data.getValue("route").jsonObject.getValue("stepCount").jsonPrimitive.content.toInt())
+        assertEquals(1, data.getValue("route").jsonObject.getValue("steps").jsonArray.size)
+        assertEquals(SmeditToolEffect.READ_ONLY, registry.definition("inspect_room_connections")!!.effect)
+        for ((payload, code) in listOf(
+            """{"room_id":"nope"}""" to "invalid_room_id",
+            """{"room_id":"91F8","destination_room_id":null}""" to "invalid_room_id",
+            """{"room_id":"91F8","destination_room_id":"0x10000"}""" to "invalid_room_id",
+            """{"room_id":"91F8","limit":101}""" to "invalid_arguments",
+            """{"room_id":"91F8","limit":1.5}""" to "invalid_arguments",
+            """{"room_id":"FFFF"}""" to "room_connections_unavailable",
+        )) {
+            val invalid = registry.execute("inspect_room_connections", Json.parseToJsonElement(payload).jsonObject)
+            assertTrue(invalid.isError, payload)
+            assertEquals(code, invalid.errorCode(), payload)
+        }
+    }
 
     @Test
     fun `all tool definitions fit within the provider request budget`() = kotlinx.coroutines.runBlocking<Unit> {
@@ -57,7 +86,7 @@ class SmeditToolRegistryTest {
                 "list_project_files", "search_project_files", "read_project_file", "list_asm_files", "read_asm_file",
                 "list_asm_modules", "read_asm_module", "write_asm_module", "copy_asm_module",
                 "get_project_changes", "validate_project", "find_resource_usages",
-                "list_palettes", "get_palette", "list_item_types", "list_room_items", "list_room_objects", "list_room_enemies", "list_room_scrolls", "list_room_doors",
+                "list_palettes", "get_palette", "list_item_types", "list_room_items", "list_room_objects", "list_room_enemies", "list_room_scrolls", "list_room_doors", "inspect_room_connections",
                 "explain_room_build", "explain_tile_build", "inspect_room_tiles", "find_room_tiles", "get_tileset_metatile",
                 "list_music_tracks", "get_music_track", "get_music_instruments",
                 "create_room", "clone_room", "set_room_music", "set_room_state_fields", "set_room_state_condition", "add_room_state", "duplicate_room_state", "delete_room_state", "reorder_room_states",
@@ -471,6 +500,15 @@ class SmeditToolRegistryTest {
         output.getValue("error").jsonObject.getValue("code").jsonPrimitive.content
 
     private class FakeWorkspaceAccess : SmeditWorkspaceAccess {
+        var lastConnectionsRequest: Triple<Int, Int?, Int>? = null
+
+        override fun roomConnections(roomId: Int, destinationRoomId: Int?, limit: Int): SmeditRoomConnectionsDetails? {
+            lastConnectionsRequest = Triple(roomId, destinationRoomId, limit)
+            val nodes = rooms().map { RoomConnectionNode(it.id.removePrefix("0x").toInt(16), it.name, it.area.orEmpty()) }
+            val edges = listOf(RoomConnection(0x91F8, 0x9AD9, 0, 0, 0x8000, "Left", 0, 0),
+                RoomConnection(0x9AD9, 0x9E52, 0, 0, 0x8010, "Down", 0, 0))
+            return RoomConnectionGraph(nodes, edges).describeRoomConnections(roomId, destinationRoomId, limit)
+        }
         var searchCount = 0
         var lastSearchLimit = 0
         var lastDocsLimit = 0

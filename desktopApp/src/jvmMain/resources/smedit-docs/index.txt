@@ -25,6 +25,7 @@ project/metatile_composer_test_notes.md
 project/project_format.md
 project/rom_write_safety_test_notes.md
 project/room_model.md
+project/room_connections.md
 project/camera_automation_plan.md
 project/save_station_spawn_test_notes.md
 reference/rogue_doors.md

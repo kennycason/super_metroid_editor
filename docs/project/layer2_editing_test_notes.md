@@ -19,7 +19,7 @@ Use these checks for room tiles and Library BG programs.
 8. Undo and redo the paint/fill/erase operations.
 9. Save the project, reload the same room, and confirm Layer 2 edits replay.
 10. Export a ROM and quickly verify the edited room still loads.
-11. Create a room with the two background choices enabled independently. Open **Room Info** to add or remove room tiles and assign or clear its Library BG.
+11. Create a room with the two background choices enabled independently. Open **Info** to add or remove room tiles and assign or clear its Library BG.
 
 ## Follow-Ups
 

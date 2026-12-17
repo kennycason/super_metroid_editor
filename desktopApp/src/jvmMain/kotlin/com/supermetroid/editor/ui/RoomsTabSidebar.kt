@@ -1,34 +1,38 @@
 package com.supermetroid.editor.ui
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import com.supermetroid.editor.emulator.DoorArrivalObservation
 import com.supermetroid.editor.asm.AsmWorkspaceState
 import com.supermetroid.editor.data.RoomInfo
 import com.supermetroid.editor.rom.RomParser
-
-internal const val BOTTOM_TAB_TILESET = 0
-internal const val BOTTOM_TAB_PATTERNS = 1
-internal const val BOTTOM_TAB_ROOM_INFO = 2
-internal const val BOTTOM_TAB_GENERATE = 3
+import kotlin.math.roundToInt
 
 /**
  * Left sidebar for the Rooms tab: room list (top) + resizable bottom pane with
- * sub-tabs for Tileset, Patterns, Room Info, and Generate.
+ * Info, Tileset, Patterns, Routing and opt-in experimental Generate tabs.
  */
 @Composable
 internal fun RoomsTabSidebar(
@@ -46,6 +50,7 @@ internal fun RoomsTabSidebar(
     onTilesetHeightChange: (Float) -> Unit,
     onSeedPatterns: () -> Unit,
     onNavigateToMap: () -> Unit,
+    experimentalEnabled: Boolean = false,
     onNavigateToAsm: ((Int) -> Unit)? = null,
     onNavigateToInitialScrolls: (() -> Unit)? = null,
     onNavigateToLayoutSource: (() -> Unit)? = null,
@@ -62,7 +67,14 @@ internal fun RoomsTabSidebar(
     onKeyboardNavigatorChanged: (((Int) -> Boolean)?) -> Unit = {},
 ) {
     val fs = LocalEditorTheme.current.fontSize.value
-    val bottomPaneTab = sidebarState.selectedTab.ordinal
+    val visibleTabs = visibleRoomSidebarTabs(experimentalEnabled)
+    val bottomPaneTab = sidebarState.selectedTab.takeIf { it in visibleTabs } ?: RoomSidebarTab.ROOM_INFO
+    LaunchedEffect(experimentalEnabled, sidebarState.selectedTab) {
+        if (sidebarState.selectedTab !in visibleTabs) sidebarState.select(RoomSidebarTab.ROOM_INFO)
+    }
+    LaunchedEffect(editorState.project, romParser, editorState.projectFilePath, selectedRoom?.id) {
+        sidebarState.routing.followEditorSelection(editorState.project, selectedRoom?.getRoomIdAsInt())
+    }
 
     SidebarVerticalSplit(
         bottomPaneHeightDp = tilesetHeightDp,
@@ -83,43 +95,14 @@ internal fun RoomsTabSidebar(
         },
         bottomPane = { bottomModifier ->
             Column(modifier = bottomModifier) {
-                TabRow(selectedTabIndex = bottomPaneTab, modifier = Modifier.fillMaxWidth().height(26.dp)) {
-                    Tab(
-                        selected = bottomPaneTab == BOTTOM_TAB_TILESET,
-                        onClick = { sidebarState.select(RoomSidebarTab.TILESET) },
-                        modifier = Modifier.height(26.dp),
-                    ) {
-                        Text("Tileset", fontSize = fs.tabLabel)
-                    }
-                    Tab(
-                        selected = bottomPaneTab == BOTTOM_TAB_PATTERNS,
-                        onClick = {
-                            onSeedPatterns()
-                            sidebarState.select(RoomSidebarTab.PATTERNS)
-                        },
-                        modifier = Modifier.height(26.dp),
-                    ) {
-                        Text("Patterns", fontSize = fs.tabLabel)
-                    }
-                    Tab(
-                        selected = bottomPaneTab == BOTTOM_TAB_ROOM_INFO,
-                        onClick = { sidebarState.select(RoomSidebarTab.ROOM_INFO) },
-                        modifier = Modifier.height(26.dp),
-                    ) {
-                        Text("Room Info", fontSize = fs.tabLabel)
-                    }
-                    Tab(
-                        selected = bottomPaneTab == BOTTOM_TAB_GENERATE,
-                        onClick = { sidebarState.select(RoomSidebarTab.GENERATE) },
-                        modifier = Modifier.height(26.dp),
-                    ) {
-                        Text("Generate", fontSize = fs.tabLabel)
-                    }
+                RoomSidebarTabs(bottomPaneTab, experimentalEnabled) { tab ->
+                    if (tab == RoomSidebarTab.PATTERNS) onSeedPatterns()
+                    sidebarState.select(tab)
                 }
                 Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
                     key(bottomPaneTab) {
                         when (bottomPaneTab) {
-                            BOTTOM_TAB_TILESET -> {
+                            RoomSidebarTab.TILESET -> {
                                 val picker = sidebarState.libraryBackgroundPicker
                                 if (picker != null) {
                                     val graphicsVersion = editorState.paletteVersion
@@ -141,12 +124,12 @@ internal fun RoomsTabSidebar(
                                     )
                                 }
                             }
-                            BOTTOM_TAB_PATTERNS -> PatternThumbnailList(
+                            RoomSidebarTab.PATTERNS -> PatternThumbnailList(
                                 editorState = editorState,
                                 modifier = Modifier.fillMaxSize(),
                                 scrollState = sidebarState.verticalScroll(RoomSidebarTab.PATTERNS),
                             )
-                            BOTTOM_TAB_ROOM_INFO -> {
+                            RoomSidebarTab.ROOM_INFO -> {
                                 val rp = romParser
                                 val sr = selectedRoom
                                 if (rp != null && sr != null) {
@@ -232,7 +215,20 @@ internal fun RoomsTabSidebar(
                                     }
                                 }
                             }
-                            BOTTOM_TAB_GENERATE -> BiomeGeneratorPanel(
+                            RoomSidebarTab.ROUTING -> RoomRoutingTab(
+                                editorState = editorState,
+                                parser = romParser,
+                                rooms = rooms,
+                                selectedRoomId = selectedRoom?.getRoomIdAsInt(),
+                                state = sidebarState.routing,
+                                sourceRevision = asmWorkspaceState.sourceBufferRevision,
+                                scrollState = sidebarState.verticalScroll(RoomSidebarTab.ROUTING),
+                                onOpenRoom = { id ->
+                                    val info = (rooms + romParser?.roomCatalog?.rooms.orEmpty()).firstOrNull { it.getRoomIdAsInt() == id }
+                                    if (info != null) onRoomSelected(info)
+                                },
+                            )
+                            RoomSidebarTab.GENERATE -> BiomeGeneratorPanel(
                                 editorState = editorState,
                                 romParser = romParser,
                                 rooms = rooms,
@@ -246,4 +242,44 @@ internal fun RoomsTabSidebar(
             }
         },
     )
+}
+
+@Composable
+internal fun RoomSidebarTabs(selectedTab: RoomSidebarTab, experimentalEnabled: Boolean, onSelect: (RoomSidebarTab) -> Unit) {
+    val fs = LocalEditorTheme.current.fontSize.value
+    val tabs = visibleRoomSidebarTabs(experimentalEnabled)
+    val selectedIndex = tabs.indexOf(selectedTab).coerceAtLeast(0)
+    val height = (fs.tabLabel.value + 15).dp
+    val measurer = rememberTextMeasurer()
+    val style = LocalTextStyle.current.copy(fontSize = fs.tabLabel)
+    val density = LocalDensity.current
+    val scroll = rememberScrollState()
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val minTabWidth = with(density) {
+            tabs.maxOf { measurer.measure(it.label, style, softWrap = false, maxLines = 1).size.width }.toDp() + 12.dp
+        }
+        val rowWidth = maxOf(maxWidth, minTabWidth * tabs.size)
+        val viewportWidth = maxWidth
+        LaunchedEffect(selectedIndex, rowWidth, viewportWidth) {
+            val tabWidthPx = with(density) { rowWidth.toPx() / tabs.size }
+            val viewportPx = with(density) { viewportWidth.toPx() }
+            val left = tabWidthPx * selectedIndex
+            val right = left + tabWidthPx
+            val target = when {
+                left < scroll.value -> left
+                right > scroll.value + viewportPx -> right - viewportPx
+                else -> scroll.value.toFloat()
+            }
+            scroll.scrollTo(target.roundToInt().coerceAtLeast(0))
+        }
+        Box(Modifier.horizontalScroll(scroll)) {
+            TabRow(selectedTabIndex = selectedIndex, modifier = Modifier.width(rowWidth).height(height)) {
+                tabs.forEach { tab ->
+                    Tab(selected = tabs[selectedIndex] == tab, onClick = { onSelect(tab) }, modifier = Modifier.height(height)) {
+                        Text(tab.label, fontSize = fs.tabLabel, softWrap = false, maxLines = 1)
+                    }
+                }
+            }
+        }
+    }
 }

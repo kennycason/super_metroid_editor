@@ -1121,6 +1121,7 @@ interface SmeditWorkspaceAccess {
     fun roomEnemies(roomId: Int): SmeditRoomEnemiesDetails? = null
     fun roomScrolls(roomId: Int): SmeditRoomScrollsDetails? = null
     fun roomDoors(roomId: Int): SmeditRoomDoorsDetails? = null
+    fun roomConnections(roomId: Int, destinationRoomId: Int?, limit: Int): SmeditRoomConnectionsDetails? = null
     fun explainRoomBuild(roomId: Int, stateId: String?, resource: String, index: Int): SmeditRoomBuildExplanation? = null
     fun explainTileBuild(roomId: Int, stateId: String?, x: Int, y: Int, layer: Int): SmeditTileBuildExplanation? = null
     fun roomTiles(
@@ -1357,6 +1358,19 @@ class SmeditToolRegistry(private val access: SmeditWorkspaceAccess) {
             description = "Inspect every door-list slot, compare-and-set fields, stable identity, destination, shared consumers, elevator placeholders, and starting-camera policy with resolved state grids or a problem explanation.",
             inputSchema = objectSchema(
                 properties = mapOf("room_id" to stringSchema("Room id in hexadecimal, such as 91F8, 0x91F8, or $91F8.")),
+                required = listOf("room_id"),
+            ),
+            effect = SmeditToolEffect.READ_ONLY,
+        ),
+        SmeditToolDefinition(
+            name = "inspect_room_connections",
+            description = "Read current incoming/outgoing room links and optionally find the fewest known directed door transitions to another room. Includes project and live managed source edits, missing-data warnings and reverse room links. Topology only, not playability or reciprocal-door proof. Never builds or changes selection. Use list_room_doors before mutations.",
+            inputSchema = objectSchema(
+                properties = mapOf(
+                    "room_id" to stringSchema("Source room id in hexadecimal."),
+                    "destination_room_id" to stringSchema("Optional hexadecimal destination for a directed route search."),
+                    "limit" to integerSchema("Maximum entries per incoming, outgoing, route and problem list. Defaults to 30.", 1, 100),
+                ),
                 required = listOf("room_id"),
             ),
             effect = SmeditToolEffect.READ_ONLY,
@@ -2352,6 +2366,19 @@ class SmeditToolRegistry(private val access: SmeditWorkspaceAccess) {
                     val details = access.roomDoors(roomId)
                         ?: return failure("room_doors_unavailable", "Door connections for ${formatRoomId(roomId)} are not safely readable.")
                     success(json.encodeToJsonElement(SmeditRoomDoorsDetails.serializer(), details))
+                }
+                "inspect_room_connections" -> {
+                    val roomId = arguments.string("room_id")?.let(::parseRoomId)
+                        ?: return failure("invalid_room_id", "Supply a hexadecimal room_id.")
+                    val destination = arguments.string("destination_room_id")?.let(::parseRoomId)
+                    if ("destination_room_id" in arguments && destination == null) {
+                        return failure("invalid_room_id", "Supply a hexadecimal destination_room_id or omit it.")
+                    }
+                    val limit = arguments.boundedInt("limit", 30, 1, 100)
+                        ?: return failure("invalid_arguments", "Supply a limit from 1 to 100.")
+                    val result = access.roomConnections(roomId, destination, limit)
+                        ?: return failure("room_connections_unavailable", "Load a ROM and choose rooms in the current catalog.")
+                    success(json.encodeToJsonElement(SmeditRoomConnectionsDetails.serializer(), result))
                 }
                 "explain_room_build" -> {
                     val roomId = arguments.string("room_id")?.let(::parseRoomId)
