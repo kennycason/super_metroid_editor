@@ -187,7 +187,7 @@ Done when:
 - [ ] Managed ROM expansion and one layout-aware free-space allocation registry. Transactional allocation ownership is implemented; independent scanners remain to be unified.
 - [x] New room creation with room header, state, door, level, enemy, PLM, and scroll allocation.
 - [ ] Whole-room deletion/reference cleanup and automatic minimap-tile authoring.
-- [ ] Room JSON import with conflict handling and validation.
+- [x] [Room JSON 1.0 import](room_model.md#room-json-10) with placement and dependency checks for one selected state.
 - [ ] AreaSave expansion and duplicate-slot conflict UI.
 - [ ] Validation expansion and richer export blocker UX.
 - [ ] Room graph discovery and route validation.
@@ -201,7 +201,7 @@ Done when:
 ### Notes On Partial Features
 
 - Metatile composition is not purely missing anymore. A first pass exists in [`TilesetEditor.kt`](../../desktopApp/src/jvmMain/kotlin/com/supermetroid/editor/ui/TilesetEditor.kt#L724), and project persistence hooks exist in [`EditorState.kt`](../../desktopApp/src/jvmMain/kotlin/com/supermetroid/editor/ui/EditorState.kt#L641). Treat this as hardening/export-confidence work.
-- Room JSON export exists in [`EditorState.kt`](../../desktopApp/src/jvmMain/kotlin/com/supermetroid/editor/ui/EditorState.kt#L3962). Import is the missing side.
+- [Room JSON](../../desktopApp/src/jvmMain/kotlin/com/supermetroid/editor/ui/RoomJson.kt) resolves outgoing connections against the destination project. Remapping missing targets and duplicate pickup flags remains future work.
 - Save station spawn editing exists for existing AreaSave slots, but table expansion and conflict handling remain open.
 - `RomValidator` already checks several categories in [`RomValidator.kt`](../../shared/src/commonMain/kotlin/com/supermetroid/editor/rom/RomValidator.kt#L28). Next checks should include scroll pointer bounds, room-state pointer consistency, room graph consistency, JSON import conflicts, and export blockers.
 

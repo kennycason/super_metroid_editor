@@ -47,6 +47,7 @@ jobs:
             --tests '*.AsmSourcePresentationTest' --tests '*.AsmIntegrationContractTest' \
             --tests '*.TileBuildInspectionTest' --tests '*.RoomResourceInspectionTest' --tests '*.RoomArrivalPreviewTest' \
             --tests '*.DoorArrivalMonitorTest' --tests '*.RoomDoorEditingTest' --tests '*.AsmRomPreviewTest' \
+            --tests '*.AsmAllocationSourceTest' --tests '*.RoomJsonTest.version*' --tests '*.SmeditMutationControllerTest.ordered region*' \
             --tests '*.RoomRuntimeInspectorTest' --tests '*.AsmPreparedBuildDiskCacheTest' \
             --tests '*.ProjectFileServiceTest' --tests '*.SmeditToolRegistryTest' --tests '*.DesktopSmeditWorkspaceAccessTest'
       - name: Report discovered and skipped cases

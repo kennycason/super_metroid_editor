@@ -40,4 +40,4 @@ Implemented on 2026-07-16.
 
 - Validation is advisory in this pass; export is not automatically blocked yet.
 - Compressed graphics, metatile, palette, and special boss block checks enforce the current conservative in-place export limit. ROM expansion/relocation will remove many of those size failures later.
-- Scroll pointer bounds, room-state pointer consistency, room graph checks, and JSON import conflict validation are still future validation categories.
+- Scroll pointer bounds, room-state pointer consistency and room graph checks need more coverage. [Room JSON import](room_model.md#room-json-10) checks placement and dependencies before accepting the new room.

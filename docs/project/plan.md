@@ -40,7 +40,7 @@ Gap analysis and implementation plan derived from studying SMILE and the SM disa
 | 13 | **Enemy Graphics/Layer Priority** | ✅ Done | Tile data, layer control, extra GFX |
 | 14 | **Save Station Spawn Display** | ✅ Done | Read-only spawn X/Y/scroll in tile properties |
 | 15 | **Auto-Repointing Engine** | ✅ Done | Level data, PLMs, scroll data, door ASM — all auto-relocate |
-| 16 | **Room JSON Export** | ✅ Done | Self-contained room data with PNG/JSON dropdown |
+| 16 | **[Room JSON 1.0](room_model.md#room-json-10)** | ✅ Done | Single-state export and import as a new room, with a layout-only fallback |
 | 17 | **Stateful Room Editing** | ✅ Done | Ordered inspection and preview; state-scoped persistence; add/duplicate/delete/reorder; typed and compound conditions; simulator; selector relocation; export/reopen round trips. See `room_model.md`. |
 | 18 | **Door Cloning Tool** | ✅ Done | Auto-detect direction from screen edge |
 | 19 | **Space Utilization Monitor** | ✅ Done | Per-section byte counts in Room Info |
@@ -65,7 +65,7 @@ Gap analysis and implementation plan derived from studying SMILE and the SM disa
 | 1 | **Room Runtime Inspector + Unified Problems** | Medium | Explain effective state/resources and consolidate actionable PLM/ASM/FX/scroll/door/save diagnostics without rejecting intentional topology. |
 | 2 | **Tileset/Metatile Composer** | Large | Define 16x16 metatiles from 4 8x8 tiles. Per sub-tile palette/flip/BTS. Enables truly custom tilesets. |
 | 3 | **ROM Expansion** | Medium | Extend beyond the current safe allocation space without invalid mapper or pointer assumptions. |
-| 4 | **Room JSON Import / Generator Output** | Small-Medium | Import/export and generation should target native semantic project rooms; Clone current state remains the template workflow. |
+| 4 | **Generator output** | Small-Medium | Send generated candidates through the same validation and placement as room JSON import. |
 
 ### MEDIUM IMPACT
 

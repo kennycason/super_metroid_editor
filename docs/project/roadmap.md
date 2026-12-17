@@ -25,7 +25,7 @@ Updated 2026-12-16
 ### Room Editing
 - [Explain this build](explain_build.md) — Compare tiles, doors, PLMs, enemies and FX across the working project, saved files and last desktop build. Room Info and the assistant share the same inspection code.
 - [Arrival preview](explain_build.md#preview-an-arrival) — Open a connection in Doors or pick an entrance in the simulator. Compare the state, FX type and scroll grid with a [sampled in-app transition](explain_build.md#compare-a-live-arrival).
-- [Allocation diagnostics](../rom/write_safety.md#diagnose-an-allocation-failure) — Inspect the failed segment, owner, allowed banks, aligned SNES range and reservations in the Space Planner.
+- [Allocation diagnostics](../rom/write_safety.md#diagnose-an-allocation-failure) — Inspect the failed segment, owner, allowed banks, aligned SNES range and reservations in the Space Planner. Jump to an identifiable source declaration from the planner or build panels.
 - Room Header Editor — All 11 fields writable, minimap links to Map tab
 - Room Resize — Level data + BTS + L2 resize with scroll/door ASM remapping
 - Room Shifting Tool — Selection + arrow keys, Ctrl for screen-step
@@ -41,7 +41,9 @@ Updated 2026-12-16
 ### Text & Data
 - In-Game Text Editor — Intro story (6 parts), area names (7), escape messages (2), UI messages (9), item pickup names (19)
 - Mapshot / Save as PNG — Export button on canvas toolbar
-- Room JSON Export — Self-contained room data with PNG/JSON dropdown
+- [Room JSON 1.0](room_model.md#room-json-10) — Export a selected state and import an independent project room, with a layout-only option and additive 1.x compatibility.
+- [Assistant tile regions](../ai/semantic_safety.md#room-tile-regions) — Fill, copy and repeat block regions, reuse a library background or seed a new room with suggested map placement.
+- [Live state sync](explain_build.md#compare-a-live-arrival) — Follow the actual selected state and reuse pre-load inputs for a matched door arrival.
 - Custom ASM Embedding — Hex bytes → free space + auto-link pointer
 
 ### Beam Patches
@@ -145,9 +147,9 @@ build authority. Source/Assets expose direct layout editing, not an enable promp
 
 | # | Feature | Effort | Why |
 |---|---------|--------|-----|
-| 1 | **Expand runtime arrival checks** | Medium | Capture selector inputs at load time for WRAM predicates. Add end-to-end elevator and custom arrival fixtures. |
+| 1 | **Expand runtime arrival checks** | Medium | Extend typed pre-load inputs to arbitrary WRAM comparisons. Add end-to-end elevator and custom arrival fixtures. |
 | 2 | **Metatile composer follow-up** | Medium | The composer edits quadrants today. [Check shared CRE ownership](metatile_composer_test_notes.md) and document safe relocation limits. |
-| 3 | **Room JSON Import** | Small | Export done; import should create semantic project-owned rooms rather than address-keyed legacy deltas. This is also the foundation for importing rooms from other hacks into expanded ROM space. |
+| 3 | **Room JSON dependency mapping** | Medium | Map missing project destinations and remap pickup flags when moving a room between projects. |
 | 4 | **AreaSave Expansion / Conflict UI** | Small-Medium | Save station spawn editing and cross-area moves safely allocate existing empty slots; table expansion and manual collision resolution remain. |
 
 ### Tier 2: Medium Impact

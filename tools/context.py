@@ -27,12 +27,28 @@ EXTRA = {
         "Keep read, explicit normalization and new object defaults distinct. Verify two previews of identical bytes.",
         "EditState.kt@data class SmEditProject(|SmEditProjectFormat.kt@fun decode|ProjectFormatTool.kt@fun planProjectNormalization",
         "docs/project/project_format.md", "SmEditProjectFormatTest ProjectFormatToolTest"),
+    "room-json": (
+        "Exchange one effective state. Verify dependencies and placement before inserting a new project room.",
+        "RoomListView.kt@fun NewRoomDialog|RoomJson.kt@object RoomJson|RoomExport.kt@data class RoomExportData|"
+        "RoomJson.kt@fun EditorState.exportSelectedRoom|RoomJson.kt@fun EditorState.importSeed|"
+        "RoomCreation.kt@fun EditorState.captureRoomSeed|RoomCreation.kt@fun EditorState.createProjectRoom|"
+        "EditorState.kt@fun createNewRoomWorkspace|ProjectNewRoomMaterializer.kt@fun materialize(",
+        "docs/project/room_model.md", "RoomJsonTest NewRoomCreationTest RoomExportTest"),
+    "regions": (
+        "Inspect a donor state, choose embedded layers or a library background, then check the approval and replay paths.",
+        "SmeditToolRegistry.kt@fun roomRegionsSchema|DesktopSmeditWorkspaceAccess.kt@fun roomTileContext|"
+        "RoomTileRegions.kt@class RoomTileRegions|RoomTileRegions.kt@fun EditorState.checkRegionSources|"
+        "SmeditMutationController.kt@fun planRoomTiles|RoomCreation.kt@fun EditorState.suggestRoomPosition|"
+        "RoomLayoutEditSession.kt@fun effectiveVisualLevelData|SmeditMutationController.kt@fun applyRoomContent",
+        "docs/ai/semantic_safety.md docs/project/room_model.md",
+        "SmeditMutationControllerTest DesktopSmeditWorkspaceAccessTest SmeditToolRegistryTest"),
     "arrival": (
         "Select an incoming door, evaluate the first matching state and trace its FX, background and scrolls. Keep unknown runtime effects explicit.",
         "RoomDoorsSection.kt@fun RoomDoorsSection|RoomPropertiesPanel.kt@RoomStateSimulatorDialog(|RoomStateConditionUi.kt@fun RoomStateSimulatorDialog|"
         "IncomingDoorConditionOptions.kt@fun EditorState.roomEntrances|RoomStateConditionSimulator.kt@fun ProjectRoomStateCondition.matches|"
         "RoomArrivalPreview.kt@fun RoomBuildInspection.arrivalPreview|RoomStateLoader.kt@object RoomStateLoader|"
         "DoorAsmUtils.kt@fun analyzeDoorScrollAsm|RoomArrivalVerification.kt@fun RoomBuildInspection.compareArrival|"
+        "FollowLiveRoom.kt@fun FollowLiveRoom|RoomBuildEvidence.kt@fun liveSelection|DoorArrivalMonitor.kt@fun selectorInputs|"
         "LibretroBackend.kt@private fun captureStep|DoorArrivalMonitor.kt@class DoorArrivalMonitor|DoorArrivalMonitor.kt@fun LibretroCore.beginDoorTransition",
         "docs/project/explain_build.md docs/project/room_model.md",
         "RoomArrivalPreviewTest RoomStatePreviewTest ScrollRuntimeDiagnosticsTest DoorArrivalMonitorTest DoorArrivalRuntimeTest"),
@@ -50,9 +66,10 @@ EXTRA = {
         "Check the request owner, bank restriction and aligned contiguous space. Keep failed reservations distinct from published writes.",
         "RomSegmentAllocation.kt@data class RomSegmentFailure|RomSegmentAllocation.kt@fun failure(request|"
         "RomFreeSpaceAllocator.kt@private fun reserveInBank|RomExporter.kt@data class RomSpaceBuildSnapshot|"
-        "ProjectSaveCoordinator.kt@fun buildRomPreview|AsmRomPreview.kt@fun blockedBanks|AsmRomSpacePlanner.kt@fun AsmRomSpacePlannerCanvas",
+        "ProjectSaveCoordinator.kt@fun buildRomPreview|AsmRomPreview.kt@fun blockedBanks|AsmRomSpacePlanner.kt@fun AsmRomSpacePlannerCanvas|"
+        "AsmAllocationSource.kt@fun allocationSources|AsmWorkspaceState.kt@fun openAllocationSource",
         "docs/rom/write_safety.md",
-        "RomSegmentAllocationTest RomFreeSpaceAllocatorTest ProjectRoomExporterTest AsmRomPreviewTest ProjectFileServiceTest"),
+        "RomSegmentAllocationTest RomFreeSpaceAllocatorTest ProjectRoomExporterTest AsmRomPreviewTest AsmAllocationSourceTest ProjectFileServiceTest"),
     "export": (
         "Check project/base identity, target support, byte ownership, allocations, postflight and final file paths.",
         "ProjectFileService.kt@fun prepareBuildBase|RomExporter.kt@fun verifyExportedRom|StagedOutputs.kt@fun publish|"
@@ -111,6 +128,7 @@ EXTRA = {
         "TileGraphicsTest"),
 }
 ALIASES = {
+    "json":"room-json", "room-import":"room-json", "tile-copy":"regions", "sync":"arrival",
     "l2":"room-layouts", "layer-2":"room-layouts", "bts":"room-layouts", "bg":"room-layouts",
     "fx":"room-fx", "plm":"placed-objects", "doors":"doors-arrivals-saves", "saves":"doors-arrivals-saves",
     "arrivals":"arrival", "simulate":"arrival", "explain":"explain-build", "viewport":"asm-editor", "gutter":"asm-editor", "ai":"assistant", "tools":"assistant",
