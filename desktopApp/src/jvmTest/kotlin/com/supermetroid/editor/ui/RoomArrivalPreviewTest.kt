@@ -21,14 +21,18 @@ class RoomArrivalPreviewTest {
         val first = IncomingDoorConditionOption.native(0x8123, "North entrance")
         val other = IncomingDoorConditionOption.native(0x8567, "West entrance")
         val states = listOf(
+            "event" to projectRoomStateCondition(ProjectRoomStateConditionKind.EVENT_SET, 14),
             "first" to first.condition(),
             "later" to first.condition(),
             "fallback" to projectRoomStateCondition(ProjectRoomStateConditionKind.DEFAULT),
         )
         withHeadlessComposeScene(Constraints(maxWidth = 660, maxHeight = 890), content = {
             MaterialTheme {
-                RoomStateSimulatorDialog(states, 0, emptyList(), {}, listOf(first, other)) { state, door ->
+                RoomStateSimulatorDialog(states, 0, emptyList(), {}, listOf(first, other)) { state, door, load ->
                     androidx.compose.material3.Text("$state via ${door.label}")
+                    androidx.compose.material3.TextButton(onClick = {
+                        load(RoomStateSimulationContext(0, incomingDoorPointer = 0xAAAA, events = setOf(14)))
+                    }) { androidx.compose.material3.Text("Apply sample") }
                 }
             }
         }) { scene, render ->
@@ -48,6 +52,8 @@ class RoomArrivalPreviewTest {
             click(first.label)
             click(other.label)
             assertTrue(nodes().any { label(it) == "fallback via West entrance" })
+            click("Apply sample")
+            assertTrue(nodes().any { label(it) == "event via West entrance" })
         }
     }
 
@@ -126,6 +132,8 @@ class RoomArrivalPreviewTest {
         val observation = DoorArrivalObservation(assertNotNull(build.romSha256), state.physical, door.doorDefPtr,
             state.parser.pcToSnes(state.state.stateInfo.stateDataPcOffset) and 0xFFFF,
             preview.fx?.fxType ?: 0, preview.width, preview.height, preview.afterArrival)
+        assertEquals(target to preview.stateId,
+            build.liveSelection(state.parser, editor.project, state.physical, observation.state))
         val differentPointer = entrance.copy(door = entrance.door.copy(doorDefPtr = door.doorDefPtr xor 1))
         assertSame(observation, inspection.compareArrival(differentPointer, preview, observation).observed)
         assertNull(inspection.compareArrival(entrance, preview, observation.copy(room = physicalSource)).observed)

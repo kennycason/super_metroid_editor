@@ -12,6 +12,7 @@ import com.supermetroid.editor.data.AppConfig
 import com.supermetroid.editor.data.CustomItemDef
 import com.supermetroid.editor.data.RoomInfo
 import com.supermetroid.editor.emulator.DoorArrivalObservation
+import com.supermetroid.editor.emulator.LiveRoomState
 import com.supermetroid.editor.emulator.EmulatorBackend
 import com.supermetroid.editor.emulator.EmulatorCapabilities
 import com.supermetroid.editor.emulator.EmulatorInput
@@ -174,7 +175,8 @@ class EmulatorWorkspaceState(
     private var stepInFlight = false
     private val pressedKeys = mutableSetOf<Key>()
     val gamepadManager = com.supermetroid.editor.controller.GamepadManager()
-    private var lastFollowedRoomId: Int? = null
+    internal var liveRoomState by mutableStateOf<LiveRoomState?>(null)
+        private set
     private val roomExportCache = mutableMapOf<Int, EditorRoomExport>()
     private var currentRomPath: String? = null
     private var comboConsumedUntilRelease = false
@@ -392,6 +394,7 @@ class EmulatorWorkspaceState(
         capabilities = null
         session = SessionState()
         snapshot = null
+        liveRoomState = null
         lastDoorArrival = null
         runningRom = null
         frameBitmap = null
@@ -439,6 +442,7 @@ class EmulatorWorkspaceState(
         val stateName = selectedStateName
         isBusy = true
         try {
+            liveRoomState = null
             lastDoorArrival = null
             runningRom = null
             val result = b.startSession(
@@ -482,6 +486,7 @@ class EmulatorWorkspaceState(
             applyStepResult(result)
             if (!session.active) {
                 snapshot = null
+                liveRoomState = null
                 lastDoorArrival = null
                 runningRom = null
                 frameBitmap = null
@@ -868,6 +873,7 @@ class EmulatorWorkspaceState(
     private suspend fun loadStateByName(b: EmulatorBackend, stateName: String) {
         isBusy = true
         try {
+            liveRoomState = null
             lastDoorArrival = null
             val result = b.loadState(stateName)
             applyStepResult(result)
@@ -1578,15 +1584,6 @@ class EmulatorWorkspaceState(
         )
     }
 
-    fun roomToFollow(rooms: List<RoomInfo>): RoomInfo? {
-        if (!followLiveRoom) return null
-        val roomId = snapshot?.roomId ?: return null
-        if (roomId == lastFollowedRoomId) return null
-        val room = rooms.firstOrNull { it.getRoomIdAsInt() == roomId } ?: return null
-        lastFollowedRoomId = roomId
-        return room
-    }
-
     suspend fun configureBridge() {
         // No-op for libretro backend (no external bridge to configure)
     }
@@ -1601,6 +1598,7 @@ class EmulatorWorkspaceState(
 
     private suspend fun applySnapshot(incoming: GameSnapshot) {
         val local = backend as? LibretroBackend
+        liveRoomState = local?.liveRoomState
         lastDoorArrival = local?.lastDoorArrival
         runningRom = local?.loadedRom
         // Fast path: in-process libretro backend provides frames via FrameHolder

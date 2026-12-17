@@ -162,8 +162,8 @@ internal fun RoomDoorsSection(
                 incomingDoorOptions = listOf(entrance.option),
                 initialEntrance = entrance.option,
                 destinationName = destination.name,
-            ) { stateId, _ ->
-                RoomArrivalPanel(editorState, romParser, header, stateId, entrance, observation,
+            ) { stateId, _, applyInputs ->
+                RoomArrivalPanel(editorState, romParser, header, stateId, entrance, observation, applyInputs,
                     onSelectRoom = onSelectRoom?.let { select -> { select(destination) } }) { preview = null }
             }
         }

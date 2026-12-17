@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.widthIn
 import com.supermetroid.editor.ui.ProjectToolbar
+import com.supermetroid.editor.ui.FollowLiveRoom
 import com.supermetroid.editor.ui.ProjectToolbarActionPadding
 import com.supermetroid.editor.ui.ProjectToolbarActionMinWidth
 import com.supermetroid.editor.ui.ProjectRunControls
@@ -136,7 +137,6 @@ import com.supermetroid.editor.ui.SamusTrackerState
 import com.supermetroid.editor.ui.MinimapCanvas
 import com.supermetroid.editor.ui.MinimapEditorState
 import com.supermetroid.editor.ui.MinimapSidebar
-import com.supermetroid.editor.ui.NewRoomCreationRequest
 import com.supermetroid.editor.ui.PatchEditorCanvas
 import com.supermetroid.editor.ui.PatchListPanel
 import com.supermetroid.editor.ui.PatternEditorCanvas
@@ -2152,13 +2152,9 @@ fun main() = application {
                             },
                         )
 
-                        // Sync map editor to emulator room when followLiveRoom is on
-                        LaunchedEffect(emulatorWorkspaceState.snapshot?.roomId, emulatorWorkspaceState.followLiveRoom) {
-                            emulatorWorkspaceState.roomToFollow(rooms)?.let { room ->
-                                selectedRoom = room
-                                val romPath = RomPreferences.getLastRomPath()
-                                if (romPath != null) saveLastRoom(romPath, room)
-                            }
+                        FollowLiveRoom(emulatorWorkspaceState, editorState, romParser, rooms) { room ->
+                            selectedRoom = room
+                            RomPreferences.getLastRomPath()?.let { saveLastRoom(it, room) }
                         }
                     }
 

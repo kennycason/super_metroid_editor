@@ -18,11 +18,15 @@ The dot on the scroll grid marks the entry screen. Outlines mark screens whose c
 
 1. Build and run the current project in the in-app emulator. Reach normal gameplay.
 2. Travel through the door. For an ordinary connection you can also open **Dev Tools → Room Warp**, choose the source room and connection, and press **Warp**. This explicitly starts a transition. It does not test whether a player can reach the doorway. Use normal gameplay for elevators.
-3. Reopen the connection preview and check **In-app emulator**. Match the simulated inputs to the play session. The comparison uses the latest sampled arrival, even if you open the preview later.
+3. Reopen the connection preview and check **In-app emulator**. Choose **Use live inputs** to populate the simulator from the most recent matching pre-load sample. The comparison uses the latest sampled arrival, even if you open the preview later.
 
 SMEDIT checks the project revision, source revision, build mode, ROM SHA-256, physical destination and built door pointer. The simulator compares the winning state's bank-`$8F` pointer, the FX type and the screen scrolls. A different grid shows the observed values and lists the differing screens. When the arrival routine has unknown effects, the observed grid can still be useful. A partial result leaves those effects unverified.
 
-The monitor samples the first gameplay frame it sees after a transition. A batch of emulator steps that skips the whole transition yields no new observation. Starting another observed transition, restoring a checkpoint or replacing the session clears the previous result. This check does not establish player position, background transfers, liquid height, or custom selector behavior. The external RetroArch bridge does not support this comparison or Warp.
+Enable **Settings → Sync** to follow the room and the state loaded by the in-app emulator. In gameplay SMEDIT compares the physical room and `$7E:07BB` state pointer to the running ROM. It resolves relocated rooms and the compiled order through build evidence. A matching unbuilt base ROM can use source state indices. A stale build, ambiguous pointer or unfinished canvas edit prevents a state switch. The external bridge follows rooms only.
+
+At the native `$82:E36E` dispatcher boundary the monitor reads the incoming DoorDef, equipment, beams, energy, ammo, reserves, events, area bosses, pickups, destroyed blocks and door bits. It takes the destination area from the loaded header. This is a frame-boundary sample. It cannot explain arbitrary WRAM reads, custom predicates or changes made inside a modified dispatcher. If the boundary was missed, the comparison reports missing inputs. You can still compare the loaded state pointer.
+
+The monitor checks intermediate frames during batched stepping and records the first gameplay frame it sees after a transition. Starting another observed transition, restoring a checkpoint or replacing the session clears the previous result. This check does not establish player position, background transfers, liquid height, or custom selector behavior. The external RetroArch bridge does not support this comparison or Warp.
 
 ## Inspect a tile
 

@@ -151,9 +151,7 @@ fun EmulatorWorkspace(
         }
     }
 
-    LaunchedEffect(workspaceState.snapshot?.roomId, workspaceState.followLiveRoom) {
-        workspaceState.roomToFollow(rooms)?.let(onRoomSelected)
-    }
+    FollowLiveRoom(workspaceState, editorState, romParser, rooms, onRoomSelected)
 
     LaunchedEffect(workspaceState.isRunning, workspaceState.session.active, workspaceState.isExternalBackend) {
         if (workspaceState.isExternalBackend) {

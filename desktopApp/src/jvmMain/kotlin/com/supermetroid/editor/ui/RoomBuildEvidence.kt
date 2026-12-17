@@ -16,6 +16,13 @@ internal fun tileAt(data: ByteArray, width: Int, height: Int, x: Int, y: Int, la
 
 internal fun Int.buildHex(digits: Int) = "0x" + toString(16).uppercase().padStart(digits, '0')
 
+internal fun RomParser.liveStateIndex(roomId: Int, pointer: Int, expectedSize: Int? = null): Int? {
+    if (pointer !in 0x8000..0xFFFE) return null
+    val states = parseRoomStatesWithData(roomId)
+    if (expectedSize != null && states.size != expectedSize) return null
+    return states.indices.singleOrNull { pcToSnes(states[it].stateInfo.stateDataPcOffset) and 0xFFFF == pointer }
+}
+
 /** Retain one private output and compact provenance, never the mutable project, original
  * ROM, uncompressed rooms or complete write payloads. A failed attempt replaces old proof. */
 internal class RoomBuildEvidence private constructor(
@@ -31,6 +38,17 @@ internal class RoomBuildEvidence private constructor(
 
     fun physicalRoom(roomId: Int, projectRoomId: String?): Int? =
         if (projectRoomId != null) placements[projectRoomId] else roomId.takeUnless { it in placements.values }
+
+    /** Resolve the runtime state pointer in the compiled order, including relocated project rooms. */
+    fun liveSelection(parser: RomParser, project: SmEditProject, physical: Int, pointer: Int): Pair<Int, String>? {
+        val projectId = placements.entries.singleOrNull { it.value == physical }?.key
+        val preview = if (projectId == null) physical else
+            project.newRooms.singleOrNull { it.id == projectId }?.previewRoomId ?: return null
+        val order = stateOrder[physical]
+        val index = parser.liveStateIndex(physical, pointer, order?.size) ?: return null
+        val id = order?.get(index) ?: "state-${index + 1}"
+        return preview to id
+    }
 
     private data class Write(val range: IntRange, val owner: String)
 

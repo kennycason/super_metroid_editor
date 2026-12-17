@@ -60,12 +60,15 @@ class LibretroBackend(
     internal data class LoadedRom(val sha256: String, val parser: RomParser)
     @Volatile internal var loadedRom: LoadedRom? = null
         private set
+    @Volatile internal var liveRoomState: LiveRoomState? = null
+        private set
     @Volatile internal var lastDoorArrival: DoorArrivalObservation? = null
         private set
 
     private fun loadSessionRom(c: LibretroCore, path: String) {
         loadedRom = null
         arrivals.reset()
+        liveRoomState = null
         lastDoorArrival = null
         val file = File(path)
         val bytes = file.readBytes()
@@ -78,6 +81,7 @@ class LibretroBackend(
         check(loadedRom === rom && sessionActive) { "The running ROM changed. Select the connection again." }
         requireNotNull(core).beginDoorTransition(rom.parser, sourceRoom, index)
         arrivals.beginTransition()
+        liveRoomState = null
         lastDoorArrival = null
     }
     private var frameImage: BufferedImage? = null
@@ -145,6 +149,7 @@ class LibretroBackend(
         sessionActive = false
         currentRomPath = null
         loadedRom = null
+        liveRoomState = null
         lastDoorArrival = null
         lastDebugCoreFrame = null
         runCatching { onEmuThread { core?.close() } }
@@ -209,6 +214,7 @@ class LibretroBackend(
         onEmuThread {
             core?.unloadGame()
             arrivals.reset()
+            liveRoomState = null
             lastDoorArrival = null
             loadedRom = null
         }
@@ -228,8 +234,9 @@ class LibretroBackend(
 
         val capture = onEmuThread {
             c.setInput(0, input.buttons)
-            repeat(repeat) {
+            repeat(repeat) { index ->
                 c.run()
+                if (index < repeat - 1) arrivals.sampleIntermediate(loadedRom?.sha256, c)
             }
             captureStep(c, includeFrame = input.includeFrame)
         }
@@ -274,6 +281,7 @@ class LibretroBackend(
         val capture = onEmuThread {
             if (!c.isGameLoaded()) loadSessionRom(c, romPath)
             arrivals.reset()
+            liveRoomState = null
             lastDoorArrival = null
             c.unserializeState(data)
             if (saveRamToLoad != null) {
@@ -405,6 +413,7 @@ class LibretroBackend(
         frameImage = null
         isConnected = false
         loadedRom = null
+        liveRoomState = null
         lastDoorArrival = null
         emuThread.shutdown()
     }
@@ -426,7 +435,8 @@ class LibretroBackend(
 
     private fun captureStep(c: LibretroCore, includeFrame: Boolean): StepCapture {
         val snapshot = c.captureRuntimeSnapshot(includeFrame = includeFrame)
-        arrivals.sample(loadedRom?.sha256, snapshot.wram) { count -> c.readWram(0xCD20, count) }
+        arrivals.sample(loadedRom?.sha256, snapshot.wram, { c.readWram(0xD820, 0xD0) }) { count -> c.readWram(0xCD20, count) }
+        liveRoomState = arrivals.live
         lastDoorArrival = arrivals.last
         return StepCapture(snapshot, c.drainAudio())
     }

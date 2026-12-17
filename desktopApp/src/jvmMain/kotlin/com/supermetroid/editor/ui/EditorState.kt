@@ -7153,6 +7153,12 @@ class EditorState(
         }
     }
 
+    internal fun followRoomState(roomId: Int, stateId: String, parser: RomParser) {
+        requireIdleRoomCanvas(currentRoomId)
+        pendingLayoutNavigation = LayoutNavigation(roomId, stateId)
+        if (currentRoomId == roomId) finishLayoutNavigation(roomId, parser)
+    }
+
     internal fun requestArrivalNavigation(roomId: Int, stateId: String, x: Int, y: Int, parser: RomParser) {
         pendingLayoutNavigation = LayoutNavigation(roomId, stateId, x to y)
         if (currentRoomId == roomId) finishLayoutNavigation(roomId, parser)

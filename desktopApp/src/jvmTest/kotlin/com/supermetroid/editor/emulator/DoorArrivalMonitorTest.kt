@@ -17,6 +17,27 @@ class DoorArrivalMonitorTest {
         }
     }
 
+    @Test fun `selector inputs distinguish flags inventory and reserve capacity`() {
+        val flags = ByteArray(0xD0)
+        flags[1] = 0x40
+        flags[10] = 0x80.toByte()
+        flags[0x11] = 1
+        flags[0x50] = 2
+        flags[0xCF] = 0x80.toByte()
+        wram[0x09D4] = 100
+        wram[0x09D6] = 33
+        wram[0x09A5] = 0x20
+        val inputs = selectorInputs(wram, flags)
+        assertEquals(setOf(14), inputs.events)
+        assertEquals(128, inputs.bossBitsByArea[2])
+        assertEquals(setOf(8), inputs.destroyedChozoBlockIds)
+        assertEquals(setOf(1), inputs.collectedItemPickupIds)
+        assertEquals(setOf(511), inputs.openedDoorIds)
+        assertEquals(100, inputs.maxReserveEnergy)
+        assertEquals(33, inputs.currentReserveEnergy)
+        assertEquals(0x2000, inputs.collectedEquipment)
+    }
+
     @Test fun `read one grid after transition and discard interrupted transitions`() {
         sample(6)
         sample(8)

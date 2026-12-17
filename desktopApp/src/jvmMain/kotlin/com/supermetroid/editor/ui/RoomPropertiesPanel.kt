@@ -558,9 +558,9 @@ internal fun RoomPropertiesPanel(
                 itemPickupOptions = itemPickupOptions,
                 onDismiss = { showStateSimulator = false },
                 incomingDoorOptions = entrances.map { it.option },
-                arrival = { state, option ->
+                arrival = { state, option, applyInputs ->
                     entrances.firstOrNull { it.option == option }?.let {
-                        RoomArrivalPanel(editorState, romParser, room, state, it, observation) { showStateSimulator = false }
+                        RoomArrivalPanel(editorState, romParser, room, state, it, observation, applyInputs) { showStateSimulator = false }
                     }
                 },
             )

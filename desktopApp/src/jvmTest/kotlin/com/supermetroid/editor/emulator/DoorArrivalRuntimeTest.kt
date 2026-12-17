@@ -48,12 +48,17 @@ class DoorArrivalRuntimeTest {
             val denied = assertFails { backend.warp(rom, entrance.sourceRoomId, -1) }
             assertIs<IllegalArgumentException>(generateSequence(denied) { it.cause }.last())
             backend.warp(rom, entrance.sourceRoomId, entrance.index)
-            for (i in 1..500) {
-                snap = frames(1)
+            // Exercise the same batched stepping path used by fast-forward.
+            for (i in 1..50) {
+                snap = frames(10)
                 if (backend.lastDoorArrival != null) break
             }
             val observed = assertNotNull(backend.lastDoorArrival, "Last room ${snap.roomId}, game state ${snap.gameState}")
             assertEquals(0x92FD, observed.room)
+            val inputs = assertNotNull(observed.inputs)
+            assertEquals(99, inputs.maxEnergy)
+            assertEquals(observed.door, inputs.incomingDoorPointer)
+            assertEquals(observed.state, backend.liveRoomState?.state)
             assertEquals(entrance.door.doorDefPtr, observed.door)
             val inspect = RoomBuildInspection.capture(editor, parser, observed.room, null)
             val preview = assertNotNull(inspect.arrivalPreview(entrance))
@@ -61,6 +66,18 @@ class DoorArrivalRuntimeTest {
             assertEquals(state.parser.pcToSnes(state.state.stateInfo.stateDataPcOffset) and 65535, observed.state)
             assertEquals(preview.fx?.fxType ?: 0, observed.fxType)
             assertEquals(preview.afterArrival, observed.scrolls)
+            val selection = assertNotNull(editor.lastRoomBuild?.liveSelection(rom.parser, editor.project, observed.room, observed.state))
+            assertEquals(observed.room to preview.stateId, selection)
+            assertNull(editor.lastRoomBuild?.liveSelection(rom.parser, editor.project, observed.room, 0))
+            editor.followRoomState(selection.first, selection.second, parser)
+            editor.loadRoom(selection.first, parser, requireNotNull(parser.readRoomHeader(selection.first)))
+            fun displayed() = editor.currentStateId ?: "state-${editor.currentStateIndex + 1}"
+            assertEquals(selection.second, displayed())
+            val other = if (selection.second == "state-1") "state-2" else "state-1"
+            editor.switchRoomState(other, parser)
+            assertEquals(other, displayed())
+            editor.followRoomState(selection.first, selection.second, parser)
+            assertEquals(selection.second, displayed())
             val match = inspect.compareArrival(entrance, preview, observed)
             assertEquals("State, FX type and scrolls match", match.status)
             assertSame(observed, match.observed)

@@ -292,7 +292,7 @@ internal fun RoomStateSimulatorDialog(
     incomingDoorOptions: List<IncomingDoorConditionOption> = emptyList(),
     initialEntrance: IncomingDoorConditionOption? = null,
     destinationName: String? = null,
-    arrival: @Composable (String, IncomingDoorConditionOption) -> Unit = { _, _ -> },
+    arrival: @Composable (String, IncomingDoorConditionOption, (RoomStateSimulationContext) -> Unit) -> Unit = { _, _, _ -> },
 ) {
     var context by remember(states, area, incomingDoorOptions, initialEntrance) {
         mutableStateOf(RoomStateSimulationContext(area = area, maxEnergy = 99, currentEnergy = 99,
@@ -403,7 +403,10 @@ internal fun RoomStateSimulatorDialog(
                 val chosen = incomingDoors.firstOrNull {
                     it.pointer == context.incomingDoorPointer && it.sourceDoor == context.incomingSourceDoor
                 }
-                if (chosen != null && winner >= 0) arrival(states[winner].first, chosen)
+                if (chosen != null && winner >= 0) arrival(states[winner].first, chosen) { sampled ->
+                    // Use live values with the simulator's symbolic identity for a relocated entrance.
+                    context = sampled.copy(incomingDoorPointer = chosen.pointer, incomingSourceDoor = chosen.sourceDoor)
+                }
                 if (incomingDoors.isEmpty()) Text("No readable incoming connections.", fontSize = ROOM_INFO_CAPTION_FONT_SIZE)
 
                 val eventIds = buildSet {

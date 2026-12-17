@@ -128,6 +128,7 @@ internal fun RoomArrivalPanel(
     stateId: String,
     entrance: RoomEntrance,
     observation: DoorArrivalObservation? = null,
+    applyInputs: ((RoomStateSimulationContext) -> Unit)? = null,
     onSelectRoom: (() -> Unit)? = null,
     close: () -> Unit,
 ) {
@@ -151,7 +152,7 @@ internal fun RoomArrivalPanel(
         if (details == null) {
             Text(if (loading) "Reading entrance…" else "This state has no readable arrival data.")
         } else {
-            ArrivalDetails(details, entrance, comparison) {
+            ArrivalDetails(details, entrance, comparison, applyInputs) {
                 if (runCatching { editor.requireIdleRoomCanvas(editor.currentRoomId) }.isFailure) {
                     editor.postStatus("Finish the active room edit before switching states.")
                 } else if (editor.currentBuildStamp == inspection.stamp) {
@@ -169,7 +170,10 @@ internal fun RoomArrivalPanel(
 }
 
 @Composable
-internal fun ArrivalDetails(data: RoomArrivalPreview, entrance: RoomEntrance, comparison: RoomArrivalVerification?, show: () -> Unit) {
+private fun ArrivalDetails(
+    data: RoomArrivalPreview, entrance: RoomEntrance, comparison: RoomArrivalVerification?,
+    applyInputs: ((RoomStateSimulationContext) -> Unit)?, show: () -> Unit,
+) {
     val door = entrance.door
     val fx = data.fx
     val small = ROOM_INFO_BODY_FONT_SIZE
@@ -207,6 +211,14 @@ internal fun ArrivalDetails(data: RoomArrivalPreview, entrance: RoomEntrance, co
                 Text(comparison.status, fontSize = small)
                 comparison.details.forEach { Text(it, fontSize = small) }
                 val observed = comparison.observed
+                if (observed?.inputs != null && applyInputs != null) {
+                    val inputs = observed.inputs
+                    Text("Before room load · ${inputs.currentEnergy}/${inputs.maxEnergy} energy · " +
+                        "${inputs.currentMissiles}/${inputs.maxMissiles} missiles · ${inputs.events.size} events set", fontSize = small)
+                    TextButton(onClick = { applyInputs(inputs) }) { Text("Use live inputs") }
+                } else if (observed != null && observed.inputs == null) {
+                    Text("No pre-load inputs were sampled for this transition.", fontSize = small)
+                }
                 if (observed?.scrolls != null && (data.afterArrival != observed.scrolls ||
                         data.width != observed.width || data.height != observed.height)) {
                     val sameSize = data.width == observed.width && data.height == observed.height

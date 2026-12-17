@@ -732,7 +732,7 @@ private fun EmulatorSettingsTab(
             )
         }
         Text(
-            "Follow emulator room in editor",
+            if (workspaceState.isExternalBackend) "Follow emulator room in editor" else "Follow emulator room and loaded state in editor",
             fontSize = currentFontSize.detail,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
