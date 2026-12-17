@@ -556,7 +556,7 @@ annotate a room with state-dependent door caps or traversal changes without conf
 ## New Rooms
 
 Project-owned room creation is implemented in the native model. The Rooms list `+` action can create
-a blank room or snapshot the currently previewed state. A blank room receives a complete header,
+a blank room, snapshot the currently previewed state or import [room JSON](#room-json-10). A blank room receives a complete header,
 one mandatory default state, editable Layer 1/BTS/embedded Layer 2 data, blue scrolls, empty PLM,
 enemy, and enemy-GFX sets, a default FX entry, and an empty terminated door list. A clone snapshots
 the visible layout, scrolls, PLMs, enemies, enemy GFX, FX, state properties, and optionally copies
@@ -629,6 +629,25 @@ Current follow-ups are generator output into a new room, semantic room import, e
 door-list growth/removal, and managed ROM expansion when verified free space is exhausted. A
 separate static template library is deferred because Clone current state already supplies the
 practical template workflow.
+
+## Room JSON 1.0
+
+1. Select a room and the state to share. In the map export menu choose **Export as JSON**.
+2. In **Rooms → + → Import JSON…**, select the file. Review the state, counts, area, suggested empty footprint and name. You can move the room before confirming.
+3. Choose **Import room**. Each import creates an independent project room with a new stable ID, unique handle, one default state and automatic pause-map tiles. Reusing a name never overwrites an existing room. Save the project to keep it.
+
+This is a snapshot of the effective selected state. Full import requires the same base ROM SHA-256 and any referenced project room IDs. It carries the visible layout, BTS, optional embedded Layer 2, initial scrolls, header settings, tileset, music, library program reference, enemies and graphics, objects, scroll-trigger commands, default FX and independent outgoing doors. The project allocates fresh addresses. Inspect gameplay-specific object parameters such as pickup flags before using a copy alongside its donor.
+
+**Layout only** is preselected for legacy files and different base ROMs. It keeps the dimensions, tileset index, layout and initial scroll grid. Door collision blocks become non-triggering graphics with cleared BTS. Other resources and code pointers are discarded. The destination ROM supplies the graphics at that tileset index.
+
+Save stations, incoming connections, return links, per-entrance FX and the selector graph stay in the source project. Symbolic arrival routines, executable grey door conditions and custom library tile edits need their project source. Export refuses those dependencies. Full import rejects unresolved destinations, unverified routines and incompatible data. Choose Layout only to recover the layout when a dependency cannot be resolved. A successful import still needs a build and playtest.
+
+### File compatibility
+
+- The writer emits `"version": "1.0"`. Future 1.x releases may add optional fields with defaults. Preserve existing field names, types, units and meanings. A breaking change requires a new major version.
+- The reader accepts numeric minor versions such as `"1.12"` and ignores unknown fields. Unknown fields are not retained on re-export. Old exports with an integer `1` or no version remain readable. Other major versions are rejected.
+- Files are limited to 2 MiB. `levelDataBase64` carries decompressed native layout bytes. Read the L1 allocation length before locating BTS or embedded Layer 2. The new room seed compacts padded native allocations to visible cells. `scrollData` has one value from 0 through 2 per screen.
+- `RoomJson.kt` validates the file and resolves dependencies. `RoomCreation.kt` handles placement and builds the same project model as the blank and clone paths. Run `python3 tools/context.py room-json` for tests.
 
 ## Development Project Format
 

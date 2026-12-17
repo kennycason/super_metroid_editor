@@ -63,6 +63,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.supermetroid.editor.data.RoomInfo
 import com.supermetroid.editor.rom.RomParser
+import com.supermetroid.editor.data.RoomExportData
+import java.awt.FileDialog
+import java.awt.Frame
+import java.io.File
 
 private val areaInfo = mapOf(
     0 to ("Crateria" to Color(0xFF5078A0)),
@@ -509,22 +513,13 @@ private fun NewRoomDialog(
     val initialWidth = selectedHeader?.width ?: 1
     val initialHeight = selectedHeader?.height ?: 1
     val suggestedPosition = remember(selectedHeader, romParser, editorState.editVersion) {
-        val areaRooms = romParser.roomCatalog.rooms.mapNotNull { info ->
-            romParser.readRoomHeader(info.getRoomIdAsInt())?.let(editorState::applyHeaderChanges)
-        }.filter { it.area == initialArea }
-        val mapData = runCatching { editorState.effectiveProjectMinimapData(romParser, initialArea) }
-            .getOrElse { effectiveMinimapData(romParser, editorState.project, initialArea) to
-                effectiveMapStationData(romParser, editorState.project, initialArea) }
-        findAvailableRoomMapPosition(
-            mapData.first,
-            mapData.second,
-            areaRooms,
-            initialWidth,
-            initialHeight,
-            selectedHeader?.mapX ?: 0,
-            selectedHeader?.mapY ?: 0,
-        )
+        runCatching {
+            editorState.suggestRoomPosition(romParser, initialArea, initialWidth, initialHeight,
+                selectedHeader?.mapX ?: 0, selectedHeader?.mapY ?: 0)
+        }.getOrNull()
     }
+    var imported by remember { mutableStateOf<RoomExportData?>(null) }
+    var layoutOnly by remember { mutableStateOf(false) }
     var cloneCurrent by remember { mutableStateOf(selectedHeader != null) }
     var copyDoors by remember { mutableStateOf(true) }
     var name by remember { mutableStateOf(selectedRoom?.name?.let { "$it Copy" } ?: "New Room") }
@@ -569,16 +564,60 @@ private fun NewRoomDialog(
                 )
                 Row(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
                     FilterChip(
-                        selected = !cloneCurrent,
-                        onClick = { cloneCurrent = false },
+                        selected = !cloneCurrent && imported == null,
+                        onClick = { cloneCurrent = false; imported = null; error = null },
                         label = { Text("Blank", fontSize = fs.detail) },
                     )
                     FilterChip(
                         selected = cloneCurrent,
-                        onClick = { if (selectedHeader != null) cloneCurrent = true },
+                        onClick = {
+                            cloneCurrent = true
+                            imported = null
+                            error = null
+                            width = initialWidth.toString()
+                            height = initialHeight.toString()
+                            tileset = selectedHeader?.tileset.toString()
+                        },
                         enabled = selectedHeader != null,
                         label = { Text("Clone current state", fontSize = fs.detail) },
                     )
+                }
+                OutlinedButton(onClick = {
+                    val dialog = FileDialog(null as Frame?, "Import room JSON", FileDialog.LOAD)
+                    val file = try {
+                        dialog.isVisible = true
+                        dialog.file?.let { File(dialog.directory, it) }
+                    } finally { dialog.dispose() } ?: return@OutlinedButton
+                    runCatching {
+                        val data = RoomJson.read(file)
+                        val location = editorState.suggestRoomPosition(romParser, data.area, data.width, data.height)
+                        layoutOnly = data.baseRomSha256 != bytesSha256(editorState.buildSourceParser(romParser).getRomData())
+                        imported = data
+                        cloneCurrent = false
+                        includeLayer2 = null
+                        libraryBackground = null
+                        clearLibraryBackground = false
+                        name = data.roomName
+                        area = data.area
+                        width = data.width.toString()
+                        height = data.height.toString()
+                        tileset = data.tileset.toString()
+                        mapX = location?.first?.toString().orEmpty()
+                        mapY = location?.second?.toString().orEmpty()
+                        error = if (location == null) "No empty footprint found. Choose another area or position." else null
+                    }.onFailure { error = "Could not import room. ${it.message?.take(250)}" }
+                }) { Text("Import JSON…", fontSize = fs.detail) }
+                imported?.let { data ->
+                    Text("Room JSON ${data.version} · ${data.roomName} · ${data.sourceStateId ?: "one state"}",
+                        fontSize = fs.body, fontWeight = FontWeight.Bold)
+                    Text("${data.enemies.size} enemies · ${data.plms.size} objects · ${data.doors.size} outgoing doors. " +
+                        "No return connections, selectors, save stations or entry-specific FX are added.", fontSize = fs.detail)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = layoutOnly, onCheckedChange = { layoutOnly = it; error = null })
+                        Text("Layout only", fontSize = fs.body)
+                    }
+                    Text(if (layoutOnly) "Keep tiles, tileset and initial scrolls. Clear doorway triggers and omit other resources."
+                        else "Full import requires the original base ROM and referenced destinations.", fontSize = fs.detail)
                 }
                 OutlinedTextField(
                     value = name,
@@ -595,7 +634,18 @@ private fun NewRoomDialog(
                         areaInfo.toSortedMap().forEach { (value, info) ->
                             DropdownMenuItem(
                                 text = { Text(info.first) },
-                                onClick = { area = value; areaMenuOpen = false },
+                                onClick = {
+                                    area = value
+                                    areaMenuOpen = false
+                                    imported?.let {
+                                        val position = runCatching {
+                                            editorState.suggestRoomPosition(romParser, value, it.width, it.height)
+                                        }.getOrNull()
+                                        mapX = position?.first?.toString().orEmpty()
+                                        mapY = position?.second?.toString().orEmpty()
+                                        error = if (position == null) "Choose an empty position." else null
+                                    }
+                                },
                             )
                         }
                     }
@@ -610,19 +660,21 @@ private fun NewRoomDialog(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Row(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
-                    CompactNumberField("Width", width, { width = it }, Modifier.weight(1f), enabled = !cloneCurrent)
-                    CompactNumberField("Height", height, { height = it }, Modifier.weight(1f), enabled = !cloneCurrent)
-                    CompactNumberField("Tileset", tileset, { tileset = it }, Modifier.weight(1f), enabled = !cloneCurrent)
+                    CompactNumberField("Width", width, { width = it }, Modifier.weight(1f), enabled = !cloneCurrent && imported == null)
+                    CompactNumberField("Height", height, { height = it }, Modifier.weight(1f), enabled = !cloneCurrent && imported == null)
+                    CompactNumberField("Tileset", tileset, { tileset = it }, Modifier.weight(1f), enabled = !cloneCurrent && imported == null)
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked = embedded, onCheckedChange = { includeLayer2 = it })
-                    Text(TileOverlay.LAYER2.label, fontSize = fs.body)
-                }
-                FlowRow {
-                    TextButton(onClick = { chooseLibraryBackground = true }) { Text("Choose $LIBRARY_BG_LABEL…", fontSize = fs.detail) }
-                    if (backgroundPointer != 0) {
-                        TextButton(onClick = { libraryBackground = null; clearLibraryBackground = true }) {
-                            Text("Clear \$8F:${hex16(backgroundPointer).removePrefix("0x")}", fontSize = fs.detail)
+                if (imported == null) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = embedded, onCheckedChange = { includeLayer2 = it })
+                        Text(TileOverlay.LAYER2.label, fontSize = fs.body)
+                    }
+                    FlowRow {
+                        TextButton(onClick = { chooseLibraryBackground = true }) { Text("Choose $LIBRARY_BG_LABEL…", fontSize = fs.detail) }
+                        if (backgroundPointer != 0) {
+                            TextButton(onClick = { libraryBackground = null; clearLibraryBackground = true }) {
+                                Text("Clear \$8F:${hex16(backgroundPointer).removePrefix("0x")}", fontSize = fs.detail)
+                            }
                         }
                     }
                 }
@@ -658,6 +710,8 @@ private fun NewRoomDialog(
                         includeEmbeddedLayer2 = includeLayer2,
                         libraryBackgroundPointer = libraryBackground?.pointer ?: 0.takeIf { clearLibraryBackground },
                         libraryBackgroundMotion = libraryBackground?.motion,
+                        imported = imported,
+                        layoutOnly = imported != null && layoutOnly,
                     )
                 }.getOrElse {
                     error = "Map position, size, and tileset must be whole numbers."
@@ -665,7 +719,7 @@ private fun NewRoomDialog(
                 }
                 error = onCreate(request)
                 if (error == null) onDismiss()
-            }) { Text("Create room") }
+            }) { Text(if (imported == null) "Create room" else "Import room") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
