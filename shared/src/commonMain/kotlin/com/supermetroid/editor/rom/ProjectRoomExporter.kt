@@ -618,7 +618,8 @@ class ProjectRoomExporter(
                     old.first
                 } else {
                     val allocation = roomDataAllocator.allocate(serializeScrollCommands(scroll.commands), listOf(0x8F),
-                        "Room $roomKey source scrolls ${scroll.identity}")
+                        "Room $roomKey source scrolls ${scroll.identity}",
+                        sourceMacro = scroll.identity)
                         ?: failExport("Room $roomKey scroll source does not fit in bank \$8F")
                     (romParser.pcToSnes(allocation.pcOffset) and 0xFFFF).also { scrollPointers[scroll.identity] = it to scroll }
                 }
@@ -633,7 +634,8 @@ class ProjectRoomExporter(
                 existing.first
             } else {
                 val bytes = RomParser.serializePlmSet(entries.map(greyDoors::materialize)).map(Int::toByte).toByteArray()
-                val allocation = roomDataAllocator.allocate(bytes, listOf(0x8F), "Room $roomKey source PLMs ${resource.identity}")
+                val allocation = roomDataAllocator.allocate(bytes, listOf(0x8F), "Room $roomKey source PLMs ${resource.identity}",
+                    sourceMacro = resource.identity)
                     ?: failExport("Room $roomKey object source does not fit in bank \$8F")
                 (romParser.pcToSnes(allocation.pcOffset) and 0xFFFF).also { pointers[resource.identity] = it to entries }
             }
@@ -659,7 +661,8 @@ class ProjectRoomExporter(
             val popPtr = if (previousPop != null) {
                 require(previousPop.second == population) { "Shared population has inconsistent values." }; previousPop.first
             } else {
-                val allocation = enemyAllocator.allocate(population.bytes(), listOf(0xA1), "Room $roomKey source enemies ${population.identity}")
+                val allocation = enemyAllocator.allocate(population.bytes(), listOf(0xA1), "Room $roomKey source enemies ${population.identity}",
+                    sourceMacro = population.identity)
                     ?: failExport("Population source for room $roomKey does not fit bank \$A1")
                 (allocation.snesAddress and 0xFFFF).also { populations[population.identity] = it to population }
             }
@@ -667,7 +670,8 @@ class ProjectRoomExporter(
             val gfxPtr = if (previousGfx != null) {
                 require(previousGfx.second == gfx) { "Shared GFX has inconsistent values." }; previousGfx.first
             } else {
-                val allocation = enemyGfxAllocator.allocate(gfx.bytes(), listOf(0xB4), "Room $roomKey source enemy GFX ${gfx.identity}")
+                val allocation = enemyGfxAllocator.allocate(gfx.bytes(), listOf(0xB4), "Room $roomKey source enemy GFX ${gfx.identity}",
+                    sourceMacro = gfx.identity)
                     ?: failExport("Enemy GFX source for room $roomKey does not fit bank \$B4")
                 (allocation.snesAddress and 0xFFFF).also { graphics[gfx.identity] = it to gfx }
             }
@@ -738,6 +742,7 @@ class ProjectRoomExporter(
                         compressed,
                         levelDataRelocationBanks(originalPointer),
                         "Room $roomKey source layout ${resource.identity}",
+                        sourceMacro = resource.identity,
                     ) ?: failExport("Room $roomKey source layout needs ${compressed.size} contiguous bytes of level-data space")
                     allocation.snesAddress.also { pointers[resource.identity] = it to resource }
                 }
@@ -766,7 +771,8 @@ class ProjectRoomExporter(
                 require(previous.second == resource) { "Shared initial scroll table has inconsistent values." }
                 previous.first
             } else {
-                val allocation = roomDataAllocator.allocate(resource.bytes(), listOf(0x8F), "Room $roomKey source initial scrolls ${resource.identity}")
+                val allocation = roomDataAllocator.allocate(resource.bytes(), listOf(0x8F), "Room $roomKey source initial scrolls ${resource.identity}",
+                    sourceMacro = resource.identity)
                     ?: failExport("Initial scroll source for room $roomKey does not fit bank \$8F")
                 (allocation.snesAddress and 0xFFFF).also { pointers[resource.identity] = it to resource }
             }
@@ -792,7 +798,8 @@ class ProjectRoomExporter(
                 require(existing.second == resource) { "Shared FX source has inconsistent values." }
                 existing.first
             } else {
-                val allocation = roomDataAllocator.allocate(resource.bytes(), listOf(0x83), "Room $roomKey source FX ${resource.identity}")
+                val allocation = roomDataAllocator.allocate(resource.bytes(), listOf(0x83), "Room $roomKey source FX ${resource.identity}",
+                    sourceMacro = resource.identity)
                     ?: failExport("Room $roomKey FX source does not fit bank \$83")
                 (allocation.snesAddress and 0xFFFF).also { pointers[resource.identity] = it to resource }
             }

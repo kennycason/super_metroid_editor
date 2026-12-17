@@ -14,6 +14,8 @@ partial plan. **Allowed** lists the request's banks in order of their largest us
 including exhausted banks. **All** shows the rest of the ROM. If source compilation stopped before
 the export allocator started, check the build error. There may be no partial plan.
 
+Use **Open source** in Problems, Build Output or the space planner to jump to a checked helper, managed asset marker or authored resource macro. The same action appears on resolvable reservations and placements. For combined bank `$8F` code choose a contributing predicate or arrival routine. Source links use typed allocation metadata and resolve again in the current project buffer when clicked. Missing, ambiguous and anonymous allocations have no guessed destination. A compiler allocation can have a source link even before a bank snapshot exists.
+
 Read the segment ID, owner, requested size, alignment and pointer constraint together. Each block
 starts at an aligned headerless PC offset. The reported SNES range includes its last byte. A segment
 must fit a single block inside one allowed bank. A larger total across many blocks means fragmentation

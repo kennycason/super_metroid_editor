@@ -149,7 +149,8 @@ internal fun AsmCompiledBuildBase.copyForReuse(): AsmCompiledBuildBase = copy(
 internal class AsmCompilationException(
     message: String,
     val compilerOutput: List<String> = emptyList(),
-) : IllegalStateException(message)
+    cause: Throwable? = null,
+) : IllegalStateException(message, cause)
 
 /** Materializes the single reserved include boundary used by project-authored
  * modules. The authored files and their order remain outside main.asm, so a
@@ -797,7 +798,7 @@ internal class AsmProjectCompiler(
                     try {
                         registry.reserve(inspected.request.copy(allowedBanks = allowed))
                     } catch (problem: Exception) {
-                        throw AsmCompilationException(problem.message ?: "Managed checked-hook helper could not be placed")
+                        throw AsmCompilationException(problem.message ?: "Managed checked-hook helper could not be placed", cause = problem)
                     }
                 }
                 managedHookOverrides = managedHookPlacements.groupBy { placement ->
@@ -812,7 +813,7 @@ internal class AsmProjectCompiler(
                 managedAssetPlacements = try {
                     AsmManagedAssets.planWithRegistry(managedRecords, workspace.root, registry, bankOrder)
                 } catch (problem: Exception) {
-                    throw AsmCompilationException(problem.message ?: "Managed ASM assets could not be placed")
+                    throw AsmCompilationException(problem.message ?: "Managed ASM assets could not be placed", cause = problem)
                 }
                 managedAssetSource = AsmManagedAssets.source(managedAssetPlacements)
                 generatedSourcesForDiagnostics = generatedSourceArtifacts(
@@ -982,7 +983,7 @@ internal class AsmProjectCompiler(
                     generatedSources = generatedSourcesForDiagnostics,
                 )
             }
-            throw AsmCompilationException(problem.message ?: "ASM compilation failed", timedOutput)
+            throw AsmCompilationException(problem.message ?: "ASM compilation failed", timedOutput, problem)
         }
         val outputValidationStarted = System.nanoTime()
         if (reference.rom.size != project.rom.size) {

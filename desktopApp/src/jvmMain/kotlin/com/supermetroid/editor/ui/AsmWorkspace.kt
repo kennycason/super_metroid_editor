@@ -1493,7 +1493,7 @@ private fun AsmRomPreviewTree(
         AsmRomViewRow(state, AsmRomPreviewView.LOADED_ROM, preview != null)
         AsmRomViewRow(state, AsmRomPreviewView.SMEDIT_RESULT, preview != null)
         AsmRomViewRow(state, AsmRomPreviewView.DIFF, preview != null)
-        AsmRomViewRow(state, AsmRomPreviewView.SPACE, preview != null || state.romSpacePlan != null)
+        AsmRomViewRow(state, AsmRomPreviewView.SPACE, preview != null || state.romSpacePlan != null || state.allocationFailure != null)
 
         if (preview == null) {
             Spacer(Modifier.weight(1f))
@@ -2637,6 +2637,7 @@ private fun AsmRomPreviewCanvas(state: AsmWorkspaceState, modifier: Modifier) {
                         fontWeight = FontWeight.Bold,
                     )
                     Spacer(Modifier.height(8.dp))
+                    state.allocationFailure?.let { AllocationSourceLink(state, it.request, explain = true) }
                     Text(
                         if (state.romPreviewView == AsmRomPreviewView.SPACE) {
                             state.error ?: "Build SMEDIT Result to validate allocations and inspect remaining contiguous ROM space. The planner never writes a ROM."
@@ -4487,6 +4488,10 @@ private fun AsmBottomToolWindow(
                     }
                 }
                 if (expanded) {
+                    if (!library && !state.previewBusy && (selectedTab == AsmBottomToolTab.PROBLEMS ||
+                            selectedTab == AsmBottomToolTab.BUILD_OUTPUT)) {
+                        state.allocationFailure?.let { AllocationSourceLink(state, it.request, explain = true) }
+                    }
                     when (selectedTab) {
                         AsmBottomToolTab.PROBLEMS -> AsmProblemsContent(
                             state = state,

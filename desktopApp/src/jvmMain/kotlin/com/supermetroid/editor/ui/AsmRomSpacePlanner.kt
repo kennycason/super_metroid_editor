@@ -16,11 +16,47 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.supermetroid.editor.rom.RomSegmentBankCapacity
+import com.supermetroid.editor.rom.RomSegmentRequest
 import com.supermetroid.editor.asm.AsmRomSpaceBank
 import com.supermetroid.editor.asm.AsmRomSpacePlan
 import com.supermetroid.editor.asm.AsmWorkspaceState
 import com.supermetroid.editor.asm.formatPcOffset
 import com.supermetroid.editor.asm.formatSnesAddress
+
+@Composable
+internal fun AllocationSourceLink(state: AsmWorkspaceState, request: RomSegmentRequest, explain: Boolean = false) =
+    AllocationSourceLink(state, request.id, request.sourceMacro, explain)
+
+@Composable
+private fun AllocationSourceLink(state: AsmWorkspaceState, id: String, macro: String?, explain: Boolean = false) {
+    val targets = remember(state, state.workspace, state.sourceBufferRevision, id, macro) {
+        state.allocationSources(id, macro)
+    }
+    val fs = LocalEditorTheme.current.fontSize.value
+    if (targets.isEmpty()) {
+        if (explain) Text("No unique authored source is available for this allocation.", fontSize = fs.detail)
+        return
+    }
+    var expanded by remember(targets) { mutableStateOf(false) }
+    Box {
+        val first = targets.first()
+        Text(
+            if (targets.size == 1) "Open source · ${first.fileId}:${first.lineIndex + 1} · ${first.name}"
+            else "Choose contributing routine (${targets.size})…",
+            fontSize = fs.detail, color = MaterialTheme.colorScheme.primary, maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.clickable {
+                if (targets.size == 1) state.openAllocationSource(id, macro, first) else expanded = true
+            }.padding(vertical = 4.dp),
+        )
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            for (target in targets) DropdownMenuItem(
+                text = { Text("${target.name} · line ${target.lineIndex + 1}") },
+                onClick = { expanded = false; state.openAllocationSource(id, macro, target) },
+            )
+        }
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -92,6 +128,7 @@ internal fun AsmRomSpacePlannerCanvas(
             Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 7.dp)) {
                 Text("Blocked · ${request.label} · ${request.id} · owner ${request.owner}", fontSize = fs.body,
                     color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.SemiBold)
+                AllocationSourceLink(state, request, explain = true)
                 val block = if (best == null) "no aligned block" else
                     "largest ${best.largestBytes} bytes at ${formatSnesAddress(requireNotNull(best.largestSnesStart))}–" +
                         formatSnesAddress(requireNotNull(best.largestSnesEndInclusive))
@@ -167,7 +204,7 @@ internal fun AsmRomSpacePlannerCanvas(
                     Text("Select All to inspect available banks.", fontSize = fs.body)
                 }
             } else {
-                RomSpaceBankDetails(selectedBank, capacities[selectedBank.bank], Modifier.weight(1f).fillMaxHeight())
+                RomSpaceBankDetails(state, selectedBank, capacities[selectedBank.bank], Modifier.weight(1f).fillMaxHeight())
             }
         }
     }
@@ -222,7 +259,7 @@ private fun RomSpaceBankRow(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun RomSpaceBankDetails(bank: AsmRomSpaceBank, capacity: RomSegmentBankCapacity?, modifier: Modifier = Modifier) {
+private fun RomSpaceBankDetails(state: AsmWorkspaceState, bank: AsmRomSpaceBank, capacity: RomSegmentBankCapacity?, modifier: Modifier = Modifier) {
     val fs = LocalEditorTheme.current.fontSize.value
     val bankEnd = bank.pcStart + bank.capacityBytes
     Column(modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
@@ -268,6 +305,7 @@ private fun RomSpaceBankDetails(bank: AsmRomSpaceBank, capacity: RomSegmentBankC
                     }
                 }
                 items(capacity.reservations) { allocation ->
+                    allocation.request?.let { AllocationSourceLink(state, it) }
                     Text("${formatSnesAddress(allocation.snesAddress)} · ${allocation.size} bytes · " +
                         "${allocation.request?.owner ?: "Unknown owner"} · ${allocation.request?.id ?: allocation.label}",
                         fontSize = fs.detail)
@@ -315,6 +353,7 @@ private fun RomSpaceBankDetails(bank: AsmRomSpaceBank, capacity: RomSegmentBankC
                 items(bank.placements, key = { "${it.pcOffset}:${it.size}:${it.label}" }) { placement ->
                     Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = MaterialTheme.shapes.small) {
                         Column(Modifier.fillMaxWidth().padding(9.dp)) {
+                            (placement.segmentId ?: placement.owner)?.let { AllocationSourceLink(state, it, placement.sourceMacro) }
                             Text(
                                 placement.label,
                                 fontSize = fs.body,

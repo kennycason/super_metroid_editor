@@ -278,6 +278,7 @@ internal class ProjectSaveCoordinator(private val editor: EditorState) {
         val projectSnapshot = request.snapshot
         var latestStatus = ""
         var latestSpace: RomSpaceBuildSnapshot? = null
+        var compilerFailure: com.supermetroid.editor.rom.RomSegmentFailure? = null
         val buildOutput = mutableListOf<String>()
         fun recordBuildOutput(message: String) {
             val line = message.trimEnd()
@@ -298,6 +299,7 @@ internal class ProjectSaveCoordinator(private val editor: EditorState) {
                 postStatus(message)
             },
             request.path,
+            onCompilerAllocationFailure = { compilerFailure = it },
             onRomSpaceSnapshot = { latestSpace = it },
         )
         finishBuild(request, result, latestStatus)
@@ -325,6 +327,7 @@ internal class ProjectSaveCoordinator(private val editor: EditorState) {
             spacePlan = preview?.spacePlan ?: failedSpacePlan,
             error = if (preview == null) latestStatus.ifBlank { "SMEDIT Result could not be built. No ROM was written." } else null,
             output = buildOutput,
+            allocationFailure = failedSpacePlan?.allocationFailure ?: compilerFailure,
         )
     }
 

@@ -21,6 +21,7 @@ internal data class AsmRomSpacePlacement(
     val label: String,
     val owner: String?,
     val segmentId: String? = null,
+    val sourceMacro: String? = null,
     val segmentKind: String? = null,
     val requestedSize: Int = size,
     val alignment: Int = 1,
@@ -105,6 +106,7 @@ internal data class AsmRomSpacePlan(
                     label = request.label,
                     owner = request.owner,
                     segmentId = request.id,
+                    sourceMacro = request.sourceMacro,
                     segmentKind = request.kind.name.lowercase().replace('_', ' '),
                     requestedSize = request.size,
                     alignment = request.alignment,
@@ -176,6 +178,7 @@ internal data class AsmRomPreviewBuild(
     val spacePlan: AsmRomSpacePlan?,
     val error: String?,
     val output: List<String> = emptyList(),
+    val allocationFailure: RomSegmentFailure? = spacePlan?.allocationFailure,
 )
 
 internal data class AsmRomDiffRange(

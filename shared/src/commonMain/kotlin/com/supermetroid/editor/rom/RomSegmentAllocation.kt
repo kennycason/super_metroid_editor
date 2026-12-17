@@ -27,6 +27,8 @@ data class RomSegmentRequest(
     val allowedBanks: List<Int>,
     /** Human-readable pointer/runtime restriction, retained by the planner. */
     val constraint: String? = null,
+    /** Identity of the authored resource. Never infer a source location from the display label. */
+    val sourceMacro: String? = null,
 ) {
     fun validate(): RomSegmentRequest = apply {
         require(id.isNotBlank() && id.length <= 240 && id.none { it == '\n' || it == '\r' }) {

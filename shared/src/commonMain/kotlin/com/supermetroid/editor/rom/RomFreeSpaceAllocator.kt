@@ -40,7 +40,7 @@ class RomFreeSpaceAllocator(
     ) {
         private val counts = mutableMapOf<String, Int>()
 
-        fun request(size: Int, banks: List<Int>, label: String, alignment: Int): RomSegmentRequest {
+        fun request(size: Int, banks: List<Int>, label: String, alignment: Int, sourceMacro: String? = null): RomSegmentRequest {
             val token = label.lowercase().map { if (it.isLetterOrDigit()) it else '-' }.joinToString("")
                 .trim('-').replace(Regex("-+"), "-").take(80).ifBlank { "segment" }
             val base = "$idPrefix/$token"
@@ -54,6 +54,7 @@ class RomFreeSpaceAllocator(
                 alignment = alignment,
                 allowedBanks = banks.toList(),
                 constraint = constraint,
+                sourceMacro = sourceMacro,
             ).validate()
         }
     }
@@ -222,11 +223,12 @@ class RomFreeSpaceAllocator(
         banks: List<Int>,
         label: String,
         alignment: Int = 1,
+        sourceMacro: String? = null,
     ): RomAllocation? {
         require(size > 0) { "allocation size must be positive" }
         require(alignment > 0) { "alignment must be positive" }
 
-        val request = segmentScope?.request(size, banks, label, alignment)
+        val request = segmentScope?.request(size, banks, label, alignment, sourceMacro)
         return reserve(size, banks, label, alignment, request)
     }
 
@@ -277,8 +279,9 @@ class RomFreeSpaceAllocator(
         banks: List<Int>,
         label: String,
         alignment: Int = 1,
+        sourceMacro: String? = null,
     ): RomAllocation? {
-        val allocation = reserve(bytes.size, banks, label, alignment) ?: return null
+        val allocation = reserve(bytes.size, banks, label, alignment, sourceMacro) ?: return null
         write(allocation, bytes)
         return allocation
     }
