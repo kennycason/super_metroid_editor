@@ -42,6 +42,7 @@ Updated 2026-12-16
 - In-Game Text Editor — Intro story (6 parts), area names (7), escape messages (2), UI messages (9), item pickup names (19)
 - Mapshot / Save as PNG — Export button on canvas toolbar
 - [Room JSON 1.0](room_model.md#room-json-10) — Export a selected state and import an independent project room, with a layout-only option and additive 1.x compatibility.
+- [AI room previews](../ai/README.md#review-a-room-draft) — Compare layouts by state, inspect blocks and request revisions before committing one undoable edit.
 - [Assistant tile regions](../ai/semantic_safety.md#room-tile-regions) — Fill, copy and repeat block regions, reuse a library background or seed a new room with suggested map placement.
 - [Live state sync](explain_build.md#compare-a-live-arrival) — Follow the actual selected state and reuse pre-load inputs for a matched door arrival.
 - Custom ASM Embedding — Hex bytes → free space + auto-link pointer

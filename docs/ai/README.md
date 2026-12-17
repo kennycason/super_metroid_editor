@@ -30,15 +30,15 @@ message can require multiple provider requests while the assistant performs
 tool calls; SMEDIT caps each turn at eight tool rounds and stops with a bounded
 summary when that budget is exhausted.
 
-SMEDIT sends the following to OpenAI as needed:
+Depending on the request, SMEDIT may send these inputs to OpenAI.
 
-- the user's prompts and the assistant's conversation state;
-- the semantic tool definitions available in the current version;
-- tool results requested by the model, which can include structured room,
-  state, music, patch, palette, and project-validation data;
-- bounded text from project notes or documentation; and
-- bounded live ASM source text, including unsaved buffers, when the model calls
-  the corresponding read/search tools.
+- Your prompt and the assistant’s conversation state
+- Previous tool arguments for an explicit room revision, up to 16,384 characters
+- Semantic tool definitions available in the current version
+- Requested tool results, which can include structured room, state, music,
+  patch, palette and project validation data
+- Bounded excerpts from project notes, documentation or live ASM source,
+  including unsaved buffers when the model uses the corresponding tools
 
 SMEDIT does not directly expose raw ROM bytes, save states, images, hidden
 files, workspace internals, or the raw `.smedit` project payload through AI
@@ -90,11 +90,39 @@ Approval-backed mutations include:
 Room IDs and other recognized references in assistant replies become navigation
 links when the matching editor surface is available.
 
+## Review a room draft
+
+Try “Create a 5×5-screen Brinstar room with Parlor’s tileset and library
+background. Add a floor and two platforms.” Open **Expand** on the approval
+card, zoom in, drag to pan and click a block to see its zero-based coordinates
+and hexadecimal tile values. Each screen spans 16×16 blocks.
+
+For edits to existing layouts, choose an affected state and switch between
+**Before** and **After**. **Highlight** marks changed blocks, including
+collision and BTS changes that can look identical. **Background** shows the
+room’s library background when present. Use **Embedded L2** to see a separate
+plane behind that library choice. The preview shows terrain and backgrounds.
+Objects, enemies, effects and runtime animation are outside this view.
+
+For a new room, clone or tile edit, choose **Revise**, describe the adjustment
+and select **Revise draft**. For example, “Move the floor up one block and
+keep both platforms.” Review the replacement before approving it. To ask a
+question without requesting a replacement, use the regular composer.
+Layout resets also have a preview. To change a reset, reject it and request a
+different scope.
+
 ## Approval and recovery
 
-Read tools cannot mutate the workspace. Mutation tools only create one pending
-plan, and another mutation cannot be staged until that plan is approved or
-rejected.
+Read tools leave the workspace unchanged. SMEDIT holds one pending proposal.
+An explicit revision can replace it after validation. The previous draft stays
+available if you cancel, the request fails, or the assistant asks a question.
+**Reject** discards the draft.
+Previewing, revising and rejecting preserve the project and both undo and redo
+history. Only the final approved version creates an AI undo entry.
+
+The preview images and full layout snapshots stay in memory on your computer.
+Conversation history keeps the approval summaries, including a **Replaced draft**
+label. Unapproved plans expire when you leave the conversation or restart.
 
 Approval cards show the exact target and important sharing or exclusion rules.
 SMEDIT compares optimistic project, ROM, resource, and live-source revisions at
@@ -133,9 +161,11 @@ Before publishing a build with AI changes:
 2. Confirm a compatible model loads and a recommendation is selected.
 3. Ask the assistant to summarize the open workspace and read a harmless
    project note or ASM symbol.
-4. Stage one small mutation and confirm the approval card matches the request.
-5. Reject it and verify nothing changed.
-6. Stage it again, approve it, then exercise AI Undo and Redo.
+4. Stage a tile fill. Compare the preview with the active room, then revise
+   the rectangle. Confirm the previous card is marked **Replaced draft**.
+5. Reject it and verify the room and undo history are unchanged.
+6. Stage and revise another fill. Approve once and confirm a single AI Undo
+   restores the original layout. Redo should restore the final proposal.
 7. Start a new conversation, reopen the previous conversation, and restart the
    app to verify local history and model selection.
 8. Run project validation and build/playtest the resulting project separately.

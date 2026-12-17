@@ -485,6 +485,36 @@ embedded Layer 2. The pickup reset restores the original PLMs and collection
 parameters. The approval card shows the tile and pickup differences by state,
 and one undo action reverses the reset. ASM-owned data uses the source editor.
 
+## Room draft previews and revisions
+
+The desktop approval card renders the complete staged layout for
+`create_room`, `clone_room`, `set_room_tiles` and layout resets. Creation uses
+the detached project seed. Existing rooms use before and after models with the
+selected state’s effective dimensions, layout ownership, tileset and
+background. Counts refer to the selected state. A block changed on both
+planes counts once in each plane. A library pointer change is listed separately.
+The textual tile list is a bounded sample. Never use it to reconstruct a layout.
+
+A preview has no live selection, room history or save effects. Preview images
+and layout bytes stay out of the provider payload and conversation store.
+Door-dependent library programs use the renderer’s default variant. Compare
+actual entrances and effects in the editor or emulator.
+
+**Revise** authorizes one complete replacement request with the same tool.
+Keep the target room and state scope for tile edits and the source room and
+state for clones. In a `create_room` revision include every region and
+background choice to retain. The draft has no live address. Read tools
+continue to inspect the project as it was before the draft.
+
+SMEDIT supplies the previous tool arguments as user-level data up to 16,384
+characters. For larger requests, consult the prior tool call or ask for
+clarification. The desktop rechecks the original plan before planning a
+replacement, checks both snapshots again after the provider reply and swaps
+the pending ID only on success. Stale IDs cannot approve the replacement.
+Invalid calls, cancellation, timeouts and provider failures preserve the
+original proposal. Approval still checks current revisions. Only approval
+affects the project and AI undo history.
+
 ## Context hierarchy
 
 Use the smallest authoritative context that answers the question:

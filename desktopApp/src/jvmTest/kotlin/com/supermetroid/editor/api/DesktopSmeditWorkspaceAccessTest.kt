@@ -26,6 +26,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import java.io.File
 import kotlin.io.path.createTempDirectory
@@ -166,6 +167,11 @@ class DesktopSmeditWorkspaceAccessTest {
         assertTrue(access.searchDocs("FX", 5).any { "FX" in it.text })
         assertEquals("project/layer2_editing_test_notes.md", access.searchDocs("L2", 1).single().path)
         assertEquals("ai/semantic_safety.md", access.searchDocs("room runtime inspector", 1).single().path)
+        val drafts = access.searchDocs("room draft previews", 1).single()
+        assertEquals("ai/semantic_safety.md", drafts.path)
+        val rules = assertNotNull(access.readDoc(drafts.path, drafts.line, 30)).text
+        assertContains(rules, "one complete replacement")
+        assertContains(rules, "AI undo history")
         assertEquals("project/explain_build.md", access.searchDocs("explain this build", 1).single().path)
         val guide = assertNotNull(access.readDoc("project/explain_build.md", 1, 100)).text
         assertTrue("explain_tile_build" in guide)

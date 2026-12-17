@@ -39,9 +39,19 @@ EXTRA = {
         "SmeditToolRegistry.kt@fun roomRegionsSchema|DesktopSmeditWorkspaceAccess.kt@fun roomTileContext|"
         "RoomTileRegions.kt@class RoomTileRegions|RoomTileRegions.kt@fun EditorState.checkRegionSources|"
         "SmeditMutationController.kt@fun planRoomTiles|RoomCreation.kt@fun EditorState.suggestRoomPosition|"
-        "RoomLayoutEditSession.kt@fun effectiveVisualLevelData|SmeditMutationController.kt@fun applyRoomContent",
+        "RoomLayoutEditSession.kt@fun effectiveVisualLevelData|SmeditMutationController.kt@fun replaceRoomContent",
         "docs/ai/semantic_safety.md docs/project/room_model.md",
         "SmeditMutationControllerTest DesktopSmeditWorkspaceAccessTest SmeditToolRegistryTest"),
+    "room-drafts": (
+        "Trace a live proposal into the preview, then revise it without publishing changes or consuming undo history.",
+        "RoomDraftAccess.kt@interface RoomDraftAccess|SmeditMutationController.kt@fun checkRoomDraft|"
+        "SmeditMutationController.kt@override fun roomDraft|AiRoomDraft.kt@class DraftChanges|"
+        "AiRoomDraft.kt@class AiRoomDraft|AiRoomPreview.kt@fun AiRoomPreview|"
+        "AiWorkspace.kt@fun requestRoomChanges|RoomRevisionTurn.kt@class RoomRevisionTurn|"
+        "SmeditMutationController.kt@override fun reviseRoom|AiWorkspace.kt@candidate.publish()|"
+        "SmeditMutationController.kt@override fun approve",
+        "docs/ai/README.md docs/ai/semantic_safety.md",
+        "AiRoomDraftTest AiWorkspaceMutationTest SmeditMutationControllerTest"),
     "arrival": (
         "Select an incoming door, evaluate the first matching state and trace its FX, background and scrolls. Keep unknown runtime effects explicit.",
         "RoomDoorsSection.kt@fun RoomDoorsSection|RoomPropertiesPanel.kt@RoomStateSimulatorDialog(|RoomStateConditionUi.kt@fun RoomStateSimulatorDialog|"
@@ -86,9 +96,9 @@ EXTRA = {
         "Trace definition, effective read, staged mutation, approval, undo and redo. Exercise stale revisions.",
         "SmeditToolRegistry.kt@class SmeditToolRegistry|DesktopSmeditWorkspaceAccess.kt@fun searchDocs|SmeditDocumentation.kt@fun search|"
         "RoomTileEditArguments.kt@fun parseRoomTileEdits|SmeditMutationController.kt@override fun plan(|SmeditMutationController.kt@override fun approve|"
-        "AiWorkspace.kt@fun executeToolCall|OpenAiProvider.kt@fun responsePayload",
+        "AiWorkspace.kt@fun executeToolCall|RoomRevisionTurn.kt@class RoomRevisionTurn|AiRoomPreview.kt@fun AiRoomPreview|OpenAiProvider.kt@fun responsePayload",
         "docs/ai/README.md docs/ai/semantic_safety.md",
-        "SmeditToolRegistryTest DesktopSmeditWorkspaceAccessTest SmeditMutationControllerTest OpenAiProviderTest"),
+        "SmeditToolRegistryTest DesktopSmeditWorkspaceAccessTest SmeditMutationControllerTest AiRoomDraftTest AiWorkspaceMutationTest OpenAiProviderTest"),
     "validation": (
         "Compare effective project data, compiled output and fixture evidence. Missing fixtures can skip tests.",
         "RomValidator.kt@fun validate|RoomRuntimeInspector.kt@fun buildRoomRuntimeSnapshot|"
@@ -128,7 +138,7 @@ EXTRA = {
         "TileGraphicsTest"),
 }
 ALIASES = {
-    "json":"room-json", "room-import":"room-json", "tile-copy":"regions", "sync":"arrival",
+    "json":"room-json", "room-import":"room-json", "tile-copy":"regions", "ai-preview":"room-drafts", "sync":"arrival",
     "l2":"room-layouts", "layer-2":"room-layouts", "bts":"room-layouts", "bg":"room-layouts",
     "fx":"room-fx", "plm":"placed-objects", "doors":"doors-arrivals-saves", "saves":"doors-arrivals-saves",
     "arrivals":"arrival", "simulate":"arrival", "explain":"explain-build", "viewport":"asm-editor", "gutter":"asm-editor", "ai":"assistant", "tools":"assistant",
