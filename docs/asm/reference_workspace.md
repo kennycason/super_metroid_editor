@@ -4709,8 +4709,8 @@ authority. The hand-editable portion is deliberately small:
 ; CREDIT NAME: BABY METROID
 ```
 
-Saving validates A-Z/space text, five-group and six-name limits, and the global
-free-row budget. It then regenerates three coupled outputs: the LZ5 tilemap at
+Saving validates A-Z/space text, the five-group limit, per-group name counts and
+the global row budget. It then regenerates three coupled outputs, the LZ5 tilemap at
 `$97:EEFF`, a self-reference-rebased instruction list at `$8C:F3E9`, and its
 bank-local pointer at `$8B:F6FC`. The compressed map cannot exceed the frozen
 `$A88` source envelope, and the list cannot cross bank `$8C`.
@@ -4734,6 +4734,25 @@ custom insertion boundary, and appends English NTSC custom groups using the
 native small header and large name fonts. Editing native sections, arbitrary
 instruction programs, unsupported glyphs, custom payload shapes, and
 PAL/regional branches remains ASM only.
+
+Drag the handle beside a custom section or a name to reorder it. Each drop is
+one visual/source history entry. Accessible Move up and Move down actions use
+the same ordering operation. Reordering publishes the complete list after the
+drop, preserving text, attribution and source ownership.
+
+**Auto Credits** is an opt-in project setting in End Credits and the community
+Samus browser. Applying a ROM-ready community sprite adds an editable group at
+the end of the custom credits. New user sections are inserted before the trailing
+attribution groups. Refresh adds missing active attribution and removes obsolete
+untouched generated text. Manually edited groups retain their wording and order.
+Capacity or source errors appear beside the setting and can be retried with
+**Refresh attribution**. The setting affects future synchronization.
+
+An optional `CREDIT ATTRIBUTION` declaration stores JSON metadata for the asset,
+authors, source, repository, provider and revision. Full author names and URLs
+survive the in-game font conversion. Digits are spelled out in generated names,
+and diacritics are normalized to the native alphabet. The JSON and ASM mirrors
+retain this metadata through save, reorder and undo for community sprite sources.
 
 ## Compiled Output Inspector
 

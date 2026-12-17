@@ -155,7 +155,7 @@ internal class CommunitySamusPreviewLoader(
                     version = source.catalogVersion,
                     displayName = source.displayName,
                     authors = source.authors,
-                    creditsName = null,
+                    creditsName = source.creditsName,
                     category = source.category,
                 ),
                 catalogRevision = source.catalogRevision,

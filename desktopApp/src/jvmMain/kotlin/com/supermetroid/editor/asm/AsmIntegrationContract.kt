@@ -316,7 +316,7 @@ internal object AsmIntegrationContracts {
             id = "end-credits",
             title = "English NTSC end-credit groups",
             authority = "Managed declarations in project/smedit_credits.asm",
-            shape = "Up to five A-Z header/name groups with generated compressed tilemap and bank-local instruction list",
+            shape = "Up to five ordered A-Z header/name groups with optional community attribution, generated compressed tilemap and bank-local instruction list",
             boundary = "Native sections, arbitrary instruction programs, unsupported glyphs, and PAL/regional branches remain ASM only",
             location = location(AsmIntegrationVisualEditor.TEXT, setOf("project/smedit_credits.asm"),
                 implementation(AsmCreditsSourceBridge::class)),

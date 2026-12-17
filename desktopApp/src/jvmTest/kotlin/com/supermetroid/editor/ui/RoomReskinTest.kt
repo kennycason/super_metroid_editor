@@ -39,6 +39,36 @@ class RoomReskinTest {
         return learnRoomReskinStyle(parser, target, graphics, donor)
     }
 
+    @Test fun `background only preserves every terrain byte and exports matching shared graphics`() {
+        val base = TestRomHelper.requireRomBytes()
+        val parser = RomParser(base)
+        val room = requireNotNull(parser.readRoomHeader(0x9E9F))
+        val options = style(parser, room.tileset).backgrounds
+        val choice = options.indexOfFirst { it.key.pointer != room.bgDataPtr }
+        assertTrue(choice >= 0)
+        val plan = requireNotNull(style(parser, room.tileset, choice).preview(room.roomId, null, backgroundOnly = true))
+        assertEquals(0, plan.tileEdits)
+        for (preview in plan.previews) {
+            assertContentEquals(preview.before.level, preview.after.level)
+            assertEquals(preview.before.room.tileset, preview.after.room.tileset)
+            assertEquals(options[choice].key.pointer, preview.after.room.bgDataPtr)
+        }
+        val project = SmEditProject("fixture.sfc")
+        project.rooms[project.roomKey(room.roomId)] = plan.change.after
+        val output = base.copyOf(RomConstants.EXPANDED_ROM_SIZE).also { it.fill(0xFF.toByte(), base.size) }
+        ProjectRoomExporter(project, parser, output).exportRooms()
+        val built = RomParser(output)
+        for ((before, after) in parser.parseRoomStatesWithData(room.roomId).zip(built.parseRoomStatesWithData(room.roomId))) {
+            assertEquals(before.tileset, after.tileset)
+            assertEquals(before.levelDataPtr, after.levelDataPtr)
+            assertEquals(options[choice].key.pointer, after.bgDataPtr)
+            assertContentEquals(parser.decompressLZ2(before.levelDataPtr), built.decompressLZ2(after.levelDataPtr))
+        }
+        assertFailsWith<IllegalArgumentException> {
+            style(parser, 9).preview(room.roomId, null, backgroundOnly = true)
+        }
+    }
+
     @Test fun `retile only changes the visual bits and leaves BTS and embedded layer 2 byte exact`() {
         val level = byteArrayOf(
             8, 0, 0x31, 0x85.toByte(), 0x33, 0x0A, 0x54, 0x15, 0x61, 0xED.toByte(),

@@ -521,6 +521,7 @@ object CommunitySamusSourceCodec {
         sourceUrl: String? = null,
         injectionArtifact: CommunitySamusInjectionArtifact? = null,
         decoder: SamusCommunitySheetDecoder = SamusCommunitySheetDecoder(),
+        creditsName: String? = null,
     ): CommunitySamusSpriteSource {
         val result = decoder.decode(pngBytes, sourceName)
         require(result.isValid) {
@@ -542,6 +543,7 @@ object CommunitySamusSourceCodec {
             catalogRevision = catalogRevision,
             sourceUrl = sourceUrl,
             injectionArtifact = injectionArtifact,
+            creditsName = creditsName,
         )
         injectionArtifact?.let { loadInjectionArtifact(source) }
         return source

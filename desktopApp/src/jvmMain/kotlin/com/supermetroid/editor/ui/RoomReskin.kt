@@ -61,7 +61,7 @@ internal class RoomReskinStyle(
     val backgrounds: List<Map.Entry<LibraryBackgroundOption, List<String>>>,
     private val background: LibraryBackgroundOption?,
 ) {
-    fun preview(roomId: Int, before: RoomEdits?, useMatchingBackground: Boolean = true): RoomReskinPlan? {
+    fun preview(roomId: Int, before: RoomEdits?, useMatchingBackground: Boolean = true, backgroundOnly: Boolean = false): RoomReskinPlan? {
         require(before == null || before.roomId == roomId) { "The selected room changed." }
         val info = requireNotNull(parser.roomCatalog.rooms.find { it.getRoomIdAsInt() == roomId }) { "Select a room first." }
         val room = requireNotNull(parser.readRoomHeader(roomId)) { "Could not read this room." }
@@ -75,7 +75,7 @@ internal class RoomReskinStyle(
             "This room shares a state record with another room."
         }
         return planRoomReskin(parser, room.copy(name = info.name, area = header?.area ?: room.area),
-            before, natives, tileset, profile, terrain, graphics, background.takeIf { useMatchingBackground })
+            before, natives, tileset, profile, terrain, graphics, background.takeIf { useMatchingBackground }, backgroundOnly)
     }
 }
 
@@ -149,6 +149,7 @@ private fun planRoomReskin(
     terrain: ReskinTerrain,
     graphics: TileGraphics,
     background: LibraryBackgroundOption?,
+    backgroundOnly: Boolean,
 ): RoomReskinPlan? {
     val staged = before?.let(::snapshotRoomForResize) ?: RoomEdits(room.roomId)
     require(staged.asmLayoutSourceVersion == 0 && staged.asmRoomPropertiesSourceVersion == 0) { "Layout or state properties are owned by ASM" }
@@ -165,6 +166,32 @@ private fun planRoomReskin(
             bgDataPtr = state.libraryBackgroundPointer ?: native.bgDataPtr,
             plmSetPtr = native.plmSetPtr,
         )
+    }
+    if (backgroundOnly) {
+        val donor = requireNotNull(background) { "No compatible library backgrounds were found for this room's graphics." }
+        val donorGraphics = requireNotNull(parser.graphicsCatalog.entry(targetTileset)).gfxPtr
+        require(source.values.all { parser.graphicsCatalog.entry(it.tileset)?.gfxPtr == donorGraphics }) {
+            "The room states use different graphics. Choose a background for each state in Room Info."
+        }
+        val previews = states.map { state ->
+            val old = source.getValue(state.id)
+            val level = requireNotNull(effectiveVisualLevelData(staged, state, parser)) { "Room layout is unreadable" }
+            val previousEdits = state.libraryBackgroundEdits
+            val native = natives[requireNotNull(state.baseSourceStateIndex())]
+            val motion = donor.motion or 0x0101
+            state.libraryBackgroundPointer = donor.pointer.takeUnless { it == native.bgDataPtr }
+            state.reskinBackgroundPointer = state.libraryBackgroundPointer
+            state.libraryBackgroundEdits = null
+            state.stateDataChange = (state.stateDataChange ?: StateDataChange()).copy(bgScrolling = motion)
+            RoomReskinPreviewState(
+                state.id, "${states.indexOf(state) + 1} · ${projectConditionLabel(state.effectiveCondition, old.area)}",
+                RoomReskinFrame(old, level, previousEdits),
+                RoomReskinFrame(old.copy(bgDataPtr = donor.pointer, bgScrolling = motion), level),
+                approximateTiles = 0, retainedBackground = false,
+            )
+        }
+        if (previews.all { it.before.room == it.after.room && it.before.backgroundEdits == it.after.backgroundEdits }) return null
+        return RoomReskinPlan(RoomReskinChange(before, staged), room.name, previews, 0, 0)
     }
     // Allow another style on an earlier reskin. Keep native target layouts untouched.
     fun shouldRetile(state: RoomStateEdits): Boolean =

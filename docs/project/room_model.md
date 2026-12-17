@@ -581,6 +581,14 @@ inspect the before and after images. Try **Big Boy Room** for gold Tourian walls
 use the same background program. Turn off **Use a matching library background**
 to keep the current background while trying a different style.
 
+Choose **Layers → Background only** to reuse a library background with the room's
+current graphics. The preview covers each affected state. Applying it edits the
+background program and its motion while preserving the complete level stream.
+It also replaces any custom library background edits shown in the before image.
+States must use compatible graphics. A cross-area combination such as Brinstar
+terrain with Lower Norfair background art requires a combined graphics set,
+because Layer 1 and Layer 2 share the room state's tileset and VRAM allocation.
+
 - **Preview state** switches the comparison. **Apply to this room** changes all
   affected states shown in the dialog. Shared layouts are converted once. No other
   room is edited. Switching rooms closes the preview.
@@ -604,6 +612,12 @@ ASM-owned layouts or properties prevent application.
 Run `./gradlew :desktopApp:jvmTest --tests '*.RoomReskinTest'` with a private
 `SMEDIT_TEST_ROM`. Tests exercise room changes during preview, independent undo
 and ROM readback, including a comparison against every other room's state records.
+
+### Community theme scope
+
+Mosaic importing and previews are deferred at the user's request as of 2026-12-17.
+The current reskin derives its terrain examples and backgrounds from the loaded
+ROM. Revisit community theme integration only after a new explicit request.
 
 ## New Rooms
 

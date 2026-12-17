@@ -885,6 +885,7 @@ class EditorState(
             .onFailure { postStatus("Samus was imported, but its source image could not be archived: ${it.message}") }
         dirty = true
         samusSourceVersion++
+        syncAutomaticCredits()
         return true
     }
 
@@ -897,6 +898,7 @@ class EditorState(
         project.customGfx.samusCommunitySource = null
         dirty = true
         samusSourceVersion++
+        syncAutomaticCredits()
         return true
     }
 
@@ -3005,6 +3007,41 @@ class EditorState(
 
     // ─── Credits group management ──────────────────────────────
 
+    internal var autoCreditsProblem by mutableStateOf<String?>(null)
+        private set
+
+    internal fun setAutoCreditsEnabled(enabled: Boolean) {
+        if (project.generalSettings.autoCreditsEnabled == enabled) return
+        project.generalSettings.autoCreditsEnabled = enabled
+        dirty = true
+        editVersion++
+        if (enabled) syncAutomaticCredits() else autoCreditsProblem = null
+    }
+
+    internal fun syncAutomaticCredits(): Boolean {
+        if (!project.generalSettings.autoCreditsEnabled) return true
+        val attribution = project.customGfx.samusCommunitySource?.creditAttribution()
+        val after = reconcileAutomaticCredits(creditsSnapshot(), "samus", attribution)
+        if (after == project.creditsGroups) {
+            autoCreditsProblem = null
+            return true
+        }
+        val parser = asmPlmSourceBridge?.catalog?.parser ?: currentRomParser ?: sourceRomData?.let(::RomParser)
+        val parsed = parser?.let { runCatching { CreditsData.parseCredits(it) }.getOrNull() }
+        if (parser != null && parsed == null) {
+            autoCreditsProblem = "Auto Credits needs a supported end-credit roll. Review End Credits before adding attribution."
+            return false
+        }
+        val rows = parsed?.availableCustomRows
+        val changed = editCreditsGroups("Update community asset credits", rows) { groups ->
+            groups.clear()
+            groups.addAll(after)
+            true
+        }
+        autoCreditsProblem = if (changed) null else "Auto Credits needs attention in End Credits. $statusMessage"
+        return changed
+    }
+
     private data class CreditsHistory(
         val before: List<ProjectCreditsGroup>,
         val after: List<ProjectCreditsGroup>,
@@ -3071,6 +3108,9 @@ class EditorState(
     private fun restoreCredits(operation: EditOperation, undo: Boolean): Boolean {
         val history = creditsHistory.getValue(operation)
         return runCatching {
+            require(creditsSnapshot() == if (undo) history.after else history.before) {
+                "Credits changed. Restore the newer edit first."
+            }
             history.source?.let { source ->
                 val bridge = requireNotNull(asmPlmSourceBridge?.credits) {
                     "Wait for the Project ASM workspace before restoring source-authored credits."
@@ -3102,12 +3142,25 @@ class EditorState(
             return false
         }
         return editCreditsGroups("Add credit group", availableRows) { groups ->
-            groups.add(ProjectCreditsGroup(header = "NEW SECTION", names = mutableListOf("NAME HERE")))
+            val automaticTail = groups.takeLastWhile { it.attribution != null }.size
+            groups.add(groups.size - automaticTail, ProjectCreditsGroup(header = "NEW SECTION", names = mutableListOf("NAME HERE")))
+            true
         }
     }
 
     internal fun removeCreditsGroup(index: Int): Boolean = editCreditsGroups("Remove credit group") { groups ->
         if (index !in groups.indices) false else groups.removeAt(index).let { true }
+    }
+
+    internal fun moveCreditsGroup(from: Int, to: Int): Boolean = editCreditsGroups("Reorder credit sections") { groups ->
+        if (from !in groups.indices || to !in groups.indices || from == to) false
+        else { groups.add(to, groups.removeAt(from)); true }
+    }
+
+    internal fun moveCreditsName(groupIndex: Int, from: Int, to: Int): Boolean = editCreditsGroups("Reorder credit names") { groups ->
+        val names = groups.getOrNull(groupIndex)?.names ?: return@editCreditsGroups false
+        if (from !in names.indices || to !in names.indices || from == to) false
+        else { names.add(to, names.removeAt(from)); true }
     }
 
     internal fun updateCreditsGroupHeader(index: Int, header: String): Boolean {
@@ -6678,6 +6731,7 @@ class EditorState(
     // ─── Project lifecycle ──────────────────────────────────────
 
     internal fun initForProject(file: File, loaded: SmEditProject) {
+        autoCreditsProblem = null
         saves.resetBuildHistory()
         layouts.reset()
         roomReskinUndo.clear()

@@ -272,6 +272,16 @@ to prepare the saved source or restore base-ROM Samus before building.
 
 ## Compatibility decisions
 
+The community sprite workspace and End Credits expose **Auto Credits**, an
+opt-in project setting. A ROM-ready project sprite supplies an editable credit
+group containing its catalog title, artists and applicable repository/provider
+names. Preview-only sheets are credited when they become ROM-ready. The saved
+group keeps full attribution metadata and source links, including the catalog
+revision, alongside the font-compatible text. A custom caption or reordered
+section survives refresh. Replacement and restoration remove obsolete generated
+groups when their text is still untouched. The End Credits editor exposes
+capacity or ASM errors and a retry action.
+
 - **PNG first.** It is what Map Rando's build consumes and what community authors
   actually publish.
 - **Do not use IPS as the editing format.** The original PNG and metadata remain the

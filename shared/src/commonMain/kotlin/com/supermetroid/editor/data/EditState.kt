@@ -928,6 +928,8 @@ data class CommunitySamusSpriteSource(
     val sourceUrl: String? = null,
     /** Optional, portable ROM-ready build payload. */
     val injectionArtifact: CommunitySamusInjectionArtifact? = null,
+    /** Upstream's font-compatible name for the end-credit roll. */
+    val creditsName: String? = null,
 )
 
 @Serializable
@@ -1199,12 +1201,29 @@ data class PatchBrowserSettings(
 data class ProjectCreditsGroup(
     var header: String = "",
     val names: MutableList<String> = mutableListOf(),
+    val attribution: ProjectCreditAttribution? = null,
+)
+
+/** Full attribution survives the limited alphabet used by the in-game credit font. */
+@Serializable
+data class ProjectCreditAttribution(
+    val id: String,
+    val assetSlot: String,
+    val assetName: String,
+    val authors: List<String>,
+    val sourceUrl: String? = null,
+    val repositoryName: String? = null,
+    val repositoryUrl: String? = null,
+    val providerName: String? = null,
+    val providerUrl: String? = null,
+    val revision: String? = null,
 )
 
 /** Project-local editor preferences shared by all views. */
 @Serializable
 data class ProjectGeneralSettings(
     val patchBrowser: PatchBrowserSettings = PatchBrowserSettings(),
+    var autoCreditsEnabled: Boolean = false,
 )
 
 /**

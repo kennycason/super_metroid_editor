@@ -83,20 +83,22 @@ private fun RoomReskinDialog(parser: RomParser, editor: EditorState, roomId: Int
         parser.roomCatalog.rooms.find { it.getRoomIdAsInt() == roomId }?.name ?: hex16(roomId)
     }
     var target by remember { mutableStateOf(-1) }
-    var donor by remember(target) { mutableStateOf(0) }
+    var backgroundOnly by remember { mutableStateOf(false) }
+    val effectiveTarget = if (backgroundOnly) editor.currentTilesetId else target
+    var donor by remember(effectiveTarget, backgroundOnly) { mutableStateOf(0) }
     var useBackground by remember { mutableStateOf(true) }
-    val request = remember(version, target, donor, useBackground) { Any() }
+    val request = remember(version, effectiveTarget, donor, useBackground, backgroundOnly) { Any() }
     var actionError by remember(request) { mutableStateOf<String?>(null) }
-    var backgrounds by remember(target) { mutableStateOf(emptyList<String>()) }
+    var backgrounds by remember(effectiveTarget, backgroundOnly) { mutableStateOf(emptyList<String>()) }
     var result by remember(request) { mutableStateOf<Result<RoomReskinPlan?>?>(null) }
     val plan = result?.getOrNull()
     var previewReady by remember(request) { mutableStateOf(false) }
 
     LaunchedEffect(request) {
-        val tileset = target
+        val tileset = effectiveTarget
         if (tileset !in reskinTilesetNames.indices) return@LaunchedEffect
         val styleIndex = donor
-        val matchBackground = useBackground
+        val matchBackground = backgroundOnly || useBackground
         result = try {
             editor.requireIdleRoomCanvas(roomId)
             val before = owner.rooms[owner.roomKey(roomId)]?.let(::snapshotRoomForResize)
@@ -110,7 +112,7 @@ private fun RoomReskinDialog(parser: RomParser, editor: EditorState, roomId: Int
             backgrounds = style.backgrounds.map { (option, names) ->
                 "${names.first()} · ${hex16(option.pointer)}"
             }
-            Result.success(withContext(Dispatchers.Default) { style.preview(roomId, before, matchBackground) })
+            Result.success(withContext(Dispatchers.Default) { style.preview(roomId, before, matchBackground, backgroundOnly) })
         } catch (failure: CancellationException) {
             throw failure
         } catch (failure: Exception) {
@@ -127,17 +129,21 @@ private fun RoomReskinDialog(parser: RomParser, editor: EditorState, roomId: Int
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Experimental. Check slopes, doors and decorations before applying. Collision and BTS stay unchanged.")
-                ReskinMenu("Tileset", reskinTilesetNames.mapIndexed { id, name -> "$name · $id" }, target) { target = it }
+                ReskinMenu("Layers", listOf("Terrain and background", "Background only"), if (backgroundOnly) 1 else 0) { backgroundOnly = it == 1 }
+                if (backgroundOnly) Text("Choose a background that uses the room's current graphics. Terrain and background share one tileset.")
+                else ReskinMenu("Tileset", reskinTilesetNames.mapIndexed { id, name -> "$name · $id" }, target) { target = it }
                 if (backgrounds.isNotEmpty()) {
                     ReskinMenu("Style", backgrounds, donor) { donor = it }
-                    Row(Modifier.toggleable(useBackground, role = Role.Checkbox, onValueChange = { useBackground = it }),
-                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Checkbox(useBackground, onCheckedChange = null)
-                        Text("Use a matching library background")
+                    if (!backgroundOnly) {
+                        Row(Modifier.toggleable(useBackground, role = Role.Checkbox, onValueChange = { useBackground = it }),
+                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Checkbox(useBackground, onCheckedChange = null)
+                            Text("Use a matching library background")
+                        }
                     }
                 }
                 when {
-                    target < 0 -> Text("Choose a tileset to preview this room.")
+                    effectiveTarget < 0 -> Text("Choose a tileset to preview this room.")
                     result == null -> Text("Preparing room preview…")
                     result?.isFailure == true -> Text(result?.exceptionOrNull()?.message ?: "Preview unavailable.",
                         color = MaterialTheme.colorScheme.error)
