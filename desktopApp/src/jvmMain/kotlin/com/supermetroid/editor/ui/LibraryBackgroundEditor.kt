@@ -490,8 +490,8 @@ internal fun LibraryBackgroundScope(context: LibraryBackgroundEditingContext, br
             selected = shared,
             enabled = enabled,
             onClick = { open = true },
-            label = { Text(if (shared) "BG · Shared ▾" else "BG · This state ▾", fontSize = 10.sp) },
-            modifier = Modifier.height(28.dp),
+            label = { Text(if (shared) "BG · Shared ▾" else "BG · This state ▾", fontSize = LocalEditorTheme.current.fontSize.value.detail) },
+            modifier = Modifier.height(LocalEditorTheme.current.fontSize.value.roomToolbarHeight),
         )
         DropdownMenu(open && enabled, { open = false }) {
             DropdownMenuItem(

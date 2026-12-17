@@ -3,6 +3,7 @@ package com.supermetroid.editor.ui
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -318,6 +319,38 @@ class MapCanvasLayerTest {
                 scene.image(tilemapLabel)?.takeIf { it.size.width == roomWidth && it.positionInRoot == expectedPosition }
             }
             assertEquals(false, scene.chip("Room preview")?.config?.getOrNull(SemanticsProperties.Selected))
+        }
+    }
+
+    @Test
+    fun `room toolbar follows all text sizes while the canvas remains visible`() = runBlocking<Unit> {
+        val parser = TestRomHelper.requireRomParser()
+        val editor = EditorState().apply { testMode = true }
+        val theme = EditorThemeState()
+        val room = RoomInfo("0x92B3", "gauntletEntrance", "Gauntlet Entrance")
+        withHeadlessComposeScene(Constraints.fixed(900, 650), content = {
+            CompositionLocalProvider(LocalEditorTheme provides theme) {
+                MaterialTheme(typography = theme.fontSize.value.materialTypography()) {
+                    MapCanvas(room, parser, editorState = editor)
+                }
+            }
+        }) { scene, render ->
+            for ((size, expected) in FontSize.entries.zip(listOf(15, 16, 18, 20))) {
+                theme.fontSize.value = size
+                awaitComposeValue(render, "Room tool size for $size") {
+                    scene.image("Paint (P)")?.takeIf { it.size.width == expected }
+                }
+                assertEquals(expected + 1, scene.image("Undo")?.size?.width)
+                val grid = scene.nodes().first {
+                    it.config.getOrNull(SemanticsProperties.Text)?.any { label -> label.text == "Grid" } == true
+                }
+                val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+                assertTrue(grid.config[SemanticsActions.GetTextLayoutResult].action!!.invoke(layouts))
+                assertEquals(size.detail, layouts.single().layoutInput.style.fontSize)
+                assertTrue(!layouts.single().hasVisualOverflow)
+                assertTrue(requireNotNull(scene.image("Export room")).boundsInRoot.bottom < 320f)
+                assertTrue(requireNotNull(scene.image(room.name)).boundsInRoot.height > 0f)
+            }
         }
     }
 
