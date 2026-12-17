@@ -645,6 +645,31 @@ class AsmDoorSourceTest {
         assertEquals(0, f.editor.readBlockWord(10, 10) ushr 12)
     }
 
+    @Test fun `inactive source layouts still expose the new opening to the return picker`() = runBlocking<Unit> {
+        val f = fixture()
+        f.editor.setCurrentLayoutEditScope(com.supermetroid.editor.ui.LayoutEditScope.ALL_SHARING_STATES)
+        for (y in 6..9) f.editor.setTileProperties(0, y, 9, 0)
+        val target = com.supermetroid.editor.ui.DoorwayOpening(0xA000, 1, 0, 0, 15, 6, 4, 0x060E, 0)
+        f.editor.addSourceDoorwayConnection(0x91F8, target, 0, 9) { assertEquals(1, it) }
+        f.editor.loadRoom(0xA000, f.parser, assertNotNull(f.parser.readRoomHeader(0xA000)))
+        val opening = f.editor.effectiveDoorwayOpenings(0x91F8, 0, f.parser).single()
+        assertEquals(4, opening.tileCount)
+        assertEquals(1, opening.connectionIndex)
+        assertEquals(0x0601, opening.doorCapCode)
+    }
+
+    @Test fun `adopting an extended ROM list retains unallocated slots and original identities`() = runBlocking<Unit> {
+        val f = fixture()
+        f.project.getOrCreateRoom(0x91F8).doorChanges += DoorChange(1, 0xA000, 0x140, 0x060E, 0, 0, 0x8000, 0, added = true)
+        f.editor.refreshLinkedPlms()
+        val before = f.editor.doorEntries.toList()
+        assertEquals(2, before.size)
+        f.adopt()
+        assertTrue(f.input().structural)
+        assertEquals(before, f.input().entries.map { it.entry() })
+        assertTrue(f.room.doorChanges.isEmpty())
+    }
+
     @Test fun `new unallocated definitions still protect numeric native arrival anchors from source relocation`() = runBlocking {
         val f = fixture(nativeArrival = 0x9000)
         val source = SourceRoomDoors(0x8060, listOf(SourceRoomDoor(0,

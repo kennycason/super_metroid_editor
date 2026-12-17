@@ -46,10 +46,11 @@ internal class AsmRoomRelocationReset(
                 effectiveRooms.singleOrNull { it.roomId == id }?.let { it.width to it.height }
             }.entries.map { it.change }
             val changes = edits?.doorChanges.orEmpty().associateBy { it.doorIndex }
-            return parser.parseDoorList(edits?.effectiveHeaderChange?.doorOut ?: base.doorOut).mapIndexed { index, entry ->
+            val slots = parser.parseDoorList(edits?.effectiveHeaderChange?.doorOut ?: base.doorOut)
+            return slots.mapIndexed { index, entry ->
                 changes[index] ?: DoorChange(index, entry.destRoomPtr, entry.bitflag, entry.doorCapCode,
                     entry.screenX, entry.screenY, entry.distFromDoor, entry.entryCode)
-            }
+            } + edits?.addedRoomDoors(slots).orEmpty().map { it.change }
         }
         fun flag(door: DoorChange, sourceArea: Int, targetArea: Int): DoorChange = door.copy(
             bitflag = if (sourceArea != targetArea) door.bitflag or 0x40 else door.bitflag and 0x40.inv())

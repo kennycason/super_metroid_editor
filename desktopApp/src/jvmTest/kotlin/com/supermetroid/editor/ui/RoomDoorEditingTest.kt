@@ -1,8 +1,47 @@
 package com.supermetroid.editor.ui
 
+import com.supermetroid.editor.data.DoorChange
+import com.supermetroid.editor.rom.TestRomHelper
 import kotlin.test.*
 
 class RoomDoorEditingTest {
+    @Test fun `a single trigger on each edge predicts travel and completes without changing art or adjacent doorways`() {
+        val parser = TestRomHelper.requireRomParser()
+        val editor = EditorState().apply { testMode = true }
+        val room = editor.createNewRoom(NewRoomCreationRequest("Edges", false, area = 0, mapX = 2, mapY = 2,
+            width = 1, height = 1, tileset = 0), parser)
+        val workspace = editor.prepareWorkspaceParser(parser)
+        editor.loadRoom(room.previewRoomId, workspace, assertNotNull(workspace.readRoomHeader(room.previewRoomId)))
+        for ((direction, position) in listOf(15 to 9, 0 to 9, 9 to 15, 9 to 0).withIndex()) {
+            val (x, y) = position
+            editor.setTileProperties(x, y, 9, 0x81)
+            assertEquals(direction, editor.suggestedDoorDirection(x, y))
+            val edits = editor.standardDoorwayEdits(x, y)
+            assertEquals(3, edits.size)
+            assertTrue(edits.all { (it.newBlockWord and 0xFFF) == (it.oldBlockWord and 0xFFF) && it.newBts == 0x81 })
+            editor.applyBulkEdits("Complete", edits)
+            assertEquals(4, editor.connectedDoorwayTiles(x, y).size)
+            assertTrue(editor.undo())
+            assertEquals(1, editor.connectedDoorwayTiles(x, y).size)
+        }
+        editor.setTileProperties(0, 5, 9, 2)
+        assertTrue(editor.standardDoorwayEdits(0, 9).isEmpty())
+    }
+
+    @Test fun `moving a room updates crossing flags without losing the added door`() {
+        val parser = TestRomHelper.requireRomParser()
+        val editor = EditorState().apply { testMode = true }
+        val room = assertNotNull(parser.readRoomHeader(0xA6E2))
+        val index = parser.parseDoorList(room.doorOut).size
+        val added = DoorChange(index, 0x91F8, 0x0140, 0x060E, 0, 0, 0x8000, 0, added = true)
+        editor.project.getOrCreateRoom(room.roomId).doorChanges.add(added)
+        val result = editor.reassignRoomArea(room.roomId, 0, parser)
+        assertTrue(result.success, result.message)
+        val changes = editor.project.getOrCreateRoom(room.roomId).doorChanges
+        assertEquals(added.copy(bitflag = 0x0100), changes.single { it.doorIndex == index })
+        assertEquals(0x91F8, editor.effectiveDoorsForRoom(room.roomId, parser).last().destRoomPtr)
+    }
+
     @Test fun `shift only higher door indices while preserving the upper flag and non-door BTS`() {
         val bts = listOf(0, 2, 0x83, 0x84)
         val shifts = planDoorwayShifts(1, 4, 1, { x, _ -> if (x == 3) 0x8000 else 0x9FFF }, { x, _ -> bts[x] })

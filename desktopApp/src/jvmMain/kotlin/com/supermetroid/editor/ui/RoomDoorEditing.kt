@@ -6,7 +6,9 @@ import com.supermetroid.editor.data.ProjectRoomStateCondition
 import com.supermetroid.editor.data.ProjectRoomStateConditionArgumentKind
 import com.supermetroid.editor.data.RoomEdits
 import com.supermetroid.editor.data.SmEditProject
+import com.supermetroid.editor.data.TileEdit
 import com.supermetroid.editor.rom.RomParser
+import com.supermetroid.editor.rom.addedRoomDoors
 
 /**
  * Door entries with project edits applied. This keeps UI validation and
@@ -18,8 +20,10 @@ internal fun EditorState.resolveRoomDoors(roomId: Int, romParser: RomParser): Li
     val edits = project.rooms[project.roomKey(roomId)]
     if (edits != null && edits.asmDoorSourceVersion != 0) return asmPlmSourceBridge?.doors?.view(roomId)?.resource?.entries?.map { it.entry() }.orEmpty()
     val doors = romParser.parseDoorList(room.doorOut).toMutableList()
+    if (edits != null) doors += edits.addedRoomDoors(doors).map { it.entry() }
     val changes = edits?.effectiveDoorChanges.orEmpty()
     for (change in changes) {
+        if (change.added) continue
         val original = doors.getOrNull(change.doorIndex) ?: continue
         if (!original.isConnection) continue
         doors[change.doorIndex] = original.withDoorChange(change)
@@ -51,6 +55,44 @@ internal fun EditorState.connectedDoorwayTiles(startX: Int, startY: Int): List<P
         pending += x to y + 1
     }
     return doorway
+}
+
+/** Complete a centered four-block strip without overwriting or joining another door. */
+internal fun EditorState.standardDoorwayEdits(x: Int, y: Int): List<TileEdit> {
+    val existing = connectedDoorwayTiles(x, y).toSet()
+    if (existing.size !in 1..3) return emptyList()
+    val vertical = x % 16 == 0 || x % 16 == 15
+    if (!vertical && y % 16 != 0 && y % 16 != 15) return emptyList()
+    fun cell(offset: Int) = if (vertical) x to (y / 16 * 16 + offset) else (x / 16 * 16 + offset) to y
+    val strip = (6..9).map(::cell)
+    if (!strip.containsAll(existing)) return emptyList()
+    val edits = mutableListOf<TileEdit>()
+    for ((bx, by) in strip - existing) {
+        val word = readBlockWord(bx, by)
+        if (word ushr 12 == 9) return emptyList()
+        for ((nx, ny) in listOf(bx - 1 to by, bx + 1 to by, bx to by - 1, bx to by + 1)) {
+            if (nx in 0 until workingBlocksWide && ny in 0 until workingBlocksTall &&
+                (nx to ny) !in existing && readBlockWord(nx, ny) ushr 12 == 9) return emptyList()
+        }
+        edits += TileEdit(bx, by, word, (word and 0xFFF) or 0x9000, readBts(bx, by), readBts(x, y))
+    }
+    return edits
+}
+
+/** Offer a shortcut only when one exit leads to this exact opening and its source is unambiguous. */
+internal fun EditorState.returnOpening(x: Int, y: Int, parser: RomParser): DoorwayOpening? {
+    val travel = suggestedDoorDirection(x, y)
+    val incoming = oppositeDoorDirection(travel)
+    val selected = connectedDoorwayTiles(x, y)
+    val here = effectiveDoorwayOpenings(currentRoomId, incoming, parser)
+        .singleOrNull { (it.blockX to it.blockY) in selected } ?: return null
+    val entrance = roomEntrances(currentRoomId, parser).singleOrNull { entrance ->
+        val door = entrance.door
+        entrance.sourceRoomId != currentRoomId && (door.direction and 3) == incoming &&
+            door.screenX == here.screenX && door.screenY == here.screenY && door.doorCapCode == here.doorCapCode
+    } ?: return null
+    return effectiveDoorwayOpenings(entrance.sourceRoomId, travel, parser)
+        .singleOrNull { it.connectionIndex == entrance.index }
 }
 
 /** Both source and project connections use the same geometry, flags and native match. */

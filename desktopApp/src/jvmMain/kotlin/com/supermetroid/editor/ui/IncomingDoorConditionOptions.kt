@@ -13,7 +13,9 @@ internal data class RoomEntrance(
 )
 
 internal fun EditorState.incomingDoorConditionOptions(targetRoomId: Int, parser: RomParser) =
-    roomEntrances(targetRoomId, parser).map { it.option }.distinctBy { it.sourceDoor ?: it.pointer }
+    roomEntrances(targetRoomId, parser).map { it.option }
+        .filter { it.sourceDoor != null || it.pointer != null }
+        .distinctBy { it.sourceDoor ?: it.pointer }
 
 /** Read-only live choices. No source adoption, source writes or cached native-only lists. */
 internal fun EditorState.roomEntrances(targetRoomId: Int, parser: RomParser, sourceRoomId: Int? = null): List<RoomEntrance> {
@@ -38,7 +40,12 @@ internal fun EditorState.roomEntrances(targetRoomId: Int, parser: RomParser, sou
         } else effectiveDoorsForRoom(id, parser).mapIndexedNotNull { index, door ->
             if (shared?.problem != null && (door.doorDefPtr in shared.entries ||
                     asmPlmSourceBridge?.doors?.sharedConsumers(door.doorDefPtr)?.isNotEmpty() == true)) return@mapIndexedNotNull null
-            if (!door.isConnection || door.destRoomPtr != targetRoomId || door.doorDefPtr == 0) return@mapIndexedNotNull null
+            if (!door.isConnection || door.destRoomPtr != targetRoomId) return@mapIndexedNotNull null
+            if (door.doorDefPtr == 0) {
+                // Appended native exits can be previewed, but have no stable selector operand before build.
+                val option = IncomingDoorConditionOption(label = "$name · connection ${index + 1} (placed at build)")
+                return@mapIndexedNotNull RoomEntrance(option, id, index, door, null, managed = false)
+            }
             val record = shared?.entries?.get(door.doorDefPtr)
             val arrival = project.newRoomForPreviewId(id)?.doors?.getOrNull(index)?.arrivalAsmLabel ?: record?.arrival?.label
             val option = IncomingDoorConditionOption.native(door.doorDefPtr,

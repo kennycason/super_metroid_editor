@@ -38,6 +38,22 @@ data class SourceRoomDoor(val doorDefPtr: Int, val change: DoorChange, val arriv
     }.toByteArray()
 }
 
+/** Loaded-ROM additions are a contiguous suffix. Never reinterpret a bad override as a new door. */
+fun RoomEdits.addedRoomDoors(native: List<RomParser.DoorEntry>): List<SourceRoomDoor> {
+    val additions = doorChanges.filter { it.added }.sortedBy { it.doorIndex }
+    if (additions.isEmpty()) return emptyList()
+    require(asmDoorSourceVersion == 0 && effectiveHeaderChange?.doorOut == null && native.all { it.isConnection }) {
+        "Cannot append to an authored, redirected or elevator door list."
+    }
+    require(native.size + additions.size <= 16 && doorChanges.all { it.added || it.doorIndex in native.indices }) {
+        "Invalid door override or more than 16 connections."
+    }
+    return additions.mapIndexed { offset, change ->
+        require(change.doorIndex == native.size + offset) { "Added doors must follow the native slots in order without gaps or duplicates." }
+        SourceRoomDoor(0, change.copy(added = false))
+    }
+}
+
 data class SourceRoomDoors(val doorOutPtr: Int, val entries: List<SourceRoomDoor>, val structural: Boolean = false,
                            val projectRoomId: String? = null) {
     init {
@@ -78,11 +94,15 @@ fun validateSourceRoomDoors(room: RoomEdits, source: SourceRoomDoors, parser: Ro
         if (baseline != null && target == nativeTarget && door.entry().copy(doorDefPtr = baseline.doorDefPtr) == baseline.copy(
                 bitflag = (baseline.bitflag and 0x40.inv()) or (door.change.bitflag and 0x40),
                 distFromDoor = door.change.distFromDoor, entryCode = door.change.entryCode)) continue
-        require(door.change.screenX < target.first && door.change.screenY < target.second) { "Door ${door.change.doorIndex + 1}: arrival screen is outside the destination room." }
-        // Blue-door and escape-gate closures both use the cap coordinates.
-        if (door.change.bitflag ushr 8 >= 4) require((door.change.doorCapCode and 255) < target.first * 16 &&
-            (door.change.doorCapCode ushr 8) < target.second * 16) { "Door ${door.change.doorIndex + 1}: closing-door cap is outside the destination room." }
+        validateDoorDestination(door, target)
     }
+}
+
+internal fun validateDoorDestination(door: SourceRoomDoor, target: Pair<Int, Int>) {
+    require(door.change.screenX < target.first && door.change.screenY < target.second) { "Door ${door.change.doorIndex + 1}: arrival screen is outside the destination room." }
+    // Blue-door and escape-gate closures both use the cap coordinates.
+    if (door.change.bitflag ushr 8 >= 4) require((door.change.doorCapCode and 255) < target.first * 16 &&
+        (door.change.doorCapCode ushr 8) < target.second * 16) { "Door ${door.change.doorIndex + 1}: closing-door cap is outside the destination room." }
 }
 
 fun validateSourceDoorOwnership(roomId: Int, source: SourceRoomDoors, parser: RomParser) {

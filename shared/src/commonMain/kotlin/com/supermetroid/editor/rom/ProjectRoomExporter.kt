@@ -78,6 +78,7 @@ class ProjectRoomExporter(
     private var placedSourceEnemies = sourceEnemies
     private var placedSourceRoomDoors = emptyMap<Int, SourceRoomDoors>()
     private var placedDoorRecords = emptyMap<Int, List<SourceRoomDoor>>()
+    private val structuralDoorCounts = mutableMapOf<Int, Int>()
     private val sourceDoorClaims = mutableListOf<Pair<Int, Int>>()
     private val sourceRoomPropertyClaims = mutableListOf<Pair<Int, Int>>()
     private var stateGraphRedirectRoutinePtr: Int? = null
@@ -113,8 +114,8 @@ class ProjectRoomExporter(
     // These names document each pointer's bank constraints. They deliberately
     // share one allocation session so no exporter owns an independent cursor.
     private val roomDataAllocator = allocationSession
-    private val outputPlmParser by lazy { if (romParser.romData === romData) romParser else RomParser(romData) }
-    private val greyDoors by lazy { SmEditGreyDoors.Compiler(outputPlmParser, roomDataAllocator, greyDoorAsmSymbols) }
+    private val outputParser by lazy { if (romParser.romData === romData) romParser else RomParser(romData) }
+    private val greyDoors by lazy { SmEditGreyDoors.Compiler(outputParser, roomDataAllocator, greyDoorAsmSymbols) }
     private val levelDataAllocator = allocationSession
     private val enemyAllocator = allocationSession
     private val enemyGfxAllocator = allocationSession
@@ -183,12 +184,7 @@ class ProjectRoomExporter(
             }
             validateSourceDoorOwnership(roomId, doors, romParser)
             doors.entries.map { door ->
-                if (door.doorDefPtr != 0) door else {
-                    val allocation = roomDataAllocator.allocate(door.bytes(), listOf(0x83),
-                        "Room ${project.roomKey(roomId)} door identity ${door.identity}")
-                        ?: failExport("Room ${project.roomKey(roomId)}: bank $83 has no space for another DoorDef.")
-                    door.copy(doorDefPtr = allocation.snesAddress and 65535)
-                }
+                if (door.doorDefPtr != 0) door else allocateDoor(project.roomKey(roomId), door)
             }
         }
         placedDoorRecords = placedSourceDoors.mapKeys { (id, _) -> previewToPhysical[id] ?: id }
@@ -352,10 +348,7 @@ class ProjectRoomExporter(
                 } else sourceDoorClaims += romParser.snesToPc(0x8F0000 or doors.doorOutPtr) to (doors.entries.size * 2)
                 val placed = placedDoorRecords.getValue(roomId)
                 if (doors.structural) {
-                    val bytes = (placed.flatMap { listOf((it.doorDefPtr and 255).toByte(), (it.doorDefPtr ushr 8).toByte()) } + listOf(0.toByte(), 0.toByte())).toByteArray()
-                    val allocation = roomDataAllocator.allocate(bytes, listOf(0x8F), "Room $roomKey structural door list")
-                        ?: failExport("Room $roomKey: bank \$8F has no space for its door list.")
-                    writeU16(romData, romParser.snesToPc(0x8F0000 or roomId) + 9, allocation.snesAddress and 65535)
+                    relocateDoorList(roomKey, roomId, placed.map { it.doorDefPtr })
                 }
                 for (door in placed) {
                     val d = door.change
@@ -410,6 +403,28 @@ class ProjectRoomExporter(
             if (roomEdits.doorChanges.isNotEmpty()) {
                 if (room.doorOut == 0 || room.doorOut == 0xFFFF) {
                     failExport("Room 0x$roomKey has door edits but no writable door list")
+                }
+                if (roomEdits.doorChanges.any { it.added }) {
+                    require(roomId !in physicalToPreview && room.area in 0..6 && room.doorOut in 0x8000..0xFFFE) {
+                        "Room $roomKey requires a native door list in a playable area."
+                    }
+                    val native = romParser.parseDoorList(room.doorOut)
+                    val additions = roomEdits.addedRoomDoors(native)
+                    val placed = additions.map { door ->
+                        val change = door.change
+                        val targetId = change.destRoomPtr
+                        val target = requireNotNull(outputParser.readRoomHeader(targetId)) { "Missing destination for room $roomKey door ${door.identity + 1}." }
+                        val override = project.rooms[project.roomKey(physicalToPreview[targetId] ?: targetId)]?.effectiveHeaderChange
+                        validateDoorDestination(door, (override?.width ?: target.width) to (override?.height ?: target.height))
+                        require(!shouldClearEnemyBg2TransferOnDoor(roomId, targetId)) { "This exit requires a coordinated arrival ASM change." }
+                        val record = allocateDoor(roomKey, door)
+                        roomsPatched.addAll(cloneDoorDependentBgTransferIfNeeded(roomKey, roomId, door.identity, change,
+                            target, change.bitflag, change.doorCapCode, change.entryCode, record.doorDefPtr))
+                        record.doorDefPtr
+                    }
+                    relocateDoorList(roomKey, roomId, native.map { it.doorDefPtr } + placed)
+                    sourceDoorClaims += (romParser.snesToPc(0x8F0000 or roomId) + 9) to 2
+                    roomsPatched.add(roomKey)
                 }
                 roomsPatched.addAll(applyDoorChanges(roomKey, roomId, room, roomEdits))
             }
@@ -547,8 +562,7 @@ class ProjectRoomExporter(
             if (width != room.width) applyResizedDoorAsmRemap(roomKey, edits.roomId, room, width, height)
         }
 
-        // ASM-first structural edits need no layout-adoption ceremony. Validate every
-        // final runtime state, including legacy GUI deltas, rather than trusting a preview.
+        // Both loaded-ROM additions and ASM lists must cover the triggers in every final state.
         val finalParser = RomParser(romData)
         for (roomId in materialized.roomIdsByProjectId.values) {
             val room = requireNotNull(finalParser.readRoomHeader(roomId))
@@ -559,7 +573,7 @@ class ProjectRoomExporter(
                 }
             }
         }
-        for ((roomId, doors) in placedSourceRoomDoors.filterValues { it.structural }) {
+        for ((roomId, count) in structuralDoorCounts) {
             val header = requireNotNull(finalParser.readRoomHeader(roomId))
             val states = finalParser.inspectRoomStates(roomId)
             require(states.isComplete && states.states.isNotEmpty()) {
@@ -569,7 +583,7 @@ class ProjectRoomExporter(
                 val fields = finalParser.readStateData(requireNotNull(state.stateDataPcOffset))
                 val level = finalParser.decompressLZ2(fields.getValue("levelDataPtr"))
                 validateStructuralDoorLayout(SourceRoomLayoutResource("Room ${roomId.toString(16)} state ${state.stateDataPcOffset}",
-                    header.width * 16, header.height * 16, level.map { it.toInt() and 255 }), doors.entries.size)
+                    header.width * 16, header.height * 16, level.map { it.toInt() and 255 }), count)
             }
         }
 
@@ -1065,7 +1079,7 @@ class ProjectRoomExporter(
 
         val plmSets = mutableListOf<PlmSetData>()
         for (plmSetPtr in distinctPlmPtrs) {
-            val originalPlms = outputPlmParser.parsePlmSet(plmSetPtr)
+            val originalPlms = outputParser.parsePlmSet(plmSetPtr)
             val modifiedPlms = originalPlms.toMutableList()
             for (change in roomEdits.plmChanges) {
                 when (change.action) {
@@ -1253,6 +1267,21 @@ class ProjectRoomExporter(
         return true
     }
 
+    private fun allocateDoor(roomKey: String, door: SourceRoomDoor): SourceRoomDoor {
+        val allocation = roomDataAllocator.allocate(door.bytes(), listOf(0x83), "Room $roomKey door identity ${door.identity}")
+            ?: failExport("Room $roomKey: bank \$83 has no space for another DoorDef.")
+        return door.copy(doorDefPtr = allocation.snesAddress and 65535)
+    }
+
+    private fun relocateDoorList(roomKey: String, roomId: Int, pointers: List<Int>) {
+        val bytes = ByteArray(2 * (pointers.size + 1)) // Include the zero terminator.
+        pointers.forEachIndexed { index, pointer -> writeU16(bytes, index * 2, pointer) }
+        val allocation = roomDataAllocator.allocate(bytes, listOf(0x8F), "Room $roomKey structural door list")
+            ?: failExport("Room $roomKey: bank \$8F has no space for its door list.")
+        writeU16(romData, romParser.snesToPc(0x8F0000 or roomId) + 9, allocation.snesAddress and 65535)
+        structuralDoorCounts[roomId] = pointers.size
+    }
+
     private fun applyDoorChanges(
         roomKey: String,
         roomId: Int,
@@ -1260,7 +1289,7 @@ class ProjectRoomExporter(
         roomEdits: RoomEdits,
     ): Set<String> {
         val patchedRooms = linkedSetOf<String>()
-        val byIndex = roomEdits.doorChanges.groupBy { it.doorIndex }
+        val byIndex = roomEdits.doorChanges.filterNot { it.added }.groupBy { it.doorIndex }
         for ((doorIndex, changes) in byIndex) {
             val change = changes.last()
             val nativeSlot = romParser.parseDoorEntry(room.doorOut, doorIndex)
@@ -2132,7 +2161,7 @@ class ProjectRoomExporter(
         headerChange.upScroller?.let { romData[headerPc + 6] = it.toByte() }
         headerChange.downScroller?.let { romData[headerPc + 7] = it.toByte() }
         headerChange.creBitflag?.let { romData[headerPc + 8] = it.toByte() }
-        if (placedSourceRoomDoors[roomId]?.structural != true) headerChange.doorOut?.let { writeU16(romData, headerPc + 9, it) }
+        if (roomId !in structuralDoorCounts) headerChange.doorOut?.let { writeU16(romData, headerPc + 9, it) }
         onLog("Room 0x$roomKey: patched room header")
     }
 

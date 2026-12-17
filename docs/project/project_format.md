@@ -314,6 +314,14 @@ values, compiled addresses or transient GUI projections. See the
 [structural doors](../asm/reference_workspace.md#structural-door-lists) and
 [symbolic conditions](../asm/reference_workspace.md#symbolic-incoming-door-conditions).
 
+In Loaded ROM, an ordinary native room can store a `doorChanges` entry with `added: true`.
+Its zero-based `doorIndex` belongs to a contiguous suffix after the original list. Absent or
+false means a field override on an existing slot. Destination preview IDs follow the usual
+remapping when project rooms move. At build time the exporter allocates 12 bytes in `$83`
+per addition and a terminated pointer list in `$8F`. It validates every final layout against
+the new count. A pending addition has no physical pointer for an incoming-door selector.
+Adopting the list into ASM converts additions to structural entries and retires the GUI records.
+
 ### Explicit Offline Normalization
 
 Close SMEDIT before rewriting project files. These commands preview, apply, or

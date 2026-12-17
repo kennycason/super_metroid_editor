@@ -35,7 +35,7 @@ internal class AsmRoomResizeDoors(
             val native = parser.readRoomHeader(id) ?: return@flatMap emptyList()
             val edits = owner.rooms[owner.roomKey(id)]
             val entries = if (edits != null && edits.asmDoorSourceVersion != 0) source83.resource(edits, parser, ::dimensions).entries else {
-                val changes = edits?.doorChanges.orEmpty().associateBy { it.doorIndex }
+                val changes = edits?.doorChanges.orEmpty().filterNot { it.added }.associateBy { it.doorIndex }
                 val pointer = edits?.roomHeaderChange?.doorOut ?: native.doorOut
                 val doors = if (pointer in 0x8000..0xFFFE) parser.parseDoorList(pointer) else emptyList()
                 require(changes.keys.all { it in doors.indices }) { "${native.name}: a GUI door override has no native connection." }
@@ -46,7 +46,7 @@ internal class AsmRoomResizeDoors(
                         door.screenX, door.screenY, door.distFromDoor, door.entryCode)
                     if (change.destRoomPtr != roomId) null else SourceRoomDoor(door.doorDefPtr, change, canonical?.arrival,
                         shared = door.doorDefPtr in sharedPointers)
-                }
+                } + edits?.addedRoomDoors(doors).orEmpty()
             }
             entries.filter { it.change.destRoomPtr == roomId }.map { AsmResizeIncomingDoor(id, it) }
         }

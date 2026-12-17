@@ -47,6 +47,7 @@ data class EditOperation(
     val stateDataAfter: StateDataChange? = null,
     val fxBefore: FxChange? = null,
     val fxAfter: FxChange? = null,
+    @Transient val appendedDoor: DoorChange? = null,
     @Transient val doorConnectionReset: DoorConnectionReset? = null,
     @Transient val libraryBackgroundChange: LibraryBackgroundChange? = null,
     @Transient val embeddedLayer2Change: EmbeddedLayer2Change? = null,
@@ -202,7 +203,11 @@ data class DoorChange(
     val screenX: Int,
     val screenY: Int,
     val distFromDoor: Int,
-    val entryCode: Int
+    val entryCode: Int,
+    /** An append to a native list. Plain overrides must still name an existing slot. */
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val added: Boolean = false,
 )
 
 /**

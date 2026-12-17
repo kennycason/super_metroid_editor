@@ -357,7 +357,9 @@ internal fun RoomStateSimulatorDialog(
                 Text("Inputs", fontWeight = FontWeight.SemiBold)
 
                 // A door may affect FX, the background or scrolls even in a single-state room.
-                val incomingDoors = incomingDoorOptions.distinctBy { it.sourceDoor ?: it.pointer }
+                val incomingDoors = incomingDoorOptions
+                    .filter { it == initialEntrance || it.sourceDoor != null || it.pointer != null }
+                    .distinctBy { it.sourceDoor ?: it.pointer }
                 if (initialEntrance != null) {
                     Text(initialEntrance.label, fontSize = ROOM_INFO_BODY_FONT_SIZE)
                 } else if (incomingDoors.isNotEmpty()) {

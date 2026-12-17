@@ -97,7 +97,7 @@ internal class AsmDoorSourceBridge(private val catalog: AsmPlmSourceCatalog, pri
     }
     private fun effective(room: RoomEdits): SourceRoomDoors {
         val header = requireNotNull(context.parser.readRoomHeader(room.roomId))
-        val changes = room.doorChanges.associateBy { it.doorIndex }
+        val changes = room.doorChanges.filterNot { it.added }.associateBy { it.doorIndex }
         val native = context.parser.parseDoorList(header.doorOut)
         require(native.all { it.isConnection }) {
             "This room contains a native elevator-routing placeholder. Its door list must remain ROM-owned so the raw BTS slot is preserved."
@@ -105,18 +105,23 @@ internal class AsmDoorSourceBridge(private val catalog: AsmPlmSourceCatalog, pri
         require(changes.keys.all { it in native.indices }) { "A GUI door override has no native connection." }
         val shared = sharedEntries(requireValid = native.any { sharedConsumers(it.doorDefPtr).isNotEmpty() })
         val projectId = context.identities()[room.roomId]
-        return SourceRoomDoors(if (projectId == null) header.doorOut else 0, native.mapIndexed { index, door ->
+        val additions = room.addedRoomDoors(native)
+        val records = native.mapIndexed { index, door ->
             val canonical = shared[door.doorDefPtr]
             require(canonical == null || changes[index] == null) { "A shared DoorDef has both a canonical source and a GUI override. Resolve the override before editing." }
             canonical?.copy(change = canonical.change.copy(doorIndex = index), identity = index) ?: SourceRoomDoor(door.doorDefPtr,
                 changes[index] ?: DoorChange(index, door.destRoomPtr, door.bitflag, door.doorCapCode, door.screenX, door.screenY, door.distFromDoor, door.entryCode),
                 shared = sharedConsumers(door.doorDefPtr).isNotEmpty())
-        }.map { door -> if (projectId == null) door.copy(destinationProjectId = context.identities()[door.change.destRoomPtr]) else {
-            val arrival = project().newRooms.single { it.id == projectId }.doors.getOrNull(door.identity)?.arrivalAsmLabel?.let { SourceDoorArrival(it) }
-            door.copy(doorDefPtr = 0, shared = false, destinationProjectId = context.identities()[door.change.destRoomPtr],
-                change = if (arrival == null) door.change else door.change.copy(entryCode = 0), arrival = arrival)
-        } },
-            structural = projectId != null, projectRoomId = projectId)
+        } + additions
+        return SourceRoomDoors(if (projectId == null) header.doorOut else 0,
+            records.map { door ->
+                val destination = context.identities()[door.change.destRoomPtr]
+                if (projectId == null) return@map door.copy(destinationProjectId = destination)
+                val arrival = project().newRooms.single { it.id == projectId }.doors.getOrNull(door.identity)?.arrivalAsmLabel?.let { SourceDoorArrival(it) }
+                door.copy(doorDefPtr = 0, shared = false, destinationProjectId = destination,
+                    change = if (arrival == null) door.change else door.change.copy(entryCode = 0), arrival = arrival)
+            },
+            structural = projectId != null || additions.isNotEmpty(), projectRoomId = projectId)
     }
     private fun sharedDeclarations(resource: SourceRoomDoors, existing: String = ""): String = resource.entries.filter { it.shared }
         .distinctBy { it.doorDefPtr }.filter { !Regex("(?m)^macro ${AsmDoorSource.sharedName(it.doorDefPtr)}\\(\\)").containsMatchIn(existing) }

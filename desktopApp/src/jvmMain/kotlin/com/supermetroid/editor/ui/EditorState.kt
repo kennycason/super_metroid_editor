@@ -1114,7 +1114,9 @@ class EditorState(
     internal fun hasManagedRoomProperties(roomId: Int = currentRoomId) = (project.rooms[project.roomKey(roomId)]?.asmRoomPropertiesSourceVersion ?: 0) != 0
     internal fun hasManagedSelectors(roomId: Int = currentRoomId) = (project.rooms[project.roomKey(roomId)]?.asmStateSelectorsSourceVersion ?: 0) != 0
     internal fun hasManagedDoors(roomId: Int = currentRoomId) = (project.rooms[project.roomKey(roomId)]?.asmDoorSourceVersion ?: 0) != 0
-    internal fun hasStructuralDoors(roomId: Int = currentRoomId) = hasManagedDoors(roomId) && asmPlmSourceBridge?.doors?.view(roomId)?.resource?.structural == true
+    internal fun hasStructuralDoors(roomId: Int = currentRoomId) =
+        if (hasManagedDoors(roomId)) asmPlmSourceBridge?.doors?.view(roomId)?.resource?.structural == true
+        else project.rooms[project.roomKey(roomId)]?.doorChanges?.any { it.added } == true
     internal var doorPreviewProblem by mutableStateOf<String?>(null)
         private set
     internal var doorArrivalBindings by mutableStateOf<Map<Int, com.supermetroid.editor.rom.SourceDoorArrival>>(emptyMap())
@@ -7339,6 +7341,7 @@ class EditorState(
     }
 
     private fun EditOperation.tileOnly(): EditOperation = copy(
+        appendedDoor = null,
         plmAdds = emptyList(),
         plmRemoves = emptyList(),
         itemScope = null,
@@ -9246,10 +9249,18 @@ class EditorState(
     fun suggestedDoorDirection(startX: Int, startY: Int): Int {
         val doorway = connectedDoorwayTiles(startX, startY)
         if (doorway.isEmpty()) return 0
+        return doorwayDirection(doorway)
+    }
+
+    private fun doorwayDirection(doorway: List<Pair<Int, Int>>): Int {
         val minX = doorway.minOf { it.first }
         val maxX = doorway.maxOf { it.first }
         val minY = doorway.minOf { it.second }
         val maxY = doorway.maxOf { it.second }
+        if (doorway.size == 1 && minX % 16 in 1..14) {
+            if (minY % 16 == 0) return 3
+            if (minY % 16 == 15) return 2
+        }
         return if (maxY - minY >= maxX - minX) {
             // A vertical strip is a left/right opening.
             if (((minX + maxX) / 2) % 16 >= 8) 0 else 1
@@ -9329,11 +9340,7 @@ class EditorState(
                 val doorway = connectedDoorwayTiles(blockX, blockY)
                 if (doorway.isEmpty()) continue
                 visited += doorway
-                val minX = doorway.minOf { it.first }
-                val maxX = doorway.maxOf { it.first }
-                val minY = doorway.minOf { it.second }
-                val maxY = doorway.maxOf { it.second }
-                val vertical = maxY - minY >= maxX - minX
+                val vertical = doorwayDirection(doorway) < 2
 
                 if (vertical) {
                     for (edgeX in doorway.map { it.first }.distinct()) {
@@ -10242,18 +10249,71 @@ class EditorState(
         return parser.parseDoorList(header.doorOut).all { it.isConnection }
     }
 
-    /** Existing layout-scope choices still apply; the connection and doorway publish in one step. */
+    /** Tile picking may safely append to ordinary ROM lists without enabling removal or reordering. */
+    internal fun canAddDoorwayConnection(roomId: Int): Boolean {
+        if (roomId != currentRoomId || doorPreviewProblem != null || doorEntries.size >= 16) return false
+        if (usesRoomAsmAuthoring || project.newRoomForPreviewId(roomId) != null) return canEditDoorStructure(roomId)
+        val header = currentRomParser?.readRoomHeader(roomId) ?: return false
+        val edits = project.rooms[project.roomKey(roomId)]
+        return header.area in 0..6 && header.doorOut in 0x8000..0xFFFE && edits?.effectiveHeaderChange?.doorOut == null &&
+            !hasManagedLayouts() && !hasManagedDoors() && doorEntries.all { it.isConnection }
+    }
+
+    /** Existing layout-scope choices still apply. Publish the connection and doorway in one step. */
     internal fun addSourceDoorwayConnection(roomId: Int, opening: DoorwayOpening, x: Int, y: Int, onCreated: (Int) -> Unit) {
         require(currentRoomId == roomId) { "Reopen the source doorway." }
+        val stateId = currentStateId
         if (!allowOrQueueLayoutEdit {
-                runCatching { addSourceDoorwayConnection(roomId, opening, x, y, onCreated) }
-                    .onFailure { postStatus("Door connection blocked: ${it.message}") }
+                runCatching {
+                    require(currentStateId == stateId) { "The room state changed. Select the doorway again." }
+                    addSourceDoorwayConnection(roomId, opening, x, y, onCreated)
+                }.onFailure { postStatus("Door connection blocked: ${it.message}") }
             }) return
         val parser = requireNotNull(currentRomParser)
         val sourceArea = applyHeaderChanges(requireNotNull(parser.readRoomHeader(roomId))).area
         val entry = planRoomDoor(parser, sourceArea, opening.roomId, opening.direction,
             opening.screenX, opening.screenY, opening.doorCapCode)
-        onCreated(editSourceDoorStructure(entry, null, x to y))
+        require(canAddDoorwayConnection(roomId)) { "This room cannot add another door connection." }
+        if (usesRoomAsmAuthoring) {
+            onCreated(editSourceDoorStructure(entry, null, x to y))
+            return
+        }
+        require(project.newRoomForPreviewId(roomId) == null)
+        require(pendingEdits.isEmpty() && pendingSourcePattern == null && floatingSelection == null &&
+            pendingPlmAdds.isEmpty() && pendingPlmRemoves.isEmpty()) { "Finish the current stroke or selection first." }
+        val index = doorEntries.size
+        val edits = doorwayLinkEdits(x, y, index)
+        require(edits.isNotEmpty()) { "Select a doorway tile first." }
+        val change = DoorChange(index, entry.destRoomPtr, entry.bitflag, entry.doorCapCode, entry.screenX,
+            entry.screenY, entry.distFromDoor, entry.entryCode, added = true)
+        val room = project.getOrCreateRoom(roomId)
+        require(room.doorChanges.none { it.doorIndex >= index }) { "Resolve the conflicting door override first." }
+        room.doorChanges += change
+        _workingDoors += entry
+        edits.forEach { applyTileEdit(it, useNew = true) }
+        pushEditOperation(EditOperation("Add door connection ${index + 1}", edits, appendedDoor = change))
+        onCreated(index)
+    }
+
+    private fun doorwayLinkEdits(x: Int, y: Int, index: Int): List<TileEdit> =
+        connectedDoorwayTiles(x, y).map { (bx, by) ->
+            val word = readBlockWord(bx, by)
+            val bts = readBts(bx, by)
+            TileEdit(bx, by, word, word, bts, (bts and 0x80) or index)
+        }
+
+    private fun restoreDoorAppend(change: DoorChange, undo: Boolean): Boolean {
+        val room = project.rooms[project.roomKey(currentRoomId)] ?: return false
+        val expected = if (undo) listOf(change) else emptyList()
+        if (!hasManagedDoors() && !hasManagedLayouts() && doorEntries.size == change.doorIndex + expected.size &&
+            room.doorChanges.filter { it.doorIndex >= change.doorIndex } == expected &&
+            (undo || canAddDoorwayConnection(currentRoomId))) {
+            if (undo) room.doorChanges.remove(change) else room.doorChanges.add(change)
+            refreshDoorSource()
+            return true
+        }
+        postStatus("The door list changed. Review the current connections before undoing this link.")
+        return false
     }
 
     private fun editSourceDoorStructure(addition: RomParser.DoorEntry?, removeIndex: Int?, doorway: Pair<Int, Int>? = null): Int {
@@ -10273,10 +10333,7 @@ class EditorState(
         val levels = staged.states.associate { it.id to requireNotNull(effectiveLevelDataForState(staged, it, parser)) { "Read every state before changing doors." } }
         require(levels.getValue(selected.id).contentEquals(workingLevelData)) { "The layout preview changed; review it before changing doors." }
         val index = if (addition != null) doorEntries.size else requireNotNull(removeIndex)
-        val linkEdits = doorway?.let { (x, y) -> connectedDoorwayTiles(x, y).map { (bx, by) ->
-            val word = readBlockWord(bx, by); val bts = readBts(bx, by)
-            TileEdit(bx, by, word, word, bts, (bts and 0x80) or index)
-        } }.orEmpty()
+        val linkEdits = doorway?.let { (x, y) -> doorwayLinkEdits(x, y, index) }.orEmpty()
         if (doorway != null) require(linkEdits.isNotEmpty()) { "Select a doorway tile first." }
         val plan = bridge.doorStructure.plan(room, levels, addition, removeIndex, selected.id, linkEdits)
         val native = requireNotNull(parser.readRoomHeader(roomId))
@@ -10427,7 +10484,8 @@ class EditorState(
             screenX = entry.screenX,
             screenY = entry.screenY,
             distFromDoor = entry.distFromDoor,
-            entryCode = entry.entryCode
+            entryCode = entry.entryCode,
+            added = roomEdits.doorChanges.any { it.doorIndex == index && it.added },
         )
         roomEdits.doorChanges.removeAll { it.doorIndex == index }
         roomEdits.doorChanges.add(dc)
@@ -11322,6 +11380,11 @@ class EditorState(
                 val edits = project.getOrCreateRoom(id)
                 val native = romParser.parseDoorList(requireNotNull(romParser.readRoomHeader(id)).doorOut)
                 for (change in changes) {
+                    val appended = edits.doorChanges.indexOfFirst { it.doorIndex == change.doorIndex && it.added }
+                    if (appended >= 0) {
+                        edits.doorChanges[appended] = change.copy(added = true)
+                        continue
+                    }
                     edits.doorChanges.removeAll { it.doorIndex == change.doorIndex }
                     val original = native[change.doorIndex]
                     if (change != DoorChange(change.doorIndex, original.destRoomPtr, original.bitflag, original.doorCapCode,
@@ -12377,10 +12440,7 @@ class EditorState(
 
     /** Effective level data for door picking/validation, including live unsaved edits. */
     internal fun effectiveRoomGridsForRoom(roomId: Int, romParser: RomParser): RoomGrids? {
-        if (roomId == currentRoomId && workingLevelData != null) {
-            val data = requireNotNull(workingLevelData)
-            val width = workingBlocksWide
-            val height = workingBlocksTall
+        fun grids(data: ByteArray, width: Int, height: Int): RoomGrids? {
             val grid = LevelGrid.parse(data, width, height) ?: return null
             return RoomGrids(
                 width = width,
@@ -12389,8 +12449,18 @@ class EditorState(
                 bts = IntArray(width * height) { index -> grid.bts(index % width, index / width) },
             )
         }
+        if (roomId == currentRoomId) workingLevelData?.let { return grids(it, workingBlocksWide, workingBlocksTall) }
         val romRoom = romParser.readRoomHeader(roomId) ?: return null
-        return buildEffectiveRoomGrids(romParser, romRoom, applyHeaderChanges(romRoom))
+        val effective = applyHeaderChanges(romRoom)
+        val edits = project.rooms[project.roomKey(roomId)]
+        if (edits != null && edits.asmLayoutSourceVersion != 0) {
+            val state = edits.stateEditsForSourceIndex(romParser.preferredPreviewStateIndex(roomId))
+                ?: edits.states.lastOrNull() ?: return null
+            val view = asmPlmSourceBridge?.layouts?.view(roomId, state.id) ?: return null
+            if (view.problem != null) return null
+            return grids(view.resource?.bytes() ?: return null, effective.width * 16, effective.height * 16)
+        }
+        return buildEffectiveRoomGrids(romParser, romRoom, effective)
     }
 
     internal fun effectiveDoorwayOpenings(
@@ -13335,6 +13405,7 @@ class EditorState(
         if ((pending.plmHistory != null || pending.plmAdds.isNotEmpty() || pending.plmRemoves.isNotEmpty()) &&
             blockLinkedPlmMutation(pending.itemScope == ItemStateScope.ALL_STATES)) return false
         if (!canRestorePlmHistory(pending, undo = true)) return false
+        pending.appendedDoor?.let { if (!restoreDoorAppend(it, undo = true)) return false }
         val op = undoStack.removeAt(undoStack.lastIndex)
         val scopedItemUndo = itemScopeSnapshots[op]
         val plmHistory = op.plmHistory
@@ -13436,6 +13507,7 @@ class EditorState(
         if ((pending.plmHistory != null || pending.plmAdds.isNotEmpty() || pending.plmRemoves.isNotEmpty()) &&
             blockLinkedPlmMutation(pending.itemScope == ItemStateScope.ALL_STATES)) return false
         if (!canRestorePlmHistory(pending, undo = false)) return false
+        pending.appendedDoor?.let { if (!restoreDoorAppend(it, undo = false)) return false }
         val op = redoStack.removeAt(redoStack.lastIndex)
         val scopedItemUndo = itemScopeSnapshots[op]
         val plmHistory = op.plmHistory

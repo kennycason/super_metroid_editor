@@ -36,9 +36,10 @@ internal class AsmDoorStructure(
         val height = (staged.effectiveHeaderChange?.height ?: native.height) * 16
         val before8F = workspace.projectSourceText(PLM_SOURCE_FILE)
         val before83 = workspace.projectSourceText(DOOR_SOURCE_FILE)
+        val emptyListBeforeEdit = context.parser.parseDoorList(native.doorOut).isEmpty() && staged.doorChanges.isEmpty()
         var text83 = if (staged.asmDoorSourceVersion == 0) {
             // Empty native rooms have no ordinary preview, but their first structural edit is valid.
-            if (context.parser.parseDoorList(native.doorOut).isEmpty()) before83 else doors.automaticSource(staged, native.name)
+            if (emptyListBeforeEdit) before83 else doors.automaticSource(staged, native.name)
         } else before83
         var text8F = before8F
         fun append(document: String, addition: String): String {
@@ -46,7 +47,7 @@ internal class AsmDoorStructure(
             return document + newline + addition.replace("\r\n", "\n").replace("\n", newline)
         }
         staged.doorChanges.clear(); staged.asmDoorSourceVersion = 1
-        val source = if (context.parser.parseDoorList(native.doorOut).isEmpty() && doors.isManaged(staged.roomId).not())
+        val source = if (emptyListBeforeEdit && doors.isManaged(staged.roomId).not())
             SourceRoomDoors(if (context.identities()[staged.roomId] == null) native.doorOut else 0, emptyList(), structural = true, projectRoomId = context.identities()[staged.roomId])
         else AsmDoorSource(text83, text8F, catalog.symbols, context.identities(), owner.newRooms).resource(staged, context.parser, ::dimensions)
         validateSourceDoorOwnership(staged.roomId, source, context.parser)

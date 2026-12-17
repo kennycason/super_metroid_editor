@@ -134,7 +134,9 @@ private fun RoomBuildInspection.readTable(
     return when (kind) {
         RoomBuildResource.DOORS -> {
             val doors = parser.parseDoorList(native.doorOut).toMutableList()
+            doors += model.addedRoomDoors(doors).map { it.entry() }
             for (change in model.doorChanges) {
+                if (change.added) continue
                 val old = doors[change.doorIndex]
                 require(old.isConnection)
                 doors[change.doorIndex] = old.withDoorChange(change)

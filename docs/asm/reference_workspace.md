@@ -3352,6 +3352,11 @@ allocations. Live previews use an unresolved zero for a new DoorDef, never a
 persisted or guessed physical address. The header displays **Symbolic · placed at
 build** and navigates to the authored list.
 
+In Loaded ROM the [tile inspector](../project/room_model.md#place-a-doorway) can append a
+private exit to an ordinary native list. It preserves the native pointer prefix and uses
+the same checked build allocations. Later ASM adoption includes these additions. The return
+picker reads an inactive room's authored preview layout and ignores invalid layout drafts.
+
 In ASM mode, **Room Info → Door Connections → Add connection** lets you choose a
 travel direction and an actual destination opening. Opening/canceling the chooser
 is read-only. The first completed addition automatically adopts door fields and
@@ -3360,7 +3365,7 @@ prompt. Selecting a destination on an unlinked doorway or a shared connection in
 the tile inspector creates and links a private connection in the same transaction.
 The normal shared-layout scope choice still applies to those tile changes. A
 standalone Room Info addition does not invent doorway tiles or a reciprocal door.
-Use the tile inspector's **Use existing connection…** menu to link a source
+Use **Advanced → Stored connection (BTS)** in the tile inspector to link a source
 opening to a previously added connection without entering a raw BTS index.
 Both views have unbuilt **ASM** links; Go to Definition on a list entry opens its
 current declaration before Save/Build.

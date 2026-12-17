@@ -4357,10 +4357,14 @@ internal class DesktopSmeditMutationController(
             val nativeHeader = currentParser.readRoomHeader(roomId)
                 ?: return failure("room_not_found", "No readable room exists at ${formatRoomId(roomId)}.")
             val native = currentParser.parseDoorList(nativeHeader.doorOut).getOrNull(doorIndex)
-                ?: return failure("door_not_found", "Door index $doorIndex is no longer present in the source ROM.")
             val staged = snapshotRoomForResize(project.rooms[key] ?: RoomEdits(roomId))
+            val appended = staged.doorChanges.singleOrNull { it.doorIndex == doorIndex && it.added }
+            if (native == null && (appended == null || current.doorDefPointer != 0)) {
+                return failure("door_not_found", "Door index $doorIndex is no longer present in the room.")
+            }
             staged.doorChanges.removeAll { it.doorIndex == doorIndex }
-            if (afterEntry.copy(doorDefPtr = native.doorDefPtr) != native) staged.doorChanges += change
+            if (native == null) staged.doorChanges += change.copy(added = true)
+            else if (afterEntry.copy(doorDefPtr = native.doorDefPtr) != native) staged.doorChanges += change
             modelBefore = RoomModelSnapshot(roomId, project.rooms[key]?.let(::snapshotRoomForResize))
             modelAfter = RoomModelSnapshot(roomId, staged)
             sourceBefore = null

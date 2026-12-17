@@ -568,17 +568,38 @@ untouched copy of the input ROM so the normal parser, renderer, and editing tool
 same native structure they use for existing rooms. Saving preserves the semantic model; building
 allocates fresh physical addresses and returns the stable-ID-to-room-ID mapping.
 
-Every door tile uses the same two-stage destination picker in the tile-properties panel: search for
-a room by name, ID, or area, then select one of the real compatible doorway openings found in that
-room's effective tile layout. The picker includes unsaved project edits and unlinked openings in new
-rooms; it does not guess from existing DoorDefs. If the source doorway has no DoorDef, choosing the
-destination opening creates one behind the scenes. If a freshly painted doorway still shares another opening's BTS, choosing its
-destination privately forks the connection and assigns the entire contiguous doorway pattern,
-preventing mixed BTS indices across the opening. The doorway shape supplies the initial horizontal
-or vertical direction, and only destination edges compatible with that direction are selectable. Room Info remains
-the overview for inspecting and shrinking the complete door list; new connections always begin from
-doorway tiles. Connections use named destinations, direction, and bounded one-based entrance screens.
-Door destinations are stored as `rom:91F8` or
+### Place a doorway
+
+1. In Layer 1, right-click a block on the screen edge and select **Door**. For a standard
+   centered opening, select a block in rows 7–10 on a side wall or columns 7–10 on a floor
+   or ceiling. **Complete 4-block doorway** sets the remaining trigger blocks in one undoable
+   edit. It keeps their graphics and refuses to join a different doorway. Clear the approach
+   and finish the wall art separately.
+2. Check **Travel**. A left-wall exit travels left and arrives at the destination's right
+   edge. The optional door cap on the source wall faces right into the room. Complete
+   the strip first so **Add Door Cap** can snap to the correct anchor.
+3. Search for a room by name, ID or area and select its destination opening. The list uses
+   the current layout for the active room and the preview state for other rooms, including
+   unsaved project and ASM layouts. It includes unlinked openings and reports the trigger
+   length. Choosing a room alone leaves the connection unchanged.
+4. For a two-way path, Cmd/Ctrl-click the connected doorway, then inspect the opening at the
+   other end. **Add return to …** appears on an unlinked or shared opening when exactly one
+   incoming connection matches its screen, direction and cap and has one matching source
+   opening. Otherwise use the normal picker. A return is always an explicit edit.
+
+Newly painted door blocks initially store BTS 0. When another disconnected doorway uses that
+slot, the picker shows the new travel direction. Choosing a destination allocates a private
+connection and relinks the selected contiguous strip. Until then the tile still uses the stored
+slot. **Advanced → Stored connection (BTS)** lets you reuse an existing connection intentionally.
+An existing, unshared connection keeps its own travel direction.
+
+Loaded ROM can append connections to ordinary native lists from the tile inspector. Existing
+indices and native DoorDef addresses stay fixed. Header redirects, native elevator-routing
+slots and lists with 16 entries cannot take a new connection this way. Use Undo to reverse
+the addition and link together during the edit session. General removal and reordering of
+native connections require ASM mode. Room Info shows the list and arrival previews.
+
+For project-owned rooms, door destinations are stored as `rom:91F8` or
 `project:room-1` references and resolved only after all new headers exist, including forward and
 cyclic links. Removing a connection is blocked while doorway tiles reference its BTS index; higher
 indices are shifted safely. Removal is also blocked while a room-state condition, door-specific FX

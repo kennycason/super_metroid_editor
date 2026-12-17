@@ -2176,6 +2176,24 @@ class SmeditMutationControllerTest {
     }
 
     @Test
+    fun `field edits on an appended door keep it allocated at build`() {
+        val editor = editor()
+        val parser = RomParser(doorMutationTestRom())
+        val original = com.supermetroid.editor.data.DoorChange(1, 0x91F8, 0, 0x0101, 0, 0, 0x8000, 0, added = true)
+        editor.project.getOrCreateRoom(0x91F8).doorChanges.add(original)
+        val details = testRoomDoors()
+        val appended = details.doors.single().copy(index = 1, identity = 1, doorDefPointer = 0, doorDefPointerHex = "0x0000")
+        val controller = DesktopSmeditMutationController(editor,
+            FakeWorkspace(roomDoorsByRoom = mapOf(0x91F8 to details.copy(doors = details.doors + appended))), parser = { parser })
+        val plan = controller.plan("edit_room_door", doorEditArguments(0x9000, 1, 0))
+        assertFalse(plan.result.isError, plan.result.output.toString())
+        controller.approve(plan.plan!!.id)
+        assertEquals(original.copy(distFromDoor = 0x9000), editor.project.rooms.getValue("91F8").doorChanges.single())
+        controller.undo()
+        assertEquals(original, editor.project.rooms.getValue("91F8").doorChanges.single())
+    }
+
+    @Test
     fun `door field edit rejects stale and shared records before staging`() {
         val parser = RomParser(doorMutationTestRom())
         val staleEditor = editor()
@@ -3296,11 +3314,11 @@ class SmeditMutationControllerTest {
         ),
     )
 
-    private fun doorEditArguments(distanceFromDoor: Int) = buildJsonObject {
+    private fun doorEditArguments(distanceFromDoor: Int, index: Int = 0, pointer: Int = 0x9000) = buildJsonObject {
         put("room_id", "91F8")
-        put("door_index", 0)
-        put("door_identity", 0)
-        put("expected_door_def_pointer", 0x9000)
+        put("door_index", index)
+        put("door_identity", index)
+        put("expected_door_def_pointer", pointer)
         put("expected_destination_room_id", "91F8")
         put("expected_bitflag", 0)
         put("expected_door_cap_code", 0x0101)

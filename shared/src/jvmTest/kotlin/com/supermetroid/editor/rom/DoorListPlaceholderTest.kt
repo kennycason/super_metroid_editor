@@ -15,6 +15,24 @@ class DoorListPlaceholderTest {
     private val businessCenter = 0xA7DE
 
     @Test
+    fun `only contiguous explicit additions can grow ordinary native lists`() {
+        val native = RomParser.DoorEntry(0x91F8, 0, 0x0601, 0, 0, 0x8000, 0, 0x9000)
+        val extra = DoorChange(1, 0x91F8, 0, 0x0601, 0, 0, 0x8000, 0, added = true)
+        fun room(vararg changes: DoorChange) = RoomEdits(0x99BD, doorChanges = changes.toMutableList())
+        val slots = listOf(native)
+        val next = extra.copy(doorIndex = 2)
+        assertEquals(listOf(1, 2), room(next, extra).addedRoomDoors(slots).map { it.identity })
+        assertTrue(room(extra.copy(added = false)).addedRoomDoors(slots).isEmpty())
+        assertFailsWith<IllegalArgumentException> { room(next).addedRoomDoors(slots) }
+        assertFailsWith<IllegalArgumentException> { room(extra, extra).addedRoomDoors(slots) }
+        assertFailsWith<IllegalArgumentException> { room(extra, extra.copy(added = false)).addedRoomDoors(slots) }
+        assertFailsWith<IllegalArgumentException> { room(extra.copy(doorIndex = 0)).addedRoomDoors(slots) }
+        assertFailsWith<IllegalArgumentException> { room(extra.copy(doorIndex = 16)).addedRoomDoors(List(16) { native }) }
+        val elevator = native.copy(kind = RomParser.DoorEntryKind.ELEVATOR_PLACEHOLDER)
+        assertFailsWith<IllegalArgumentException> { room(extra).addedRoomDoors(listOf(elevator)) }
+    }
+
+    @Test
     fun `zero destination elevator sentinel preserves later door slots`() {
         val rom = ByteArray(0x300000)
         val parser = RomParser(rom)
