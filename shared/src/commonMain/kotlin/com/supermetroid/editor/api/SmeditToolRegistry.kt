@@ -867,6 +867,7 @@ data class SmeditRoomTilesDetails(
     val tilesetPaletteId: String,
     val hasLayer2: Boolean,
     val tiles: List<SmeditRoomTileDetails>,
+    val reusableLibraryBackground: Boolean = false,
 )
 
 @Serializable
@@ -1608,7 +1609,7 @@ class SmeditToolRegistry(private val access: SmeditWorkspaceAccess) {
         ),
         SmeditToolDefinition(
             name = "create_room",
-            description = "Stage creation of one blank project-owned room for approval. Placement must be an explicitly empty room/minimap footprint. The new room has a durable project identity, an empty editable layout with embedded Layer 2, default None FX, blue initial scrolls, automatic pause-map outline tiles, and no objects, enemies, doors, or save station.",
+            description = "Stage a project-owned room for approval. Omit both map coordinates to find empty space. One screen is 16x16 blocks. Seed terrain and embedded L2 with regions, or reuse a library_background from a matching tileset instead of embedded L2. Default None FX, blue scrolls, automatic map outline, no objects, enemies or doors.",
             inputSchema = objectSchema(
                 properties = mapOf(
                     "name" to stringSchema("New room display name; SMEDIT derives a unique handle."),
@@ -1617,9 +1618,11 @@ class SmeditToolRegistry(private val access: SmeditWorkspaceAccess) {
                     "map_y" to integerSchema("Top room-coordinate row on the engine-safe 31-row area map.", 0, 30),
                     "width" to integerSchema("Room width in screens.", 1, 16),
                     "height" to integerSchema("Room height in screens.", 1, 16),
-                    "tileset" to integerSchema("Initial tileset id.", 0, 28),
+                    "tileset" to integerSchema("Initial tileset id. Match the donor for the same graphics.", 0, 28),
+                    "library_background" to roomLibraryBackgroundSchema(),
+                    "regions" to roomRegionsSchema(),
                 ),
-                required = listOf("name", "area", "map_x", "map_y", "width", "height", "tileset"),
+                required = listOf("name", "area", "width", "height", "tileset"),
             ),
             effect = SmeditToolEffect.MUTATION,
         ),
@@ -2028,15 +2031,17 @@ class SmeditToolRegistry(private val access: SmeditWorkspaceAccess) {
         ),
         SmeditToolDefinition(
             name = "set_room_tiles",
-            description = "Stage exact room block changes for explicit approval. For a lossless donor-tile copy from inspect_room_tiles, send x, y, layer, block_word, and optional bts; omit metatile_id, block_type, h_flip, and v_flip. Matching redundant decoded fields are accepted, but conflicting values are rejected with the exact edit index. For component edits, omit block_word and supply only the components to change; all other components are preserved. all_states edits every distinct layout resource; single_state safely forks a shared layout before editing it. This changes room layout blocks, not the globally shared tileset metatile definition. ASM-source-owned layouts are rejected until source-backed tile writes are available.",
+            description = "Stage room blocks for approval. Choose regions for copy, tile and fill, tile_edits for individual blocks, or library_background to reuse a matching library program while keeping the current motion and embedded plane. For a lossless donor-tile copy from inspect_room_tiles, send x, y, layer, block_word, and optional bts; omit metatile_id, block_type, h_flip, and v_flip. Matching redundant decoded fields are accepted, but conflicting values are rejected with the exact edit index. For component edits, omit block_word and supply only the components to change; all other components are preserved. all_states edits every distinct layout resource; single_state safely forks a shared layout before editing it. This changes room layout blocks, not the globally shared tileset metatile definition. ASM-source-owned layouts are rejected until source-backed tile writes are available.",
             inputSchema = objectSchema(
                 properties = mapOf(
                     "room_id" to stringSchema("Target room id in hexadecimal."),
                     "state_scope" to enumSchema("Whether to edit every state or exactly one state.", listOf("all_states", "single_state")),
                     "state_id" to stringSchema("Stable state id; required for single_state."),
                     "tile_edits" to roomTileEditsSchema(),
+                    "library_background" to roomLibraryBackgroundSchema(),
+                    "regions" to roomRegionsSchema(),
                 ),
-                required = listOf("room_id", "state_scope", "tile_edits"),
+                required = listOf("room_id", "state_scope"),
             ),
             effect = SmeditToolEffect.MUTATION,
         ),
@@ -2711,6 +2716,35 @@ class SmeditToolRegistry(private val access: SmeditWorkspaceAccess) {
                 put("required", JsonArray(listOf("x", "y").map(::JsonPrimitive)))
                 put("additionalProperties", false)
             })
+        }
+
+        private fun roomLibraryBackgroundSchema() = objectSchema(mapOf(
+            "room_id" to stringSchema("Donor hex room with reusable library background. Check inspect_room_tiles first."),
+            "state_id" to stringSchema("Stable donor state ID."),
+        ), listOf("room_id", "state_id"))
+
+        private fun roomRegionsSchema() = buildJsonObject {
+            put("type", "array")
+            put("minItems", 1)
+            put("maxItems", 32)
+            put("description", "Ordered rectangles in zero-based blocks. Last write wins. Donors are frozen before any writes. Up to 65536 block-layer writes. L1 includes collision and BTS unless graphics_only. L2 is embedded only. No objects or door connections.")
+            put("items", objectSchema(mapOf(
+                "op" to enumSchema("Copy once, tile a repeating rectangle or fill with a word.", listOf("copy", "tile", "fill")),
+                "layers" to enumSchema("Layers to edit.", listOf("l1", "l2", "both")),
+                "x" to integerSchema("Destination left.", 0, 255),
+                "y" to integerSchema("Destination top.", 0, 255),
+                "width" to integerSchema("Destination block count across.", 1, 256),
+                "height" to integerSchema("Destination block count down.", 1, 256),
+                "source_room_id" to stringSchema("Copy/tile donor hex room ID."),
+                "source_state_id" to stringSchema("Copy/tile stable donor state ID."),
+                "source_x" to integerSchema("Copy/tile donor left.", 0, 255),
+                "source_y" to integerSchema("Copy/tile donor top.", 0, 255),
+                "source_width" to integerSchema("Tile only. Repeat this many blocks horizontally.", 1, 256),
+                "source_height" to integerSchema("Tile only. Repeat this many blocks vertically.", 1, 256),
+                "graphics_only" to booleanSchema("Copy/tile while preserving L1 collision and BTS."),
+                "block_word" to integerSchema("Fill only. Exact block word.", 0, 65535),
+                "bts" to integerSchema("L1 fill only. Omit to preserve current BTS.", 0, 255),
+            ), listOf("op", "layers", "x", "y", "width", "height")))
         }
 
         private fun roomTileEditsSchema() = buildJsonObject {

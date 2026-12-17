@@ -77,14 +77,15 @@ start disabled. Changes to existing project modules enter the shared draft.
 
 Approval-backed mutations include:
 
-- blank room creation and cloning one explicit effective room state;
-- room-state scalar fields, conditions, add/duplicate/delete, and ordering;
-- room music and FX;
+- blank or seeded rooms, suggested map placement and cloning one explicit state
+- [rectangle fill, copy and repeat](semantic_safety.md#room-tile-regions) across rooms and library background reuse
+- room-state scalar fields, conditions, add/duplicate/delete, and ordering
+- room music and FX
 - item, generic object, enemy/GFX, initial-scroll, scroll-trigger, tile, and
-  existing DoorDef field changes;
-- palette and patch configuration; and
+  existing DoorDef field changes
+- palette and patch configuration
 - music track clone/rename/replace, note/command edits, and shared instrument
-  bank edits.
+  bank edits
 
 Room IDs and other recognized references in assistant replies become navigation
 links when the matching editor surface is available.

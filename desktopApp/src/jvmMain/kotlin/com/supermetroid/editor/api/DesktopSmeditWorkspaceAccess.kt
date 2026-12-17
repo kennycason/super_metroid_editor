@@ -25,6 +25,7 @@ import com.supermetroid.editor.rom.TileGraphics
 import com.supermetroid.editor.rom.baseSourceStateIndex
 import com.supermetroid.editor.rom.displaySummary
 import com.supermetroid.editor.rom.embeddedLayer2StartOffset
+import com.supermetroid.editor.rom.readEditableLibraryBackground
 import com.supermetroid.editor.rom.emptyDefaultFxEntry
 import com.supermetroid.editor.rom.ensureStateManifest
 import com.supermetroid.editor.rom.withFxChange
@@ -735,7 +736,7 @@ internal class DesktopSmeditWorkspaceAccess(
                 xraySpecialCasingPointer = sourceFields["xraySpecialCasingPtr"],
                 mainAsmPointer = sourceFields["mainAsmPtr"],
                 plmSetPointer = sourceFields["plmSetPtr"],
-                backgroundPointer = sourceFields["bgDataPtr"],
+                backgroundPointer = state.libraryBackgroundPointer ?: sourceFields["bgDataPtr"],
                 setupAsmPointer = sourceFields["setupAsmPtr"],
                 fxEntries = effectiveEntries.map { entry -> fxDetails(entry, synthesizedDefault && entry.isDefault) },
             )
@@ -1375,6 +1376,7 @@ internal class DesktopSmeditWorkspaceAccess(
         val tileset: Int,
         val data: ByteArray,
         val layer2Start: Int?,
+        val reusableLibraryBackground: Boolean,
         val graphics: TileGraphics,
     )
 
@@ -1516,6 +1518,8 @@ internal class DesktopSmeditWorkspaceAccess(
             tileset = tileset,
             data = data,
             layer2Start = layer2Start,
+            reusableLibraryBackground = state.libraryBackgroundEdits == null &&
+                stateDetails.backgroundPointer?.takeIf { it != 0 }?.let(currentParser::readEditableLibraryBackground) != null,
             graphics = graphics,
         )
     }
@@ -1532,6 +1536,7 @@ internal class DesktopSmeditWorkspaceAccess(
         tileset = tileset,
         tilesetPaletteId = "tileset:$tileset",
         hasLayer2 = layer2Start != null,
+        reusableLibraryBackground = reusableLibraryBackground,
         tiles = tiles,
     )
 

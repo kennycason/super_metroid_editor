@@ -41,6 +41,8 @@ import com.supermetroid.editor.ui.findAvailableRoomMapPosition
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertContains
+import kotlin.test.assertFails
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
@@ -2176,6 +2178,163 @@ class SmeditMutationControllerTest {
         val shared = sharedController.plan("edit_room_door", doorEditArguments(distanceFromDoor = 0x9000))
         assertEquals("shared_door_requires_independent", shared.errorCode())
         assertTrue(sharedEditor.project.rooms.isEmpty())
+    }
+
+    @Test
+    fun `cross room copy checks the donor at approval and redo and preserves collision on request`() {
+        val source = TestRomHelper.requireRomParser()
+        val editor = editor().apply { installDetachedAiPlanningProject(SmEditProject(romPath = "test.sfc")) }
+        val donor = editor.createNewRoom(com.supermetroid.editor.ui.NewRoomCreationRequest("Donor", false,
+            area = 0, mapX = 4, mapY = 4, width = 1, height = 1, tileset = 6), source)
+        val target = editor.createNewRoom(com.supermetroid.editor.ui.NewRoomCreationRequest("Target", false,
+            area = 0, mapX = 5, mapY = 4, width = 1, height = 1, tileset = 6), source)
+        val parser = editor.prepareWorkspaceParser(source)
+        val workspace = DesktopSmeditWorkspaceAccess(editor, AsmWorkspaceState(), { parser }, { parser.roomCatalog.rooms }, { null })
+        val controller = DesktopSmeditMutationController(editor, workspace, parser = { parser })
+        fun load(id: Int) = editor.loadRoom(id, parser, requireNotNull(parser.readRoomHeader(id)))
+        load(donor.previewRoomId)
+        fun paint(value: Int) = editor.applyBulkEdits("Donor", listOf(
+            TileEdit(1, 0, editor.readBlockWord(1, 0), value, 0, 19),
+            TileEdit(1, 0, editor.readLayer2BlockWord(1, 0), value and 255, layer = 2)))
+        paint(0x8111)
+        fun plan() = controller.plan("set_room_tiles", kotlinx.serialization.json.Json.parseToJsonElement("""
+            {"room_id":"${target.previewRoomId.toString(16)}","state_scope":"all_states","regions":[
+            {"op":"tile","layers":"both","x":2,"y":2,"width":5,"height":1,"graphics_only":true,
+             "source_room_id":"${donor.previewRoomId.toString(16)}","source_state_id":"state-1",
+             "source_x":1,"source_y":0,"source_width":2,"source_height":1}]}
+        """).jsonObject).let { requireNotNull(it.plan) { it.result.output.toString() }.id }
+        val first = plan()
+        paint(0x8112)
+        assertContains(assertFails { controller.approve(first) }.message.orEmpty(), "source layout changed")
+        controller.reject(first)
+        load(target.previewRoomId)
+        val original = editor.readBlockWord(6, 2)
+        assertEquals(0, editor.readLayer2BlockWord(6, 2))
+        controller.approve(plan())
+        assertEquals((original and 0xF000) or 0x112, editor.readBlockWord(6, 2))
+        assertEquals(0, editor.readBts(6, 2))
+        assertEquals(0x12, editor.readLayer2BlockWord(6, 2))
+        controller.undo()
+        assertEquals(original, editor.readBlockWord(6, 2))
+        load(donor.previewRoomId)
+        paint(0x8113)
+        assertFails { controller.redo() }
+        load(target.previewRoomId)
+        assertEquals(original, editor.readBlockWord(6, 2))
+    }
+
+    @Test
+    fun `ordered region fills and overlapping copies use a frozen donor and one undo`() {
+        val editor = editor()
+        val parser = RomParser(roomTileTestRom())
+        val controller = DesktopSmeditMutationController(editor, FakeWorkspace(), parser = { parser })
+        fun plan(body: String) = controller.plan("set_room_tiles", kotlinx.serialization.json.Json.parseToJsonElement(
+            """{"room_id":"91F8","state_scope":"all_states","regions":[$body]}""").jsonObject)
+        val first = plan("""{"op":"fill","layers":"l1","x":0,"y":0,"width":2,"height":16,"block_word":32784,"bts":33}""")
+        controller.approve(requireNotNull(first.plan) { first.result.output.toString() }.id)
+        val copy = """{"op":"copy","layers":"l1","x":1,"y":0,"width":14,"height":16,"source_room_id":"91F8","source_state_id":"state-1","source_x":0,"source_y":0}"""
+        val second = plan(copy + """,{"op":"fill","layers":"l1","x":1,"y":0,"width":1,"height":1,"block_word":32785}""")
+        fun data() = editor.project.rooms.getValue("91F8").let { editor.effectiveLevelDataForAi(it, it.states.first(), parser)!! }
+        assertEquals(0x8003, levelWord(data(), 2, 0))
+        controller.approve(requireNotNull(second.plan) { second.result.output.toString() }.id)
+        assertEquals(0x8011, levelWord(data(), 1, 0))
+        assertEquals(0x8010, levelWord(data(), 2, 0))
+        assertEquals(33, levelBts(data(), 2, 0))
+        assertEquals(0x8003, levelWord(data(), 3, 0))
+        controller.undo()
+        assertEquals(0x8003, levelWord(data(), 2, 0))
+        controller.redo()
+        assertEquals(0x8010, levelWord(data(), 2, 0))
+        assertEquals("invalid_region", plan(copy.replace("14", "16")).errorCode())
+        assertEquals("invalid_region", plan(copy.replace("l1", "both")).errorCode())
+        assertEquals("invalid_region", plan(copy.replace("14", "-1")).errorCode())
+        assertEquals("invalid_region", plan(copy.replace("source_x", "wrong_x")).errorCode())
+        val orphan = """{"op":"fill","layers":"l1","x":0,"y":0,"width":1,"height":1,"block_word":36864,"bts":127}"""
+        assertEquals("invalid_region", plan(orphan).errorCode())
+    }
+
+    @Test
+    fun `create a five screen square with tiled donor layers and a floor in one approval`() {
+        val source = TestRomHelper.requireRomParser()
+        val editor = editor().also { it.installDetachedAiPlanningProject(SmEditProject(romPath = "test.sfc")) }
+        val donor = source.roomCatalog.rooms.first { info ->
+            val state = source.parseRoomStatesWithData(info.getRoomIdAsInt()).firstOrNull() ?: return@first false
+            val header = source.readRoomHeader(info.getRoomIdAsInt()) ?: return@first false
+            com.supermetroid.editor.rom.embeddedLayer2StartOffset(source.decompressLZ2(state.levelDataPtr),
+                header.width * header.height * 256) != null
+        }.getRoomIdAsInt().toString(16)
+        var current = source
+        val controller = DesktopSmeditMutationController(editor, FakeWorkspace(),
+            workspaceRebuilt = { current = it }, parser = { current })
+        val staged = controller.plan("create_room", kotlinx.serialization.json.Json.parseToJsonElement("""
+            {"name":"Brinstar demo","area":1,"width":5,"height":5,"tileset":0,
+             "regions":[{"op":"tile","layers":"both","x":0,"y":0,"width":80,"height":80,
+                 "source_room_id":"$donor","source_state_id":"state-1","source_x":0,"source_y":0,
+                 "source_width":16,"source_height":16,"graphics_only":true},
+                 {"op":"fill","layers":"l1","x":0,"y":79,"width":80,"height":1,"block_word":32781,"bts":0}]}
+        """).jsonObject)
+        assertTrue(editor.project.newRooms.isEmpty())
+        controller.approve(requireNotNull(staged.plan) { staged.result.output.toString() }.id)
+        val room = editor.project.newRooms.single()
+        val data = java.util.Base64.getDecoder().decode(room.initialState.levelDataBase64)
+        fun word(x: Int, y: Int, layer: Int) = com.supermetroid.editor.ui.levelWordAt(data, x, y, layer, 80, 80)
+        assertNotNull(word(0, 0, 2))
+        assertEquals(word(0, 0, 2), word(64, 64, 2))
+        assertEquals(word(2, 2, 1), word(66, 66, 1))
+        assertEquals(32781, word(79, 79, 1))
+        controller.undo()
+        assertTrue(editor.project.newRooms.isEmpty())
+        controller.redo()
+        assertEquals(room.id, editor.project.newRooms.single().id)
+    }
+
+    @Test
+    fun `inspect and reuse an existing library background without overwriting embedded tiles`() {
+        val source = TestRomHelper.requireRomParser()
+        val donor = source.parseRoomStatesWithData(0x92FD).first()
+        val editor = editor().apply { installDetachedAiPlanningProject(SmEditProject(romPath = "test.sfc")) }
+        val target = editor.createNewRoom(com.supermetroid.editor.ui.NewRoomCreationRequest("Target", false,
+            area = 0, mapX = 4, mapY = 4, width = 1, height = 1, tileset = donor.tileset), source)
+        val parser = editor.prepareWorkspaceParser(source)
+        val id = target.previewRoomId
+        val workspace = DesktopSmeditWorkspaceAccess(editor, AsmWorkspaceState(), { parser }, { parser.roomCatalog.rooms }, { null })
+        val controller = DesktopSmeditMutationController(editor, workspace, parser = { parser })
+        fun inspect(room: Int) = assertNotNull(workspace.roomTiles(room, "state-1", listOf(SmeditRoomTileCoordinate(0, 0))))
+        assertTrue(inspect(0x92FD).reusableLibraryBackground)
+        assertFalse(inspect(0x92FD).hasLayer2)
+        val before = inspect(id)
+        assertTrue(before.hasLayer2)
+        val plan = controller.plan("set_room_tiles", kotlinx.serialization.json.Json.parseToJsonElement("""
+            {"room_id":"${id.toString(16)}","state_scope":"single_state","state_id":"state-1",
+             "library_background":{"room_id":"92FD","state_id":"state-1"}}
+        """).jsonObject)
+        fun pointer() = workspace.room(id)?.states?.single()?.backgroundPointer
+        assertEquals(0, pointer())
+        controller.approve(requireNotNull(plan.plan) { plan.result.output.toString() }.id)
+        assertEquals(donor.bgDataPtr, pointer())
+        assertEquals(before.copy(reusableLibraryBackground = true), inspect(id))
+        controller.undo()
+        assertEquals(0, pointer())
+        controller.redo()
+        assertEquals(donor.bgDataPtr, pointer())
+    }
+
+    @Test
+    fun `create a Brinstar room seeded with the Parlor library background and motion`() {
+        val source = TestRomHelper.requireRomParser()
+        val state = source.parseRoomStatesWithData(0x92FD).first()
+        val editor = editor().also { it.installDetachedAiPlanningProject(SmEditProject(romPath = "test.sfc")) }
+        val controller = DesktopSmeditMutationController(editor, FakeWorkspace(), parser = { source })
+        val staged = controller.plan("create_room", kotlinx.serialization.json.Json.parseToJsonElement("""
+           {"name":"Parlor demo","area":1,"width":5,"height":5,"tileset":${state.tileset},
+            "library_background":{"room_id":"92FD","state_id":"state-1"},
+            "regions":[{"op":"fill","layers":"l1","x":0,"y":79,"width":80,"height":1,"block_word":32781,"bts":0}]}
+        """).jsonObject)
+        controller.approve(requireNotNull(staged.plan) { "BG ${state.bgDataPtr}: ${staged.result.output}" }.id)
+        val seed = editor.project.newRooms.single().initialState
+        assertEquals(state.bgDataPtr, seed.bgDataPtr)
+        assertEquals(state.bgScrolling, seed.bgScrolling)
+        assertEquals(state.tileset, seed.tileset)
     }
 
     @Test
