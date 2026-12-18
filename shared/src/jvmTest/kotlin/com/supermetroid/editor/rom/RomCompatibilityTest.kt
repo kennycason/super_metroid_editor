@@ -171,7 +171,7 @@ class RomCompatibilityTest {
     }
 
     @Test
-    fun `map renderer uses collision fallback for placeholder metatiles`() {
+    fun `map renderer draws relocated placeholder artwork and flags it for inspection`() {
         val rom = syntheticRom(0x400000)
         writeCandidateRoomHeaderWithExpandedLevelData(rom)
         writeRelocatedTilesetTable(rom)
@@ -182,7 +182,7 @@ class RomCompatibilityTest {
         writeDecompressionPointerReference(rom, 0x1020, creTileTableSnes)
         val parser = RomParser(rom)
         val room = syntheticRoom(area = 1, tileset = 0)
-        val levelData = singleScreenLevelData(firstBlockWord = 0x8000)
+        val levelData = singleScreenLevelData(0x8000)
 
         val render = requireNotNull(
             MapRenderer(parser).renderRoomFromLevelData(
@@ -193,17 +193,26 @@ class RomCompatibilityTest {
             )
         )
 
-        assertEquals(0xFF4A6848.toInt(), render.pixels[0])
+        for (y in 0 until 16) for (x in 0 until 16) {
+            val onCross = x % 8 == y % 8 || x % 8 == 7 - y % 8
+            val expected = if (onCross) 0xFFFF0000.toInt() else RomConstants.ROM_BG_COLOR
+            assertEquals(expected, render.pixels[y * render.width + x], "Placeholder pixel ($x,$y)")
+        }
+        assertEquals(8, render.blockTypes[0])
+        assertTrue(render.terrainWarnings.any {
+            it.x == 0 && it.y == 0 && it.layer == 1 && it.kind == TerrainWarningKind.PLACEHOLDER_TILE
+        })
     }
 
     @Test
-    fun `map renderer uses collision fallback for transparent metatiles`() {
+    fun `map renderer preserves defined transparent art and uses collision fallback for undefined tiles`() {
         val rom = syntheticRom(0x400000)
         writeCandidateRoomHeaderWithExpandedLevelData(rom)
         writeRelocatedTilesetTable(rom, blankGfx = true)
         val parser = RomParser(rom)
         val room = syntheticRoom(area = 1, tileset = 0)
-        val levelData = singleScreenLevelData(firstBlockWord = 0x8100)
+        // The relocated table defines one variable metatile ($100). Both blocks have solid collision.
+        val levelData = singleScreenLevelData(0x8100, 0x8101)
 
         val render = requireNotNull(
             MapRenderer(parser).renderRoomFromLevelData(
@@ -214,7 +223,13 @@ class RomCompatibilityTest {
             )
         )
 
-        assertEquals(0xFF4A6848.toInt(), render.pixels[0])
+        for (y in 0 until 16) for (x in 0 until 16) {
+            val pixel = y * render.width + x
+            assertEquals(RomConstants.ROM_BG_COLOR, render.pixels[pixel], "Transparent pixel ($x,$y)")
+            assertEquals(0xFF4A6848.toInt(), render.pixels[pixel + 16], "Brinstar fallback pixel ($x,$y)")
+        }
+        assertEquals(8, render.blockTypes[0])
+        assertEquals(8, render.blockTypes[1])
     }
 
     @Test
@@ -530,6 +545,14 @@ class RomCompatibilityTest {
         for (row in 0 until 8) {
             gfx[row * 2] = 0xFF.toByte()
         }
+        if (placeholderFirstMetatile) {
+            // Tile $3FF occupies the last 32 bytes. Draw a red X on transparent pixels in plane 0.
+            val start = gfx.size - TileGraphics.BYTES_PER_TILE
+            gfx.fill(0, fromIndex = start)
+            for (row in 0 until 8) {
+                gfx[start + row * 2] = ((0x80 ushr row) or (1 shl row)).toByte()
+            }
+        }
         writeBytesAtSnes(rom, gfxSnes, lz5Direct(gfx))
     }
 
@@ -602,12 +625,12 @@ class RomCompatibilityTest {
             enemySetPtr = 0,
         )
 
-    private fun singleScreenLevelData(firstBlockWord: Int): ByteArray {
+    private fun singleScreenLevelData(vararg blockWords: Int): ByteArray {
         val totalBlocks = 16 * 16
         val layer1Size = totalBlocks * 2
         val data = ByteArray(2 + layer1Size + totalBlocks)
         write16(data, 0, layer1Size)
-        write16(data, 2, firstBlockWord)
+        blockWords.forEachIndexed { index, word -> write16(data, 2 + index * 2, word) }
         return data
     }
 

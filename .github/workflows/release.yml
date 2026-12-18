@@ -129,7 +129,8 @@ jobs:
         timeout-minutes: 45
         # Run once and preserve the exact failure report. A second complete Windows
         # run takes another 20-25 minutes and cannot reliably fit this step's timeout.
-        run: ./gradlew :shared:jvmTest :desktopApp:jvmTest --console=plain
+        # Report both suites in one attempt so a shared failure cannot hide a desktop failure.
+        run: ./gradlew :shared:jvmTest :desktopApp:jvmTest --continue --console=plain
         shell: bash
         env:
           JAVA_TOOL_OPTIONS: -Djava.awt.headless=true

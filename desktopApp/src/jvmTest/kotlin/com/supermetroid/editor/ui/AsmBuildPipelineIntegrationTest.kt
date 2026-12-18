@@ -17,6 +17,8 @@ import com.supermetroid.editor.asm.RoomAsmSourceKind
 import com.supermetroid.editor.asm.RoomAsmSourceRequest
 import com.supermetroid.editor.asm.authoredMacroBody
 import kotlinx.coroutines.runBlocking
+import com.supermetroid.editor.data.CameraMode
+import com.supermetroid.editor.data.DoorCameraSetup
 import com.supermetroid.editor.data.PlmChange
 import com.supermetroid.editor.data.ItemStateScope
 import com.supermetroid.editor.data.ProjectRoomStateConditionKind
@@ -1462,14 +1464,24 @@ class AsmBuildPipelineIntegrationTest {
         assertTrue(editor.undo(), editor.statusMessage)
         assertContentEquals(built.resultRom, assertNotNull(build(), logs.joinToString("\n")).resultRom)
         editor.loadRoom(0x91F8, parser, parser.readRoomHeader(0x91F8)!!)
-        editor.addProjectRoomDoor(0x91F8, 0x91F8, 0, 0, 0, parser)
+        val newIndex = editor.addProjectRoomDoor(0x91F8, 0x91F8, 0, 0, 0, parser)
         assertEquals(2, editor.doorEntries.size, editor.statusMessage)
+        // The shared door on this screen owns custom arrival ASM. Automatic cannot copy its camera.
+        assertNull(build())
+        assertTrue(logs.any { "uses custom arrival code" in it }, logs.joinToString("\n"))
+        val addedDoor = editor.doorEntries[newIndex]
+        assertTrue(editor.setDoorCamera(newIndex, addedDoor, DoorCameraSetup(CameraMode.PRESERVE), parser))
         val grown = RomParser(assertNotNull(build(), logs.joinToString("\n")).resultRom)
         val relocatedList = grown.readRoomHeader(0x91F8)!!.doorOut
         assertNotEquals(0x8060, relocatedList)
-        assertEquals(0x8000, grown.parseDoorList(relocatedList).first().doorDefPtr)
+        val grownDoors = grown.parseDoorList(relocatedList)
+        assertEquals(0x8000, grownDoors.first().doorDefPtr)
+        val grownSymbols = AsmBuildArtifactRepository().load(fixture.projectFile.path)!!.symbols.labels
+        assertEquals(grownSymbols.getValue("SmeditArrival_91F8_Door_0_Entry") and 65535, grownDoors.first().entryCode)
+        assertEquals(addedDoor.entryCode, grownDoors[newIndex].entryCode)
         assertEquals(0x8060, grown.readRoomHeader(0x9879)!!.doorOut)
         assertEquals(0x1234, grown.parseDoorEntry(0x8060, 0)!!.distFromDoor)
+        assertTrue(editor.undo(), editor.statusMessage) // camera override
         assertTrue(editor.undo(), editor.statusMessage)
         assertContentEquals(built.resultRom, assertNotNull(build(), logs.joinToString("\n")).resultRom)
         editor.loadRoom(0x9879, parser, parser.readRoomHeader(0x9879)!!)

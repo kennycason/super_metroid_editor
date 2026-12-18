@@ -148,6 +148,12 @@ class RomWritePlanIntegrationTest {
             ).build()
 
             assertNotNull(preview, logs.joinToString("\n"))
+            // The v1.0 IPS sends this Landing Site door to the Frog save room without an arrival routine.
+            val built = RomParser(preview.resultRom)
+            val landingSite = assertNotNull(built.readRoomHeader(0x91F8))
+            val entrance = built.parseDoorList(landingSite.doorOut).single { it.doorDefPtr == 0x892E }
+            assertEquals(0xB167, entrance.destRoomPtr)
+            assertEquals(0, entrance.entryCode)
             assertFalse(tempDir.listFiles().orEmpty().any { it != tempRom }, "A non-writing build created an output file")
             val comparison = AsmRomPreview.create(
                 preview.loadedRom,

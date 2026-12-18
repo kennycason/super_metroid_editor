@@ -42,7 +42,7 @@ jobs:
           ./gradlew --console=plain --continue -x :desktopApp:copyAsarToAppResources -x :desktopApp:copyLibretroToAppResources -x :buildLibretroCore \
             :cli:jvmTest :smedit-service:jvmTest \
             :shared:jvmTest --tests '*.ProjectRoomStatesTest' --tests '*.RomWritePlanTest' --tests '*.SmeditBuildServiceTest' \
-            --tests '*.RomSegmentAllocationTest' --tests '*.RomFreeSpaceAllocatorTest' \
+            --tests '*.RomSegmentAllocationTest' --tests '*.RomFreeSpaceAllocatorTest' --tests '*.RomCompatibilityTest' \
             :desktopApp:jvmTest --tests '*.AsmEditorViewportTest' --tests '*.AsmSourceEditPageTest' \
             --tests '*.AsmSourcePresentationTest' --tests '*.AsmIntegrationContractTest' \
             --tests '*.TileBuildInspectionTest' --tests '*.RoomResourceInspectionTest' --tests '*.RoomArrivalPreviewTest' \
