@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -548,7 +550,7 @@ private fun LongBeamConfig(patch: SmPatch, editor: EditorState, modifier: Modifi
     Column(modifier.verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         PatchIntegerField(
             "Start (px)", settings.startingPixels, LongBeamPatch.MIN_RANGE, LongBeamPatch.MAX_RANGE,
-            inputWidth = COMPACT_NUMBER_FIELD_WIDTH, showLimits = false,
+            minWidth = COMPACT_NUMBER_FIELD_WIDTH, showLimits = false,
         ) { editor.setPatchConfigData(patch.id, LongBeamPatch.RANGE_PIXELS, it) }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             for (mode in LongBeamPatch.Mode.entries) {
@@ -589,7 +591,7 @@ private fun LongBeamConfig(patch: SmPatch, editor: EditorState, modifier: Modifi
                     PatchIntegerField(
                         if (settings.mode == LongBeamPatch.Mode.FIXED) "Range (px)" else "Bonus (+px)",
                         upgrade.pixels, LongBeamPatch.MIN_RANGE, LongBeamPatch.MAX_RANGE,
-                        inputWidth = COMPACT_NUMBER_FIELD_WIDTH, showLimits = false,
+                        minWidth = COMPACT_NUMBER_FIELD_WIDTH, showLimits = false,
                     ) { editor.setPatchConfigData(patch.id, slot.pixelsKey, it) }
                 }
             }
@@ -828,14 +830,15 @@ private fun PatchIntegerField(
     value: Int,
     minimum: Int,
     maximum: Int,
-    inputWidth: Dp = 224.dp,
+    minWidth: Dp = 224.dp,
     showLimits: Boolean = true,
     onChange: (Int) -> Unit,
 ) {
     Column {
         Text(if (showLimits) "$label ($minimum–$maximum)" else label,
             fontSize = LocalEditorTheme.current.fontSize.value.body, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        EditableNumberField(label, value, minimum..maximum, modifier = Modifier.width(inputWidth), onValueChange = onChange)
+        EditableNumberField(label, value, minimum..maximum,
+            modifier = Modifier.widthIn(min = minWidth).width(IntrinsicSize.Max), onValueChange = onChange)
     }
 }
 

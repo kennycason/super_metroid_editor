@@ -188,7 +188,9 @@ class PatchNumberInputTest {
         val bounds = input.boundsInRoot
         val layouts = mutableListOf<TextLayoutResult>()
         assertTrue(input.config[SemanticsActions.GetTextLayoutResult].action!!.invoke(layouts))
-        assertTrue(layouts.single().getLineRight(0) <= bounds.width, "The value in $label must be visible")
+        val textWidth = layouts.single().getLineRight(0)
+        assertTrue(textWidth <= bounds.width,
+            "$label needs ${textWidth}px for '${number(label)}' but has ${bounds.width}px")
         var right = bounds.right
         for (base in NumberRadix.entries) {
             val button = described("$label ${base.name}").boundsInRoot

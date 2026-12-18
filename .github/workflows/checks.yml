@@ -44,6 +44,7 @@ jobs:
             :shared:jvmTest --tests '*.ProjectRoomStatesTest' --tests '*.RomWritePlanTest' --tests '*.SmeditBuildServiceTest' \
             --tests '*.RomSegmentAllocationTest' --tests '*.RomFreeSpaceAllocatorTest' --tests '*.RomCompatibilityTest' \
             :desktopApp:jvmTest --tests '*.AsmEditorViewportTest' --tests '*.AsmSourceEditPageTest' \
+            --tests '*.PatchNumberInputTest' \
             --tests '*.AsmSourcePresentationTest' --tests '*.AsmIntegrationContractTest' \
             --tests '*.TileBuildInspectionTest' --tests '*.RoomResourceInspectionTest' --tests '*.RoomArrivalPreviewTest' \
             --tests '*.DoorArrivalMonitorTest' --tests '*.RoomDoorEditingTest' --tests '*.AsmRomPreviewTest' \
