@@ -129,6 +129,16 @@ tasks.register<JavaExec>("generateAsmContext") {
     args(rootProject.file("tools/asm-context.json").absolutePath)
 }
 
+tasks.register<JavaExec>("extractVanillaTileDefaults") {
+    group = "development"
+    description = "Extract tile collision defaults from the clean SMEDIT_TEST_ROM fixture"
+    dependsOn("jvmTestClasses")
+    classpath = regularJvmTest.get().classpath
+    mainClass.set("com.supermetroid.editor.ui.ExtractVanillaTileDefaults")
+    systemProperty("smedit.repositoryRoot", rootProject.projectDir.absolutePath)
+    args(project.file("src/jvmMain/resources/vanilla_tile_defaults.tsv").absolutePath)
+}
+
 val asmFastProofSuites = listOf(
     "com.supermetroid.editor.asm.AsmIntegrationContractTest",
     "com.supermetroid.editor.asm.AsmRoomPropertiesSourceTest",

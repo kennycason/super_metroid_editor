@@ -80,27 +80,27 @@ internal data class LoadedRoomState(
     val plms: List<RomParser.PlmEntry>,
     val enemies: List<RomParser.EnemyEntry>,
 ) {
-    fun mergedPresets(previous: Map<Int, Int>): Map<Int, Int> {
-        // Build metatile → block type presets by scanning room data
-        val typeCounts = mutableMapOf<Int, MutableMap<Int, Int>>()
+    fun mergedTileDefaults(previous: Map<Int, TileDefault>): Map<Int, TileDefault> {
+        val typeCounts = mutableMapOf<Int, MutableMap<TileDefault, Int>>()
         for (y in 0 until height * 16) {
             for (x in 0 until width * 16) {
                 val word = levelWordAt(level, x, y, 1, width * 16, height * 16) ?: continue
                 val meta = word and 0x3FF
                 val bt = (word shr 12) and 0xF
                 if (bt != 0x0 && bt != 0x5 && bt != 0xD) {
-                    typeCounts.getOrPut(meta) { mutableMapOf() }.merge(bt, 1, Int::plus)
+                    val bts = levelBtsAt(level, x, y, width * 16) ?: continue
+                    typeCounts.getOrPut(meta) { mutableMapOf() }.merge(tileDefaultFromWord(word, bts), 1, Int::plus)
                 }
             }
         }
         val roomPresets = typeCounts.mapValues { (_, counts) ->
-            counts.maxByOrNull { it.value }?.key ?: 0x8
+            counts.maxByOrNull { it.value }?.key ?: TileDefault(0x8)
         }
         // Merge with existing presets: prefer non-Solid (non-0x8) types
         val merged = previous.toMutableMap()
         for ((meta, bt) in roomPresets) {
             val existing = merged[meta]
-            if (existing == null || (bt != 0x8 && existing == 0x8)) {
+            if (existing == null || (bt.blockType != 0x8 && existing.blockType == 0x8)) {
                 merged[meta] = bt
             }
         }

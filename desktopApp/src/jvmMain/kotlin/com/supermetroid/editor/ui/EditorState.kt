@@ -1102,9 +1102,17 @@ class EditorState(
     var tileGraphics: TileGraphics? = null
         private set
 
-    /** Metatile index → most common block type, learned from room data + user edits. */
-    var metatileBlockTypePresets: Map<Int, Int> = emptyMap()
-        private set
+    private val learnedTileDefaults = mutableMapOf<Int, Map<Int, TileDefault>>()
+
+    /** Type-only view for existing room consumers. Collision defaults are scoped to their tileset. */
+    val metatileBlockTypePresets: Map<Int, Int>
+        get() = learnedTileDefaults[currentTilesetId].orEmpty().mapValues { it.value.blockType }
+
+    private fun rememberTileProperties(word: Int, bts: Int) {
+        if (word ushr 12 == 0) return
+        learnedTileDefaults[currentTilesetId] = learnedTileDefaults[currentTilesetId].orEmpty() +
+            ((word and 0x3FF) to tileDefaultFromWord(word, bts))
+    }
 
     /** Working PLMs for the current room (includes edits). */
     private val _workingPlms = mutableListOf<RomParser.PlmEntry>()
@@ -4818,27 +4826,35 @@ class EditorState(
         editorSelectedMetatile = index
     }
 
-    /** Get the effective default for a metatile: project override > hardcoded > learned > air. */
+    /** Project override, vanilla observations, built-in functional tile, room observation, then air. */
     fun getEffectiveTileDefault(tilesetId: Int, metatileIndex: Int): TileDefault {
+        // Project overrides and learned observations are plain maps; keep Compose consumers current.
+        _editVersionState.value
         val projectOverride = project.getTileDefault(tilesetId, metatileIndex)
         if (projectOverride != null) return TileDefault(projectOverride.blockType, projectOverride.bts)
+        val vanilla = VanillaTileDefaults.get(tilesetId, metatileIndex)
+        if (vanilla != null) return vanilla.properties
         val hardcoded = TilesetDefaults.get(metatileIndex)
         if (hardcoded != null) return hardcoded
-        val learned = metatileBlockTypePresets[metatileIndex]
-        if (learned != null) return TileDefault(learned)
+        val learned = learnedTileDefaults[tilesetId]?.get(metatileIndex)
+        if (learned != null) return learned
         return TileDefault(0x0) // air by default (no assumption)
     }
 
     /** Set a project-level tile default override. */
     fun setTileDefault(tilesetId: Int, metatileIndex: Int, blockType: Int, bts: Int) {
+        if (project.getTileDefault(tilesetId, metatileIndex) == com.supermetroid.editor.data.TileDefaultOverride(blockType, bts)) return
         project.setTileDefault(tilesetId, metatileIndex, blockType, bts)
         dirty = true
+        editVersion++
     }
 
-    /** Remove a project-level tile default override (revert to hardcoded/learned). */
+    /** Restore the reference default after removing an explicit project override. */
     fun clearTileDefault(tilesetId: Int, metatileIndex: Int) {
+        if (!hasProjectOverride(tilesetId, metatileIndex)) return
         project.removeTileDefault(tilesetId, metatileIndex)
         dirty = true
+        editVersion++
     }
 
     /** Check if there's a project override for this metatile. */
@@ -7146,7 +7162,7 @@ class EditorState(
         hoverTileWord = 0
         scrollTargetBlockX = -1
         scrollTargetBlockY = -1
-        metatileBlockTypePresets = emptyMap()
+        learnedTileDefaults.clear()
         undoStack.clear()
         managedPlmUndo.clear()
         redoStack.clear()
@@ -7330,7 +7346,7 @@ class EditorState(
         workingBlocksWide = loaded.width * 16
         workingBlocksTall = loaded.height * 16
         if (!canEditEmbeddedLayer2()) activeRoomLayer = RoomEditLayer.LAYER1
-        if (entering) metatileBlockTypePresets = loaded.mergedPresets(metatileBlockTypePresets)
+        if (entering) learnedTileDefaults[currentTilesetId] = loaded.mergedTileDefaults(learnedTileDefaults[currentTilesetId].orEmpty())
 
         _originalScrolls = loaded.scrolls
         _workingScrolls = if (hasManagedInitialScrolls()) IntArray(0) else loaded.scrolls.copyOf()
@@ -9223,7 +9239,7 @@ class EditorState(
 
         if (hasManagedLayouts()) {
             val applied = pushEditOperation(EditOperation("Properties ($bx,$by)", listOf(TileEdit(bx, by, oldWord, newWord, oldBts, bts))))
-            if (applied && blockType != 0) metatileBlockTypePresets = metatileBlockTypePresets + (metatile to blockType)
+            if (applied) rememberTileProperties(newWord, bts)
             return
         }
 
@@ -9249,11 +9265,7 @@ class EditorState(
         undoVersion++
         dirty = true
         editVersion++
-        // Learn this metatile → block type mapping for future brush presets
-        if (blockType != 0x0) {
-            val meta = (readBlockWord(bx, by) and 0x3FF)
-            metatileBlockTypePresets = metatileBlockTypePresets + (meta to blockType)
-        }
+        rememberTileProperties(newWord, bts)
     }
 
     /** Set block type and BTS on every tile in the map selection as one undoable edit. */
@@ -9263,7 +9275,6 @@ class EditorState(
         if (!allowOrQueueLayoutEdit { setMapSelectionProperties(blockType, bts) }) return false
         val bounds = mapSelectionBounds() ?: return false
         val edits = mutableListOf<TileEdit>()
-        val editedMetatiles = mutableSetOf<Int>()
 
         for (by in bounds.minY..bounds.maxY) {
             for (bx in bounds.minX..bounds.maxX) {
@@ -9272,16 +9283,13 @@ class EditorState(
                 val newWord = (oldWord and 0x0FFF) or (blockType shl 12)
                 if (oldWord == newWord && oldBts == bts) continue
                 edits += TileEdit(bx, by, oldWord, newWord, oldBts, bts)
-                editedMetatiles += oldWord and 0x3FF
             }
         }
         if (edits.isEmpty()) return false
 
         edits.forEach { applyTileEdit(it, useNew = true) }
         pushEditOperation(EditOperation("Properties selection ${edits.size} tile(s)", edits))
-        if (blockType != 0x0) {
-            metatileBlockTypePresets = metatileBlockTypePresets + editedMetatiles.associateWith { blockType }
-        }
+        edits.forEach { rememberTileProperties(it.newBlockWord, it.newBts) }
         return true
     }
 
