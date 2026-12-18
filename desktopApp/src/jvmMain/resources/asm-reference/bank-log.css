@@ -1,0 +1,33 @@
+/* Paint the live log's text directly. Filtering the whole document makes
+   WebKit rasterize and resample the page during scrolling and window resizes. */
+html, iframe { filter: none !important; }
+html { color-scheme: light; }
+pre {
+    font: 14px/1.4 ui-monospace, "SFMono-Regular", Menlo, Consolas, "DejaVu Sans Mono", monospace;
+}
+
+/* The site's Toggle dark mode link flips this class on the root element. */
+html:not(.invertedColours) { color-scheme: dark; }
+html:not(.invertedColours),
+html:not(.invertedColours) body,
+html:not(.invertedColours) #header {
+    background-color: #181c20 !important;
+    color: #e0e5ea !important;
+}
+html:not(.invertedColours) a { color: #8dc6ff !important; }
+html:not(.invertedColours) .comment { color: #f4a39a !important; }
+html:not(.invertedColours) .opcode { color: #ffbf74 !important; }
+html:not(.invertedColours) .directive { color: #e3cf85 !important; }
+html:not(.invertedColours) .address_rom,
+html:not(.invertedColours) #body a { color: #92d5a5 !important; }
+html:not(.invertedColours) .address_ram { color: #85d5da !important; }
+html:not(.invertedColours) input, html:not(.invertedColours) button {
+    color: #e0e5ea;
+    background-color: #252b31;
+    border: 1px solid #697782;
+    border-radius: 3px;
+}
+html:not(.invertedColours) .tooltip { background-color: #303942 !important; }
+html:not(.invertedColours) .highlighted { background-color: #614b16 !important; }
+html:not(.invertedColours) .vertical_separator,
+html:not(.invertedColours) .horizontal_separator { background: #35404a !important; }

@@ -1,4 +1,5 @@
 import java.security.MessageDigest
+import org.jetbrains.compose.desktop.application.tasks.AbstractJPackageTask
 
 plugins {
     kotlin("multiplatform")
@@ -14,6 +15,23 @@ val hostOs = System.getProperty("os.name").lowercase()
 val hostArch = System.getProperty("os.arch").lowercase()
 val hostIsWindows = hostOs.contains("win")
 val hostIsArm64 = hostArch == "aarch64" || hostArch == "arm64"
+val javaFxVersion = "21.0.13.1"
+val javaFxPlatform = when {
+    hostOs.contains("mac") -> if (hostIsArm64) "mac-aarch64" else "mac"
+    hostIsWindows -> "win"
+    hostIsArm64 -> "linux-aarch64"
+    else -> "linux"
+}
+val javaFxModules by configurations.creating {
+    isCanBeConsumed = false
+    isTransitive = false
+}
+dependencies {
+    for (module in listOf("base", "graphics", "controls", "media", "swing", "web")) {
+        javaFxModules("org.openjfx:javafx-$module:$javaFxVersion:$javaFxPlatform")
+    }
+}
+val bankLogJvmModules = "--add-modules=javafx.swing,javafx.web"
 val appResourcePlatformDir = when {
     hostOs.contains("mac") && hostIsArm64 -> "macos-arm64"
     hostOs.contains("mac") -> "macos-x64"
@@ -93,6 +111,8 @@ kotlin {
                 // Material3 for Compose
                 implementation(compose.material3)
                 implementation(compose.materialIconsExtended)
+
+                implementation(files(javaFxModules))
                 
                 // JSON parsing
                 implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.6.2")
@@ -322,6 +342,10 @@ tasks.register<JavaExec>("benchmark") {
 
 tasks.withType<JavaExec>().configureEach {
     jvmArgs(macGestureJvmArgs + appLoggingJvmArgs)
+    jvmArgumentProviders.add(CommandLineArgumentProvider { listOf("--module-path=${javaFxModules.asPath}", bankLogJvmModules) })
+}
+tasks.withType<Test>().configureEach {
+    jvmArgumentProviders.add(CommandLineArgumentProvider { listOf("--module-path=${javaFxModules.asPath}", bankLogJvmModules) })
 }
 
 // Ensure the libretro core is built before running or packaging
@@ -332,8 +356,32 @@ tasks.named("jvmMainClasses") {
 // Wire the copy into packaging tasks so the core is bundled in the app
 afterEvaluate {
     tasks.matching { it.name.startsWith("prepareAppResources") }.configureEach {
-        dependsOn(copyLibretroToAppResources, copyAsarToAppResources, copyLegalNoticesToAppResources)
+        dependsOn(copyLibretroToAppResources, copyAsarToAppResources, copyLegalNoticesToAppResources, copyJavaFxModules)
     }
+    tasks.withType<AbstractJPackageTask>().configureEach {
+        launcherJvmArgs.addAll("--module-path=\$APPDIR/resources/javafx", bankLogJvmModules)
+    }
+}
+
+val copyJavaFxModules by tasks.registering(Sync::class) {
+    from(javaFxModules)
+    into(platformAppResourcesDirectory.map { it.dir("javafx") })
+}
+
+val javaFxProguardRules by tasks.registering {
+    val rules = layout.buildDirectory.file("compose/javafx-libraries.pro")
+    inputs.files(javaFxModules)
+    outputs.file(rules)
+    doLast {
+        rules.get().asFile.writeText(javaFxModules.files.sortedBy { it.name }.joinToString("\n") {
+            "-libraryjars \"${it.invariantSeparatorsPath}\"(!module-info.class)"
+        })
+    }
+}
+
+// A standalone fat jar still carries WebKit. Native installers load its original named modules.
+tasks.withType<Jar>().matching { it.name == "packageUberJarForCurrentOS" }.configureEach {
+    from(provider { javaFxModules.files.map { zipTree(it) } })
 }
 
 // ── Copy libretro core into app resources for packaging ───────────────
@@ -493,6 +541,7 @@ val copyLegalNoticesToAppResources by tasks.registering(Copy::class) {
     }
     from(rootProject.file("NOTICE"))
     from(rootProject.file("THIRD_PARTY_NOTICES.md"))
+    from(project.file("licenses/openjfx")) { into("openjfx") }
     from(rootProject.file("tools/snes9x")) {
         into("snes9x")
         include("LICENSE", "**/LICENSE*", "**/license*", "**/*-license.*")
@@ -523,11 +572,18 @@ tasks.register<org.gradle.api.tasks.testing.Test>("asarToolchainSmokeTest") {
 
 compose.desktop {
     application {
+        // Glass and WebKit require their module identities and JNI resources in packaged applications.
+        // Keep these jars out of Compose's classpath packaging and the release shrinker.
+        disableDefaultConfiguration()
+        val desktopJar = tasks.named<Jar>("jvmJar")
+        dependsOn("jvmJar")
+        mainJar.set(desktopJar.flatMap { it.archiveFile })
+        fromFiles(desktopJar, configurations["jvmRuntimeClasspath"] - javaFxModules)
         mainClass = "com.supermetroid.editor.MainKt"
         // macOS trackpad pinch-to-zoom (magnification gesture)
         jvmArgs(*(macGestureJvmArgs + appLoggingJvmArgs).toTypedArray())
         buildTypes.release.proguard {
-            configurationFiles.from(project.file("compose-desktop.pro"))
+            configurationFiles.from(project.file("compose-desktop.pro"), javaFxProguardRules)
         }
         nativeDistributions {
             includeAllModules = true

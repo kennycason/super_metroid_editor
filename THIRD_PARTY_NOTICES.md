@@ -103,6 +103,12 @@ author's permission before redistributing or incorporating it elsewhere.
 
 ## JVM and UI dependencies
 
+The desktop bank-log viewer uses OpenJFX 21.0.13.1 and its WebKit engine.
+OpenJFX is licensed under GPLv2 with the Classpath Exception. Its bundled
+native components have additional licenses. The application includes these
+notices in `legal/openjfx/`. The viewer loads P.JBoy’s live bank logs from
+his website. [OpenJFX source for this release](https://github.com/openjdk/jfx21u/tree/21.0.13.1%2B1) · [P.JBoy’s bank logs](https://patrickjohnston.org/bank/index.html)
+
 SMEDIT distributions also contain third-party JVM libraries and native
 artifacts resolved by Gradle. Important direct dependencies include JetBrains
 Kotlin and Compose Multiplatform, kotlinx.serialization, Ktor, SLF4J,

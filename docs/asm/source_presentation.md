@@ -17,6 +17,22 @@ Missing addresses stay blank, with no extrapolation from neighbouring lines.
 These are original SNES CPU addresses, not ROM file offsets or current-build
 addresses. Edits can make an origin stale.
 
+Right-click a tagged line in a reference or project bank and choose **Open
+P.JBoy’s Vanilla Bank Log**. The live page stays above the main SMEDIT window
+while you edit. Drag its title bar or resize its edges to keep it beside your
+code. The log opens in dark mode. Use the page’s **Toggle dark mode** link for light mode.
+Opening an address in the same bank keeps your search and pane widths.
+Switching banks shows the new page when it has finished loading.
+**Open in browser** opens the page in
+your system browser. The embedded viewer uses OpenJFX WebKit. Linux desktops
+need GTK 3, and the Windows installer uses the x64 runtime.
+
+An edited line links to its recorded vanilla address, even if the project
+build moved it. The site groups some data under a single entry, and
+the shared music page uses the same offsets in multiple banks. In those cases
+the viewer may open the bank page. It loads the commentary directly from
+[P.JBoy’s site](https://patrickjohnston.org/bank/index.html).
+
 ## Source/display boundary
 
 `AsmSourcePresentation` owns the projection and both offset conversions.

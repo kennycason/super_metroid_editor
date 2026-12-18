@@ -163,6 +163,7 @@ import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.rememberPopupPositionProviderAtPosition
 import com.supermetroid.editor.asm.AsmAsset
+import com.supermetroid.editor.asm.AsmBankLogRequest
 import com.supermetroid.editor.asm.AsmAddressQuery
 import com.supermetroid.editor.asm.AsmAddressSpace
 import com.supermetroid.editor.asm.AsmBrowserMode
@@ -248,6 +249,14 @@ import java.awt.event.MouseEvent
 import java.awt.event.MouseWheelEvent
 import kotlin.math.roundToInt
 
+private class AsmMenuGroupStart(item: ContextMenuItem) : ContextMenuItem(item.label, item.onClick)
+
+private inline fun MutableList<ContextMenuItem>.menuGroup(content: MutableList<ContextMenuItem>.() -> Unit) {
+    val start = size
+    content()
+    if (size > start) this[start] = AsmMenuGroupStart(this[start])
+}
+
 private val ASM_CONTEXT_MENU_REPRESENTATION = object : ContextMenuRepresentation {
     @OptIn(ExperimentalComposeUiApi::class)
     @Composable
@@ -282,7 +291,6 @@ private val ASM_CONTEXT_MENU_REPRESENTATION = object : ContextMenuRepresentation
             },
         ) {
             val menuItems = items()
-            val firstShortcutItem = menuItems.indexOfFirst { '\t' in it.label }
             Surface(
                 modifier = Modifier.width(ASM_CONTEXT_MENU_WIDTH),
                 color = MaterialTheme.colorScheme.surface,
@@ -292,9 +300,9 @@ private val ASM_CONTEXT_MENU_REPRESENTATION = object : ContextMenuRepresentation
                 shadowElevation = 10.dp,
                 tonalElevation = 4.dp,
             ) {
-                Column(Modifier.padding(vertical = 4.dp)) {
+                Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 4.dp)) {
                     menuItems.forEachIndexed { index, item ->
-                        if (index == firstShortcutItem && index > 0) {
+                        if (index > 0 && item is AsmMenuGroupStart) {
                             Divider(
                                 color = MaterialTheme.colorScheme.outlineVariant,
                                 modifier = Modifier.padding(vertical = 4.dp),
@@ -3895,6 +3903,11 @@ private fun AsmSourceCanvas(
     }
     val isProjectModule = state.isProjectModule(source.id)
     val isModule = isProjectModule || libraryDocument
+    fun vanillaLogItem(recordedAddress: String?): ContextMenuItem? {
+        if (!source.isBank || isModule) return null
+        val url = asmVanillaBankLogUrl(recordedAddress) ?: return null
+        return ContextMenuItem("Open P.JBoy’s Vanilla Bank Log") { state.bankLogRequest = AsmBankLogRequest(url) }
+    }
     val unsaved = state.hasUnsavedSourceChanges(source.id)
     var confirmRestoreOrDelete by remember(source.id) { mutableStateOf(false) }
     var showModuleSettings by remember(source.id) { mutableStateOf(false) }
@@ -4141,6 +4154,7 @@ private fun AsmSourceCanvas(
                 onContextLineChanged = { visualEditorLine = it },
                 visualEditorLinksAt = visualEditors::linksAt,
                 onOpenVisualEditors = ::openVisualEditors,
+                vanillaLogItem = ::vanillaLogItem,
                 runtimeLineIndex = runtimeLineIndex,
                 emulatorState = emulatorState,
                 debugAddressesByLine = debugAddressesByLine,
@@ -4158,9 +4172,18 @@ private fun AsmSourceCanvas(
                 referenceLabel != null -> AsmReferencesBar(state, index, referenceLabel, labelUsages)
                 referenceMacro != null -> AsmMacroReferencesBar(state, index, referenceMacro, macroUsages)
             }
+            var clickedOrigin by remember(source.id) { mutableStateOf<String?>(null) }
             CompositionLocalProvider(LocalContextMenuRepresentation provides ASM_CONTEXT_MENU_REPRESENTATION) {
-                ContextMenuDataProvider(items = { asmVisualEditorContextMenuItems(visualEditors.linksAt(visualEditorLine), ::openVisualEditors) }) {
-                    Box(Modifier.weight(1f).fillMaxWidth()) {
+                ContextMenuDataProvider(items = {
+                    buildList {
+                        addAll(asmVisualEditorContextMenuItems(visualEditors.linksAt(visualEditorLine), ::openVisualEditors))
+                        menuGroup { vanillaLogItem(clickedOrigin)?.let(::add) }
+                    }
+                }) {
+                    Box(Modifier.weight(1f).fillMaxWidth().onPointerEvent(PointerEventType.Press, PointerEventPass.Initial) {
+                        // Blank space below the last row has no origin. A hit row supplies its own below.
+                        clickedOrigin = null
+                    }) {
                         AsmScrollableTextPane(
                             listState = listState,
                             horizontalState = horizontal,
@@ -4176,7 +4199,10 @@ private fun AsmSourceCanvas(
                                 val selected = lineIndex == pane.lineIndex
                                 Row(
                                     Modifier.fillMaxWidth()
-                                        .onPointerEvent(PointerEventType.Press, PointerEventPass.Initial) { visualEditorLine = lineIndex }
+                                        .onPointerEvent(PointerEventType.Press, PointerEventPass.Initial) {
+                                            visualEditorLine = lineIndex
+                                            clickedOrigin = presentedLines[lineIndex].originalAddresses.single()
+                                        }
                                         .background(if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.11f) else Color.Transparent)
                                         .padding(vertical = 1.dp),
                                     verticalAlignment = Alignment.Top,
@@ -6215,6 +6241,7 @@ private fun AsmEditableSourcePane(
     onContextLineChanged: (Int) -> Unit,
     visualEditorLinksAt: (Int) -> List<AsmEditorLink>,
     onOpenVisualEditors: (List<AsmEditorLink>) -> Unit,
+    vanillaLogItem: (String?) -> ContextMenuItem?,
     runtimeLineIndex: Int?,
     emulatorState: EmulatorWorkspaceState?,
     debugAddressesByLine: Map<Int, Int>,
@@ -6912,39 +6939,91 @@ private fun AsmEditableSourcePane(
                                         lineIndex = reference.lineIndex,
                                     )
                                 }
-                                add(ContextMenuItem("Undo\t$ASM_MODIFIER_LABEL+Z") {
-                                    state.activateSourcePane(pane.id)
-                                    state.undoSourceEdit(source.id)
-                                })
-                                add(ContextMenuItem("Redo\t$ASM_MODIFIER_LABEL+Shift+Z") {
-                                    state.activateSourcePane(pane.id)
-                                    state.redoSourceEdit(source.id)
-                                })
-                                addAll(asmVisualEditorContextMenuItems(visualEditorLinksAt(contextLine), onOpenVisualEditors))
-                                if (!libraryDocument) addAll(asmDebuggerContextMenuItems(
-                                    address = debugAddressesByLine[contextLine],
-                                    available = emulatorState?.cpuDebugAvailable == true,
-                                    mappingFresh = debugMappingFresh,
-                                    hasBreakpoint = emulatorState?.let { debug -> debug::hasExecutionBreakpoint } ?: { false },
-                                    onToggleBreakpoint = { address -> emulatorState?.toggleExecutionBreakpoint(address) },
-                                    onRunToAddress = { address -> emulatorState?.runToAddress(address) },
-                                    onOpenDebugger = state::requestDebugger,
-                                    watchTarget = watchTarget,
-                                    onAddWatch = { target ->
-                                        emulatorState?.requestDebugWatch(
-                                            AsmDebugWatchDraft(
-                                                name = target.displayName,
-                                                expression = target.expression,
-                                                resolvedAddress = target.address,
-                                                currentAddressVerified = true,
-                                            ),
+                                menuGroup {
+                                    add(ContextMenuItem("Undo\t$ASM_MODIFIER_LABEL+Z") {
+                                        state.activateSourcePane(pane.id)
+                                        state.undoSourceEdit(source.id)
+                                    })
+                                    add(ContextMenuItem("Redo\t$ASM_MODIFIER_LABEL+Shift+Z") {
+                                        state.activateSourcePane(pane.id)
+                                        state.redoSourceEdit(source.id)
+                                    })
+                                }
+                                menuGroup {
+                                    add(ContextMenuItem("Find in this file\t$ASM_MODIFIER_LABEL+F") { find.show() })
+                                    add(ContextMenuItem("Go to Definition\t$ASM_MODIFIER_LABEL+D") {
+                                        asmOpenEditableReference(
+                                            state = state,
+                                            index = analysisIndex,
+                                            fileId = source.id,
+                                            pageText = fieldValue.text,
+                                            requestedOffset = contextMenuOffset ?: fieldValue.selection.end,
+                                            pageStartLine = page.startLine,
                                         )
-                                        state.requestDebugger()
-                                    },
-                                ))
-                                addAll(asmCheckedHookContextMenuItems(
-                                    nativeProjectSource = romParser != null && !state.isProjectModule(source.id),
-                                ) {
+                                    })
+                                    add(ContextMenuItem("Find Usages\t$ASM_MODIFIER_LABEL+U") {
+                                        asmShowEditableUsages(
+                                            state = state,
+                                            index = analysisIndex,
+                                            fileId = source.id,
+                                            pageText = fieldValue.text,
+                                            requestedOffset = contextMenuOffset ?: fieldValue.selection.end,
+                                            pageStartLine = page.startLine,
+                                        )
+                                    })
+                                    addAll(asmVisualEditorContextMenuItems(visualEditorLinksAt(contextLine), onOpenVisualEditors))
+                                    add(ContextMenuItem("Show Completions\t$ASM_MODIFIER_LABEL+Tab") {
+                                        val offset = (contextMenuOffset ?: fieldValue.selection.end)
+                                            .coerceIn(0, fieldValue.text.length)
+                                        applyEditorValue(fieldValue.copy(selection = TextRange(offset)))
+                                        completionExplicit = true
+                                        completionFromTyping = false
+                                        dismissedCompletionSignature = null
+                                    })
+                                    contextSymbol?.let { renameCandidate ->
+                                        addAll(asmSymbolRenameContextMenuItems(state.workspaceKind, renameCandidate, libraryDocument) {
+                                            renameTarget = renameCandidate
+                                            renameName = renameCandidate.token
+                                            renamePlan = null
+                                            renameError = null
+                                        })
+                                    }
+                                }
+                                menuGroup {
+                                    if (!state.isProjectModule(source.id)) {
+                                        if (state.hasSourceSplit) {
+                                            add(ContextMenuItem("Close View") { state.closeSourcePane(pane.id) })
+                                        } else {
+                                            add(ContextMenuItem("Split View") {
+                                                state.activateSourcePane(pane.id)
+                                                state.splitActiveSource()
+                                            })
+                                        }
+                                    }
+                                    if (!libraryDocument) addAll(asmDebuggerContextMenuItems(
+                                        address = debugAddressesByLine[contextLine],
+                                        available = emulatorState?.cpuDebugAvailable == true,
+                                        mappingFresh = debugMappingFresh,
+                                        hasBreakpoint = emulatorState?.let { debug -> debug::hasExecutionBreakpoint } ?: { false },
+                                        onToggleBreakpoint = { address -> emulatorState?.toggleExecutionBreakpoint(address) },
+                                        onRunToAddress = { address -> emulatorState?.runToAddress(address) },
+                                        onOpenDebugger = state::requestDebugger,
+                                        watchTarget = watchTarget,
+                                        onAddWatch = { target ->
+                                            emulatorState?.requestDebugWatch(
+                                                AsmDebugWatchDraft(
+                                                    name = target.displayName,
+                                                    expression = target.expression,
+                                                    resolvedAddress = target.address,
+                                                    currentAddressVerified = true,
+                                                ),
+                                            )
+                                            state.requestDebugger()
+                                        },
+                                    ))
+                                    addAll(asmCheckedHookContextMenuItems(
+                                        nativeProjectSource = romParser != null && !state.isProjectModule(source.id),
+                                    ) {
                                         state.activateSourcePane(pane.id)
                                         val candidate = state.prepareCheckedHookCandidate(
                                             source.id, contextLine, checkNotNull(romParser),
@@ -6955,60 +7034,10 @@ private fun AsmEditableSourcePane(
                                             checkedHookName = "hook_${candidate.hookAddress.toString(16).uppercase()}"
                                             checkedHookCandidate = candidate
                                         }
-                                })
-                                add(ContextMenuItem("Find in this file\t$ASM_MODIFIER_LABEL+F") { find.show() })
-                                add(
-                                ContextMenuItem("Go to Definition\t$ASM_MODIFIER_LABEL+D") {
-                                    asmOpenEditableReference(
-                                        state = state,
-                                        index = analysisIndex,
-                                        fileId = source.id,
-                                        pageText = fieldValue.text,
-                                        requestedOffset = contextMenuOffset ?: fieldValue.selection.end,
-                                        pageStartLine = page.startLine,
-                                    )
-                                },
-                                )
-                                add(
-                                ContextMenuItem("Find Usages\t$ASM_MODIFIER_LABEL+U") {
-                                    asmShowEditableUsages(
-                                        state = state,
-                                        index = analysisIndex,
-                                        fileId = source.id,
-                                        pageText = fieldValue.text,
-                                        requestedOffset = contextMenuOffset ?: fieldValue.selection.end,
-                                        pageStartLine = page.startLine,
-                                    )
-                                },
-                                )
-                                val renameReference = contextSymbol
-                                renameReference?.let { renameCandidate ->
-                                    addAll(asmSymbolRenameContextMenuItems(state.workspaceKind, renameCandidate, libraryDocument) {
-                                        renameTarget = renameCandidate
-                                        renameName = renameCandidate.token
-                                        renamePlan = null
-                                        renameError = null
                                     })
                                 }
-                                add(
-                                ContextMenuItem("Show Completions\t$ASM_MODIFIER_LABEL+Tab") {
-                                    val offset = (contextMenuOffset ?: fieldValue.selection.end)
-                                        .coerceIn(0, fieldValue.text.length)
-                                    applyEditorValue(fieldValue.copy(selection = TextRange(offset)))
-                                    completionExplicit = true
-                                    completionFromTyping = false
-                                    dismissedCompletionSignature = null
-                                },
-                                )
-                                if (!state.isProjectModule(source.id)) {
-                                    if (state.hasSourceSplit) {
-                                        add(ContextMenuItem("Close View") { state.closeSourcePane(pane.id) })
-                                    } else {
-                                        add(ContextMenuItem("Split View") {
-                                            state.activateSourcePane(pane.id)
-                                            state.splitActiveSource()
-                                        })
-                                    }
+                                menuGroup {
+                                    vanillaLogItem(presentation.originalAddresses.getOrNull(contextLine - page.startLine))?.let(::add)
                                 }
                             }
                         },

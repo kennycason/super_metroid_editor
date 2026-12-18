@@ -181,6 +181,9 @@ internal data class AsmProjectAssetChange(
     val allocations: List<AsmProjectAllocationSummary> = emptyList(),
 )
 
+/** Selecting the same address again should bring its window back to the front. */
+internal class AsmBankLogRequest(val url: String)
+
 internal class AsmWorkspaceState(
     private val repository: AsmReferenceRepository = AsmReferenceRepository(),
     private val projectRepository: AsmProjectWorkspaceRepository = AsmProjectWorkspaceRepository(),
@@ -198,6 +201,7 @@ internal class AsmWorkspaceState(
     },
     internal val moduleLibrary: AsmModuleLibrary = AsmModuleLibrary.local,
 ) {
+    var bankLogRequest by mutableStateOf<AsmBankLogRequest?>(null)
     var workspace by mutableStateOf<AsmReferenceWorkspace?>(null)
         private set
     var workspaceKind by mutableStateOf(AsmWorkspaceKind.REFERENCE)

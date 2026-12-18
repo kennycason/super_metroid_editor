@@ -134,6 +134,7 @@ import com.supermetroid.editor.ui.FloatingEmulatorWindow
 import com.supermetroid.editor.ui.FontSize
 import com.supermetroid.editor.ui.ItemLocationPanel
 import com.supermetroid.editor.ui.LocalEditorTheme
+import com.supermetroid.editor.ui.AsmBankLogWindow
 import com.supermetroid.editor.ui.LocalSwingWindow
 import com.supermetroid.editor.ui.MapCanvas
 import com.supermetroid.editor.ui.SamusTrackerState
@@ -543,6 +544,7 @@ fun main() = application {
             colorScheme = editorThemeState.theme.value.colorScheme,
             typography = editorThemeState.fontSize.value.materialTypography(),
         ) {
+            AsmBankLogWindow(asmWorkspaceState)
             var emulatorEnabled by remember { mutableStateOf(false) }
             val emulatorWorkspaceState = remember { EmulatorWorkspaceState() }
             val aiCredentialStore = remember { AiCredentialStore() }

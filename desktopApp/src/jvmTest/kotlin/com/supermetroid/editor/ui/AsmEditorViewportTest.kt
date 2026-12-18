@@ -510,6 +510,90 @@ class AsmEditorViewportTest {
         }
     }
 
+    @Test fun `vanilla log opens the right-clicked origin in project and reference source`() = runBlocking<Unit> {
+        val file = "bank_8F.asm"
+        val raw = "RTL ;8F8000;\nNOP ;8F8026;\ndb \";8F8058;\""
+        val state = workspace(raw)
+        state.openSource(file, 0)
+        val draft = "NewLabel:\n" + raw.replace("NOP", "CLC")
+        assertTrue(state.updateSourceEditText(file, draft))
+        withHeadlessComposeScene(Constraints.fixed(1000, 430), content = { ViewportEditor(state) }) { scene, render ->
+            fun menuAction() = nodes(scene).firstOrNull { node ->
+                node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { "P.JBoy" in it.text }
+            }
+            suspend fun rightClick(position: Offset) {
+                scene.sendPointerEvent(PointerEventType.Press, position, button = PointerButton.Secondary)
+                scene.sendPointerEvent(PointerEventType.Release, position, button = PointerButton.Secondary)
+                render()
+            }
+            suspend fun openLog(position: Offset) {
+                rightClick(position)
+                val item = assertNotNull(menuAction(), "Missing vanilla bank log in ${state.workspaceKind}")
+                val button = generateSequence(item) { it.parent }.first { it.config.contains(SemanticsActions.OnClick) }
+                val rows = button.parent!!.children.filter { it.config.contains(SemanticsActions.OnClick) }
+                assertEquals(button.id, rows.last().id, "The vanilla bank log belongs at the bottom")
+                if (state.workspaceKind == AsmWorkspaceKind.PROJECT) {
+                    val labels = rows.map { row -> row.children.first().config[SemanticsProperties.Text].first().text }
+                    val actions = listOf("Undo", "Redo", "Find in this file", "Go to Definition", "Find Usages",
+                        "Show Completions", "Split View", "Open Debugger")
+                    assertEquals(actions, labels.filter { it in actions })
+                    val menu = button.parent!!
+                    val scroll = menu.config[SemanticsProperties.VerticalScrollAxisRange]
+                    assertTrue(scroll.maxValue() > 0f, "A short editor window should have a scrollable menu")
+                    assertTrue(menu.config[SemanticsActions.ScrollBy].action!!.invoke(0f, scroll.maxValue()))
+                    render()
+                }
+                assertTrue(button.config[SemanticsActions.OnClick].action!!.invoke())
+                render()
+            }
+            fun projectPosition(token: String): Offset {
+                val field = editableNode(scene)
+                val layout = textLayout(field)
+                return layout.getBoundingBox(layout.layoutInput.text.text.indexOf(token)).center + field.positionInRoot
+            }
+
+            openLog(projectPosition("CLC"))
+            val firstRequest = assertNotNull(state.bankLogRequest)
+            assertEquals("https://patrickjohnston.org/bank/8F#8026", firstRequest.url)
+            rightClick(projectPosition("db "))
+            assertNull(menuAction(), "A tag inside a string has no vanilla origin")
+            scene.sendKeyEvent(KeyEvent(AwtKeyEvent(Canvas(), AwtKeyEvent.KEY_PRESSED, 0L, 0, AwtKeyEvent.VK_ESCAPE, AwtKeyEvent.CHAR_UNDEFINED)))
+            render()
+            assertEquals(draft, state.sourceEditText(file))
+            assertTrue(state.undoSourceEdit(file))
+            assertEquals(raw, state.sourceEditText(file))
+            state.showReferenceWorkspace()
+            state.openSource(file, 0)
+            render()
+            val line = nodes(scene).single { node ->
+                node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text.trim() == "NOP" }
+            }
+            openLog(line.positionInRoot + Offset(4f, line.size.height / 2f))
+            val secondRequest = assertNotNull(state.bankLogRequest)
+            assertEquals(firstRequest.url, secondRequest.url)
+            assertNotSame(firstRequest, secondRequest, "Reopening the same address should raise the viewer")
+            rightClick(line.positionInRoot + Offset(4f, line.size.height * 4f))
+            assertNull(menuAction(), "Blank space below the last row has no vanilla origin")
+            assertFalse(state.hasUnsavedSourceChanges(file))
+        }
+    }
+
+    @Test fun `vanilla log URLs follow published bank boundaries`() {
+        val root = "https://patrickjohnston.org/bank/"
+        assertEquals(root + "A9#F208", asmVanillaBankLogUrl("a9f208"))
+        assertEquals(root + "95#EE21", asmVanillaBankLogUrl("99EE21"))
+        assertEquals(root + "B9#C620", asmVanillaBankLogUrl("BAC620"))
+        assertEquals(root + "BA#C629", asmVanillaBankLogUrl("BAC629"))
+        assertEquals(root + "BA#8DA9", asmVanillaBankLogUrl("C18DA9"))
+        assertEquals(root + "C1#B6F6", asmVanillaBankLogUrl("C1B6F6"))
+        assertEquals(root + "C1#A75E", asmVanillaBankLogUrl("C2A75E"))
+        assertEquals(root + "C2#AD7C", asmVanillaBankLogUrl("C2AD7C"))
+        assertEquals(root + "CF", asmVanillaBankLogUrl("DED1C0"))
+        for (outsideLogs in listOf(null, "F208", "ZZF208", "807FFF", "7EF208", "B88000", "E08000")) {
+            assertNull(asmVanillaBankLogUrl(outsideLogs), outsideLogs)
+        }
+    }
+
     @Test fun `explicit completion after scrolling replaces the original token`() = runBlocking<Unit> {
         val raw = "Target:\nRTL ;8F8000;\nCaller:\nJSL Tar ;8F8001;\n" + (1..500).joinToString("\n") { "; line $it" }
         val state = workspace(raw)
