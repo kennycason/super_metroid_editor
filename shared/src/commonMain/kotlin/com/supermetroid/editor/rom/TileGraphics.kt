@@ -135,6 +135,12 @@ class TileGraphics(private val romParser: RomParser) {
      */
     fun definedMetatileCount(): Int = cachedDefinedMetatiles
 
+    /** The item PLM interpreter rewrites CRE metatiles $08E..$095 while a room runs. */
+    fun usesRuntimeItemSlots(): Boolean = cachedHasCre && cachedVarTableStartMetatile == CRE_METATILE_COUNT
+
+    fun placeholderMetatileIndices(): Set<Int> =
+        (0 until definedMetatileCount()).filter { isPlaceholderMetatile(it) }.toSet()
+
     /**
      * True when [index] is undefined for the loaded tileset, or when every
      * quadrant uses the sparse CRE placeholder tile ($3FF).

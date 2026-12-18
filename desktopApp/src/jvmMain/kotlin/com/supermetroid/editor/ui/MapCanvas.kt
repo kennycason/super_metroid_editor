@@ -581,7 +581,7 @@ internal fun MapCanvas(
         mapFocusReq.requestFocus()
     }
 
-    fun selectRoomTool(tool: EditorTool, eraseSelection: Boolean = false) {
+    fun selectRoomTool(tool: EditorTool) {
         val es = editorState ?: return
         if (editingLibraryLayer2 && libraryContext != null && libraryBrush != null) {
             selectLibraryTool(tool, libraryBrush, libraryContext, es)
@@ -589,7 +589,6 @@ internal fun MapCanvas(
             val hasSelection = es.mapSelStart != null && es.mapSelEnd != null
             when {
                 tool == EditorTool.PAINT && hasSelection -> es.beginFloatingSelectionFromMapSelection()
-                tool == EditorTool.ERASE && eraseSelection && hasSelection -> es.eraseMapSelection()
                 else -> {
                     if (tool != EditorTool.SELECT) es.cancelFloatingSelection()
                     es.activeTool = tool
@@ -648,7 +647,7 @@ internal fun MapCanvas(
                             return@onPreviewKeyEvent true
                         }
                         roomTileToolShortcut(keyEvent.key, commandDown)?.let {
-                            selectRoomTool(it, eraseSelection = true)
+                            selectRoomTool(it)
                             return@onPreviewKeyEvent true
                         }
                         val nudge = roomTileNudge(keyEvent.key, if (commandDown) 16 else 1)
@@ -1134,7 +1133,7 @@ internal fun MapCanvas(
                             selected = editorState.activeTool == EditorTool.FILL,
                             enabled = !viewingLibraryLayer2,
                             onClick = { selectRoomTool(EditorTool.FILL) },
-                            label = { Icon(Icons.Default.FormatColorFill, contentDescription = "Fill (F/G)", modifier = Modifier.size(toolIcon)) },
+                            label = { Icon(Icons.Default.FormatColorFill, contentDescription = "Fill (F)", modifier = Modifier.size(toolIcon)) },
                             modifier = Modifier.height(controlHeight)
                         )
                         FilterChip(
@@ -1764,8 +1763,16 @@ internal fun MapCanvas(
                                             }
                                         }
                                     }
-                                    .onPointerEvent(PointerEventType.Enter) {
+                                    .onPointerEvent(PointerEventType.Enter) { event ->
                                         mapFocusReq.requestFocus()
+                                        if (editorState != null && !librarySelected) {
+                                            val pos = event.changes.firstOrNull()?.position ?: return@onPointerEvent
+                                            val (bx, by) = pointerToBlock(pos.x, pos.y)
+                                            editorState.updateHover(bx, by)
+                                            if (!isPainting && editorState.floatingSelection != null) {
+                                                editorState.setFloatingSelectionPosition(bx, by)
+                                            }
+                                        }
                                     }
                                     .onPointerEvent(PointerEventType.Exit) {
                                         if (editorState != null) { editorState.hoverBlockX = -1; editorState.hoverBlockY = -1 }
@@ -2010,6 +2017,20 @@ internal fun MapCanvas(
                                                     strokeWidth = 1.5f,
                                                 )
                                             }
+                                        }
+                                    }
+                                    if (editorState != null && editorState.activeTool == EditorTool.FILL &&
+                                        editorState.floatingSelection == null && editorState.hoverBlockX >= 0) {
+                                        val b = editorState.brush
+                                        val tg = editorState.tileGraphics
+                                        val cache = remember(editorState, currentRoomId, editVersion,
+                                            editorState.activeRoomLayer, b) {
+                                            RoomFillPreviewCache(editorState::previewFloodFill)
+                                        }
+                                        val preview = cache.at(editorState.hoverBlockX, editorState.hoverBlockY)
+                                        if (preview != null && b != null && tg != null) {
+                                            RoomFillPreviewOverlay(preview, b, tg, effectiveBlocksWide, effectiveBlocksTall,
+                                                editorState.paletteVersion, Modifier.matchParentSize())
                                         }
                                     }
                                     // Ghost preview: render actual tile graphics for paint or floating selection placement.

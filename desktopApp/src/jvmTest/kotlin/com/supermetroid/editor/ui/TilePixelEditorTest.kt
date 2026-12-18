@@ -93,6 +93,21 @@ class TilePixelEditorTest {
             click(textNode(scene, "Pixels"))
             render()
 
+            fun fillSelected() = generateSequence(describedNode(scene, "Fill (F)")) { it.parent }
+                .first { it.config.contains(SemanticsProperties.Selected) }.config[SemanticsProperties.Selected]
+            val pixelsBeforeShortcut = IntArray(256) { graphics.readMetatilePixel(metatile, it % 16, it / 16) }
+            val dirtyBeforeShortcut = editor.dirty
+            for (modifiers in listOf(InputEvent.CTRL_DOWN_MASK, InputEvent.META_DOWN_MASK)) {
+                scene.sendKeyEvent(KeyEvent(AwtKeyEvent(Canvas(), AwtKeyEvent.KEY_PRESSED, 0L, modifiers, AwtKeyEvent.VK_F, 'F')))
+                render()
+                assertFalse(fillSelected(), "Command/Ctrl+F must not activate Fill")
+            }
+            assertTrue(scene.sendKeyEvent(KeyEvent(AwtKeyEvent(Canvas(), AwtKeyEvent.KEY_PRESSED, 0L, 0, AwtKeyEvent.VK_F, 'F'))))
+            render()
+            assertTrue(fillSelected())
+            assertEquals(pixelsBeforeShortcut.toList(), (0 until 256).map { graphics.readMetatilePixel(metatile, it % 16, it / 16) })
+            assertEquals(dirtyBeforeShortcut, editor.dirty)
+
             fun pixelCenter(i: Int): Offset {
                 val bounds = describedNode(scene, "Metatile pixel canvas").boundsInRoot
                 return Offset(bounds.left + (i % 16 + 0.5f) * bounds.width / 16,

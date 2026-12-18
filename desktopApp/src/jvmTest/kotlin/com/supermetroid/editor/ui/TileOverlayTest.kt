@@ -34,11 +34,11 @@ class TileOverlayTest {
         }
 
         @Test
-        fun `45-degree smooth pair - tile 1 ends at 1 and tile 2 starts at 16`() {
+        fun `smooth pair reflects the engine offsets rather than approximated heights`() {
             val tile1 = SLOPE_HEIGHTS[0x16]
             val tile2 = SLOPE_HEIGHTS[0x17]
-            assertEquals(1, tile1.last(), "45° smooth tile 1/2 should end at 1")
-            assertEquals(16, tile2[0], "45° smooth tile 2/2 should start at 16")
+            assertEquals(0, tile1.last())
+            assertEquals(15, tile2[0])
         }
 
         @Test
@@ -48,8 +48,8 @@ class TileOverlayTest {
             val tile3 = SLOPE_HEIGHTS[0x1A] // highest
             assertTrue(tile1.max() < tile2.max(), "Gentle tile 1/3 should be lower than 2/3")
             assertTrue(tile2.max() < tile3.max(), "Gentle tile 2/3 should be lower than 3/3")
-            assertEquals(1, tile1.last(), "Gentle tile 1/3 should end near 0")
-            assertEquals(16, tile3[0], "Gentle tile 3/3 should start at 16")
+            assertEquals(0, tile1.last())
+            assertEquals(15, tile3[0])
         }
 
         @Test
@@ -76,9 +76,10 @@ class TileOverlayTest {
         }
 
         @Test
-        fun `steep 1-tile 0x12 descends from 16 to 1`() {
-            assertEquals(16, SLOPE_HEIGHTS[0x12][0])
-            assertEquals(1, SLOPE_HEIGHTS[0x12][15])
+        fun `steep 1-tile 0x12 heights complement its top offsets`() {
+            assertEquals(15, SLOPE_HEIGHTS[0x12][0])
+            assertEquals(0, SLOPE_HEIGHTS[0x12][15])
+            assertTrue(SLOPE_HEIGHTS[0x13].all { it == 16 }, "Shape 13 is a full rectangle")
         }
     }
 

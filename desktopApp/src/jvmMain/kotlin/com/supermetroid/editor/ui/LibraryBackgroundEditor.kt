@@ -238,13 +238,6 @@ internal fun handleLibraryBackgroundKey(
         return true
     }
     roomTileToolShortcut(key, commandDown = false)?.let {
-        if (it == EditorTool.ERASE) {
-            val restore = brush.resetSelection(context.source.tilemap)
-            if (restore.isNotEmpty()) {
-                editor.editLibraryBackground(context, restore, brush.scope)
-                return true
-            }
-        }
         selectLibraryTool(it, brush, context, editor)
         return true
     }

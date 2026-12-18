@@ -117,6 +117,10 @@ internal fun TileBrush.rotatedClockwise(
             val targetKey = key(targetRow, targetCol)
 
             val skipped = sourceKey in skipCells
+            val sourceBts = btsAt(sourceRow, sourceCol)
+            val targetBts = if (!skipped && blockTypeAt(sourceRow, sourceCol) == 1) {
+                com.supermetroid.editor.rom.SlopeCollision.rotatedClockwise(sourceBts) ?: return null
+            } else sourceBts
             val rotatedTile = if (skipped) {
                 RotatedRoomTile(tiles[sourceRow][sourceCol], hFlip = false, vFlip = false)
             } else {
@@ -128,7 +132,7 @@ internal fun TileBrush.rotatedClockwise(
             }
             rotatedTiles[targetRow][targetCol] = rotatedTile.metatile
             blockTypes[targetKey] = blockTypeAt(sourceRow, sourceCol)
-            btsAt(sourceRow, sourceCol).takeIf { it != 0 }?.let { rotatedBts[targetKey] = it }
+            targetBts.takeIf { it != 0 }?.let { rotatedBts[targetKey] = it }
             plmAt(sourceRow, sourceCol)?.let { rotatedPlms[targetKey] = it }
             if (skipped) rotatedSkips += targetKey
 

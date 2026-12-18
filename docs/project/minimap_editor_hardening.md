@@ -52,7 +52,7 @@ Canvas actions now live in a top toolbar, matching the room and sprite editors:
 | --- | --- |
 | Select room | `S` |
 | Paint | `P` |
-| Fill | `G` |
+| Fill | `F` (`G` remains an alias) |
 | Erase | `E` |
 | Sample | `I` |
 | Flip selected tile horizontally | `H` |

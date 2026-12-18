@@ -70,7 +70,11 @@ internal class RoomTileRotationAllocator(
     }
 
     fun rotateBrush(brush: TileBrush): TileBrush? =
-        brush.rotatedClockwise(::rotateTile)
+        brush.rotatedClockwise(::rotateTile).also { rotated ->
+            if (rotated == null && failureReason == null) {
+                failureReason = "the slope collision has no exact quarter-turn shape in the engine"
+            }
+        }
 
     /** Library backgrounds use raw tileset words. Reuse their art without allocating a shared tile. */
     fun rotateBackgroundTile(word: Int): Int? {

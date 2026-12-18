@@ -139,6 +139,30 @@ build authority. Source/Assets expose direct layout editing, not an enable promp
 
 ## Remaining — Prioritized
 
+### Number input migration
+
+Use the existing DEC/HEX/BIN number input as the shared standard when adding or
+revisiting numeric controls. `EditableNumberRow` in
+[`RoomPropertyInputs.kt`](../../desktopApp/src/jvmMain/kotlin/com/supermetroid/editor/ui/RoomPropertyInputs.kt)
+provides the base switcher and draft validation; `EditableIntRow` and
+`EditableHexRow` set sensible starting formats. Adapt the shared control for
+compact layouts instead of duplicating its parsing and editing logic.
+
+- The tile-properties popup now uses the shared control for raw BTS, advanced
+  door words, save-spawn coordinates and enemy numeric fields. Mixed BTS values
+  stay mixed until explicitly edited; save/enemy drafts retain Apply/Save boundaries.
+  Continue with related Tiles and pattern controls as they are updated.
+- Continue through room-creation fields and legacy controls such as
+  `StatNumberInput`, `CompactNumberField`, and other bespoke numeric text fields
+  as their screens are updated.
+- Preserve each field's range, signed values, sentinel meanings, mixed-selection
+  display, and Apply/live-edit/undo behavior. Changing DEC/HEX/BIN must preserve
+  the numeric value without committing a draft or marking the project dirty.
+- Retain incomplete or invalid drafts visibly so typing and replacing values
+  stays usable; do not silently filter, truncate or clamp text during entry.
+  Extend `RoomStateNumberInputTest` for shared behavior and add focused coverage
+  for migrated fields where their editing semantics differ.
+
 ### Beam patch ideas
 
 - **Emergency Cell** — A placeable Beam Ammo upgrade that restores one round after Samus spends five seconds at zero beam ammo.

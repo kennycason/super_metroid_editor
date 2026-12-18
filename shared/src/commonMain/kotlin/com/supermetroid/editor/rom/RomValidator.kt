@@ -139,6 +139,7 @@ object RomValidator {
         issues.addAll(checkEnemyGfxLimits(parser, rooms))
         issues.addAll(checkRoomDimensions(rooms))
         issues.addAll(checkPlmSets(parser, rooms))
+        issues.addAll(checkRoomTerrain(parser, rooms))
         if (project != null) {
             issues.addAll(checkProjectOwnerIdentities(project))
             issues.addAll(checkProjectCustomItemDependencies(project))
@@ -154,6 +155,36 @@ object RomValidator {
         }
 
         return issues.sortedWith(compareBy({ it.severity }, { it.category }, { it.roomName }))
+    }
+
+    /** Inspect every decoded state. Terrain advisories never block an export. */
+    fun checkRoomTerrain(parser: RomParser, rooms: Map<Int, Room>): List<Issue> = buildList {
+        val graphics = TileGraphics(parser)
+        val graphicsInfo = mutableMapOf<Int, Pair<Boolean, Set<Int>>>()
+        for ((id, room) in rooms) {
+            for ((stateIndex, state) in parser.parseRoomStatesWithData(id).withIndex()) {
+                val level = runCatching { parser.decompressLZ2(state.levelDataPtr) }.getOrNull() ?: continue
+                val (runtimeSlots, placeholders) = graphicsInfo.getOrPut(state.tileset) {
+                    runCatching {
+                        if (graphics.loadTileset(state.tileset)) graphics.usesRuntimeItemSlots() to graphics.placeholderMetatileIndices()
+                        else false to emptySet()
+                    }.getOrDefault(false to emptySet())
+                }
+                val warnings = RoomTerrainDiagnostics.analyze(level, room.width * 16, room.height * 16,
+                    runtimeItemSlots = runtimeSlots, plms = parser.parsePlmSet(state.plmSetPtr), placeholderMetatiles = placeholders)
+                for ((kind, matches) in warnings.groupBy { it.kind }) {
+                    val category = when (kind) {
+                        TerrainWarningKind.SLOPE_STEP -> "Slope Continuity"
+                        TerrainWarningKind.RUNTIME_ITEM_TILE -> "Runtime Item Graphics"
+                        TerrainWarningKind.PLACEHOLDER_TILE -> "Placeholder Tile Graphics"
+                    }
+                    val locations = matches.take(8).joinToString { "(${it.x},${it.y},L${it.layer})" }
+                    val more = if (matches.size > 8) ", …" else ""
+                    add(Issue(Severity.WARNING, category, id, room.name,
+                        "State ${stateIndex + 1}: ${matches.size} terrain warning(s) at $locations$more. ${matches.first().message}"))
+                }
+            }
+        }
     }
 
     /**

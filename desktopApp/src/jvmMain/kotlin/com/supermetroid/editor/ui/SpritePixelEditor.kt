@@ -788,7 +788,7 @@ fun SpritePixelEditor(
                 val shortcuts = listOf(
                     "B/P" to "Brush/Stamp",
                     "E" to "Eraser",
-                    "F/G" to "Fill",
+                    "F" to "Fill",
                     "I/D" to "Pick",
                     "S" to "Select",
                     "Del" to "Delete sel",

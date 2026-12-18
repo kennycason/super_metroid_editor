@@ -3,6 +3,7 @@ package com.supermetroid.editor.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -44,6 +45,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 @Composable
@@ -136,6 +138,8 @@ internal fun EditableNumberRow(
     hexDigits: Int = range.last.toString(16).length,
     suffix: String = "",
     live: Boolean = false,
+    valueMixed: Boolean = false,
+    labelWidth: Dp = 100.dp,
     onValueChange: (Int) -> Unit,
 ) {
     var radix by remember(label, initialRadix) { mutableStateOf(initialRadix) }
@@ -147,10 +151,10 @@ internal fun EditableNumberRow(
     // Updates from other controls, such as the event picker, replace the draft.
     val activeDraft = draft?.takeIf { it.modelValue == value }
     if (draft != null && activeDraft == null) SideEffect { draft = null }
-    val text = activeDraft?.text ?: formatNumber(value, radix, hexDigits)
+    val text = activeDraft?.text ?: if (valueMixed) "" else formatNumber(value, radix, hexDigits)
     val parsed = parseFlexibleInt(text, activeDraft?.radix ?: radix)
     val validValue = parsed?.takeIf { it in range }
-    val invalid = (live || editing) && validValue == null
+    val invalid = (live || editing) && validValue == null && (!valueMixed || activeDraft != null)
     val errors = LocalInvalidNumberInputs.current
     val field = remember { Any() }
     if (invalid && errors != null) DisposableEffect(errors, field) {
@@ -160,7 +164,7 @@ internal fun EditableNumberRow(
 
     val finish = {
         if (validValue != null) {
-            if (!live && validValue != value) onValueChange(validValue)
+            if (!live && (validValue != value || valueMixed)) onValueChange(validValue)
             draft = null
             editing = false
             focusManager.clearFocus()
@@ -173,7 +177,7 @@ internal fun EditableNumberRow(
                 label,
                 fontSize = ROOM_INFO_BODY_FONT_SIZE,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.width(100.dp),
+                modifier = Modifier.width(labelWidth),
             )
             if (live || editing) {
                 if (!live) LaunchedEffect(Unit) { focus.requestFocus() }
@@ -183,11 +187,18 @@ internal fun EditableNumberRow(
                     onValueChange = { newText ->
                         val number = parseFlexibleInt(newText, radix)?.takeIf { it in range }
                         draft = NumberDraft(newText, if (live && number != null) number else value, radix)
-                        if (live && number != null && number != value) onValueChange(number)
+                        if (live && number != null && (number != value || valueMixed)) onValueChange(number)
                     },
                     singleLine = true,
                     textStyle = TextStyle(fontSize = ROOM_INFO_BODY_FONT_SIZE, color = textColor),
                     cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    decorationBox = { inner ->
+                        Box {
+                            if (valueMixed && activeDraft == null) Text("Mixed",
+                                fontSize = ROOM_INFO_BODY_FONT_SIZE, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            inner()
+                        }
+                    },
                     modifier = Modifier.weight(1f).focusRequester(focus).onFocusChanged { state ->
                         if (focused && !state.isFocused && live && !invalid) draft = null
                         focused = state.isFocused
@@ -212,7 +223,7 @@ internal fun EditableNumberRow(
                 }
             } else {
                 Text(
-                    "$text$suffix", fontSize = ROOM_INFO_BODY_FONT_SIZE,
+                    if (valueMixed) "Mixed" else "$text$suffix", fontSize = ROOM_INFO_BODY_FONT_SIZE,
                     modifier = Modifier.weight(1f).clickable { editing = true },
                 )
             }
@@ -230,7 +241,7 @@ internal fun EditableNumberRow(
                 "Enter a number from ${formatNumber(range.first, radix, hexDigits)} to ${formatNumber(range.last, radix, hexDigits)}.",
                 color = MaterialTheme.colorScheme.error,
                 fontSize = ROOM_INFO_CAPTION_FONT_SIZE,
-                modifier = Modifier.padding(start = 100.dp),
+                modifier = Modifier.padding(start = labelWidth),
             )
         }
     }

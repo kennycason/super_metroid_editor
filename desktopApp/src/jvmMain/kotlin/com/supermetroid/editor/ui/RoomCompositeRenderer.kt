@@ -653,6 +653,9 @@ internal fun buildCompositeImage(
         return img
     }
     val btsData = data.btsData
+    val slopeWarningTiles = data.terrainWarnings
+        .filter { it.kind == com.supermetroid.editor.rom.TerrainWarningKind.SLOPE_STEP }
+        .map { it.y * blocksWide + it.x }.toSet()
     if (showFlatSlopeSurfaces && activeOverlays.contains(TileOverlay.SLOPE)) {
         val slopeOverlay = TileOverlay.SLOPE
         val flatColor = java.awt.Color(
@@ -720,7 +723,8 @@ internal fun buildCompositeImage(
                 )
 
                 if (overlay == TileOverlay.SLOPE) {
-                    drawSlopeOverlay(g2, px, py, bts, color)
+                    drawSlopeOverlay(g2, px, py, bts,
+                        if (idx in slopeWarningTiles) java.awt.Color(255, 55, 70, 220) else color)
                 } else if (overlay == TileOverlay.SPEED) {
                     drawSpeedBoosterOverlay(g2, iconX, iconY, iconSize, color)
                     iconX -= (iconSize + 1)
@@ -743,6 +747,18 @@ internal fun buildCompositeImage(
                 }
             }
         }
+    }
+
+    if (TileOverlay.ITEMS in activeOverlays) {
+        val g2 = g as java.awt.Graphics2D
+        g2.stroke = java.awt.BasicStroke(1.5f)
+        g2.font = java.awt.Font("SansSerif", java.awt.Font.BOLD, 9)
+        for (warning in data.terrainWarnings.filter { it.kind == com.supermetroid.editor.rom.TerrainWarningKind.RUNTIME_ITEM_TILE }) {
+            g2.color = java.awt.Color(255, 55, 70, 210)
+            g2.drawRect(warning.x * 16, warning.y * 16, 15, 15)
+            g2.drawString("!", warning.x * 16 + 5, warning.y * 16 + 12)
+        }
+        g2.stroke = java.awt.BasicStroke(1f)
     }
 
     // Draw item / station / gate / door cap labels (positioned at PLM block coordinates)

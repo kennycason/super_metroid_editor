@@ -20,11 +20,11 @@ internal fun btsOptionsForBlockType(blockType: Int): List<Pair<Int, String>> = w
         // Square shapes (special collision handling, shapes 0–4) + common variants
         0x00 to "Half solid: bottom",
         0x01 to "Half solid: side",
-        0x02 to "Three-quarter solid",
-        0x03 to "Quarter solid",
+        0x02 to "Quarter solid",
+        0x03 to "Three-quarter solid",
         0x04 to "Fully solid",
         0x07 to "Flat half (alt)",
-        0x13 to "Passthrough (air)",
+        0x13 to "Full rectangle (floor)",
         // 45° floor (2-tile standard pair)
         0x14 to "45° floor (tile 1/2)",
         0x15 to "45° floor (tile 2/2)",
@@ -44,10 +44,10 @@ internal fun btsOptionsForBlockType(blockType: Int): List<Pair<Int, String>> = w
         0x1F to "Steep floor (tile 3/3)",
         // Square ceiling
         0x80 to "Half solid ceiling: top",
-        0x82 to "Three-quarter ceiling",
-        0x83 to "Quarter ceiling",
+        0x82 to "Quarter ceiling",
+        0x83 to "Three-quarter ceiling",
         0x87 to "Flat half ceiling (alt)",
-        0x93 to "Passthrough ceiling (air)",
+        0x93 to "Full rectangle (ceiling)",
         // 45° ceiling (2-tile standard pair)
         0x94 to "45° ceiling (tile 1/2)",
         0x95 to "45° ceiling (tile 2/2)",

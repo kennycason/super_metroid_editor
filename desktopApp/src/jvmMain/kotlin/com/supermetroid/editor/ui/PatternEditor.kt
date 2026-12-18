@@ -367,7 +367,7 @@ fun PatternEditorCanvas(
             FilterChip(
                 selected = editorState.activeTool == EditorTool.FILL,
                 onClick = { editorState.activeTool = EditorTool.FILL; focusReq.requestFocus() },
-                label = { Icon(Icons.Default.FormatColorFill, "Fill", Modifier.size(14.dp)) },
+                label = { Icon(Icons.Default.FormatColorFill, "Fill (F)", Modifier.size(14.dp)) },
                 modifier = Modifier.height(28.dp)
             )
             FilterChip(

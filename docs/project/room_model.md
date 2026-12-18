@@ -563,6 +563,11 @@ annotate a room with state-dependent door caps or traversal changes without conf
 
 ## Room selection and paste
 
+Tool shortcuts are S/Q for Select, P for Paint, F for Fill (G remains an alias),
+E for Erase and I for Sample. E activates the same tool as the toolbar without
+changing the selected tiles. Delete/Backspace erases the selection in the active
+layer, or restores its original tiles when editing a library background.
+
 Select a rectangle, copy it, then paste with Cmd/Ctrl+V. Move the preview or use the
 arrow keys, then click or press Enter to place it. Escape cancels the preview.
 A paste can cross any room edge. Only overlapping cells are written, and undo

@@ -58,6 +58,37 @@ properties and observation counts, with no graphics or room-layout bytes. Its
 `alternatives` counts distinct observed combinations (zero for background-only
 entries). Normal use needs no download or reference-ROM scan.
 
+### Terrain warnings and collision profiles
+
+The slope picker and overlay use Samus's vanilla collision tables at `$94:8B2B`
+(top offsets) and `$94:8E54` (square quadrants). A top offset of zero means a
+full column, so shape `$13` is a **full rectangle**, not air. Square shapes `$02`
+and `$03` are quarter and three-quarter solid respectively. BTS `$40` mirrors
+collision horizontally and `$80` mirrors it vertically; artwork flips are
+independent. Brush rotation now rotates slope collision too, using an exact
+engine shape. A rotation with no exact collision representation is declined.
+
+With **Slope** enabled, an exposed floor ramp whose crest continues into an
+ordinary horizontally solid tile is drawn red. Samus's five-pixel X radius
+(`$90:EC36`) reaches that tile before her centre clears the ramp. A Solid block
+uses unconditional horizontal collision (`$94:8F49`), while a non-square slope
+rectangle (`$13`) permits horizontal slope movement (`$94:8FBB`). Identical
+solid silhouettes can therefore behave differently at a crest. The check
+requires an exposed flat continuation at the ramp's own row; wall bevels that
+end against tall walls are ignored. Vanilla Landing Site's complete state set
+is a regression fixture. **Items** marks terrain using the runtime item
+metatiles `$08E..095` with a red `!`. Item PLMs rewrite these slots; using them
+as ordinary terrain can show stray pickup pictures. Choosing these metatiles
+also shows a warning. Empty air can use `$0FF`.
+
+Hovering a marked cell gives its warning in the status bar. Desktop build output
+and headless build reports include advisory warnings with room, state and
+zero-based block coordinates. The postflight scan uses decoded output for all
+states, including newly allocated rooms, and warnings do not block ROM/IPS output.
+These checks identify possible snags, not full gameplay reachability. Intentional
+solid ledges may warn; tight/buried ramps, wall bevels, cliffs, contextual extension blocks and custom
+collision ASM are outside the continuity check. Terrain is not reshaped automatically.
+
 ---
 
 ## 1. Tileset Pointer Table at `$8F:E6A2`
@@ -971,6 +1002,20 @@ For each of 1024 metatiles: ◄────────────────�
 ```
 
 ---
+
+## Placeholder artwork and empty air
+
+Room previews render every defined metatile's actual artwork, including the
+four-X placeholder pattern. Collision type Air does not hide graphics in-game.
+Defined transparent graphics also stay transparent regardless of collision;
+the renderer uses generic terrain shading only when graphics are unavailable
+or the metatile is undefined.
+
+Choosing a defined X placeholder warns in the tile picker, and room diagnostics
+report placements in Layer 1 and embedded Layer 2 as nonblocking build warnings.
+PLM anchors are exempt because their runtime objects can replace the artwork.
+Use metatile `$0FF` (255) for empty air; changing collision alone leaves visible
+placeholder art in the room. Existing placements are not automatically replaced.
 
 ## Key ROM Addresses Quick Reference
 

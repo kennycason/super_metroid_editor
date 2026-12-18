@@ -856,10 +856,15 @@ internal class RomExporter(
         }
 
         val postflightParser = RomParser(romData)
-        val postflightErrors = inventory.verify(postflightParser, newRoomIds.values) + RomValidator.validate(
+        val postflightIssues = inventory.verify(postflightParser, newRoomIds.values) + RomValidator.validate(
             parser = postflightParser,
             roomIds = (validationRoomIds + newRoomIds.values).distinct(),
-        ).filter { issue ->
+        )
+        for (issue in postflightIssues.filter { it.severity == RomValidator.Severity.WARNING && it !in baselineIssues }) {
+            val roomName = project.newRooms.firstOrNull { newRoomIds[it.id] == issue.roomId }?.name ?: issue.roomName
+            onLog("[POSTFLIGHT] WARNING: ${issue.category}: $roomName: ${issue.message}")
+        }
+        val postflightErrors = postflightIssues.filter { issue ->
             issue.severity == RomValidator.Severity.ERROR && issue !in baselineIssues
         }
         for (issue in postflightErrors) {

@@ -100,10 +100,14 @@ class SmeditBuildService(
         val applied = applyRequest(request, project, context)
         context.freeSpaceAllocator?.requireTypedReservations()
         val postflightParser = RomParser(outputRom)
-        val postflightErrors = inventory.verify(postflightParser, context.newRoomIds) + RomValidator.validate(
+        val postflightIssues = inventory.verify(postflightParser, context.newRoomIds) + RomValidator.validate(
             parser = postflightParser,
             roomIds = (validationRoomIds + context.newRoomIds).distinct(),
-        ).filter { issue ->
+        )
+        for (issue in postflightIssues.filter { it.severity == RomValidator.Severity.WARNING && it !in baselineIssues }) {
+            context.warnings.add("${issue.category}: ${issue.roomName}: ${issue.message}")
+        }
+        val postflightErrors = postflightIssues.filter { issue ->
             issue.severity == RomValidator.Severity.ERROR && issue !in baselineIssues
         }
         if (postflightErrors.isNotEmpty()) {

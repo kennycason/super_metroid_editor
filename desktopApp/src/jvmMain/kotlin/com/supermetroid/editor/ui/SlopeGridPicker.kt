@@ -33,41 +33,10 @@ import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-/** ROM slope height tables indexed by shape byte (bits 0-4 of BTS), 16 column heights each. */
-internal val SLOPE_HEIGHTS = arrayOf(
-    intArrayOf( 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8), // 0x00 half solid bottom
-    intArrayOf(16,16,16,16,16,16,16,16, 0, 0, 0, 0, 0, 0, 0, 0), // 0x01 half solid side
-    intArrayOf(16,16,16,16,16,16,16,16, 8, 8, 8, 8, 8, 8, 8, 8), // 0x02 three-quarter
-    intArrayOf( 8, 8, 8, 8, 8, 8, 8, 8, 0, 0, 0, 0, 0, 0, 0, 0), // 0x03 quarter
-    intArrayOf(16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16), // 0x04 fully solid (visual override)
-    intArrayOf(16,15,14,13,12,11,10, 9, 9,10,11,12,13,14,15,16), // 0x05 shallow V-trough
-    intArrayOf(16,14,12,10, 8, 6, 4, 2, 2, 4, 6, 8,10,12,14,16), // 0x06 deep V-trough
-    intArrayOf( 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8), // 0x07 half solid (dup of 0x00)
-    intArrayOf( 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0), // 0x08 unused
-    intArrayOf( 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0), // 0x09 unused
-    intArrayOf( 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0), // 0x0A unused
-    intArrayOf( 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0), // 0x0B unused
-    intArrayOf( 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0), // 0x0C unused
-    intArrayOf( 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0), // 0x0D unused
-    intArrayOf(12,12,12,12, 8, 8, 8, 8, 4, 4, 4, 4, 0, 0, 0, 0), // 0x0E staircase (4-step)
-    intArrayOf(14,14,12,12,10,10, 8, 8, 6, 6, 4, 4, 2, 2, 0, 0), // 0x0F smooth staircase
-    intArrayOf(16,16,16,16,16,16,16,16,16,16,16,16,16,16,16,16), // 0x10 fully solid
-    intArrayOf(20,20,20,20,20,20,20,20,20,20,20,20,20,16,16,16), // 0x11 plateau (overshoot)
-    intArrayOf(16,15,14,13,12,11,10, 9, 8, 7, 6, 5, 4, 3, 2, 1), // 0x12 steep 1-tile
-    intArrayOf( 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0), // 0x13 unused
-    intArrayOf( 8, 7, 6, 5, 4, 3, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0), // 0x14 45° tile 1/2
-    intArrayOf(16,16,16,16,16,16,16,16,16,15,14,13,12,11,10, 9), // 0x15 45° tile 2/2
-    intArrayOf( 8, 8, 7, 7, 6, 6, 5, 5, 4, 4, 3, 3, 2, 2, 1, 1), // 0x16 45° smooth tile 1/2
-    intArrayOf(16,16,15,15,14,14,13,13,12,12,11,11,10,10, 9, 9), // 0x17 45° smooth tile 2/2
-    intArrayOf( 6, 5, 5, 5, 4, 4, 4, 3, 3, 3, 2, 2, 2, 1, 1, 1), // 0x18 gentle tile 1/3
-    intArrayOf(11,11,10,10,10, 9, 9, 9, 8, 8, 8, 7, 7, 7, 6, 6), // 0x19 gentle tile 2/3
-    intArrayOf(16,16,16,15,15,15,14,14,14,13,13,13,12,12,12,11), // 0x1A gentle tile 3/3
-    intArrayOf(16,14,12,10, 8, 6, 4, 2, 0, 0, 0, 0, 0, 0, 0, 0), // 0x1B steep tile 1/2
-    intArrayOf(20,20,20,20,20,20,20,20,16,14,12,10, 8, 6, 4, 2), // 0x1C steep tile 2/2
-    intArrayOf(16,13,10, 7, 4, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0), // 0x1D steep tile 1/3
-    intArrayOf(20,20,20,20,20,20,14,11, 8, 5, 2, 0, 0, 0, 0, 0), // 0x1E steep tile 2/3
-    intArrayOf(20,20,20,20,20,20,20,20,20,20,20,15,12, 9, 6, 3), // 0x1F steep tile 3/3
-)
+/** Solid heights for the picker/overlay's reversed-column convention, derived from engine collision. */
+internal val SLOPE_HEIGHTS = Array(32) { shape ->
+    IntArray(16) { column -> com.supermetroid.editor.rom.SlopeCollision.solidHeight(shape, 15 - column) }
+}
 
 private data class SlopeGroup(val label: String, val entries: List<Int>)
 

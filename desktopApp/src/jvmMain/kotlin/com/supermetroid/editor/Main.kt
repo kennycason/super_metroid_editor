@@ -1,5 +1,7 @@
 package com.supermetroid.editor
 
+import androidx.compose.ui.graphics.Color
+import com.supermetroid.editor.ui.RoomEditLayer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
@@ -2035,6 +2037,17 @@ fun main() = application {
                                             val hw = es.hoverTileWord
                                             val hIdx = hw and 0x3FF
                                             val hType = (hw shr 12) and 0xF
+                                            val terrainWarnings = remember(es.currentRoomId, es.editVersion, es.romVersion) {
+                                                es.workingLevelData?.let { level ->
+                                                    com.supermetroid.editor.rom.RoomTerrainDiagnostics.analyze(level,
+                                                        es.workingBlocksWide, es.workingBlocksTall,
+                                                        runtimeItemSlots = es.tileGraphics?.usesRuntimeItemSlots() == true,
+                                                        plms = es.workingPlms,
+                                                        placeholderMetatiles = es.tileGraphics?.placeholderMetatileIndices().orEmpty())
+                                                }.orEmpty()
+                                            }
+                                            val warning = terrainWarnings.firstOrNull { it.x == hx && it.y == hy &&
+                                                it.layer == if (es.activeRoomLayer == RoomEditLayer.LAYER2) 2 else 1 }
                                             val doorHint = if (hType == 0x9) {
                                                 val bts = es.readBts(hx, hy)
                                                 val door = es.doorEntries.getOrNull(bts)
@@ -2046,10 +2059,11 @@ fun main() = application {
                                             Text(
                                                 "screen${roomScreenCoordinateForBlock(hx, hy)}  " +
                                                     "tile${oneBasedRoomCoordinate(hx, hy)}  #$hIdx " +
-                                                    "0x${hType.toString(16).uppercase()} ${blockTypeName(hType)}$doorHint",
+                                                    "0x${hType.toString(16).uppercase()} ${blockTypeName(hType)}$doorHint" +
+                                                    warning?.let { "  Warning: ${it.message}" }.orEmpty(),
                                                 fontSize = fs.statusBar,
                                                 fontFamily = monoFont,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                color = if (warning != null) Color(0xFFFF5965) else MaterialTheme.colorScheme.onSurfaceVariant,
                                                 maxLines = 1
                                             )
                                         } else {

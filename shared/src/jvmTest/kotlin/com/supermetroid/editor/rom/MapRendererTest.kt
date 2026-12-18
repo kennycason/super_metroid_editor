@@ -56,6 +56,44 @@ class MapRendererTest {
         )
 
     @Test
+    fun `defined X artwork renders faithfully regardless of air or solid collision`() {
+        val parser = TestRomHelper.requireRomParser()
+        val graphics = TileGraphics(parser).apply { assertTrue(loadTileset(0)) }
+        assertTrue(graphics.isPlaceholderMetatile(0x396))
+        val pixels = requireNotNull(graphics.renderMetatile(0x396))
+        assertTrue(pixels.any { it != 0 })
+        val renderer = MapRenderer(parser, graphics)
+        for (type in listOf(0, 8)) for (flips in listOf(0, 0x400, 0x800, 0xC00)) {
+            val render = requireNotNull(renderer.renderRoomFromLevelData(syntheticCrateriaRoom(),
+                oneScreenLevelData((type shl 12) or flips or 0x396), emptyList(), emptyList()))
+            val expected = IntArray(256) { i ->
+                val x = if (flips and 0x400 != 0) 15 - i % 16 else i % 16
+                val y = if (flips and 0x800 != 0) 15 - i / 16 else i / 16
+                pixels[y * 16 + x].takeUnless { it == 0 } ?: RomConstants.ROM_BG_COLOR
+            }
+            val actual = IntArray(256) { i -> render.pixels[i / 16 * render.width + i % 16] }
+            assertContentEquals(expected, actual, "Collision type $type, flips $flips")
+            assertTrue(render.terrainWarnings.any { it.x == 0 && it.y == 0 && it.kind == TerrainWarningKind.PLACEHOLDER_TILE })
+        }
+    }
+
+    @Test
+    fun `defined transparent artwork stays transparent even for a solid block`() {
+        val parser = TestRomHelper.requireRomParser()
+        val graphics = TileGraphics(parser).apply {
+            assertTrue(loadTileset(0))
+            for (y in 0..7) for (x in 0..7) writePixelIndex(0, x, y, 0)
+            assertTrue(setMetatileWords(0x100, intArrayOf(0, 0, 0, 0)))
+        }
+        assertTrue(requireNotNull(graphics.renderMetatile(0x100)).all { it == 0 })
+        val render = requireNotNull(MapRenderer(parser, graphics).renderRoomFromLevelData(
+            syntheticCrateriaRoom(), oneScreenLevelData(0x8100), emptyList(), emptyList()))
+        val actual = IntArray(256) { i -> render.pixels[i / 16 * render.width + i % 16] }
+        assertContentEquals(IntArray(256) { RomConstants.ROM_BG_COLOR }, actual)
+        assertEquals(8, render.blockTypes[0])
+    }
+
+    @Test
     fun `beam refill station replaces the two lens blocks in the room preview`() {
         val parser = romParser ?: return
         val room = loadRoom(0xDD2E)!!

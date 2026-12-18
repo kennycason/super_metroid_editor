@@ -261,7 +261,7 @@ fun TilePixelEditor(
                 when (event.key) {
                     androidx.compose.ui.input.key.Key.D -> { activeTool = PixelTool.PENCIL; true }
                     androidx.compose.ui.input.key.Key.E -> { activeTool = PixelTool.ERASER; true }
-                    androidx.compose.ui.input.key.Key.G -> {
+                    androidx.compose.ui.input.key.Key.F, androidx.compose.ui.input.key.Key.G -> {
                         if (!ctrl) { activeTool = PixelTool.FILL; true } else false
                     }
                     androidx.compose.ui.input.key.Key.I -> { activeTool = PixelTool.EYEDROPPER; true }
@@ -306,7 +306,7 @@ fun TilePixelEditor(
                     selected = activeTool == PixelTool.FILL,
                     onClick = { activeTool = PixelTool.FILL },
                     enabled = graphicsEditable,
-                    label = { Icon(Icons.Default.FormatColorFill, null, Modifier.size(14.dp)) },
+                    label = { Icon(Icons.Default.FormatColorFill, "Fill (F)", Modifier.size(14.dp)) },
                     modifier = Modifier.height(28.dp)
                 )
                 FilterChip(
@@ -704,7 +704,7 @@ fun TilePixelEditor(
                     fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(4.dp))
                 val shortcuts = listOf(
-                    "D" to "Pencil", "E" to "Eraser", "G" to "Fill",
+                    "D" to "Pencil", "E" to "Eraser", "F" to "Fill",
                     "I" to "Eyedropper",
                     "Ctrl/⌘+Z" to "Undo", "Ctrl/⌘+Y" to "Redo",
                     "Shift+Ctrl/⌘+Z" to "Redo",

@@ -23,7 +23,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -41,6 +40,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -49,7 +51,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
@@ -458,44 +459,12 @@ internal fun TilePropertiesPanel(
             }
 
             if (selectedBlockType != null && selectedBlockType != 0x9) {
-                // Raw BTS hex input (BasicTextField so typed text is visible, same fix as room search)
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(if (btsOptions.isNotEmpty()) "Raw:" else "BTS:", fontSize = LocalEditorTheme.current.fontSize.value.body)
-                    var rawText by remember(blockX, blockY, selectionEndX, selectionEndY, propsBts, propsBtsMixed) {
-                        mutableStateOf(
-                            if (propsBtsMixed) ""
-                            else propsBts.toString(16).uppercase().padStart(2, '0')
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .width(80.dp)
-                            .height(32.dp)
-                            .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(4.dp))
-                            .padding(horizontal = 6.dp, vertical = 4.dp)
-                    ) {
-                        if (rawText.isEmpty()) {
-                            Text("Mixed", fontSize = LocalEditorTheme.current.fontSize.value.body, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        BasicTextField(
-                            value = rawText,
-                            onValueChange = { s ->
-                                val filtered = s.uppercase().filter { it in '0'..'9' || it in 'A'..'F' }.take(2)
-                                rawText = filtered
-                                val v = filtered.toIntOrNull(16)
-                                if (v != null && v in 0..255 && (v != propsBts || propsBtsMixed)) {
-                                    propsBts = v
-                                    propsBtsMixed = false
-                                    applyProperties(selectedBlockType, v)
-                                }
-                            },
-                            singleLine = true,
-                            textStyle = TextStyle(fontSize = LocalEditorTheme.current.fontSize.value.body, color = MaterialTheme.colorScheme.onSurface),
-                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary)
-                        )
+                key(blockX, blockY, selectionEndX, selectionEndY, selectedBlockType) {
+                    EditableNumberRow("BTS", propsBts, 0..255, initialRadix = NumberRadix.HEX,
+                        hexDigits = 2, live = true, valueMixed = propsBtsMixed, labelWidth = tilePropertiesLabelWidth()) { value ->
+                        propsBts = value
+                        propsBtsMixed = false
+                        applyProperties(selectedBlockType, value)
                     }
                 }
             }
@@ -901,23 +870,12 @@ internal fun TilePropertiesPanel(
                                     Text("Create managed arrival ASM…", fontSize = LocalEditorTheme.current.fontSize.value.detail)
                                 }
                             }
-                            // Distance from door (16-bit, keep as text)
-                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                                Text("Distance:", fontSize = LocalEditorTheme.current.fontSize.value.detail, color = labelColor, modifier = Modifier.width(tilePropertiesLabelWidth()))
-                                var distText by remember(currentDoor) {
-                                    mutableStateOf("0x${currentDoor.distFromDoor.toString(16).uppercase().padStart(4, '0')}")
+                            key(roomId, connectionIndex, declarationIdentity) {
+                                EditableNumberRow("Distance:", currentDoor.distFromDoor, 0..0xFFFF,
+                                    initialRadix = NumberRadix.HEX, hexDigits = 4, live = true,
+                                    labelWidth = tilePropertiesLabelWidth()) { value ->
+                                    editorState.updateDoor(connectionIndex, currentDoor.copy(distFromDoor = value), declarationIdentity)
                                 }
-                                AppTextInput(
-                                    value = distText,
-                                    onValueChange = { v ->
-                                        distText = v
-                                        v.removePrefix("0x").removePrefix("0X").toIntOrNull(16)?.let {
-                                            editorState.updateDoor(connectionIndex, currentDoor.copy(distFromDoor = it), declarationIdentity)
-                                        }
-                                    },
-                                    modifier = Modifier.weight(1f),
-                                    fontSize = LocalEditorTheme.current.fontSize.value.body, monospace = true
-                                )
                             }
                             Spacer(modifier = Modifier.height(4.dp))
 
@@ -964,37 +922,18 @@ internal fun TilePropertiesPanel(
                                     currentDoor.screenX, currentDoor.screenY,
                                 )
                             }
-                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                                Text("Door Cap:", fontSize = LocalEditorTheme.current.fontSize.value.detail, color = labelColor, modifier = Modifier.width(tilePropertiesLabelWidth()))
-                                var capText by remember(currentDoor) {
-                                    mutableStateOf("0x${currentDoor.doorCapCode.toString(16).uppercase().padStart(4, '0')}")
+                            key(roomId, connectionIndex, declarationIdentity) {
+                                EditableNumberRow("Door Cap:", currentDoor.doorCapCode, 0..0xFFFF,
+                                    initialRadix = NumberRadix.HEX, hexDigits = 4, live = true,
+                                    labelWidth = tilePropertiesLabelWidth()) { value ->
+                                    editorState.updateDoor(connectionIndex, currentDoor.copy(doorCapCode = value), declarationIdentity)
                                 }
-                                AppTextInput(
-                                    value = capText,
-                                    onValueChange = { v ->
-                                        capText = v
-                                        v.removePrefix("0x").removePrefix("0X").toIntOrNull(16)?.let {
-                                            editorState.updateDoor(connectionIndex, currentDoor.copy(doorCapCode = it), declarationIdentity)
-                                        }
-                                    },
-                                    modifier = Modifier.weight(1f),
-                                    fontSize = LocalEditorTheme.current.fontSize.value.body, monospace = true
-                                )
-                                if (autoCap != null) {
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Surface(
-                                        modifier = Modifier.height(20.dp)
-                                            .clickable {
-                                                editorState.updateDoor(connectionIndex, currentDoor.copy(doorCapCode = autoCap), declarationIdentity)
-                                            },
-                                        shape = MaterialTheme.shapes.small,
-                                        color = if (currentDoor.doorCapCode == autoCap) MaterialTheme.colorScheme.primaryContainer
-                                                else MaterialTheme.colorScheme.tertiaryContainer
-                                    ) {
-                                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                            Text("Auto", fontSize = LocalEditorTheme.current.fontSize.value.statusBar)
-                                        }
-                                    }
+                            }
+                            if (autoCap != null) {
+                                TextButton(onClick = {
+                                    editorState.updateDoor(connectionIndex, currentDoor.copy(doorCapCode = autoCap), declarationIdentity)
+                                }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
+                                    Text("Auto", fontSize = uiFont.detail)
                                 }
                             }
                             if (autoCap != null && currentDoor.doorCapCode != autoCap) {
@@ -1008,22 +947,12 @@ internal fun TilePropertiesPanel(
                                 )
                             }
                             Spacer(modifier = Modifier.height(2.dp))
-                            if (arrivalBinding == null && !cameraOwned) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                                Text("Entry ASM:", fontSize = LocalEditorTheme.current.fontSize.value.detail, color = labelColor, modifier = Modifier.width(tilePropertiesLabelWidth()))
-                                var asmText by remember(currentDoor) {
-                                    mutableStateOf("0x${currentDoor.entryCode.toString(16).uppercase().padStart(4, '0')}")
+                            if (arrivalBinding == null && !cameraOwned) key(roomId, connectionIndex, declarationIdentity) {
+                                EditableNumberRow("Entry ASM:", currentDoor.entryCode, 0..0xFFFF,
+                                    initialRadix = NumberRadix.HEX, hexDigits = 4, live = true,
+                                    labelWidth = tilePropertiesLabelWidth()) { value ->
+                                    editorState.updateDoor(connectionIndex, currentDoor.copy(entryCode = value), declarationIdentity)
                                 }
-                                AppTextInput(
-                                    value = asmText,
-                                    onValueChange = { v ->
-                                        asmText = v
-                                        v.removePrefix("0x").removePrefix("0X").toIntOrNull(16)?.let {
-                                            editorState.updateDoor(connectionIndex, currentDoor.copy(entryCode = it), declarationIdentity)
-                                        }
-                                    },
-                                    modifier = Modifier.weight(1f),
-                                    fontSize = LocalEditorTheme.current.fontSize.value.body, monospace = true
-                                )
                             }
                         } // Editable connection controls; invalid drafts retain only their last-valid preview.
                     }
@@ -1163,87 +1092,39 @@ internal fun TilePropertiesPanel(
                                     IncomingDoorPicker("Change entrance", editorState.incomingDoorConditionOptions(editorState.currentRoomId, romParser),
                                         enabled = editorState.objectPreviewProblem == null) { option -> editorState.updateSaveStationIncomingDoor(plm, option) }
                                 }
-                                var spawnXText by remember(area, saveIdx, saveEntry.samusX, saveEntry.source) {
-                                    mutableStateOf(saveEntry.samusXSigned.toString())
-                                }
-                                var spawnYText by remember(area, saveIdx, saveEntry.samusY, saveEntry.source) {
-                                    mutableStateOf(saveEntry.samusYSigned.toString())
-                                }
-                                var scrollXText by remember(area, saveIdx, saveEntry.scrollX, saveEntry.source) {
-                                    mutableStateOf(saveEntry.scrollX.toString())
-                                }
-                                var scrollYText by remember(area, saveIdx, saveEntry.scrollY, saveEntry.source) {
-                                    mutableStateOf(saveEntry.scrollY.toString())
-                                }
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.padding(top = 3.dp)
-                                ) {
-                                    AppOutlinedTextField(
-                                        value = spawnXText,
-                                        onValueChange = { spawnXText = it },
-                                        label = "Samus X",
-                                        singleLine = true,
-                                        fontSize = LocalEditorTheme.current.fontSize.value.detail,
-                                        modifier = Modifier.width(66.dp)
-                                    )
-                                    AppOutlinedTextField(
-                                        value = spawnYText,
-                                        onValueChange = { spawnYText = it },
-                                        label = "Y",
-                                        singleLine = true,
-                                        fontSize = LocalEditorTheme.current.fontSize.value.detail,
-                                        modifier = Modifier.width(54.dp)
-                                    )
-                                }
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.padding(top = 3.dp)
-                                ) {
-                                    AppOutlinedTextField(
-                                        value = scrollXText,
-                                        onValueChange = { scrollXText = it },
-                                        label = "Scroll X",
-                                        singleLine = true,
-                                        fontSize = LocalEditorTheme.current.fontSize.value.detail,
-                                        modifier = Modifier.width(66.dp)
-                                    )
-                                    AppOutlinedTextField(
-                                        value = scrollYText,
-                                        onValueChange = { scrollYText = it },
-                                        label = "Y",
-                                        singleLine = true,
-                                        fontSize = LocalEditorTheme.current.fontSize.value.detail,
-                                        modifier = Modifier.width(54.dp)
-                                    )
-                                }
-                                FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(top = 4.dp)
-                                ) {
-                                    TextButton(
-                                        onClick = {
-                                            val sx = parseFlexibleInt(spawnXText)
-                                            val sy = parseFlexibleInt(spawnYText)
-                                            val scx = parseFlexibleInt(scrollXText)
-                                            val scy = parseFlexibleInt(scrollYText)
-                                            if (sx != null && sy != null && scx != null && scy != null) {
-                                                editorState.updateSaveStationSpawnFields(area, saveIdx, sx, sy, scx, scy, romParser)
-                                            } else editorState.postStatus("Enter valid spawn and camera coordinates before applying.")
-                                        },
-                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                        modifier = Modifier.heightIn(min = 30.dp)
-                                    ) { Text("Apply Spawn", fontSize = LocalEditorTheme.current.fontSize.value.detail) }
-                                    TextButton(
-                                        onClick = { editorState.resetSaveStationSpawnToAuto(plm) },
-                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                        modifier = Modifier.heightIn(min = 30.dp)
-                                    ) { Text("Reset Auto", fontSize = LocalEditorTheme.current.fontSize.value.detail) }
+                                var spawnX by remember(area, saveIdx, saveEntry.samusX, saveEntry.source) { mutableStateOf(saveEntry.samusXSigned) }
+                                var spawnY by remember(area, saveIdx, saveEntry.samusY, saveEntry.source) { mutableStateOf(saveEntry.samusYSigned) }
+                                var scrollX by remember(area, saveIdx, saveEntry.scrollX, saveEntry.source) { mutableStateOf(saveEntry.scrollX) }
+                                var scrollY by remember(area, saveIdx, saveEntry.scrollY, saveEntry.source) { mutableStateOf(saveEntry.scrollY) }
+                                val invalidSpawnNumbers = remember(area, saveIdx) { mutableStateMapOf<Any, Unit>() }
+                                key(area, saveIdx) {
+                                    CompositionLocalProvider(LocalInvalidNumberInputs provides invalidSpawnNumbers) {
+                                        EditableNumberRow("Samus X", spawnX, -32768..65535, live = true,
+                                            labelWidth = tilePropertiesLabelWidth()) { spawnX = it }
+                                        EditableNumberRow("Samus Y", spawnY, -32768..65535, live = true,
+                                            labelWidth = tilePropertiesLabelWidth()) { spawnY = it }
+                                        EditableNumberRow("Scroll X", scrollX, 0..65535, live = true,
+                                            labelWidth = tilePropertiesLabelWidth()) { scrollX = it }
+                                        EditableNumberRow("Scroll Y", scrollY, 0..65535, live = true,
+                                            labelWidth = tilePropertiesLabelWidth()) { scrollY = it }
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                                            modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
+                                        ) {
+                                            TextButton(
+                                                onClick = { editorState.updateSaveStationSpawnFields(area, saveIdx, spawnX, spawnY, scrollX, scrollY, romParser) },
+                                                enabled = invalidSpawnNumbers.isEmpty(),
+                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                                modifier = Modifier.heightIn(min = 30.dp)
+                                            ) { Text("Apply Spawn", fontSize = uiFont.detail) }
+                                            TextButton(
+                                                onClick = { editorState.resetSaveStationSpawnToAuto(plm) },
+                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                                modifier = Modifier.heightIn(min = 30.dp)
+                                            ) { Text("Reset Auto", fontSize = uiFont.detail) }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1920,150 +1801,131 @@ internal fun TilePropertiesPanel(
                     var editExtra1 by remember { mutableStateOf(enemy.extra1.toString(16).uppercase().padStart(4, '0')) }
                     var editExtra2 by remember { mutableStateOf(enemy.extra2.toString(16).uppercase().padStart(4, '0')) }
                     var editExtra3 by remember { mutableStateOf(enemy.extra3.toString(16).uppercase().padStart(4, '0')) }
-                    Column(modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
-                        Text(eName, fontSize = LocalEditorTheme.current.fontSize.value.body, fontWeight = FontWeight.Bold)
-                        Text("ID: 0x${enemy.id.toString(16).uppercase().padStart(4, '0')}",
-                            fontSize = LocalEditorTheme.current.fontSize.value.statusBar, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Spacer(modifier = Modifier.height(4.dp))
+                    val invalidEnemyNumbers = remember(enemy) { mutableStateMapOf<Any, Unit>() }
+                    CompositionLocalProvider(LocalInvalidNumberInputs provides invalidEnemyNumbers) {
+                        Column(modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+                            Text(eName, fontSize = LocalEditorTheme.current.fontSize.value.body, fontWeight = FontWeight.Bold)
+                            Text("ID: 0x${enemy.id.toString(16).uppercase().padStart(4, '0')}",
+                                fontSize = LocalEditorTheme.current.fontSize.value.statusBar, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Spacer(modifier = Modifier.height(4.dp))
 
-                        // Position
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("X:", fontSize = LocalEditorTheme.current.fontSize.value.detail)
-                            AppTextInput(
-                                value = editX, onValueChange = { editX = it },
-                                modifier = Modifier.width(60.dp),
-                                fontSize = LocalEditorTheme.current.fontSize.value.body, monospace = true
+                            EditableNumberRow("X:", parseFlexibleInt(editX) ?: enemy.x, 0..65535,
+                                live = true, labelWidth = tilePropertiesLabelWidth()) { editX = it.toString() }
+                            EditableNumberRow("Y:", parseFlexibleInt(editY) ?: enemy.y, 0..65535,
+                                live = true, labelWidth = tilePropertiesLabelWidth()) { editY = it.toString() }
+                            Spacer(modifier = Modifier.height(4.dp))
+
+                            // Property flag checkboxes (from SMILE enemy editor)
+                            Text("Enemy Data Flags", fontSize = LocalEditorTheme.current.fontSize.value.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            // Per-room enemy population properties field (16-bit).
+                            // These are PER-INSTANCE flags, not species-wide.
+                            // From SM disassembly: stored in $7E:0F86,x at runtime.
+                            val flagDefs = listOf(
+                                0x0400 to "Platform (walkable)",
+                                0x0001 to "Invisible (don't draw)",
+                                0x0200 to "Persist Off-Screen",
+                                0x0800 to "Non-Responsive (no dmg)",
+                                0x2000 to "Solid to Beams",
+                                0x1000 to "Extended Spritemap",
                             )
-                            Text("Y:", fontSize = LocalEditorTheme.current.fontSize.value.detail)
-                            AppTextInput(
-                                value = editY, onValueChange = { editY = it },
-                                modifier = Modifier.width(60.dp),
-                                fontSize = LocalEditorTheme.current.fontSize.value.body, monospace = true
-                            )
-                        }
-                        Spacer(modifier = Modifier.height(4.dp))
-
-                        // Property flag checkboxes (from SMILE enemy editor)
-                        Text("Enemy Data Flags", fontSize = LocalEditorTheme.current.fontSize.value.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        // Per-room enemy population properties field (16-bit).
-                        // These are PER-INSTANCE flags, not species-wide.
-                        // From SM disassembly: stored in $7E:0F86,x at runtime.
-                        val flagDefs = listOf(
-                            0x0400 to "Platform (walkable)",
-                            0x0001 to "Invisible (don't draw)",
-                            0x0200 to "Persist Off-Screen",
-                            0x0800 to "Non-Responsive (no dmg)",
-                            0x2000 to "Solid to Beams",
-                            0x1000 to "Extended Spritemap",
-                        )
-                        for ((bit, label) in flagDefs) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.fillMaxWidth().height(22.dp)
-                            ) {
-                                Checkbox(
-                                    checked = (editProps and bit) != 0,
-                                    onCheckedChange = { checked ->
-                                        editProps = if (checked) editProps or bit else editProps and bit.inv()
-                                    },
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Text(label, fontSize = LocalEditorTheme.current.fontSize.value.body, modifier = Modifier.padding(start = 4.dp))
-                            }
-                        }
-                        Spacer(modifier = Modifier.height(4.dp))
-
-                        // Facing direction (species-specific, user-friendly toggle)
-                        val facingInfo = enemyFacingFieldInfo(enemy.id)
-                        if (facingInfo != null) {
-                            val currentFacingRight = facingInfo.isFacingRight(editInitParam, editExtra2)
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                Text("Facing:", fontSize = LocalEditorTheme.current.fontSize.value.body,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.width(80.dp))
-                                Surface(
-                                    modifier = Modifier.height(24.dp).clickable {
-                                        val toggled = !currentFacingRight
-                                        val result = facingInfo.applyFacing(editInitParam, editExtra2, toggled)
-                                        editInitParam = result.first
-                                        editExtra2 = result.second
-                                    },
-                                    shape = MaterialTheme.shapes.small,
-                                    color = MaterialTheme.colorScheme.surfaceVariant,
+                            for ((bit, label) in flagDefs) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.fillMaxWidth().height(22.dp)
                                 ) {
-                                    Text(
-                                        if (currentFacingRight) "\u25B6 Right" else "\u25C0 Left",
-                                        fontSize = LocalEditorTheme.current.fontSize.value.body,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    Checkbox(
+                                        checked = (editProps and bit) != 0,
+                                        onCheckedChange = { checked ->
+                                            editProps = if (checked) editProps or bit else editProps and bit.inv()
+                                        },
+                                        modifier = Modifier.size(16.dp)
                                     )
+                                    Text(label, fontSize = LocalEditorTheme.current.fontSize.value.body, modifier = Modifier.padding(start = 4.dp))
                                 }
                             }
-                            Spacer(modifier = Modifier.height(2.dp))
-                        }
+                            Spacer(modifier = Modifier.height(4.dp))
 
-                        // Extended fields
-                        @Composable
-                        fun HexField(label: String, value: String, onValueChange: (String) -> Unit) {
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text(label, fontSize = LocalEditorTheme.current.fontSize.value.body, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.width(80.dp), maxLines = 1)
-                                AppTextInput(
-                                    value = value, onValueChange = onValueChange,
-                                    modifier = Modifier.weight(1f),
-                                    fontSize = LocalEditorTheme.current.fontSize.value.detail, monospace = true, height = 28.dp
-                                )
+                            // Facing direction (species-specific, user-friendly toggle)
+                            val facingInfo = enemyFacingFieldInfo(enemy.id)
+                            if (facingInfo != null) {
+                                val currentFacingRight = facingInfo.isFacingRight(editInitParam, editExtra2)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text("Facing:", fontSize = LocalEditorTheme.current.fontSize.value.body,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.width(80.dp))
+                                    Surface(
+                                        modifier = Modifier.height(24.dp).clickable {
+                                            val toggled = !currentFacingRight
+                                            val result = facingInfo.applyFacing(editInitParam, editExtra2, toggled)
+                                            editInitParam = result.first
+                                            editExtra2 = result.second
+                                        },
+                                        shape = MaterialTheme.shapes.small,
+                                        color = MaterialTheme.colorScheme.surfaceVariant,
+                                    ) {
+                                        Text(
+                                            if (currentFacingRight) "\u25B6 Right" else "\u25C0 Left",
+                                            fontSize = LocalEditorTheme.current.fontSize.value.body,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(2.dp))
                             }
-                        }
-                        HexField("Tilemaps:", editInitParam) { editInitParam = it }
-                        HexField("Graphics:", editExtra1) { editExtra1 = it }
-                        HexField("Speed:", editExtra2) { editExtra2 = it }
-                        HexField("Speed 2:", editExtra3) { editExtra3 = it }
 
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Surface(
-                                modifier = Modifier.height(24.dp).clickable {
-                                    val nx = editX.toIntOrNull() ?: enemy.x
-                                    val ny = editY.toIntOrNull() ?: enemy.y
-                                    val nInit = editInitParam.removePrefix("0x").removePrefix("0X")
-                                        .toIntOrNull(16) ?: enemy.initParam
-                                    val nE1 = editExtra1.removePrefix("0x").removePrefix("0X")
-                                        .toIntOrNull(16) ?: enemy.extra1
-                                    val nE2 = editExtra2.removePrefix("0x").removePrefix("0X")
-                                        .toIntOrNull(16) ?: enemy.extra2
-                                    val nE3 = editExtra3.removePrefix("0x").removePrefix("0X")
-                                        .toIntOrNull(16) ?: enemy.extra3
-                                    editorState.updateEnemy(
-                                        enemy,
-                                        RomParser.EnemyEntry(enemy.id, nx, ny, nInit, editProps, nE1, nE2, nE3)
-                                    )
-                                    editing = false
-                                },
-                                shape = MaterialTheme.shapes.small,
-                                color = MaterialTheme.colorScheme.primaryContainer
-                            ) {
-                                Text("Save", fontSize = LocalEditorTheme.current.fontSize.value.detail,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer)
+                            // Extended fields
+                            @Composable
+                            fun HexField(label: String, value: String, onValueChange: (String) -> Unit) {
+                                EditableNumberRow(label, parseFlexibleInt(value, NumberRadix.HEX) ?: 0, 0..0xFFFF,
+                                    initialRadix = NumberRadix.HEX, hexDigits = 4, live = true,
+                                    labelWidth = tilePropertiesLabelWidth()) { number ->
+                                    onValueChange(number.toString(16).uppercase().padStart(4, '0'))
+                                }
                             }
-                            Surface(
-                                modifier = Modifier.height(24.dp).clickable { editing = false },
-                                shape = MaterialTheme.shapes.small,
-                                color = MaterialTheme.colorScheme.surfaceVariant
-                            ) {
-                                Text("Cancel", fontSize = LocalEditorTheme.current.fontSize.value.detail,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
+                            HexField("Tilemaps:", editInitParam) { editInitParam = it }
+                            HexField("Graphics:", editExtra1) { editExtra1 = it }
+                            HexField("Speed:", editExtra2) { editExtra2 = it }
+                            HexField("Speed 2:", editExtra3) { editExtra3 = it }
+
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Surface(
+                                    modifier = Modifier.height(24.dp).clickable(enabled = invalidEnemyNumbers.isEmpty()) {
+                                        val nx = editX.toIntOrNull() ?: enemy.x
+                                        val ny = editY.toIntOrNull() ?: enemy.y
+                                        val nInit = editInitParam.removePrefix("0x").removePrefix("0X")
+                                            .toIntOrNull(16) ?: enemy.initParam
+                                        val nE1 = editExtra1.removePrefix("0x").removePrefix("0X")
+                                            .toIntOrNull(16) ?: enemy.extra1
+                                        val nE2 = editExtra2.removePrefix("0x").removePrefix("0X")
+                                            .toIntOrNull(16) ?: enemy.extra2
+                                        val nE3 = editExtra3.removePrefix("0x").removePrefix("0X")
+                                            .toIntOrNull(16) ?: enemy.extra3
+                                        editorState.updateEnemy(
+                                            enemy,
+                                            RomParser.EnemyEntry(enemy.id, nx, ny, nInit, editProps, nE1, nE2, nE3)
+                                        )
+                                        editing = false
+                                    },
+                                    shape = MaterialTheme.shapes.small,
+                                    color = MaterialTheme.colorScheme.primaryContainer
+                                ) {
+                                    Text("Save", fontSize = LocalEditorTheme.current.fontSize.value.detail,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer)
+                                }
+                                Surface(
+                                    modifier = Modifier.height(24.dp).clickable { editing = false },
+                                    shape = MaterialTheme.shapes.small,
+                                    color = MaterialTheme.colorScheme.surfaceVariant
+                                ) {
+                                    Text("Cancel", fontSize = LocalEditorTheme.current.fontSize.value.detail,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
+                                }
                             }
                         }
                     }

@@ -448,7 +448,7 @@ private fun MinimapToolbar(
             MinimapToolChip(Icons.Default.Brush, "Paint (P)", state.tool == MinimapTool.PAINT) {
                 state.activateTool(MinimapTool.PAINT, editorState); requestFocus()
             }
-            MinimapToolChip(Icons.Default.FormatColorFill, "Fill (G)", state.tool == MinimapTool.FILL) {
+            MinimapToolChip(Icons.Default.FormatColorFill, "Fill (F)", state.tool == MinimapTool.FILL) {
                 state.activateTool(MinimapTool.FILL, editorState); requestFocus()
             }
             MinimapToolChip(Icons.Outlined.Delete, "Erase (E)", state.tool == MinimapTool.ERASE) {
@@ -705,7 +705,7 @@ fun MinimapCanvas(state: MinimapEditorState, editorState: EditorState, modifier:
                     when (event.key) {
                         Key.S -> { state.activateTool(MinimapTool.SELECT, editorState); true }
                         Key.P -> { state.activateTool(MinimapTool.PAINT, editorState); true }
-                        Key.G -> { state.activateTool(MinimapTool.FILL, editorState); true }
+                        Key.F, Key.G -> if (!ctrl) { state.activateTool(MinimapTool.FILL, editorState); true } else false
                         Key.E -> { state.activateTool(MinimapTool.ERASE, editorState); true }
                         Key.I -> { state.activateTool(MinimapTool.EYEDROPPER, editorState); true }
                         Key.H -> { state.flipSelectedHorizontal(); true }

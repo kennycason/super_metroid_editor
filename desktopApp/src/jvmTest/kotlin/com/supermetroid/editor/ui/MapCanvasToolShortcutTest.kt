@@ -1,0 +1,169 @@
+package com.supermetroid.editor.ui
+
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.ComposeScene
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.pointer.PointerButton
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntOffset
+import com.supermetroid.editor.data.RoomInfo
+import com.supermetroid.editor.rom.TestRomHelper
+import com.supermetroid.editor.rom.readEditableLibraryBackground
+import kotlinx.coroutines.runBlocking
+import java.awt.Canvas
+import java.awt.event.MouseEvent
+import java.awt.event.KeyEvent as AwtKeyEvent
+import kotlin.test.Test
+import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+@OptIn(ExperimentalComposeUiApi::class)
+class MapCanvasToolShortcutTest {
+    @Test
+    fun `E selects Erase after selecting a region and switching tools without editing tiles`() = runBlocking<Unit> {
+        val parser = TestRomHelper.requireRomParser()
+        val editor = EditorState().apply { testMode = true }
+        val room = RoomInfo("0x92B3", "gauntletEntrance", "Gauntlet Entrance")
+        withHeadlessComposeScene(Constraints.fixed(1000, 720), content = {
+            MaterialTheme { MapCanvas(room, parser, editorState = editor) }
+        }) { scene, render ->
+            awaitComposeValue(render, "Expected loaded room canvas") {
+                scene.described(room.name)?.takeIf { editor.workingLevelData != null }
+            }
+            scene.toolButton("Select (Q)").config[SemanticsActions.OnClick].action!!.invoke()
+            render()
+            assertTrue(scene.pressKey(AwtKeyEvent.VK_S))
+            editor.mapSelStart = 1 to 1
+            editor.mapSelEnd = 2 to 2
+            assertTrue(scene.pressKey(AwtKeyEvent.VK_F))
+            render()
+            assertEquals(EditorTool.FILL, editor.activeTool)
+            val before = editor.workingLevelData!!.copyOf()
+            val history = editor.undoStack.toList()
+            val dirty = editor.dirty
+            repeat(2) {
+                assertTrue(scene.pressKey(AwtKeyEvent.VK_E))
+                assertEquals(EditorTool.ERASE, editor.activeTool)
+                render()
+                assertContentEquals(before, editor.workingLevelData, "Selecting Erase must not erase the old selection")
+                assertEquals(history, editor.undoStack)
+                assertEquals(dirty, editor.dirty)
+                assertNull(editor.pendingLayoutEditScope)
+            }
+            assertTrue(scene.toolButton("Erase (E)").config[SemanticsProperties.Selected])
+            assertTrue(scene.pressKey(AwtKeyEvent.VK_P))
+            render()
+            assertTrue(editor.floatingSelection != null)
+            assertTrue(scene.pressKey(AwtKeyEvent.VK_E))
+            render()
+            assertEquals(EditorTool.ERASE, editor.activeTool)
+            assertEquals(null, editor.floatingSelection)
+            assertContentEquals(before, editor.workingLevelData)
+            assertEquals(history, editor.undoStack)
+        }
+    }
+
+    @Test
+    fun `library E activates Restore without restoring the selected tiles and Delete remains undoable`() {
+        val parser = TestRomHelper.requireRomParser()
+        val room = requireNotNull(parser.readRoomHeader(0x92B3))
+        val source = requireNotNull(parser.readEditableLibraryBackground(room.bgDataPtr))
+        val editor = EditorState().apply { testMode = true; loadRoom(room.roomId, parser, room) }
+        val context = requireNotNull(editor.libraryBackgroundContext(source))
+        val changedWord = context.tilemap.words[0] xor 0x4000
+        assertTrue(editor.editLibraryBackground(context, mapOf(0 to changedWord), LayoutEditScope.THIS_STATE))
+        val edited = requireNotNull(editor.libraryBackgroundContext(source))
+        val brush = LibraryBackgroundBrush(changedWord).apply { start = IntOffset.Zero; end = IntOffset.Zero }
+        val history = editor.undoStack.toList()
+        editor.activeTool = EditorTool.FILL
+        assertTrue(handleLibraryBackgroundKey(Key.E, false, brush, edited, editor))
+        assertEquals(EditorTool.ERASE, editor.activeTool)
+        assertEquals(changedWord, editor.libraryBackgroundContext(source)?.tilemap?.words?.get(0))
+        assertEquals(history, editor.undoStack)
+        assertNull(brush.start)
+        assertNull(brush.end)
+
+        brush.start = IntOffset.Zero
+        brush.end = IntOffset.Zero
+        assertTrue(handleLibraryBackgroundKey(Key.Delete, false, brush, edited, editor))
+        assertEquals(source.tilemap.words[0], editor.libraryBackgroundContext(source)?.tilemap?.words?.get(0))
+        assertEquals(history.size + 1, editor.undoStack.size)
+        assertTrue(editor.undo())
+        assertEquals(changedWord, editor.libraryBackgroundContext(source)?.tilemap?.words?.get(0))
+
+        brush.floatAt(edited.tilemap, IntOffset.Zero)
+        assertTrue(handleLibraryBackgroundKey(Key.E, false, brush, edited, editor))
+        assertNull(brush.floating)
+        assertEquals(EditorTool.ERASE, editor.activeTool)
+        assertEquals(history, editor.undoStack)
+    }
+
+    @Test
+    fun `Delete still erases a region as one undoable action after E activates the brush`() = runBlocking<Unit> {
+        val parser = TestRomHelper.requireRomParser()
+        val editor = EditorState().apply { testMode = true }
+        val room = RoomInfo("0x92B3", "gauntletEntrance", "Gauntlet Entrance")
+        withHeadlessComposeScene(Constraints.fixed(1000, 720), content = {
+            MaterialTheme { MapCanvas(room, parser, editorState = editor) }
+        }) { scene, render ->
+            awaitComposeValue(render, "Expected loaded room canvas") {
+                scene.described(room.name)?.takeIf { editor.workingLevelData != null }
+            }
+            scene.toolButton("Select (Q)").config[SemanticsActions.OnClick].action!!.invoke()
+            editor.setCurrentLayoutEditScope(LayoutEditScope.ALL_SHARING_STATES)
+            editor.setTileProperties(1, 1, 8, 0x12)
+            editor.mapSelStart = 1 to 1
+            editor.mapSelEnd = 2 to 2
+            val before = editor.workingLevelData!!.copyOf()
+            val historySize = editor.undoStack.size
+            render()
+            assertTrue(scene.pressKey(AwtKeyEvent.VK_E)); render()
+            assertEquals(historySize, editor.undoStack.size)
+            assertTrue(scene.pressKey(AwtKeyEvent.VK_DELETE)); render()
+            assertEquals(0xFF, editor.readBlockWord(1, 1))
+            assertEquals(0, editor.readBts(1, 1))
+            assertEquals(historySize + 1, editor.undoStack.size)
+            assertEquals(EditorTool.ERASE, editor.activeTool)
+            assertTrue(editor.undo())
+            assertContentEquals(before, editor.workingLevelData)
+
+            // Tool selection must leave focus on the canvas, so the next click erases.
+            editor.mapSelStart = null
+            editor.mapSelEnd = null
+            render()
+            val canvas = requireNotNull(scene.described(room.name))
+            val position = canvas.positionInRoot + Offset(canvas.size.width / editor.workingBlocksWide * 1.5f,
+                canvas.size.height / editor.workingBlocksTall * 1.5f)
+            scene.sendPointerEvent(PointerEventType.Press, position, button = PointerButton.Primary,
+                nativeEvent = MouseEvent(Canvas(), MouseEvent.MOUSE_PRESSED, 0L, 0, 0, 0, 1, false, MouseEvent.BUTTON1))
+            scene.sendPointerEvent(PointerEventType.Release, position, button = PointerButton.Primary,
+                nativeEvent = MouseEvent(Canvas(), MouseEvent.MOUSE_RELEASED, 0L, 0, 0, 0, 1, false, MouseEvent.BUTTON1))
+            render()
+            assertEquals(0xFF, editor.readBlockWord(1, 1))
+            assertEquals(historySize + 1, editor.undoStack.size)
+        }
+    }
+
+    private fun ComposeScene.nodes(): Sequence<SemanticsNode> {
+        fun walk(node: SemanticsNode): Sequence<SemanticsNode> =
+            sequenceOf(node) + node.children.asSequence().flatMap(::walk)
+        return roots.asSequence().flatMap { walk(it.semanticsOwner.unmergedRootSemanticsNode) }
+    }
+    private fun ComposeScene.described(label: String) = nodes().firstOrNull {
+        label in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
+    }
+    private fun ComposeScene.toolButton(label: String) = generateSequence(requireNotNull(described(label))) { it.parent }
+        .first { it.config.contains(SemanticsActions.OnClick) && it.config.contains(SemanticsProperties.Selected) }
+    private fun ComposeScene.pressKey(code: Int) = sendKeyEvent(KeyEvent(
+        AwtKeyEvent(Canvas(), AwtKeyEvent.KEY_PRESSED, 0L, 0, code, AwtKeyEvent.CHAR_UNDEFINED)))
+}

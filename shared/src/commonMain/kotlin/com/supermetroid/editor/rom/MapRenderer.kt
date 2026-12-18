@@ -153,7 +153,10 @@ class MapRenderer(private val romParser: RomParser, customTileGraphics: TileGrap
             val py = by * BLOCK_SIZE
             
             val stationPixels = stationBlocks[key]
-            val shouldUseTileGraphics = stationPixels != null || (hasTileGraphics && !tileGraphics.isPlaceholderMetatile(metatileIndex))
+            // Defined placeholder/X art is still what the engine displays. Keep placeholder
+            // classification for allocation/generation, rather than hiding it with terrain colors.
+            val shouldUseTileGraphics = stationPixels != null ||
+                (hasTileGraphics && metatileIndex < tileGraphics.definedMetatileCount())
             if (shouldUseTileGraphics) {
                 val metatilePixels = stationPixels ?: tileGraphics.renderMetatile(metatileIndex)
                 if (metatilePixels != null) {
@@ -168,8 +171,6 @@ class MapRenderer(private val romParser: RomParser, customTileGraphics: TileGrap
                                 }
                             }
                         }
-                    } else if (metatileIndex != TileGraphics.AIR_METATILE_INDEX) {
-                        renderFallbackBlock(room, blockType, pixels, pixelWidth, pixelHeight, px, py)
                     }
                 } else {
                     renderFallbackBlock(room, blockType, pixels, pixelWidth, pixelHeight, px, py)
@@ -217,7 +218,10 @@ class MapRenderer(private val romParser: RomParser, customTileGraphics: TileGrap
         val enemies = enemyOverrides ?: romParser.parseEnemyPopulation(room.enemySetPtr)
 
         return RoomRenderData(pixelWidth, pixelHeight, pixels, blocksWide, blocksTall, blockTypes, btsBytes,
-            hFlipFlags = hFlipFlags, itemBlocks = itemBlockSet, plmEntries = plms, enemyEntries = enemies)
+            hFlipFlags = hFlipFlags, itemBlocks = itemBlockSet, plmEntries = plms, enemyEntries = enemies,
+            terrainWarnings = RoomTerrainDiagnostics.analyze(levelData, blocksWide, blocksTall,
+                runtimeItemSlots = hasTileGraphics && tileGraphics.usesRuntimeItemSlots(), plms = plms,
+                placeholderMetatiles = if (hasTileGraphics) tileGraphics.placeholderMetatileIndices() else emptySet()))
     }
 
     /** The station PLM draws the lens over the room's preloaded center and upper blocks. */
@@ -469,4 +473,5 @@ data class RoomRenderData(
     val itemBlocks: Set<Int> = emptySet(),   // Block indices that have items (from PLM; empty until we parse PLM set)
     val plmEntries: List<RomParser.PlmEntry> = emptyList(),
     val enemyEntries: List<RomParser.EnemyEntry> = emptyList(),
+    val terrainWarnings: List<TerrainWarning> = emptyList(),
 )

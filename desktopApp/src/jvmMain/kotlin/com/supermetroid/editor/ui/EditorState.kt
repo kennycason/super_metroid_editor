@@ -4824,6 +4824,18 @@ class EditorState(
 
     fun selectEditorMetatile(index: Int) {
         editorSelectedMetatile = index
+        warnForTerrainTile(index, editorTileGraphics)
+    }
+
+    private fun warnForTerrainTile(index: Int, graphics: TileGraphics?) {
+        if (graphics == null) return
+        if (graphics.usesRuntimeItemSlots() && com.supermetroid.editor.rom.RoomTerrainDiagnostics.isRuntimeItemMetatile(index)) {
+            postStatus("Warning: tile #$index is a runtime item graphics slot. Pickups can turn it into an item icon; " +
+                "choose a terrain tile, or #255 for empty air.")
+        } else if (index in 0 until graphics.definedMetatileCount() && graphics.isPlaceholderMetatile(index)) {
+            postStatus("Warning: tile #$index uses placeholder X artwork that is visible in-game, even with Air collision. " +
+                "Choose a terrain graphic, or #255 for empty air.")
+        }
     }
 
     /** Project override, vanilla observations, built-in functional tile, room observation, then air. */
@@ -6361,6 +6373,7 @@ class EditorState(
         floatingSelection = null
         val eff = getEffectiveTileDefault(currentTilesetId, index)
         brush = TileBrush.single(index, eff.blockType, eff.bts)
+        warnForTerrainTile(index, tileGraphics)
     }
 
     fun beginTilesetDrag(col: Int, row: Int) {
@@ -6407,6 +6420,8 @@ class EditorState(
             blockTypeOverrides = btOverrides,
             btsOverrides = btsOverrides
         )
+        tiles.flatten().firstOrNull { com.supermetroid.editor.rom.RoomTerrainDiagnostics.isRuntimeItemMetatile(it) }
+            ?.let { warnForTerrainTile(it, tileGraphics) }
     }
 
     fun toggleHFlip() {
@@ -11997,65 +12012,58 @@ class EditorState(
                 endStroke()
             }
         ) return false
-        val b = brush ?: return false
-        if (b.cols != 1 || b.rows != 1) return false  // fill only works with 1×1 brush
-        if (bx < 0 || by < 0 || bx >= workingBlocksWide || by >= workingBlocksTall) return false
-        if (activeRoomLayer == RoomEditLayer.LAYER2) return floodFillLayer2(bx, by, b)
-        val targetWord = readBlockWord(bx, by)
-        val newWord = b.blockWordAt(0, 0)
-        val newBts = b.btsAt(0, 0)
-        if (targetWord == newWord) return false
-
-        val visited = mutableSetOf<Long>()
-        val queue = ArrayDeque<Pair<Int, Int>>()
-        queue.add(Pair(bx, by))
-        var changed = false
-        while (queue.isNotEmpty()) {
-            val (cx, cy) = queue.removeFirst()
-            if (cx < 0 || cy < 0 || cx >= workingBlocksWide || cy >= workingBlocksTall) continue
-            val key = (cx.toLong() shl 32) or (cy.toLong() and 0xFFFFFFFFL)
-            if (visited.contains(key)) continue
-            visited.add(key)
-            if (readBlockWord(cx, cy) != targetWord) continue
-            writeBlockWord(cx, cy, newWord)
-            val oldBts = readBts(cx, cy)
-            writeBts(cx, cy, newBts)
-            pendingEdits.add(TileEdit(cx, cy, targetWord, newWord, oldBts, newBts))
-            changed = true
-            queue.add(Pair(cx - 1, cy))
-            queue.add(Pair(cx + 1, cy))
-            queue.add(Pair(cx, cy - 1))
-            queue.add(Pair(cx, cy + 1))
+        val edits = previewFloodFill(bx, by)
+        for (edit in edits) {
+            if (edit.layer == TILE_EDIT_LAYER_2) {
+                writeLayer2BlockWord(edit.blockX, edit.blockY, edit.newBlockWord)
+            } else {
+                writeBlockWord(edit.blockX, edit.blockY, edit.newBlockWord)
+                writeBts(edit.blockX, edit.blockY, edit.newBts)
+            }
         }
-        return changed
+        pendingEdits.addAll(edits)
+        return edits.isNotEmpty()
     }
 
-    private fun floodFillLayer2(bx: Int, by: Int, b: TileBrush): Boolean {
-        if (!canEditEmbeddedLayer2()) return false
-        val targetWord = readLayer2BlockWord(bx, by)
-        val newWord = b.blockWordAt(0, 0) and 0x0FFF
-        if (targetWord == newWord) return false
+    /** Read-only fill plan shared by the hover preview and the eventual click. */
+    internal fun previewFloodFill(bx: Int, by: Int): List<TileEdit> {
+        val b = brush ?: return emptyList()
+        if (b.cols != 1 || b.rows != 1) return emptyList()
+        if (bx !in 0 until workingBlocksWide || by !in 0 until workingBlocksTall) return emptyList()
+        val layer2 = activeRoomLayer == RoomEditLayer.LAYER2
+        if (layer2 && !canEditEmbeddedLayer2()) return emptyList()
+        fun wordAt(x: Int, y: Int) = if (layer2) readLayer2BlockWord(x, y) else readBlockWord(x, y)
+        val targetWord = wordAt(bx, by)
+        val newWord = b.blockWordAt(0, 0) and if (layer2) 0x0FFF else 0xFFFF
+        if (targetWord == newWord) return emptyList()
+        val newBts = if (layer2) 0 else b.btsAt(0, 0)
 
-        val visited = mutableSetOf<Long>()
-        val queue = ArrayDeque<Pair<Int, Int>>()
-        queue.add(Pair(bx, by))
-        var changed = false
-        while (queue.isNotEmpty()) {
-            val (cx, cy) = queue.removeFirst()
-            if (cx < 0 || cy < 0 || cx >= workingBlocksWide || cy >= workingBlocksTall) continue
-            val key = (cx.toLong() shl 32) or (cy.toLong() and 0xFFFFFFFFL)
-            if (visited.contains(key)) continue
-            visited.add(key)
-            if (readLayer2BlockWord(cx, cy) != targetWord) continue
-            writeLayer2BlockWord(cx, cy, newWord)
-            pendingEdits.add(TileEdit(cx, cy, targetWord, newWord, layer = TILE_EDIT_LAYER_2))
-            changed = true
-            queue.add(Pair(cx - 1, cy))
-            queue.add(Pair(cx + 1, cy))
-            queue.add(Pair(cx, cy - 1))
-            queue.add(Pair(cx, cy + 1))
+        val edits = mutableListOf<TileEdit>()
+        val visited = BooleanArray(workingBlocksWide * workingBlocksTall)
+        val queue = ArrayDeque<Int>()
+        fun enqueue(x: Int, y: Int) {
+            if (x !in 0 until workingBlocksWide || y !in 0 until workingBlocksTall) return
+            val index = y * workingBlocksWide + x
+            if (!visited[index]) {
+                visited[index] = true
+                queue.add(index)
+            }
         }
-        return changed
+        enqueue(bx, by)
+        while (queue.isNotEmpty()) {
+            val index = queue.removeFirst()
+            val cx = index % workingBlocksWide
+            val cy = index / workingBlocksWide
+            if (wordAt(cx, cy) != targetWord) continue
+            edits.add(TileEdit(cx, cy, targetWord, newWord,
+                oldBts = if (layer2) 0 else readBts(cx, cy), newBts = newBts,
+                layer = if (layer2) TILE_EDIT_LAYER_2 else TILE_EDIT_LAYER_1))
+            enqueue(cx - 1, cy)
+            enqueue(cx + 1, cy)
+            enqueue(cx, cy - 1)
+            enqueue(cx, cy + 1)
+        }
+        return edits
     }
 
     fun endStroke(description: String? = null): Boolean {
