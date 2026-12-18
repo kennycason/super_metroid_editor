@@ -42,19 +42,20 @@ This file captures the current SMILE/local-reference audit so the next work can 
 
 - Layer 2 / BG hardening: embedded L2 editing exists; richer BG data pointer workflows, scrolling/link behavior, and door-dependent background transfers still need a fuller authoring surface.
 - AreaSave conflict UI: save station spawn editing exists for the engine's eight runtime slots. More capacity is an engine-patch project, not a table-only relocation task.
-- Room JSON import: export exists, import still needs conflict handling and validation.
+- [Room JSON](room_model.md#room-json-10) follow-up — Offer remapping for missing project destinations and pickup flags.
 - New room creation and lifecycle are complete for hand-authored rooms: blank/clone-current-state
   creation, automatic pause-map footprints, native bank-constrained allocation, state authoring,
   semantic project-room doors, guarded project-room-only deletion, and parser round trips.
-  Generator output and cross-project/JSON room import remain; a separate template library is
+  Import supports one effective state. Generator output remains. A separate template library is
   deferred because Clone current state already covers the immediate template workflow.
 - Managed layout/ROM expansion: variable graphics, music, and level data can
   already relocate when free space exists. Expansion is still needed for large
   projects, but must extend the shared allocator and mapper/header/checksum
   rules rather than bypassing them.
 - Auto item/door ID assignment: reduce hand-maintained ID collisions.
-- Optional room-graph discovery: useful for navigation, minimap, and randomizer-style workflows,
-  but one-way or disconnected hack content must remain valid and at most advisory.
+- [Connection browsing and directed routes](room_connections.md) now share a read-only effective
+  door graph with the AI. An optional spatial canvas and save topology remain follow-ups;
+  one-way or disconnected hack content remains valid.
 
 ## Notes From Local References
 

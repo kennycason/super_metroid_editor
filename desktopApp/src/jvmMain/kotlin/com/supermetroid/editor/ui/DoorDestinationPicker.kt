@@ -121,7 +121,8 @@ internal fun DoorDestinationPicker(
                         Column(Modifier.padding(vertical = 4.dp)) {
                             Text(doorDestinationLabel(opening.direction, opening.screenX, opening.screenY),
                                 fontSize = LocalEditorTheme.current.fontSize.value.body, fontWeight = FontWeight.Bold)
-                            Text("Door tile ${oneBasedRoomCoordinate(opening.blockX, opening.blockY)}" +
+                            Text("Door tile ${oneBasedRoomCoordinate(opening.blockX, opening.blockY)} · " +
+                                (if (opening.tileCount == 1) "1 block" else "${opening.tileCount} blocks") +
                                 if (nativeElevatorRouting) " · native elevator routing"
                                 else if (returnTarget != null) " · returns to $returnTarget" else " · unlinked opening",
                                 fontSize = LocalEditorTheme.current.fontSize.value.statusBar,

@@ -96,7 +96,7 @@ class Layer3RenderTest {
         assertTrue(changed > composited.size / 2, "L3 should change most pixels, only changed $changed")
 
         // Save for visual inspection
-        val outDir = File("/tmp/smedit_l3_test")
+        val outDir = File(TestRomHelper.outputDir(), "smedit_l3_test")
         outDir.mkdirs()
         ImageIO.write(img, "PNG", File(outDir, "cathedral_with_fog.png"))
         println("Saved composited image to ${outDir.absolutePath}/cathedral_with_fog.png")

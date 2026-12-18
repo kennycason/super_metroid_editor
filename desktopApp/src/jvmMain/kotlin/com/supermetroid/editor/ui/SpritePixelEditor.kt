@@ -30,7 +30,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Brush
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Colorize
-import androidx.compose.material.icons.filled.Crop
 import androidx.compose.material.icons.filled.FormatColorFill
 import androidx.compose.material.icons.filled.Redo
 import androidx.compose.material.icons.filled.Undo
@@ -77,6 +76,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
@@ -96,7 +97,7 @@ private val MOD_KEY = if (IS_MAC) "Cmd" else "Ctrl"
  *
  * Tools:   P=Pencil  E=Eraser  F=Fill  I=Eyedropper  S=Select
  * Select:  drag to marquee, Ctrl/Cmd+A=select all, Esc=deselect, Del=delete pixels
- * Copy:    Ctrl/Cmd+C=copy selection, Ctrl/Cmd+V=paste, P=capture selection as stamp
+ * Copy:    Ctrl/Cmd+C=copy selection, Ctrl/Cmd+V=preview paste, Enter=place, Esc=cancel
  * Edit:    H=Flip H  V=Flip V  R=Rotate CW  Shift+R=Rotate CCW
  * History: Ctrl/Cmd+Z=Undo  Ctrl/Cmd+Y=Redo
  * Zoom:    +/-
@@ -177,13 +178,35 @@ fun SpritePixelEditor(
         focusRequester.requestFocus()
         if (tool != PixelTool.SELECT) {
             state.cancelFloatingSelection()
+            state.selActive = false
         }
         state.activeTool = tool
         refreshVersion()
     }
 
+    fun copyPixels() {
+        stopDrawing()
+        state.captureSelection()
+        refreshVersion()
+        focusRequester.requestFocus()
+    }
+
+    fun cutPixels() {
+        stopDrawing()
+        state.cutSelection()
+        refreshVersion()
+        focusRequester.requestFocus()
+    }
+
+    fun pastePixels() {
+        stopDrawing()
+        state.pasteClipboard()
+        refreshVersion()
+        focusRequester.requestFocus()
+    }
+
     fun applySelectionTransform(transform: Transform): Boolean {
-        stopDrawing(commit = false)
+        stopDrawing()
         val changed = state.applyTransform(transform)
         if (changed) refreshVersion()
         return changed
@@ -204,7 +227,7 @@ fun SpritePixelEditor(
                     val shift = event.isShiftPressed
                     when (event.key) {
                         Key.P, Key.B -> {
-                            if (state.selActive && state.clipboardPixels == null) {
+                            if (state.hasTransformTarget) {
                                 state.captureSelection()
                             }
                             state.selActive = false
@@ -219,18 +242,20 @@ fun SpritePixelEditor(
                         Key.V -> if (!ctrl) {
                             applySelectionTransform(Transform.FLIP_V)
                         } else {
-                            state.pasteClipboard(); refreshVersion(); true
+                            pastePixels(); true
                         }
                         Key.R -> if (!ctrl) {
                             applySelectionTransform(if (shift) Transform.ROTATE_CCW else Transform.ROTATE_CW)
                         } else false
-                        Key.C -> if (ctrl) { state.captureSelection(); true } else false
+                        Key.C -> if (ctrl) { copyPixels(); true } else false
                         Key.X -> if (ctrl) {
-                            state.captureSelection(); state.deleteSelection(); refreshVersion(); true
+                            cutPixels(); true
                         } else false
-                        Key.Z -> if (ctrl) { state.undo(); refreshVersion(); true } else false
+                        Key.Z -> if (ctrl) { if (shift) state.redo() else state.undo(); refreshVersion(); true } else false
                         Key.Y -> if (ctrl) { state.redo(); refreshVersion(); true } else false
                         Key.A -> if (ctrl) {
+                            state.cancelFloatingSelection()
+                            state.activeTool = PixelTool.SELECT
                             state.selActive = true; state.selX1 = 0; state.selY1 = 0
                             state.selX2 = imageWidth - 1; state.selY2 = imageHeight - 1
                             refreshVersion(); true
@@ -299,10 +324,26 @@ fun SpritePixelEditor(
                     label = { Icon(Icons.Default.Colorize, "Eyedrop (I)", Modifier.size(14.dp)) },
                     modifier = Modifier.height(28.dp))
                 FilterChip(selected = state.activeTool == PixelTool.SELECT, onClick = { setTool(PixelTool.SELECT) },
-                    label = { Icon(Icons.Default.Crop, "Select (S)", Modifier.size(14.dp)) },
+                    label = { Text("Select (S)", fontSize = LocalEditorTheme.current.fontSize.value.detail) },
                     modifier = Modifier.height(28.dp))
 
                 Text("│", fontSize = LocalEditorTheme.current.fontSize.value.body, color = MaterialTheme.colorScheme.outlineVariant)
+
+                SmallButton("Copy", "$MOD_KEY+C", enabled = state.hasTransformTarget, onClick = ::copyPixels)
+                SmallButton("Cut", "$MOD_KEY+X", enabled = state.hasTransformTarget, onClick = ::cutPixels)
+                SmallButton("Paste", "$MOD_KEY+V", enabled = state.clipboardPixels != null, onClick = ::pastePixels)
+                if (state.floatingSelection != null) {
+                    SmallButton("Place pixels", "Enter") {
+                        state.commitFloatingSelection()
+                        refreshVersion()
+                        focusRequester.requestFocus()
+                    }
+                    SmallButton("Cancel placement", "Esc") {
+                        state.cancelFloatingSelection()
+                        refreshVersion()
+                        focusRequester.requestFocus()
+                    }
+                }
 
                 // Transform buttons operate only on an active selection or its floating preview.
                 SmallButton("Flip H", "H", enabled = state.hasTransformTarget) { applySelectionTransform(Transform.FLIP_H) }
@@ -349,6 +390,8 @@ fun SpritePixelEditor(
 
                 Surface(
                     modifier = Modifier.height(28.dp).clickable {
+                        stopDrawing()
+                        state.commitFloatingSelection()
                         state.commitPending()
                         onApply(state.pixels)
                     },
@@ -437,6 +480,7 @@ fun SpritePixelEditor(
                 Canvas(
                     modifier = Modifier
                         .size((canvasW / density).dp, (canvasH / density).dp)
+                        .semantics { contentDescription = "Sprite pixels" }
                         .pointerHoverIcon(PixelEditorCursors.forPixelTool(state.activeTool))
                         .onPointerEvent(PointerEventType.Move) { e ->
                             val pos = e.changes.first().position
@@ -478,6 +522,13 @@ fun SpritePixelEditor(
                                     floatingGrabY = py - floating.y
                                     refreshVersion()
                                     return@onPointerEvent
+                                } else if (!floating.clearsSource) {
+                                    state.moveFloatingSelectionTo(px, py)
+                                    isMovingFloatingSelection = true
+                                    floatingGrabX = 0
+                                    floatingGrabY = 0
+                                    refreshVersion()
+                                    return@onPointerEvent
                                 } else {
                                     state.cancelFloatingSelection()
                                 }
@@ -515,11 +566,7 @@ fun SpritePixelEditor(
                         }
                         .onPointerEvent(PointerEventType.Release) {
                             isMovingFloatingSelection = false
-                            val wasDrawing = stopDrawing()
-                            // If selection is just a click (zero size), clear it
-                            if (wasDrawing && state.activeTool == PixelTool.SELECT && state.selX1 == state.selX2 && state.selY1 == state.selY2) {
-                                state.selActive = false
-                            }
+                            stopDrawing()
                             refreshVersion()
                         }
                         .onPointerEvent(PointerEventType.Exit) {
@@ -589,9 +636,11 @@ fun SpritePixelEditor(
                                 if (imgX !in 0 until imageWidth || imgY !in 0 until imageHeight) continue
                                 val argb = floating.pixels[row * floating.width + col]
                                 val alpha = (argb ushr 24) and 0xFF
-                                if (alpha == 0) continue
+                                val color = if (alpha == 0) {
+                                    if ((imgX + imgY) % 2 == 0) Color(0xFF666666) else Color(0xFF999999)
+                                } else Color(argb).copy(alpha = 0.9f)
                                 drawRect(
-                                    Color(argb).copy(alpha = 0.9f),
+                                    color,
                                     Offset(imgX * zoomLevel.toFloat(), imgY * zoomLevel.toFloat()),
                                     Size(zoomLevel.toFloat(), zoomLevel.toFloat())
                                 )
@@ -723,6 +772,13 @@ fun SpritePixelEditor(
                 Text("${imageWidth}×${imageHeight}px", fontSize = LocalEditorTheme.current.fontSize.value.detail, color = Color(0xFF888888))
                 Text("${state.palette.size} colors", fontSize = LocalEditorTheme.current.fontSize.value.detail, color = Color(0xFF888888))
                 Text("${state.undoStack.size} undo steps", fontSize = LocalEditorTheme.current.fontSize.value.detail, color = Color(0xFF666688))
+                if (state.floatingSelection != null) {
+                    Text("Drag or use arrows\nEnter to place · Esc to cancel",
+                        fontSize = LocalEditorTheme.current.fontSize.value.detail, color = Color(0xFFFFD54F))
+                } else if (state.activeTool == PixelTool.SELECT) {
+                    Text("Drag to select pixels, then Copy or Cut.",
+                        fontSize = LocalEditorTheme.current.fontSize.value.detail, color = Color(0xFFAAAAAA))
+                }
                 if (state.isStampMode) {
                     Text("Stamp: ${state.clipboardWidth}×${state.clipboardHeight}", fontSize = LocalEditorTheme.current.fontSize.value.detail, color = Color(0xFFAACC88))
                 }

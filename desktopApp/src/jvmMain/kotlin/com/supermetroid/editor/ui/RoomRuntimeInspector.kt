@@ -104,6 +104,15 @@ internal fun runtimeOwnership(asmOwned: Boolean, visualOwned: Boolean): RoomRunt
     else -> RoomRuntimeOwnership.NATIVE
 }
 
+internal fun layoutOwnership(room: RoomEdits?, state: RoomStateEdits?, projectRoom: Boolean): RoomRuntimeOwnership {
+    val level = state?.resources?.level
+    val visual = projectRoom || state?.levelResourceChanged == true || room?.embeddedLayer2Overrides?.containsKey(level) == true ||
+        room?.levelResourceOperations?.get(level).orEmpty().any { it.edits.isNotEmpty() } ||
+        state?.operations.orEmpty().any { it.edits.isNotEmpty() } || room?.operations.orEmpty().any { it.edits.isNotEmpty() } ||
+        room?.effectiveHeaderChange?.width != null || room?.effectiveHeaderChange?.height != null
+    return runtimeOwnership((room?.asmLayoutSourceVersion ?: 0) != 0, visual)
+}
+
 internal fun runtimeHealth(problem: String?, explicitlyStale: Boolean = false): RoomRuntimeHealth = when {
     problem?.contains("loading", ignoreCase = true) == true || problem?.startsWith("Wait for", ignoreCase = true) == true -> RoomRuntimeHealth.LOADING
     explicitlyStale || problem?.contains("last valid", ignoreCase = true) == true || problem?.contains("out of date", ignoreCase = true) == true -> RoomRuntimeHealth.STALE
@@ -137,7 +146,7 @@ internal fun buildRoomRuntimeSnapshot(
     val selectedState = effectiveStates.firstOrNull { it.id == editorState.currentStateId }
         ?: effectiveStates.getOrNull(editorState.currentStateIndex)
         ?: effectiveStates.lastOrNull()
-    val nativeState = inspection.states.getOrNull(editorState.currentStateIndex.coerceAtLeast(0))
+    val nativeState = inspection.states.getOrNull(editorState.currentStateIndex)
         ?: inspection.states.lastOrNull()
     val condition = selectedState?.effectiveCondition?.displaySummary(room.area)
         ?: nativeState?.condition?.shortSummary(room.area)
@@ -178,7 +187,7 @@ internal fun buildRoomRuntimeSnapshot(
         RoomRuntimeResource(
             RoomRuntimeResourceKind.HEADER,
             "Room & state fields",
-            runtimeOwnership(edits?.asmRoomPropertiesSourceVersion != 0,
+            runtimeOwnership((edits?.asmRoomPropertiesSourceVersion ?: 0) != 0,
                 edits?.roomHeaderChange != null || edits?.stateDataChange != null || edits.anyState { it.stateDataChange != null }),
             "${edits?.effectiveHeaderChange?.width ?: room.width}×${edits?.effectiveHeaderChange?.height ?: room.height} screens · ${room.areaName}",
             "Room-wide",
@@ -188,7 +197,7 @@ internal fun buildRoomRuntimeSnapshot(
         RoomRuntimeResource(
             RoomRuntimeResourceKind.SELECTORS,
             "State selectors",
-            runtimeOwnership(edits?.asmStateSelectorsSourceVersion != 0,
+            runtimeOwnership((edits?.asmStateSelectorsSourceVersion ?: 0) != 0,
                 edits?.stateGraphChanged == true || edits.anyState { it.conditionChanged }),
             "$stateCount branches · $condition",
             "Room-wide",
@@ -201,10 +210,7 @@ internal fun buildRoomRuntimeSnapshot(
         RoomRuntimeResource(
             RoomRuntimeResourceKind.LAYOUT,
             "Layout / BTS / ${TileOverlay.LAYER2.label}",
-            runtimeOwnership(edits?.asmLayoutSourceVersion != 0,
-                edits?.levelResourceOperations?.values?.any { it.isNotEmpty() } == true ||
-                    edits?.operations?.any { it.edits.isNotEmpty() } == true ||
-                    edits.anyState { state -> state.operations.any { it.edits.isNotEmpty() } }),
+            layoutOwnership(edits, selectedState, editorState.project.newRoomForPreviewId(room.roomId) != null),
             "${editorState.workingBlocksWide}×${editorState.workingBlocksTall} blocks",
             selectedState?.let { sharedScope { state -> state.resources.level } } ?: "ROM state",
             runtimeHealth(editorState.layoutPreviewProblem),
@@ -213,7 +219,7 @@ internal fun buildRoomRuntimeSnapshot(
         RoomRuntimeResource(
             RoomRuntimeResourceKind.OBJECTS,
             "Objects / PLMs",
-            runtimeOwnership(edits?.asmPlmSourceVersion != 0,
+            runtimeOwnership((edits?.asmPlmSourceVersion ?: 0) != 0,
                 edits?.plmChanges?.isNotEmpty() == true || edits.anyState { it.plmChanges.isNotEmpty() }),
             "$objectCount placement${if (objectCount == 1) "" else "s"}",
             selectedState?.let { sharedScope { state -> state.resources.placedObjects } } ?: "ROM state",
@@ -223,7 +229,7 @@ internal fun buildRoomRuntimeSnapshot(
         RoomRuntimeResource(
             RoomRuntimeResourceKind.SCROLLS,
             "Initial scrolls",
-            runtimeOwnership(edits?.asmInitialScrollSourceVersion != 0,
+            runtimeOwnership((edits?.asmInitialScrollSourceVersion ?: 0) != 0,
                 edits?.scrollChanges?.isNotEmpty() == true || edits.anyState { it.scrollChanges.isNotEmpty() }),
             "${editorState.workingScrolls.size} screen value${if (editorState.workingScrolls.size == 1) "" else "s"}",
             selectedState?.let { sharedScope { state -> state.resources.scrolling } } ?: "ROM state",
@@ -233,7 +239,7 @@ internal fun buildRoomRuntimeSnapshot(
         RoomRuntimeResource(
             RoomRuntimeResourceKind.FX,
             "FX",
-            runtimeOwnership(edits?.asmFxSourceVersion != 0,
+            runtimeOwnership((edits?.asmFxSourceVersion ?: 0) != 0,
                 edits?.fxChange != null || edits.anyState { it.fxChange != null || it.doorFxChanges.isNotEmpty() }),
             "$fxCount runtime entr${if (fxCount == 1) "y" else "ies"}",
             selectedState?.let { sharedScope { state -> state.resources.effects } } ?: "ROM state",
@@ -243,7 +249,7 @@ internal fun buildRoomRuntimeSnapshot(
         RoomRuntimeResource(
             RoomRuntimeResourceKind.ENEMIES,
             "Enemies / graphics",
-            runtimeOwnership(edits?.asmEnemySourceVersion != 0,
+            runtimeOwnership((edits?.asmEnemySourceVersion ?: 0) != 0,
                 edits?.enemyChanges?.isNotEmpty() == true || edits.anyState { it.enemyChanges.isNotEmpty() }),
             "${editorState.workingEnemies.size} actors · ${editorState.workingEnemyGraphics.size} graphics",
             selectedState?.let { sharedScope { state -> state.resources.enemies } } ?: "ROM state",
@@ -253,7 +259,7 @@ internal fun buildRoomRuntimeSnapshot(
         RoomRuntimeResource(
             RoomRuntimeResourceKind.DOORS,
             "Door connections",
-            runtimeOwnership(edits?.asmDoorSourceVersion != 0, edits?.doorChanges?.isNotEmpty() == true),
+            runtimeOwnership((edits?.asmDoorSourceVersion ?: 0) != 0, edits?.doorChanges?.isNotEmpty() == true),
             "$doorCount connection${if (doorCount == 1) "" else "s"}",
             "Room-wide",
             runtimeHealth(editorState.doorPreviewProblem),
@@ -262,7 +268,7 @@ internal fun buildRoomRuntimeSnapshot(
         RoomRuntimeResource(
             RoomRuntimeResourceKind.SAVES,
             "Save spawns",
-            runtimeOwnership(edits?.asmPlmSourceVersion != 0,
+            runtimeOwnership((edits?.asmPlmSourceVersion ?: 0) != 0,
                 edits?.saveStationSpawns?.isNotEmpty() == true),
             "$saveCount station${if (saveCount == 1) "" else "s"}",
             "Room-wide",

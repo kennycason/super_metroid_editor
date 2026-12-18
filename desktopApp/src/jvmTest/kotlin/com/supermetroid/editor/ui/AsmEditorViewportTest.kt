@@ -148,6 +148,8 @@ class AsmEditorViewportTest {
         val original = state.sourceEditText("bank_8F.asm")
         val navigation = state.navigationSerial
         withEditor(state) { scene, render ->
+            val expected = TextRange(2, 8)
+            selectComposeText(expected, render) { editableNode(scene) }
             val scrollbar = nodes(scene).first {
                 it.config.getOrNull(SemanticsProperties.TestTag)?.startsWith("asm-source-vertical-scrollbar-") == true
             }.boundsInRoot
@@ -169,7 +171,100 @@ class AsmEditorViewportTest {
             assertTrue(topLine < 10, "Dragging back to the top must not recenter on the previous target: $topLine")
             assertEquals(original, state.sourceEditText("bank_8F.asm"))
             assertEquals(navigation, state.navigationSerial)
+            assertEquals(expected, editableNode(scene).config[SemanticsProperties.TextSelectionRange])
             assertFalse(state.hasUnsavedSourceChanges("bank_8F.asm"))
+        }
+    }
+
+    @Test fun `wheel alone never retargets the next native keystroke`() = runBlocking<Unit> {
+        val state = workspace()
+        val file = "bank_8F.asm"
+        state.openSource(file, 0)
+        val original = state.sourceEditText(file)
+        withEditor(state) { scene, render ->
+            assertTrue(editableNode(scene).config[SemanticsActions.OnClick].action!!.invoke())
+            render()
+            selectComposeText(TextRange(3), render) { editableNode(scene) }
+            repeat(35) {
+                scene.sendPointerEvent(PointerEventType.Scroll, Offset(300f, 300f), scrollDelta = Offset(0f, 1f))
+                render()
+            }
+            assertTrue(visibleLine(scene) > 32)
+            assertTrue(editableNode(scene).config[SemanticsProperties.Focused])
+            scene.sendKeyEvent(KeyEvent(AwtKeyEvent(Canvas(), AwtKeyEvent.KEY_TYPED, 0L, 0, AwtKeyEvent.VK_UNDEFINED, 'Z')))
+            render()
+            assertEquals(original.replaceRange(3, 3, "Z"), state.sourceEditText(file))
+            assertEquals(TextRange(4), editableNode(scene).config[SemanticsProperties.TextSelectionRange])
+            assertTrue(state.undoSourceEdit(file))
+            assertEquals(original, state.sourceEditText(file))
+        }
+    }
+
+    @Test fun `arrow navigation after a wheel gesture starts at the original caret`() = runBlocking<Unit> {
+        val state = workspace()
+        val file = "bank_8F.asm"
+        state.openSource(file, 0)
+        val original = state.sourceEditText(file)
+        withEditor(state) { scene, render ->
+            selectComposeText(TextRange(3), render) { editableNode(scene) }
+            repeat(38) {
+                scene.sendPointerEvent(PointerEventType.Scroll, Offset(300f, 300f), scrollDelta = Offset(0f, 1f))
+                render()
+            }
+            scene.sendKeyEvent(KeyEvent(AwtKeyEvent(Canvas(), AwtKeyEvent.KEY_PRESSED, 0L, 0, AwtKeyEvent.VK_DOWN, AwtKeyEvent.CHAR_UNDEFINED)))
+            render()
+            scene.sendKeyEvent(KeyEvent(AwtKeyEvent(Canvas(), AwtKeyEvent.KEY_TYPED, 0L, 0, AwtKeyEvent.VK_UNDEFINED, 'Z')))
+            render()
+            assertEquals(original.indexOf('\n') + 1 + 3, state.sourceEditText(file).indexOf('Z'))
+        }
+    }
+
+    @Test fun `offscreen replacement uses the selected projected text and preserves raw annotations`() = runBlocking<Unit> {
+        val file = "bank_8F.asm"
+        val raw = "LDA #1 ;A08000; Load counter\r\n" + (1..500).joinToString("\r\n") { "; source line $it" }
+        val state = workspace(raw)
+        state.openSource(file, 0)
+        withEditor(state) { scene, render ->
+            val visible = AsmSourcePresentation(raw).text
+            val start = visible.indexOf("Load counter")
+            selectComposeText(TextRange(start, start + 4), render) { editableNode(scene) }
+            repeat(38) {
+                scene.sendPointerEvent(PointerEventType.Scroll, Offset(300f, 300f), scrollDelta = Offset(0f, 1f))
+                render()
+            }
+            val node = editableNode(scene)
+            assertTrue(node.config[SemanticsActions.InsertTextAtCursor].action!!.invoke(AnnotatedString("Set")))
+            render()
+            assertEquals(raw.replace("Load counter", "Set counter"), state.sourceEditText(file))
+            assertTrue(state.undoSourceEdit(file))
+            assertEquals(raw, state.sourceEditText(file))
+        }
+    }
+
+    @Test fun `clicking the newly visible page deliberately moves the insertion point`() = runBlocking<Unit> {
+        val state = workspace()
+        val file = "bank_8F.asm"
+        state.openSource(file, 0)
+        val original = state.sourceEditText(file)
+        withEditor(state) { scene, render ->
+            selectComposeText(TextRange(3), render) { editableNode(scene) }
+            repeat(38) {
+                scene.sendPointerEvent(PointerEventType.Scroll, Offset(300f, 300f), scrollDelta = Offset(0f, 1f))
+                render()
+            }
+            val editor = editableNode(scene)
+            val position = Offset(editor.positionInRoot.x + 80f, 360f)
+            val layout = textLayout(editor)
+            val clicked = layout.getOffsetForPosition(position - editor.positionInRoot)
+            val firstLine = layout.layoutInput.text.text.substringBefore('\n')
+            val expected = original.indexOf("$firstLine\n") + clicked
+            assertTrue(expected > 500)
+            scene.sendPointerEvent(PointerEventType.Press, position, button = PointerButton.Primary)
+            scene.sendPointerEvent(PointerEventType.Release, position, button = PointerButton.Primary)
+            render()
+            scene.sendKeyEvent(KeyEvent(AwtKeyEvent(Canvas(), AwtKeyEvent.KEY_TYPED, 0L, 0, AwtKeyEvent.VK_UNDEFINED, 'Z')))
+            render()
+            assertEquals(expected, state.sourceEditText(file).indexOf('Z'))
         }
     }
 
@@ -415,6 +510,29 @@ class AsmEditorViewportTest {
         }
     }
 
+    @Test fun `explicit completion after scrolling replaces the original token`() = runBlocking<Unit> {
+        val raw = "Target:\nRTL ;8F8000;\nCaller:\nJSL Tar ;8F8001;\n" + (1..500).joinToString("\n") { "; line $it" }
+        val state = workspace(raw)
+        state.openSource("bank_8F.asm", 3, columnIndex = 7)
+        withEditor(state) { scene, render ->
+            assertTrue(editableNode(scene).config[SemanticsActions.OnClick].action!!.invoke())
+            render()
+            repeat(38) {
+                scene.sendPointerEvent(PointerEventType.Scroll, Offset(300f, 300f), scrollDelta = Offset(0f, 1f))
+                render()
+            }
+            assertTrue(visibleLine(scene) > 32)
+            val modifier = if (System.getProperty("os.name").contains("Mac", true)) InputEvent.META_DOWN_MASK else InputEvent.CTRL_DOWN_MASK
+            scene.sendKeyEvent(KeyEvent(AwtKeyEvent(Canvas(), AwtKeyEvent.KEY_PRESSED, 0L, modifier, AwtKeyEvent.VK_TAB, AwtKeyEvent.CHAR_UNDEFINED)))
+            render()
+            scene.sendKeyEvent(KeyEvent(AwtKeyEvent(Canvas(), AwtKeyEvent.KEY_PRESSED, 0L, 0, AwtKeyEvent.VK_ENTER, '\n')))
+            render()
+            assertEquals(raw.replace("JSL Tar ", "JSL Target "), state.sourceEditText("bank_8F.asm"))
+            assertTrue(state.undoSourceEdit("bank_8F.asm"))
+            assertEquals(raw, state.sourceEditText("bank_8F.asm"))
+        }
+    }
+
     @Test fun `completion after hidden tags replaces the raw token and preserves its annotation`() = runBlocking {
         val raw = "Target:\nRTL ;8F8000;\nCaller:\nJSL Tar ;8F8001;"
         val state = workspace(raw)
@@ -435,25 +553,7 @@ class AsmEditorViewportTest {
         }
     }
 
-    private suspend fun workspace(bankText: String? = null): AsmWorkspaceState {
-        val root = File(directory, "reference")
-        val src = File(root, "src").apply { mkdirs() }
-        val data = File(root, "data").apply { mkdirs() }
-        File(src, "main.asm").writeText("incsrc bank_8F.asm\n")
-        File(src, "bank_8F.asm").writeText(bankText ?: (0 until 15_754).joinToString("\n") { "; source line $it" })
-        val reference = AsmReferenceWorkspace(root,
-            AsmReferenceMetadata(AsmReferenceContract.REPOSITORY_URL, AsmReferenceContract.COMMIT,
-                "test", "test.sfc", "ab".repeat(32), 0x300000, 0),
-            AsmSourceParser().parse(src, data, emptyList()))
-        val projectFile = File(directory, "Test.smedit").apply { writeText("{}") }
-        val repository = AsmProjectWorkspaceRepository(emptyList(), emptyList())
-        repository.initialize(projectFile.path, reference)
-        // Bind a new workspace, as when the app reopens a saved project.
-        return AsmWorkspaceState(projectRepository = repository, installedReferenceLoader = { reference }).also {
-            it.bindProject(projectFile.path, true)
-            it.loadInstalled()
-        }
-    }
+    private suspend fun workspace(bankText: String? = null) = asmEditorTestWorkspace(directory, bankText)
 
     private suspend fun withEditor(
         state: AsmWorkspaceState,
@@ -486,5 +586,25 @@ class AsmEditorViewportTest {
         val layout = textLayout(node)
         val localLine = layout.getLineForVerticalPosition((70f - node.positionInRoot.y).coerceAtLeast(0f))
         return layout.layoutInput.text.text.lines()[localLine].substringAfterLast(' ').toInt()
+    }
+}
+
+internal suspend fun asmEditorTestWorkspace(directory: File, bankText: String? = null): AsmWorkspaceState {
+    val root = File(directory, "reference")
+    val src = File(root, "src").apply { mkdirs() }
+    val data = File(root, "data").apply { mkdirs() }
+    File(src, "main.asm").writeText("incsrc bank_8F.asm\n")
+    File(src, "bank_8F.asm").writeText(bankText ?: (0 until 15_754).joinToString("\n") { "; source line $it" })
+    val reference = AsmReferenceWorkspace(root,
+        AsmReferenceMetadata(AsmReferenceContract.REPOSITORY_URL, AsmReferenceContract.COMMIT,
+            "test", "test.sfc", "ab".repeat(32), 0x300000, 0),
+        AsmSourceParser().parse(src, data, emptyList()))
+    val projectFile = File(directory, "Test.smedit").apply { writeText("{}") }
+    val repository = AsmProjectWorkspaceRepository(emptyList(), emptyList())
+    repository.initialize(projectFile.path, reference)
+    // Bind a new workspace, as when the app reopens a saved project.
+    return AsmWorkspaceState(projectRepository = repository, installedReferenceLoader = { reference }).also {
+        it.bindProject(projectFile.path, true)
+        it.loadInstalled()
     }
 }

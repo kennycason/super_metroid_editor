@@ -31,3 +31,5 @@ The app asks `GET /metadata` for supported patch IDs, room names, randomizer fil
 The current ROM is kept in browser storage until removed or replaced. Patch, colorize, color seed, randomizer, selected ROM, API URL, fanfare, Ceres timer, and bomb-tuning settings are remembered in localStorage for the next session.
 
 The Patch Toggles section includes common convenience patches like Skip Ceres + intro, Ceres escape timer, Quick item fanfares, Energy-free shinesparks, Enable moonwalk, the mutually exclusive Directional and Hold Aim Down Spider Ball variants, and Bomb tuning. Ceres timer exposes minutes and seconds, Bomb tuning exposes max active bombs, fuse frames, cooldown frames, and explosion delay, and either Spider Ball variant exposes room, x/y coordinates, and visible/Chozo/hidden placement type.
+
+Both output modes send a ROM. Lite uses the service's `headlessSupported` flag for the curated toggles. If a saved selection becomes unavailable, clear it or change services before generating. Run `npm test` with Node 24 to check these cases and `npm run build` for the TypeScript check and production build.

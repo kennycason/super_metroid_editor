@@ -71,6 +71,8 @@ internal data class AsmCompiledBuildBase(
     val generatedRoomClaims: List<AsmGeneratedRoomClaim> = emptyList(),
     val generatedRoomIds: Set<String> = emptySet(),
     val generatedNewRoomIds: Map<String, Int> = emptyMap(),
+    /** Stable state identities in the actual selector order, keyed by project preview or native ID. */
+    val generatedStateOrder: Map<Int, List<String>> = emptyMap(),
     val generatedRoomSource: String = "",
     val generatedPatchClaims: List<AsmGeneratedPatchClaim> = emptyList(),
     /** Exact visual/export writes already compiled through generated source. */
@@ -114,6 +116,7 @@ internal fun AsmCompiledBuildBase.copyForReuse(): AsmCompiledBuildBase = copy(
     generatedRoomClaims = generatedRoomClaims.map { it.copy(bytes = it.bytes.copyOf()) },
     generatedRoomIds = generatedRoomIds.toSet(),
     generatedNewRoomIds = generatedNewRoomIds.toMap(),
+    generatedStateOrder = generatedStateOrder.mapValues { it.value.toList() },
     generatedPatchClaims = generatedPatchClaims.map { it.copy(bytes = it.bytes.copyOf()) },
     preassembledAssetWrites = preassembledAssetWrites.map { intent ->
         intent.copy(bytes = intent.bytes.toList(), expectedBefore = intent.expectedBefore?.toList())
@@ -146,7 +149,8 @@ internal fun AsmCompiledBuildBase.copyForReuse(): AsmCompiledBuildBase = copy(
 internal class AsmCompilationException(
     message: String,
     val compilerOutput: List<String> = emptyList(),
-) : IllegalStateException(message)
+    cause: Throwable? = null,
+) : IllegalStateException(message, cause)
 
 /** Materializes the single reserved include boundary used by project-authored
  * modules. The authored files and their order remain outside main.asm, so a
@@ -794,7 +798,7 @@ internal class AsmProjectCompiler(
                     try {
                         registry.reserve(inspected.request.copy(allowedBanks = allowed))
                     } catch (problem: Exception) {
-                        throw AsmCompilationException(problem.message ?: "Managed checked-hook helper could not be placed")
+                        throw AsmCompilationException(problem.message ?: "Managed checked-hook helper could not be placed", cause = problem)
                     }
                 }
                 managedHookOverrides = managedHookPlacements.groupBy { placement ->
@@ -809,7 +813,7 @@ internal class AsmProjectCompiler(
                 managedAssetPlacements = try {
                     AsmManagedAssets.planWithRegistry(managedRecords, workspace.root, registry, bankOrder)
                 } catch (problem: Exception) {
-                    throw AsmCompilationException(problem.message ?: "Managed ASM assets could not be placed")
+                    throw AsmCompilationException(problem.message ?: "Managed ASM assets could not be placed", cause = problem)
                 }
                 managedAssetSource = AsmManagedAssets.source(managedAssetPlacements)
                 generatedSourcesForDiagnostics = generatedSourceArtifacts(
@@ -979,7 +983,7 @@ internal class AsmProjectCompiler(
                     generatedSources = generatedSourcesForDiagnostics,
                 )
             }
-            throw AsmCompilationException(problem.message ?: "ASM compilation failed", timedOutput)
+            throw AsmCompilationException(problem.message ?: "ASM compilation failed", timedOutput, problem)
         }
         val outputValidationStarted = System.nanoTime()
         if (reference.rom.size != project.rom.size) {

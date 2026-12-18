@@ -11,6 +11,17 @@ import com.supermetroid.editor.rom.SuitPatches
 
 data class TileDefault(val blockType: Int, val bts: Int = 0)
 
+/** Express slope collision in the unflipped artwork's orientation. */
+internal fun tileDefaultFromWord(word: Int, bts: Int): TileDefault {
+    val type = (word ushr 12) and 0xF
+    val canonicalBts = when (type) {
+        0x0, 0x8, 0x9 -> 0
+        0x1 -> bts xor ((word ushr 4) and 0xC0)
+        else -> bts
+    }
+    return TileDefault(type, canonicalBts)
+}
+
 /**
  * Hardcoded defaults for well-known metatiles. When a tile from the tileset
  * is placed on the map, these defaults are applied automatically so the user

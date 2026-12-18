@@ -18,7 +18,7 @@ The editor therefore exposes two separate operations:
 - **Hide room map graphics** removes the visible map rectangle and map-station
   reveal cells without changing the room's area.
 
-Both Room Info and the minimap context menu call the same room-area mutation
+Both Info and the minimap context menu call the same room-area mutation
 path. A successful move:
 
 1. resolves source cells by room ownership, preserving intentionally nested

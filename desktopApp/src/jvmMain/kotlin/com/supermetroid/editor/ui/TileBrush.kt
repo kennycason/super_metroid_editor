@@ -24,7 +24,16 @@ data class TileBrush(
     private fun key(r: Int, c: Int) = (r.toLong() shl 32) or (c.toLong() and 0xFFFFFFFFL)
 
     fun blockTypeAt(r: Int, c: Int): Int = blockTypeOverrides[key(r, c)] ?: blockType
-    fun btsAt(r: Int, c: Int): Int = btsOverrides[key(r, c)] ?: 0
+    /** Only brush transforms affect collision. Existing artwork flips are independent of BTS. */
+    fun btsAt(r: Int, c: Int): Int {
+        val raw = btsOverrides[key(r, c)] ?: 0
+        return when (blockTypeAt(r, c)) {
+            0x1 -> raw xor (if (hFlip) 0x40 else 0) xor (if (vFlip) 0x80 else 0)
+            0x5 -> if (hFlip) (-raw) and 0xFF else raw
+            0xD -> if (vFlip) (-raw) and 0xFF else raw
+            else -> raw
+        }
+    }
     fun plmAt(r: Int, c: Int): Pair<Int, Int>? = plmOverrides[key(r, c)]
 
     /** Per-tile flip state: original flips XOR'd with brush-level flips. */
@@ -153,8 +162,8 @@ internal fun clampTileStampPosition(
     stampWidth: Int,
     stampHeight: Int,
 ): FloatingMapSelection = if (gridWidth <= 0 || gridHeight <= 0) FloatingMapSelection(0, 0) else FloatingMapSelection(
-    x.coerceIn(0, (gridWidth - stampWidth).coerceAtLeast(0)),
-    y.coerceIn(0, (gridHeight - stampHeight).coerceAtLeast(0)),
+    x.coerceIn(1 - stampWidth.coerceAtLeast(1), gridWidth - 1),
+    y.coerceIn(1 - stampHeight.coerceAtLeast(1), gridHeight - 1),
 )
 
 enum class RoomEditLayer {

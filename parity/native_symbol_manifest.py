@@ -17,13 +17,13 @@ from symbol_catalog import SymbolCatalog
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--rom", type=Path, help="private clean unheadered ROM; defaults to SMEDIT_TEST_ROM")
-    parser.add_argument("--disassembly", type=Path, default=DEFAULT_DISASSEMBLY)
+    parser.add_argument("--disassembly", type=Path, default=os.getenv("SMEDIT_DISASSEMBLY_DIR") or DEFAULT_DISASSEMBLY)
     parser.add_argument("--write", action="store_true", help="explicitly replace the generated TSV; otherwise check only")
     args = parser.parse_args()
     rom = args.rom or (Path(os.environ["SMEDIT_TEST_ROM"]) if os.environ.get("SMEDIT_TEST_ROM") else None)
     if rom is None:
         parser.error("--rom or SMEDIT_TEST_ROM is required; the ROM is never downloaded")
-    disassembly = args.disassembly.resolve()
+    disassembly = args.disassembly.expanduser().resolve()
     subprocess.run([sys.executable, str(REFERENCE_FILE.parent / "check_fixtures.py"),
                     "--rom", str(rom), "--disassembly", str(disassembly)], check=True)
     reference = read_properties(REFERENCE_FILE)

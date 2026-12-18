@@ -8,11 +8,11 @@ alwaysApply: false
 
 ## Test ROM
 
-A vanilla Super Metroid ROM lives at `test-resources/Super Metroid (JU) [!].smc`. Use it to verify ROM parsing, address calculations, and data format assumptions against known values.
+Use `SMEDIT_TEST_ROM` or `-Dsmedit.testRom=…` for the private, unheadered fixture. See `AGENTS.md` and run `python3 tools/context.py validation` for the shared contract.
 
 ## When to Write Tests
 
-- **ROM format assumptions**: Any hardcoded offset, PLM ID, state condition code, or byte layout must have a test that reads the actual ROM and asserts the expected value. See `docs/rom_data_format.md` for the verified reference.
+- **ROM format assumptions**: Any hardcoded offset, PLM ID, state condition code, or byte layout must have a test that reads the actual ROM and asserts the expected value. See `docs/rom/data_format.md` for the verified reference.
 - **New patterns/PLMs**: When adding built-in patterns (gates, doors, stations), add a test that validates the PLM IDs exist as valid headers in the ROM.
 - **Export logic changes**: When modifying `exportToRom()`, add or update tests that verify pointer updates, free space allocation, and data integrity.
 - **Compression changes**: LZ5 compress/decompress must always have round-trip tests on real room data.
@@ -22,21 +22,8 @@ A vanilla Super Metroid ROM lives at `test-resources/Super Metroid (JU) [!].smc`
 - Framework: JUnit 5 (`org.junit.jupiter`)
 - ROM parser tests: `shared/src/jvmTest/kotlin/com/supermetroid/editor/rom/`
 - Editor state tests: `desktopApp/src/jvmTest/kotlin/com/supermetroid/editor/ui/`
-- Use `loadTestRom()` helper pattern to gracefully skip when ROM is absent
-
-```kotlin
-private fun loadTestRom(): RomParser? {
-    val paths = listOf(
-        "test-resources/Super Metroid (JU) [!].smc",
-        "../../../test-resources/Super Metroid (JU) [!].smc"
-    )
-    for (p in paths) {
-        val f = File(p)
-        if (f.exists()) return RomParser.loadRom(f.absolutePath)
-    }
-    println("Test ROM not found, skipping"); return null
-}
-```
+- Use `TestRomHelper.requireRomParser()` or `requireRomBytes()` so absent fixtures are reported as skipped. Use `@TempDir` or `TestRomHelper.outputDir()` for generated artifacts.
+- Coroutine tests must return Unit. Use `runBlocking<Unit>` for expression bodies and check Gradle XML for discovery.
 
 ## Key Invariants to Test Against ROM
 

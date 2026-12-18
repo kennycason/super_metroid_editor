@@ -5,6 +5,14 @@ SMEDIT AI operates through the same provider-neutral semantic API intended for t
 For user setup, provider data disclosure, supported workflows, and current Beta
 limits, see the [AI Assistant guide](README.md).
 
+## Explaining a room build
+
+Call `explain_tile_build` with a stable state ID and zero-based block coordinates to compare the working, saved and last built values. The [inspector guide](../project/explain_build.md) describes freshness, sharing and address conventions. Report an older build or unavailable tile explicitly. A compressed stream address identifies the layout as a whole.
+
+For `doors`, `plms`, `enemies` or `fx`, call `explain_room_build` with `room_id`, `resource` and an optional `state_id` and zero-based `index`. A missing index selects the first row. Compare counts and fields before attributing a difference to a specific object. An insertion can shift every later row. Symbolic references can become numeric pointers during a build. A record address refers to that row in the last output. An unavailable table provides no evidence about its contents.
+
+Inspection does not authorize a write or replace the required preflight for any mutation.
+
 ## State-sensitive room music
 
 A room-level music edit is exported to every native runtime state. That is safe only when those states are semantically interchangeable for music.
@@ -50,7 +58,13 @@ but Tourian's song-dependent audio constraint still applies. Any Tourian music
 change requires `overwrite_audio_sensitive_music=true` and carries the same
 runtime warning as the bulk music tool.
 
-## Unified room runtime inspection
+## Room runtime inspector
+
+The UI and `inspect_room_runtime` both describe a specific room and state. For
+questions about current data, inspect the live project first. The assistant's
+tool definitions use a local recursive JSON Schema reference for conditions.
+The mutation planner independently checks the depth and node limits and exact
+expected values before approval.
 
 `inspect_room_runtime` is the preferred first read for a room-wide request or
 diagnosis. In one bounded response it joins the ordered selector graph, typed
@@ -75,10 +89,33 @@ handle.
 
 ## Project-owned room creation
 
-`create_room` stages one blank project-owned room in an explicitly empty room
-and minimap footprint. The seed contains editable Layer 1/BTS/embedded Layer 2,
-blue initial scroll cells, default None FX, automatic pause-map outline tiles,
-and no objects, actors, doors, or save station.
+`create_room` stages one project-owned room. Pass both `map_x` and `map_y` to
+choose a position or omit both to suggest an empty footprint in the requested
+area. The approval shows the placement. The room starts with blue scroll cells,
+default None FX, automatic pause-map tiles and no objects, enemies or doors.
+Use [regions](#room-tile-regions) to draw the first pass in that same approval.
+
+For example, inspect Parlor with `get_room` and `inspect_room_tiles` first. On
+the clean fixture `92FD` / `state-1` has tileset 0 and a reusable library
+background. This `create_room` request stages a 5×5-screen Brinstar room with
+that graphics set, background and motion, a floor and two platforms.
+
+```json
+{
+  "name": "Brinstar ascent", "area": 1, "width": 5, "height": 5, "tileset": 0,
+  "library_background": {"room_id": "92FD", "state_id": "state-1"},
+  "regions": [
+    {"op": "fill", "layers": "l1", "x": 0, "y": 79, "width": 80, "height": 1, "block_word": 32781, "bts": 0},
+    {"op": "fill", "layers": "l1", "x": 8, "y": 74, "width": 12, "height": 1, "block_word": 32781, "bts": 0},
+    {"op": "fill", "layers": "l1", "x": 24, "y": 69, "width": 8, "height": 1, "block_word": 32781, "bts": 0}
+  ]
+}
+```
+
+The floor word in this example is a solid block. Inspect the actual tileset
+before choosing a pattern. This is an editable sketch. Playability, door
+connections and final art still require review. Using `library_background`
+at creation omits embedded L2. Omit it for a blank embedded plane.
 
 `clone_room` requires the complete latest state order and exact typed condition
 from `get_room_state_graph`, then snapshots one explicit effective state. It
@@ -342,6 +379,15 @@ remain preview/approval backed and participate in AI undo/redo.
 
 ## Existing room-door fields
 
+For incoming/outgoing room links or a directed route, use
+[`inspect_room_connections`](../project/room_connections.md#ai-inspection).
+Its bounded lists include full counts and truncation flags. Search runs on the
+whole current graph. Invalid or unavailable managed sources are omitted with
+problems, so `graphComplete=false` limits negative and shortest-route claims.
+One-way links are allowed; a reverse room link is not proof of a reciprocal
+opening. The graph does not evaluate playability. Inspect `list_room_doors`
+again before any index-based edit.
+
 `list_room_doors` returns every native door-list slot, including connection
 index, stable authored identity, DoorDef pointer, destination, direction/flag
 word, packed closing-cap coordinate, destination screen, spawn distance, and
@@ -396,11 +442,120 @@ can be expressed as a checked source edit. Globally shared metatile-word changes
 remain a separate authoring boundary because a CRE or tileset-table edit can
 affect many rooms.
 
+### Room tile regions
+
+`set_room_tiles` accepts exactly one of `tile_edits` (1–256 explicit blocks),
+`regions` (1–32 ordered rectangles) or `library_background`. Use `get_room` for
+the stable state IDs and `inspect_room_tiles` for dimensions, tileset,
+`hasLayer2` and `reusableLibraryBackground`. A library program and embedded L2
+can coexist. Reusing a library program on an existing room preserves its
+embedded plane and motion. It requires matching tilesets and rejects custom
+library edits. Door-dependent programs need the background editor.
+
+Coordinates are zero-based 16×16-pixel blocks. Each screen spans 16×16
+blocks. Convert inclusive endpoints with `width = right - left + 1` and the
+same rule for height. State the units if a user's coordinates are ambiguous.
+Validate both rectangles before staging. A 5×5 room ends at block (79,79).
+
+- `copy` reads the source rectangle once at destination size.
+- `tile` repeats a `source_width` by `source_height` rectangle across the
+  destination. A partial last repetition stops at its edge. Keep source
+  height equal to destination height to repeat only horizontally.
+- `fill` writes `block_word` and optionally L1 `bts`. Omitted BTS stays intact.
+- `layers` accepts `l1`, `l2` or `both`. L1 copies include collision and BTS.
+  Use `graphics_only: true` for L1 appearance and flips without collision/BTS.
+  Object records and DoorDefs are separate. A new trigger with a missing
+  door index is rejected. Block indices use the destination tileset.
+- Source rectangles come from effective layouts captured before any writes.
+  Later rectangles win at overlaps. Approval and redo recheck donor data.
+  Split work beyond 65,536 block-layer writes across distinct layouts.
+  Keep large copies compact by describing the rectangles directly.
+
+For example, after inspecting both rooms, this `set_room_tiles` request
+copies a terrain patch and repeats a single screen of embedded background
+horizontally. Replace the example IDs and dimensions with the actual ones.
+
+```json
+{
+  "room_id": "ABCD", "state_scope": "single_state", "state_id": "state-1",
+  "regions": [
+    {"op": "copy", "layers": "l1", "source_room_id": "ADAD", "source_state_id": "state-1",
+     "source_x": 4, "source_y": 4, "x": 0, "y": 0, "width": 8, "height": 8, "graphics_only": true},
+    {"op": "tile", "layers": "l2", "source_room_id": "ADAD", "source_state_id": "state-1",
+     "source_x": 0, "source_y": 0, "source_width": 16, "source_height": 16,
+     "x": 0, "y": 0, "width": 80, "height": 16}
+  ]
+}
+```
+
 `restore_room_defaults` restores a room's layout, pickups, or both across all
 states from the project's source ROM. The layout reset covers Layer 1, BTS, and
 embedded Layer 2. The pickup reset restores the original PLMs and collection
 parameters. The approval card shows the tile and pickup differences by state,
 and one undo action reverses the reset. ASM-owned data uses the source editor.
+
+## Room draft previews and revisions
+
+The desktop approval card renders the complete staged layout for
+`create_room`, `clone_room`, `set_room_tiles` and layout resets. Creation uses
+the detached project seed. Existing rooms use before and after models with the
+selected state’s effective dimensions, layout ownership, tileset and
+background. Counts refer to the selected state. A block changed on both
+planes counts once in each plane. A library pointer change is listed separately.
+The textual tile list is a bounded sample. Never use it to reconstruct a layout.
+
+A preview has no live selection, room history or save effects. Preview images
+and layout bytes stay out of the provider payload and conversation store.
+Door-dependent library programs use the renderer’s default variant. Compare
+actual entrances and effects in the editor or emulator.
+
+Until the first selection edit, **Revise** without an attachment authorizes
+one complete replacement request with the same tool.
+Keep the target room and state scope for tile edits and the source room and
+state for clones. In a `create_room` revision include every region and
+background choice to retain. The draft has no live address. Read tools
+continue to inspect the project as it was before the draft.
+
+For a full replacement, SMEDIT supplies the previous arguments up to 16,384
+characters. For larger requests, consult the prior tool call or ask for
+clarification. The desktop rechecks the original plan before planning a
+replacement, checks both snapshots again after the provider reply and swaps
+the pending ID only on success. Stale IDs cannot approve the replacement.
+Invalid calls, cancellation, timeouts and provider failures preserve the
+original proposal. Approval still checks current revisions. Only approval
+affects the project and AI undo history.
+
+### Revise a selected region
+
+When SMEDIT offers `edit_draft_regions`, send one `regions` array describing
+only the changes. The pending draft fixes the destination room, dimensions
+and state scope. Never replay earlier regions or supply a plan ID. Read tools
+still see the live project. The attachment names a single frozen state and
+view, including the original layout when the user selects **Before**. An
+`all_states` proposal writes the chosen pattern across all target layouts.
+
+For a terrain selection 4 blocks wide and 2 high beginning at (8, 12) in an
+80-block-wide draft, “repeat this to the right edge” can use this request.
+
+```json
+{"regions":[{"op":"tile_selection","layers":"l1","x":8,"y":12,"width":72,"height":2}]}
+```
+
+- `copy_selection` copies once at the exact selection size. `tile_selection`
+  repeats the selection within the destination, including partial repeats at
+  the edges. Omit all `source_*` fields for either operation.
+- For a fill or external copy into the selection, use its destination bounds.
+  Keep every write within the attached layers. Combined includes embedded L2
+  only when the preview shows it. Library background programs cannot be tiled
+  as blocks. L1 copies include collision and BTS unless `graphics_only` is true.
+- All reads use the frozen sources. Writes run in order, including overlaps.
+  Keep to 32 regions and 65,536 block-layer writes per request across layouts.
+  Normal bounds, door, donor and stale-plan checks still apply.
+- A selection lasts one turn. Later revisions retain the latest layout and
+  offer `fill`, `copy` and `tile` without a new attachment. Request a new selection
+  for further local copies. The attachment adds only coordinates, dimensions,
+  state, view, layers and tileset to the user prompt. The conversation stores
+  the user's message and approval summaries, which can include coordinates.
 
 ## Context hierarchy
 

@@ -472,7 +472,7 @@ class AsmRoomSelectorsSourceTest {
         assertEquals(listOf(4, 25), f.input().conditions.getValue(id).children.map { it.argument })
     }
 
-    @Test fun `conversion refuses stale proposals and invalid siblings without partial publication`() = runBlocking {
+    @Test fun `conversion refuses stale proposals and invalid siblings without partial publication`() = runBlocking<Unit> {
         val f = fixture(); f.adopt()
         val original = f.bridge.sourceText()
         val draft = f.predicate(f.conditional(), "sec\nrts")
@@ -504,7 +504,7 @@ class AsmRoomSelectorsSourceTest {
         assertFails { f.input() }
     }
 
-    @Test fun `multi predicate conversion is atomic preserves CRLF comments order and rejects unmarked code`() = runBlocking {
+    @Test fun `multi predicate conversion is atomic preserves CRLF comments order and rejects unmarked code`() = runBlocking<Unit> {
         val f = fixture(); f.adopt()
         val first = f.conditional()
         val second = f.editor.addRoomState(first, projectRoomStateCondition(ProjectRoomStateConditionKind.EVENT_SET, 7), f.parser)
@@ -563,7 +563,7 @@ class AsmRoomSelectorsSourceTest {
         assertTrue(f.workspace.saveAllSources(), f.workspace.error)
     }
 
-    @Test fun `executable markers reject ambiguous bodies default replacement and implicit routine guesses`() = runBlocking {
+    @Test fun `executable markers reject ambiguous bodies default replacement and implicit routine guesses`() = runBlocking<Unit> {
         val f = fixture(); f.adopt()
         val id = f.conditional()
         fun executable(code: String, state: String = id) = f.predicate(state, code)
@@ -575,7 +575,7 @@ class AsmRoomSelectorsSourceTest {
         assertFails { AsmRoomSelectorsSource(f.predicate(id, "dw MyPredicate").replace(AsmSelectorPredicateRecognizer.MARKER, "; unmarked")).resource(f.room) }
     }
 
-    @Test fun `inline managed predicates preserve PLM reciprocity and typed controls recover automatically after repair and undo`() = runBlocking {
+    @Test fun `inline managed predicates preserve PLM reciprocity and typed controls recover automatically after repair and undo`() = runBlocking<Unit> {
         val f = fixture(); f.adoptAll()
         val id = f.conditional()
         f.editor.switchRoomState(id, f.parser)

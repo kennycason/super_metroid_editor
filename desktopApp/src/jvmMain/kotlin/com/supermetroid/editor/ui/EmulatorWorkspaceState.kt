@@ -11,6 +11,8 @@ import androidx.compose.ui.input.key.Key
 import com.supermetroid.editor.data.AppConfig
 import com.supermetroid.editor.data.CustomItemDef
 import com.supermetroid.editor.data.RoomInfo
+import com.supermetroid.editor.emulator.DoorArrivalObservation
+import com.supermetroid.editor.emulator.LiveRoomState
 import com.supermetroid.editor.emulator.EmulatorBackend
 import com.supermetroid.editor.emulator.EmulatorCapabilities
 import com.supermetroid.editor.emulator.EmulatorInput
@@ -173,7 +175,8 @@ class EmulatorWorkspaceState(
     private var stepInFlight = false
     private val pressedKeys = mutableSetOf<Key>()
     val gamepadManager = com.supermetroid.editor.controller.GamepadManager()
-    private var lastFollowedRoomId: Int? = null
+    internal var liveRoomState by mutableStateOf<LiveRoomState?>(null)
+        private set
     private val roomExportCache = mutableMapOf<Int, EditorRoomExport>()
     private var currentRomPath: String? = null
     private var comboConsumedUntilRelease = false
@@ -207,6 +210,10 @@ class EmulatorWorkspaceState(
     var capabilities by mutableStateOf<EmulatorCapabilities?>(null)
         private set
     var session by mutableStateOf(SessionState())
+        private set
+    internal var lastDoorArrival by mutableStateOf<DoorArrivalObservation?>(null)
+        private set
+    internal var runningRom by mutableStateOf<LibretroBackend.LoadedRom?>(null)
         private set
     var snapshot by mutableStateOf<GameSnapshot?>(null)
         private set
@@ -387,6 +394,9 @@ class EmulatorWorkspaceState(
         capabilities = null
         session = SessionState()
         snapshot = null
+        liveRoomState = null
+        lastDoorArrival = null
+        runningRom = null
         frameBitmap = null
         bridgeRoundTripMs = 0f
         emulatedFps = 0f
@@ -432,6 +442,9 @@ class EmulatorWorkspaceState(
         val stateName = selectedStateName
         isBusy = true
         try {
+            liveRoomState = null
+            lastDoorArrival = null
+            runningRom = null
             val result = b.startSession(
                 SessionConfig(
                     romPath = currentRomPath,
@@ -473,6 +486,9 @@ class EmulatorWorkspaceState(
             applyStepResult(result)
             if (!session.active) {
                 snapshot = null
+                liveRoomState = null
+                lastDoorArrival = null
+                runningRom = null
                 frameBitmap = null
                 bridgeRoundTripMs = 0f
                 emulatedFps = 0f
@@ -794,25 +810,15 @@ class EmulatorWorkspaceState(
         return (bytes[0].toInt() and 0xFF) or ((bytes[1].toInt() and 0xFF) shl 8)
     }
 
-    /**
-     * Warp to a room by simulating a door transition.
-     * Writes the DoorDef pointer into WRAM 0x078D and sets game_state to 0x06
-     * (door transition), causing the SM engine to load the target room.
-     */
-    suspend fun warpToDoor(doorDefPtr: Int) {
-        val b = backend ?: return
-        if (!session.active) {
-            setStatus("No active session — start the emulator first")
-            return
-        }
-        // Write door_def_ptr (WRAM 0x078D) — 16-bit LE pointer into bank $83
-        b.writeMemory(0x078D, byteArrayOf(
-            (doorDefPtr and 0xFF).toByte(),
-            ((doorDefPtr shr 8) and 0xFF).toByte()
-        ))
-        // Set game_state (WRAM 0x0998) to 0x06 = door transition
-        b.writeMemory(0x0998, byteArrayOf(0x06, 0x00))
-        setStatus("Warping to door 0x${doorDefPtr.toString(16).uppercase()}")
+    internal suspend fun warpToDoor(rom: LibretroBackend.LoadedRom, sourceRoom: Int, index: Int) {
+        val local = backend as? LibretroBackend ?: return
+        if (!session.active || isBusy) return
+        runCatching { local.warp(rom, sourceRoom, index) }
+            .onSuccess {
+                lastDoorArrival = local.lastDoorArrival
+                setStatus("Warping through connection ${index + 1}")
+            }
+            .onFailure { setStatus(generateSequence(it) { error -> error.cause }.last().message ?: "Could not start the transition.") }
     }
 
     fun hasSavedSlot(slot: EmulatorSaveSlot): Boolean {
@@ -867,6 +873,8 @@ class EmulatorWorkspaceState(
     private suspend fun loadStateByName(b: EmulatorBackend, stateName: String) {
         isBusy = true
         try {
+            liveRoomState = null
+            lastDoorArrival = null
             val result = b.loadState(stateName)
             applyStepResult(result)
             if (capsSupportCpuDebugging()) {
@@ -1576,15 +1584,6 @@ class EmulatorWorkspaceState(
         )
     }
 
-    fun roomToFollow(rooms: List<RoomInfo>): RoomInfo? {
-        if (!followLiveRoom) return null
-        val roomId = snapshot?.roomId ?: return null
-        if (roomId == lastFollowedRoomId) return null
-        val room = rooms.firstOrNull { it.getRoomIdAsInt() == roomId } ?: return null
-        lastFollowedRoomId = roomId
-        return room
-    }
-
     suspend fun configureBridge() {
         // No-op for libretro backend (no external bridge to configure)
     }
@@ -1598,6 +1597,10 @@ class EmulatorWorkspaceState(
     }
 
     private suspend fun applySnapshot(incoming: GameSnapshot) {
+        val local = backend as? LibretroBackend
+        liveRoomState = local?.liveRoomState
+        lastDoorArrival = local?.lastDoorArrival
+        runningRom = local?.loadedRom
         // Fast path: in-process libretro backend provides frames via FrameHolder
         val fh = frameHolder
         if (fh != null) {

@@ -7,7 +7,7 @@ alwaysApply: true
 
 ## Reference Documentation
 
-`docs/rom_data_format.md` is the verified technical reference for all ROM byte layouts, PLM IDs, and state data offsets. Consult it before modifying ROM parsing or export code. Do not rely on memory for addresses or offsets.
+`docs/rom/data_format.md` is the verified technical reference for all ROM byte layouts, PLM IDs, and state data offsets. Consult it before modifying ROM parsing or export code. Do not rely on memory for addresses or offsets.
 
 ## Address Mapping
 

@@ -1,9 +1,26 @@
 # Super Metroid ROM — Master Documentation Index
 
-> **This is THE reference for the SMEDIT project.**
-> All knowledge about the Super Metroid ROM format, game engine internals,
-> sprite systems, and editor architecture lives here (or is linked from here).
-> If it's not documented, it's not known.
+Start with [the contributor guide](../AGENTS.md) or `python3 tools/context.py` for task-specific source paths and tests. Treat plans and old reviews as history. Check current behavior against the implementation and focused tests.
+
+## Fast paths
+
+| Task | References |
+|---|---|
+| Choose the owner of a visual or source edit | [Capability matrix](asm/capability_matrix.md), [patch support](asm/patch_support.md), [crawler reference](asm/crawler_enrichment.md) |
+| Understand a blocked ROM placement | [Allocation failures](rom/write_safety.md#diagnose-an-allocation-failure) and `python3 tools/context.py allocation` |
+| Compare an entrance with a bundled emulator transition | [Live arrivals](project/explain_build.md#compare-a-live-arrival) and `DoorArrivalRuntimeTest` |
+| Check which state, FX, background and scrolls an entrance selects | [Arrival preview](project/explain_build.md#preview-an-arrival) and `python3 tools/context.py arrival` |
+| Automate an entrance camera or author preset trigger areas | [Camera controls](project/camera_automation_plan.md) and `python3 tools/context.py camera` |
+| Browse incoming/outgoing room links or find a directed route | [Connections and routes](project/room_connections.md) and `python3 tools/context.py connections` |
+| Trace a tile, door, PLM, enemy or FX row to an exported ROM or IPS | [Explain this build](project/explain_build.md) and `python3 tools/context.py explain` |
+| Edit a large ASM document | [Caret, paging, annotations and raw offsets](asm/source_presentation.md). Use `python3 tools/context.py --sections asm/reference_workspace.md` for the longer guide. |
+| Diagnose Layer 2, FX or metatiles | [Layer 2](project/layer2_editing_test_notes.md), [lava and acid](rom/lava_acid_fx_rendering.md), [metatile composer](project/metatile_composer_test_notes.md) |
+| Inspect boss graphics and enemies | [Crocomire](bosses/crocomire.md), [Ridley](bosses/ridley.md), [Spore Spawn](bosses/spore_spawn.md), [sprite checks](project/enemy_sprite_hardening_test_notes.md) |
+| Work on music | [Native payload tests](sound/music-import-native-payload-testing.md), [encoding plan](sound/sound_encode.md) |
+| Test changes | [Diagnostic scripts](code/README.md), [write safety](project/rom_write_safety_test_notes.md), [save stations](project/save_station_spawn_test_notes.md), [validation](project/validation_suite_test_notes.md) |
+| Review feature-specific decisions | [Baby Metroid](rom/baby_metroid.md), [Hyper Beam](project/hyper_beam_item.md), [minimap](project/minimap_editor_hardening.md), [Spider Ball plan](project/spider_ball_behavior_plan.md) |
+| Review proposals and historical audits | [Generation plan](project/creative_room_generation_plan.md), [biome backlog](project/procgen_remaining.md), [OpenAI tracker](project/OPENAI_REVIEW.md), [previous code review](project/code_cleanup_and_missing_features_review.md) |
+| Package dependencies | [Asar distribution notice](licenses/asar.md) |
 
 ---
 
@@ -108,6 +125,7 @@ $A1:8000 → PC 0x108000    $B4:8000 → PC 0x1A0000
 | [`project/roadmap.md`](project/roadmap.md)           | Feature roadmap, including the beam patch backlog. Consult when planning or adding bundled patches. |
 | [`project/smile_parity.md`](project/smile_parity.md) | Complete SMILE vs SMEDIT feature comparison matrix with priority tiers and implementation notes.   |
 | [`project/room_model.md`](project/room_model.md) | Current room/state model, verified runtime behavior, export invariants, and explicitly deferred extensions. |
+| [`project/camera_automation_plan.md`](project/camera_automation_plan.md) | Automatic entrance setup, named camera grids, trigger activation areas, ownership, shared export, and runtime evidence. |
 | [`project/project_format.md`](project/project_format.md) | Native `.smedit` boundary, project-root layout, NEW/OPEN and missing-ROM recovery, `tools/migrate_project.sh` backup/preview migration, internal schema marker, ROM-compatibility separation, and foreign-import rules. |
 | [`project/codebase_notes.md`](project/codebase_notes.md) | Local repo/codebase map, current sound branch architecture notes, and piano-roll editor implementation notes. |
 | [`project/parity_hardening_backlog.md`](project/parity_hardening_backlog.md) | Current quality-first priority order, completed hardening, and remaining SMILE-parity risks. |
@@ -221,7 +239,7 @@ export backend. See [compound themes](asm/reference_workspace.md#compound-biome-
 
 ## Background Programs and Embedded Layer 2
 
-Existing-room **Room Info → Layout → ASM** now adopts decoded L1/BTS/L2 into
+Existing-room **Info → Layout → ASM** now adopts decoded L1/BTS/L2 into
 editable `SmeditLayout_*` macros in project Bank `$8F`. Painting and raw source
 edit one asset; **Edit room** returns to a matching layout state. Schema 14 stores
 ownership/links only, retiring GUI tile deltas. Build validates and compresses the

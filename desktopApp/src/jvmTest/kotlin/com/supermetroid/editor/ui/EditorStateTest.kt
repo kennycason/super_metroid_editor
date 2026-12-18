@@ -905,13 +905,18 @@ class EditorStateTest {
         }
 
         @Test
-        fun `shared metatile defaults create solid brushes`() {
-            for (id in listOf(82, 93, 94, 95, 111, 112, 113, 157, 158, 189, 190)) {
+        fun `vanilla metatile defaults take precedence over built-in assumptions`() {
+            for (id in listOf(82, 93, 94, 95, 111, 112, 113, 157, 189, 190)) {
                 state.selectMetatile(id)
                 val brush = state.brush!!
                 assertEquals(0x8000 or id, brush.blockWordAt(0, 0), "Metatile $id")
                 assertEquals(0, brush.btsAt(0, 0), "Metatile $id")
             }
+
+            // Vanilla places this graphic as air, despite the older built-in solid default.
+            state.selectMetatile(158)
+            assertEquals(158, state.brush!!.blockWordAt(0, 0))
+            assertEquals(0, state.brush!!.btsAt(0, 0))
 
             state.setTileDefault(state.currentTilesetId, 82, blockType = 0xC, bts = 0x01)
             state.selectMetatile(82)
@@ -1139,8 +1144,8 @@ class EditorStateTest {
 
             val b = state.brush!!
             assertEquals(0x42, b.primaryIndex)
-            assertTrue(b.hFlip)
-            assertFalse(b.vFlip)
+            assertTrue(b.tileHFlip(0, 0))
+            assertFalse(b.tileVFlip(0, 0))
             assertEquals(0xA, b.blockTypeAt(0, 0))
             assertEquals(0x0C, b.btsAt(0, 0))
             assertEquals(EditorTool.PAINT, state.activeTool)

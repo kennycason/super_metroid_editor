@@ -2,6 +2,8 @@ package com.supermetroid.editor.emulator
 
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import com.supermetroid.editor.data.AppConfig
+import com.supermetroid.editor.rom.RomParser
+import com.supermetroid.editor.ui.bytesSha256
 import com.supermetroid.editor.emulator.DebugExecutionResult
 import com.supermetroid.editor.emulator.DebugRunRequest
 import com.supermetroid.editor.libretro.LibretroCore
@@ -54,6 +56,34 @@ class LibretroBackend(
     private var frameCounter = 0
     private var lastDebugCoreFrame: Long? = null
     private var currentRomPath: String? = null
+    private val arrivals = DoorArrivalMonitor()
+    internal data class LoadedRom(val sha256: String, val parser: RomParser)
+    @Volatile internal var loadedRom: LoadedRom? = null
+        private set
+    @Volatile internal var liveRoomState: LiveRoomState? = null
+        private set
+    @Volatile internal var lastDoorArrival: DoorArrivalObservation? = null
+        private set
+
+    private fun loadSessionRom(c: LibretroCore, path: String) {
+        loadedRom = null
+        arrivals.reset()
+        liveRoomState = null
+        lastDoorArrival = null
+        val file = File(path)
+        val bytes = file.readBytes()
+        check(c.loadGame(path)) { "Failed to load ROM: $path" }
+        // The core reads by path. Never associate evidence if a rebuild raced the load.
+        if (file.readBytes().contentEquals(bytes)) loadedRom = LoadedRom(bytesSha256(bytes), RomParser(bytes))
+    }
+
+    internal suspend fun warp(rom: LoadedRom, sourceRoom: Int, index: Int) = onEmuThread {
+        check(loadedRom === rom && sessionActive) { "The running ROM changed. Select the connection again." }
+        requireNotNull(core).beginDoorTransition(rom.parser, sourceRoom, index)
+        arrivals.beginTransition()
+        liveRoomState = null
+        lastDoorArrival = null
+    }
     private var frameImage: BufferedImage? = null
     private var lastSaveRamHash: Int? = null
     private var lastSaveRamPersistFrame = 0
@@ -118,6 +148,9 @@ class LibretroBackend(
         persistSaveRamIfChanged()
         sessionActive = false
         currentRomPath = null
+        loadedRom = null
+        liveRoomState = null
+        lastDoorArrival = null
         lastDebugCoreFrame = null
         runCatching { onEmuThread { core?.close() } }
         core = null
@@ -148,8 +181,7 @@ class LibretroBackend(
         var loadedPersistedSaveRam = false
 
         val capture = onEmuThread {
-            val loaded = c.loadGame(romPath)
-            check(loaded) { "Failed to load ROM: $romPath" }
+            loadSessionRom(c, romPath)
             if (initialState != null) {
                 c.unserializeState(initialState)
             }
@@ -179,7 +211,13 @@ class LibretroBackend(
         persistSaveRamIfChanged()
         sessionActive = false
         lastDebugCoreFrame = null
-        onEmuThread { core?.unloadGame() }
+        onEmuThread {
+            core?.unloadGame()
+            arrivals.reset()
+            liveRoomState = null
+            lastDoorArrival = null
+            loadedRom = null
+        }
         lastSaveRamHash = null
         frameHolder.clear()
         frameImage = null
@@ -196,8 +234,9 @@ class LibretroBackend(
 
         val capture = onEmuThread {
             c.setInput(0, input.buttons)
-            repeat(repeat) {
+            repeat(repeat) { index ->
                 c.run()
+                if (index < repeat - 1) arrivals.sampleIntermediate(loadedRom?.sha256, c)
             }
             captureStep(c, includeFrame = input.includeFrame)
         }
@@ -240,10 +279,10 @@ class LibretroBackend(
         lastSaveRamHash = saveRamToLoad?.contentHashCode()
         val romPath = currentRomPath ?: throw IllegalStateException("No ROM loaded for libretro state restore")
         val capture = onEmuThread {
-            if (!c.isGameLoaded()) {
-                val loaded = c.loadGame(romPath)
-                check(loaded) { "Failed to load ROM: $romPath" }
-            }
+            if (!c.isGameLoaded()) loadSessionRom(c, romPath)
+            arrivals.reset()
+            liveRoomState = null
+            lastDoorArrival = null
             c.unserializeState(data)
             if (saveRamToLoad != null) {
                 c.writeSaveRam(saveRamToLoad)
@@ -373,6 +412,9 @@ class LibretroBackend(
         frameHolder.clear()
         frameImage = null
         isConnected = false
+        loadedRom = null
+        liveRoomState = null
+        lastDoorArrival = null
         emuThread.shutdown()
     }
 
@@ -392,10 +434,11 @@ class LibretroBackend(
     }
 
     private fun captureStep(c: LibretroCore, includeFrame: Boolean): StepCapture {
-        return StepCapture(
-            snapshot = c.captureRuntimeSnapshot(includeFrame = includeFrame),
-            audioSamples = c.drainAudio(),
-        )
+        val snapshot = c.captureRuntimeSnapshot(includeFrame = includeFrame)
+        arrivals.sample(loadedRom?.sha256, snapshot.wram, { c.readWram(0xD820, 0xD0) }) { count -> c.readWram(0xCD20, count) }
+        liveRoomState = arrivals.live
+        lastDoorArrival = arrivals.last
+        return StepCapture(snapshot, c.drainAudio())
     }
 
     private fun pushFrame(frame: LibretroCore.FrameSnapshot?) {

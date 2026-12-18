@@ -23,7 +23,7 @@ class MotherBrainTileDiagnostic {
         val palette = EnemySpriteGraphics.readEnemyPalette(rp, speciesId) ?: return
         val tileData = EnemySpriteGraphics.loadEnemyTileData(rp, speciesId) ?: return
 
-        val outDir = File("/tmp/mb1_tile_debug")
+        val outDir = File(TestRomHelper.outputDir(), "mb1_tile_debug")
         outDir.mkdirs()
 
         // Render tile sheet at 16-wide

@@ -4,7 +4,7 @@
 **See also:** `plan.md` for detailed implementation notes per feature.
 **See also:** `room_model.md` for the current state model and delivery chunks, and
 `project_format.md` for the native `.smedit` boundary.
-**Last updated:** 2026-12-14
+Updated 2026-12-16
 
 ---
 
@@ -23,6 +23,9 @@
 - Phantoon Behavior Editor — 30+ parameters (timers, movement, flames)
 
 ### Room Editing
+- [Explain this build](explain_build.md) — Compare tiles, doors, PLMs, enemies and FX across the working project, saved files and last desktop build. Room Info and the assistant share the same inspection code.
+- [Arrival preview](explain_build.md#preview-an-arrival) — Open a connection in Doors or pick an entrance in the simulator. Compare the state, FX type and scroll grid with a [sampled in-app transition](explain_build.md#compare-a-live-arrival).
+- [Allocation diagnostics](../rom/write_safety.md#diagnose-an-allocation-failure) — Inspect the failed segment, owner, allowed banks, aligned SNES range and reservations in the Space Planner. Jump to an identifiable source declaration from the planner or build panels.
 - Room Header Editor — All 11 fields writable, minimap links to Map tab
 - Room Resize — Level data + BTS + L2 resize with scroll/door ASM remapping
 - Room Shifting Tool — Selection + arrow keys, Ctrl for screen-step
@@ -38,7 +41,10 @@
 ### Text & Data
 - In-Game Text Editor — Intro story (6 parts), area names (7), escape messages (2), UI messages (9), item pickup names (19)
 - Mapshot / Save as PNG — Export button on canvas toolbar
-- Room JSON Export — Self-contained room data with PNG/JSON dropdown
+- [Room JSON 1.0](room_model.md#room-json-10) — Export a selected state and import an independent project room, with a layout-only option and additive 1.x compatibility.
+- [AI room previews](../ai/README.md#review-a-room-draft) — Compare layouts by state, attach selected blocks for a copy or repeat, and approve the final draft as one undoable edit.
+- [Assistant tile regions](../ai/semantic_safety.md#room-tile-regions) — Fill, copy and repeat block regions, reuse a library background or seed a new room with suggested map placement.
+- [Live state sync](explain_build.md#compare-a-live-arrival) — Follow the actual selected state and reuse pre-load inputs for a matched door arrival.
 - Custom ASM Embedding — Hex bytes → free space + auto-link pointer
 
 ### Beam Patches
@@ -142,22 +148,22 @@ build authority. Source/Assets expose direct layout editing, not an enable promp
 
 | # | Feature | Effort | Why |
 |---|---------|--------|-----|
-| 1 | **Room Runtime Inspector + Unified Problems** | Medium | Explain the effective state, resources, PLMs, ASM, FX, scrolls, doors, and saves for the selected room in one inspectable runtime view; aggregate actionable warnings without treating intentional one-way/orphan topology as an error. |
-| 2 | **Tileset/Metatile Composer** | Large | Define 16x16 metatiles from 4 8x8 tiles with palette/flip per sub-tile. Enables truly custom tilesets. |
-| 3 | **Room JSON Import** | Small | Export done; import should create semantic project-owned rooms rather than address-keyed legacy deltas. This is also the foundation for importing rooms from other hacks into expanded ROM space. |
+| 1 | **Expand runtime arrival checks** | Medium | Extend typed pre-load inputs to arbitrary WRAM comparisons. Add end-to-end elevator and custom arrival fixtures. |
+| 2 | **Metatile composer follow-up** | Medium | The composer edits quadrants today. [Check shared CRE ownership](metatile_composer_test_notes.md) and document safe relocation limits. |
+| 3 | **Room JSON dependency mapping** | Medium | Map missing project destinations and remap pickup flags when moving a room between projects. |
 | 4 | **AreaSave Expansion / Conflict UI** | Small-Medium | Save station spawn editing and cross-area moves safely allocate existing empty slots; table expansion and manual collision resolution remain. |
 
 ### Tier 2: Medium Impact
 
 | # | Feature | Effort | Why |
 |---|---------|--------|-----|
-| 5 | **Managed ROM Expansion / Shared Allocator** | Medium-Large | Replace independent free-space scanners with one ownership-aware registry, then extend beyond 3MB without invalid pointer or mapper assumptions. |
+| 5 | **Navigate from a failed allocation to its source** | Medium | Resolve owners to their source declarations and retain a plan for failures during source compilation. |
 | 6 | **Palette Blending / FX Tint** | Medium | SNES color math register editing for transparency/blending effects. |
 | 7 | **Layer 2/BG Scrolling Hardening** | Medium | Embedded L2 editing exists; still need richer parallax mode, BG pointer, and door-dependent transfer workflows. |
 | 8 | **Generated Room Output** | Medium | Send biome/generator results into the same project-owned-room lifecycle. Dedicated static templates are deferred because Clone current state already covers the immediate workflow. |
 | 9 | **Auto Item/Door ID Assignment** | Small | Scan all rooms, deduplicate collection bits, sequential ID assignment. |
 | 10 | **Cinematic + Regional Asset Coverage** | Medium | Source-link and visualize title/menu/intro/cutscene images and frame/control tables, Japanese font tiles and encoded Japanese text/intro streams, plus currently disconnected item-drop, weapon, beam, and projectile graphics/animations. Treat regional game content separately from SMEDIT UI localization. |
-| 11 | **Optional World Graph Viewer** | Small | Visualize and navigate door/save topology without requiring reciprocity or treating intentional disconnected hack content as invalid. |
+| 11 | **Optional graph canvas** | Medium | [Connections browsing and directed route search](room_connections.md) are implemented for the UI and AI. A spatial canvas and save topology remain optional follow-ups; one-way and disconnected content stays valid. |
 
 ### Tier 3: Backlog
 

@@ -3,6 +3,7 @@
 package com.supermetroid.editor.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.relocation.BringIntoViewRequester
@@ -34,6 +35,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -358,8 +363,9 @@ fun TextEditorPreview(
     }
 
     val scrollState = rememberScrollState()
+    var creditsViewport by remember { mutableStateOf<LayoutCoordinates?>(null) }
 
-    Column(modifier = modifier.padding(16.dp).verticalScroll(scrollState)) {
+    Column(modifier = modifier.padding(16.dp).onGloballyPositioned { creditsViewport = it }.verticalScroll(scrollState)) {
         Text("In-Game Text", fontWeight = FontWeight.Bold, fontSize = fs.heading)
         Spacer(Modifier.height(4.dp))
         Text(
@@ -454,6 +460,8 @@ fun TextEditorPreview(
             romParser = parser,
             editorState = editorState,
             textEditorState = textEditorState,
+            scroll = scrollState,
+            viewport = { creditsViewport?.takeIf { it.isAttached }?.boundsInRoot() },
         )
     }
 }
@@ -484,6 +492,8 @@ private fun CreditsGroupsEditor(
     romParser: RomParser,
     editorState: EditorState,
     textEditorState: TextEditorState,
+    scroll: ScrollState,
+    viewport: () -> androidx.compose.ui.geometry.Rect?,
 ) {
     val fs = LocalEditorTheme.current.fontSize.value
     val editVersion = editorState.editVersion
@@ -492,6 +502,7 @@ private fun CreditsGroupsEditor(
     val availableRows = parsed?.availableCustomRows ?: 0
     val usedRows = groups.sumOf { 1 + it.names.size * 2 }
     val remainingRows = (availableRows - usedRows).coerceAtLeast(0)
+    val reordering = remember(editVersion) { CreditsReorderState(groups.size, scroll, viewport) }
 
     TextSectionHeading(
         id = TEXT_CREDITS_SECTION_ID,
@@ -504,6 +515,7 @@ private fun CreditsGroupsEditor(
             "Export also checks the compressed size in ROM.",
         fontSize = fs.detail, color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
+    AutoCreditsControl(editorState)
     editorState.creditsSourceProblem?.let { problem ->
         Text(
             "ASM credits draft is invalid; the last valid visual model is retained. $problem",
@@ -534,7 +546,7 @@ private fun CreditsGroupsEditor(
 
     Text("Custom credit groups", fontWeight = FontWeight.Bold, fontSize = fs.body)
     Text(
-        "Editable · shown in the order below",
+        "Drag handles to reorder sections and names. Changes appear in the order below.",
         fontSize = fs.detail,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
@@ -554,6 +566,9 @@ private fun CreditsGroupsEditor(
             groupIndex = groupIdx,
             editorState = editorState,
             availableRows = availableRows,
+            reorder = reordering,
+            scroll = scroll,
+            viewport = viewport,
         )
         Spacer(Modifier.height(8.dp))
     }
@@ -694,19 +709,27 @@ private fun CreditsGroupEditor(
     groupIndex: Int,
     editorState: EditorState,
     availableRows: Int,
+    reorder: CreditsReorderState,
+    scroll: ScrollState,
+    viewport: () -> androidx.compose.ui.geometry.Rect?,
 ) {
     val fs = LocalEditorTheme.current.fontSize.value
     val editVersion = editorState.editVersion
     var headerText by remember(editVersion, groupIndex) { mutableStateOf(group.header) }
     val names = remember(editVersion, groupIndex) { group.names.toList() }
+    val nameOrder = remember(editVersion, groupIndex) { CreditsReorderState(names.size, scroll, viewport) }
 
     Surface(
+        modifier = Modifier.fillMaxWidth().onGloballyPositioned { reorder.positions[groupIndex] = it }
+            .then(if (reorder.target == groupIndex && reorder.dragging != groupIndex)
+                Modifier.border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(6.dp)) else Modifier),
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f),
         shape = RoundedCornerShape(6.dp),
     ) {
         Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
             // Header row
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                CreditsDragHandle(reorder, groupIndex, "section ${groupIndex + 1}", editorState::moveCreditsGroup)
                 Text("Group ${groupIndex + 1}", fontWeight = FontWeight.Bold, fontSize = fs.body,
                     modifier = Modifier.width(60.dp))
                 TextField(
@@ -739,6 +762,21 @@ private fun CreditsGroupEditor(
                     modifier = Modifier.clickable { editorState.removeCreditsGroup(groupIndex) })
             }
 
+            group.attribution?.let { attribution ->
+                val uri = LocalUriHandler.current
+                Text("${attribution.assetName} · ${attribution.authors.joinToString()}", fontSize = fs.detail,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    val sources = listOfNotNull(
+                        attribution.sourceUrl?.let { "Asset source" to it },
+                        attribution.repositoryUrl?.let { (attribution.repositoryName ?: "Repository") to it },
+                        attribution.providerUrl?.let { (attribution.providerName ?: "Provider") to it },
+                    ).distinctBy { it.second }.filter { it.second.startsWith("https://") || it.second.startsWith("http://") }
+                    for ((label, url) in sources) Text(label, color = MaterialTheme.colorScheme.primary, fontSize = fs.detail,
+                        modifier = Modifier.clickable { uri.openUri(url) })
+                }
+            }
+
             Spacer(Modifier.height(4.dp))
             Text("Names (centered, large font):", fontSize = fs.detail,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -752,6 +790,7 @@ private fun CreditsGroupEditor(
                     nameIndex = nameIdx,
                     canRemove = names.size > 1,
                     editorState = editorState,
+                    reorder = nameOrder,
                 )
                 Spacer(Modifier.height(2.dp))
             }
@@ -786,12 +825,18 @@ private fun CreditsNameRow(
     nameIndex: Int,
     canRemove: Boolean,
     editorState: EditorState,
+    reorder: CreditsReorderState,
 ) {
     val fs = LocalEditorTheme.current.fontSize.value
     val editVersion = editorState.editVersion
     var nameText by remember(editVersion, groupIndex, nameIndex) { mutableStateOf(name) }
 
-    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier = Modifier.fillMaxWidth().onGloballyPositioned { reorder.positions[nameIndex] = it }
+        .then(if (reorder.target == nameIndex && reorder.dragging != nameIndex)
+            Modifier.border(1.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(4.dp)) else Modifier), verticalAlignment = Alignment.CenterVertically) {
+        CreditsDragHandle(reorder, nameIndex, "name ${nameIndex + 1} in section ${groupIndex + 1}") { from, to ->
+            editorState.moveCreditsName(groupIndex, from, to)
+        }
         Text("${nameIndex + 1}.", fontSize = fs.detail, modifier = Modifier.width(20.dp),
             color = MaterialTheme.colorScheme.onSurfaceVariant)
         TextField(

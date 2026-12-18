@@ -47,6 +47,7 @@ data class EditOperation(
     val stateDataAfter: StateDataChange? = null,
     val fxBefore: FxChange? = null,
     val fxAfter: FxChange? = null,
+    @Transient val appendedDoor: DoorChange? = null,
     @Transient val doorConnectionReset: DoorConnectionReset? = null,
     @Transient val libraryBackgroundChange: LibraryBackgroundChange? = null,
     @Transient val embeddedLayer2Change: EmbeddedLayer2Change? = null,
@@ -57,9 +58,17 @@ data class EditOperation(
     @OptIn(ExperimentalSerializationApi::class)
     @EncodeDefault(EncodeDefault.Mode.NEVER)
     val plmHistory: RoomPlmHistory? = null,
+    /** Keep the original project key so earlier reskins retain their joint layout and state undo boundary. */
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    @kotlinx.serialization.SerialName("regionReskin")
+    val roomReskin: Boolean = false,
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val cameraChange: RoomCameraChange? = null,
 ) {
     fun hasNonLayoutChanges(): Boolean =
-        plmHistory != null || plmAdds.isNotEmpty() || plmRemoves.isNotEmpty() || enemyAdds.isNotEmpty() ||
+        cameraChange != null || plmHistory != null || plmAdds.isNotEmpty() || plmRemoves.isNotEmpty() || enemyAdds.isNotEmpty() ||
             enemyRemoves.isNotEmpty() || enemyUpdates.isNotEmpty() || scrollEdits.isNotEmpty() ||
             stateDataBefore != null || stateDataAfter != null || fxBefore != null || fxAfter != null
 }
@@ -95,7 +104,11 @@ data class LibraryBackgroundChange(
     val after: Map<String, LibraryBackgroundState>,
 )
 
-data class LibraryBackgroundState(val pointer: Int?, val edits: LibraryBackgroundEdits?)
+data class LibraryBackgroundState(
+    val pointer: Int?,
+    val edits: LibraryBackgroundEdits?,
+    val reskinPointer: Int? = null,
+)
 
 data class EmbeddedLayer2Change(val roomId: Int, val layoutId: String, val before: Boolean?, val after: Boolean)
 
@@ -202,7 +215,11 @@ data class DoorChange(
     val screenX: Int,
     val screenY: Int,
     val distFromDoor: Int,
-    val entryCode: Int
+    val entryCode: Int,
+    /** An append to a native list. Plain overrides must still name an existing slot. */
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val added: Boolean = false,
 )
 
 /**
@@ -226,6 +243,9 @@ data class ProjectDoorDefinition(
     val sourceDoorDefPtr: Int = 0,
     /** Checked bank-$8F symbol; no preview address is persisted for executable source. */
     val arrivalAsmLabel: String? = null,
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val cameraIdentity: String = "",
 )
 
 @Serializable
@@ -599,6 +619,10 @@ data class RoomStateEdits(
     @OptIn(ExperimentalSerializationApi::class)
     @EncodeDefault(EncodeDefault.Mode.NEVER)
     var libraryBackgroundPointer: Int? = null,
+    /** Only a matching, automatically chosen program may be replaced by another room reskin. */
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    var reskinBackgroundPointer: Int? = null,
 ) {
     val effectiveCondition: ProjectRoomStateCondition get() = asmConditionProjection ?: condition
     val effectiveStateDataChange: StateDataChange? get() = asmStatePropertiesProjection ?: stateDataChange
@@ -678,6 +702,15 @@ data class RoomEdits(
     @OptIn(ExperimentalSerializationApi::class)
     @EncodeDefault(EncodeDefault.Mode.NEVER)
     val embeddedLayer2Overrides: MutableMap<String, Boolean> = mutableMapOf(),
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val cameraEntries: MutableMap<String, DoorCameraSetup> = mutableMapOf(),
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val cameraPresets: MutableList<RoomCameraPreset> = mutableListOf(),
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val cameraTriggers: MutableList<RoomCameraTrigger> = mutableListOf(),
 ) {
     val effectiveDoorChanges: List<DoorChange> get() = asmDoorProjection ?: doorChanges
     val effectiveStates: List<RoomStateEdits> get() = asmSelectorOrderProjection?.mapNotNull { id -> states.firstOrNull { it.id == id } } ?: states
@@ -690,7 +723,7 @@ data class RoomEdits(
             embeddedLayer2Overrides.isNotEmpty() || states.any { it.hasEdits } || operations.isNotEmpty() || plmChanges.isNotEmpty() || doorChanges.isNotEmpty() ||
         enemyChanges.isNotEmpty() || scrollChanges.isNotEmpty() || fxChange != null ||
         stateDataChange != null || roomHeaderChange != null || customScrollCommands.isNotEmpty() ||
-        saveStationSpawns.isNotEmpty()
+        saveStationSpawns.isNotEmpty() || cameraEntries.isNotEmpty() || cameraPresets.isNotEmpty() || cameraTriggers.isNotEmpty()
 }
 
 /**
@@ -895,6 +928,8 @@ data class CommunitySamusSpriteSource(
     val sourceUrl: String? = null,
     /** Optional, portable ROM-ready build payload. */
     val injectionArtifact: CommunitySamusInjectionArtifact? = null,
+    /** Upstream's font-compatible name for the end-credit roll. */
+    val creditsName: String? = null,
 )
 
 @Serializable
@@ -1166,12 +1201,29 @@ data class PatchBrowserSettings(
 data class ProjectCreditsGroup(
     var header: String = "",
     val names: MutableList<String> = mutableListOf(),
+    val attribution: ProjectCreditAttribution? = null,
+)
+
+/** Full attribution survives the limited alphabet used by the in-game credit font. */
+@Serializable
+data class ProjectCreditAttribution(
+    val id: String,
+    val assetSlot: String,
+    val assetName: String,
+    val authors: List<String>,
+    val sourceUrl: String? = null,
+    val repositoryName: String? = null,
+    val repositoryUrl: String? = null,
+    val providerName: String? = null,
+    val providerUrl: String? = null,
+    val revision: String? = null,
 )
 
 /** Project-local editor preferences shared by all views. */
 @Serializable
 data class ProjectGeneralSettings(
     val patchBrowser: PatchBrowserSettings = PatchBrowserSettings(),
+    var autoCreditsEnabled: Boolean = false,
 )
 
 /**
@@ -1365,7 +1417,13 @@ data class ProjectBaseRom(
     /** Identity of the headerless ROM, independent of filename/copier header. */
     val sha256: String,
     val size: Int,
-)
+) {
+    fun verifyIdentity(actualSha256: String, actualSize: Int) {
+        require(size == actualSize && sha256.equals(actualSha256, ignoreCase = true)) {
+            "This ROM does not match $originalFileName. Select the same original ROM/revision used by this project (a renamed copy is fine)."
+        }
+    }
+}
 
 /**
  * Provenance for an exact imported image stored beside the project. Converted ROM data remains

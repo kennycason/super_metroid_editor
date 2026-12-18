@@ -303,7 +303,7 @@ internal fun oppositeDoorDirection(direction: Int): Int = when (direction and 0x
     else -> 2
 }
 
-private fun doorDirectionName(direction: Int): String = when (direction and 0x03) {
+internal fun doorDirectionName(direction: Int): String = when (direction and 0x03) {
     0 -> "right"
     1 -> "left"
     2 -> "down"

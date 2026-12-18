@@ -1,5 +1,13 @@
 package com.supermetroid.editor.asm
 
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.unit.Constraints
+import com.supermetroid.editor.ui.AsmRomSpacePlannerCanvas
+import com.supermetroid.editor.ui.withHeadlessComposeScene
 import com.supermetroid.editor.rom.RomWriteKind
 import com.supermetroid.editor.rom.RomWritePlan
 import com.supermetroid.editor.rom.RomWritePlanReport
@@ -8,6 +16,8 @@ import com.supermetroid.editor.rom.RomFreeSpaceBank
 import com.supermetroid.editor.rom.RomFreeSpaceSnapshot
 import com.supermetroid.editor.rom.RomSegmentKind
 import com.supermetroid.editor.rom.RomSegmentRequest
+import com.supermetroid.editor.rom.RomSegmentBankCapacity
+import com.supermetroid.editor.rom.RomSegmentFailure
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -216,6 +226,38 @@ class AsmRomPreviewTest {
         assertEquals(0x180, placement.size)
         assertEquals(0, space.consumedBytes, "The compiler placement was already removed from both allocator snapshots")
         assertEquals(0x0E80, space.remainingAfter)
+    }
+
+    @OptIn(ExperimentalComposeUiApi::class)
+    @Test
+    fun `blocked plan ranks aligned candidates and includes full banks without unrelated space`() = runBlocking<Unit> {
+        val snapshot = RomFreeSpaceSnapshot((0x80..0x82).map {
+            RomFreeSpaceBank(it, (it - 0x80) * 0x8000, (it - 0x7F) * 0x8000, 0, 0x8000, 0xFF)
+        }, emptyList())
+        val request = RomSegmentRequest("asset", "test", RomSegmentKind.OTHER, "test", 32,
+            alignment = 8, allowedBanks = listOf(0x80, 0x81))
+        val failure = RomSegmentFailure(request, listOf(
+            RomSegmentBankCapacity(0x80, 0, 0, null, emptyList()),
+            RomSegmentBankCapacity(0x81, 16, 16, 0x818000, emptyList()),
+        ))
+        val plan = requireNotNull(AsmRomSpacePlan.create(0x18000, 0,
+            RomWritePlanReport(emptyList(), emptyList(), emptyList(), emptyList()), snapshot, snapshot, failure))
+        assertSame(failure, plan.allocationFailure)
+        assertEquals(listOf(0x81, 0x80), plan.blockedBanks().map { it.bank })
+
+        val workspace = AsmWorkspaceState()
+        withHeadlessComposeScene(Constraints.fixed(1160, 780), content = {
+            MaterialTheme { AsmRomSpacePlannerCanvas(workspace, plan, planFits = false) }
+        }) { scene, _ ->
+            fun labels(n: SemanticsNode): List<String> =
+                n.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text } + n.children.flatMap(::labels)
+            val text = scene.roots.flatMap { labels(it.semanticsOwner.unmergedRootSemanticsNode) }
+            assertTrue(text.any { "asset · owner test" in it })
+            assertTrue(text.any { "largest 16 bytes at" in it && formatSnesAddress(0x818000) in it })
+            assertTrue(text.any { "At failure · 16 bytes" in it })
+            assertTrue(text.any { "16 B compatible · 16 B largest aligned" in it })
+            assertTrue("\$80" in text && "\$81" in text && "\$82" !in text)
+        }
     }
 
     @Test

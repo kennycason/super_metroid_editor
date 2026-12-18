@@ -36,7 +36,15 @@ internal fun planProjectNormalization(file: File): ProjectNormalization {
         }
     }
     // Strict decoding refuses unknown fields and invalid enums; no ignore/coercion/drop pass.
-    val project = SmEditProjectFormat.decode(JsonObject(prepared).toString())
+    val decoded = SmEditProjectFormat.decode(JsonObject(prepared).toString())
+    // Fresh scenes use random IDs. Repeated previews of an older project must
+    // agree even if the whole default scene list was absent.
+    val supplied = original["introSequence"]?.jsonObject?.get("scenes")?.jsonArray
+    val scenes = decoded.introSequence.scenes.mapIndexed { index, scene ->
+        if (supplied?.getOrNull(index)?.jsonObject?.containsKey("id") == true) scene
+        else scene.copy(id = UUID.nameUUIDFromBytes("${decoded.projectId}:intro:$index".toByteArray()).toString())
+    }
+    val project = decoded.copy(introSequence = decoded.introSequence.copy(scenes = scenes.toMutableList()))
     val after = SmEditProjectFormat.encode(project)
     val normalized = Json.parseToJsonElement(after).jsonObject
     fun requirePreserved(old: JsonElement, current: JsonElement?, path: String) {

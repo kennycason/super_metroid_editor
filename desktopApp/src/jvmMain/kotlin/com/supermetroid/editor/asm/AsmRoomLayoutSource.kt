@@ -71,6 +71,12 @@ internal class AsmRoomLayoutSource(val text: String, private val projectRoomIds:
         }
         return changes.sortedByDescending { it.first.first }.fold(text) { result, (range, value) -> result.replaceRange(range, value) }
     }
+    /** Zero-based source line containing a byte in the decoded level, including mixed db/dw rows. */
+    fun fieldLine(roomId: Int, levelId: String, byteOffset: Int): Int {
+        val field = fields(dataDeclaration(roomId, levelId)).first { byteOffset in it.offset until it.offset + it.size }
+        return text.take(field.range.first).count { it == '\n' }
+    }
+
     fun line(roomId: Int, levelId: String): Int = text.take(macro(dataDeclaration(roomId, levelId)).range.first).count { it == '\n' }
     fun hasLayout(roomId: Int, levelId: String) = dataDeclaration(roomId, levelId) in macros
     fun cloneLayout(room: RoomEdits, stateId: String, newLevel: String): String {

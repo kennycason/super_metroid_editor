@@ -4,7 +4,8 @@ Trace LZ5 decompression commands for Ceres GFX to verify correctness.
 Compare with a known-good tileset.
 """
 
-ROM_PATH = "test-resources/Super Metroid (JU) [!].smc"
+from diagnostic_paths import diagnostic_paths
+
 
 def snes_to_pc(snes_addr):
     bank = (snes_addr >> 16) & 0xFF
@@ -64,59 +65,20 @@ def trace_lz5(rom, start_pc, max_cmds=50):
             for i in range(length):
                 dst.append((b + i) & 0xFF)
             print(f"  [{cmd_pos:06x}] {CMD_NAMES[cmd_code]:10s} len={length:4d} => dst[{dst_before:5d}] start=0x{b:02x}")
-        elif cmd_code == 4:  # Absolute copy
-            addr = rom[pos] | (rom[pos+1] << 8)
-            pos += 2
-            start_len = len(dst)
+        elif cmd_code in (4, 5, 6, 7):
+            if cmd_code in (4, 5):
+                source = int.from_bytes(rom[pos:pos+2], "little")
+                pos += 2
+            else:
+                source = len(dst) - rom[pos]
+                pos += 1
+            if not 0 <= source < len(dst):
+                raise ValueError(f"Invalid copy at {cmd_pos:06x}")
+            # Overlapping XOR copies read the newly emitted bytes too.
+            mask = 0xFF if cmd_code in (5, 7) else 0
             for i in range(length):
-                if addr < start_len:
-                    src_idx = addr + i
-                    # Handle wrapping: if src_idx >= start_len, wrap
-                    if src_idx >= start_len:
-                        wrap_len = start_len - addr
-                        src_idx = addr + (i % wrap_len) if wrap_len > 0 else addr
-                    dst.append(dst[src_idx])
-                else:
-                    dst.append(0)
-            print(f"  [{cmd_pos:06x}] {CMD_NAMES[cmd_code]:10s} len={length:4d} => dst[{dst_before:5d}] from_addr={addr}")
-        elif cmd_code == 5:  # XOR absolute copy
-            addr = rom[pos] | (rom[pos+1] << 8)
-            pos += 2
-            start_len = len(dst)
-            for i in range(length):
-                if addr < start_len:
-                    src_idx = addr + i
-                    if src_idx >= start_len:
-                        wrap_len = start_len - addr
-                        src_idx = addr + (i % wrap_len) if wrap_len > 0 else addr
-                    dst.append(dst[src_idx] ^ 0xFF)
-                else:
-                    dst.append(0xFF)
-            print(f"  [{cmd_pos:06x}] {CMD_NAMES[cmd_code]:10s} len={length:4d} => dst[{dst_before:5d}] from_addr={addr} (XOR)")
-        elif cmd_code == 6:  # Relative copy
-            rel = rom[pos]
-            pos += 1
-            src_addr = len(dst) - rel
-            start_len = len(dst)
-            for i in range(length):
-                src_idx = src_addr + (i % rel) if rel > 0 else src_addr
-                if 0 <= src_idx < len(dst):
-                    dst.append(dst[src_idx])
-                else:
-                    dst.append(0)
-            print(f"  [{cmd_pos:06x}] {CMD_NAMES[cmd_code]:10s} len={length:4d} => dst[{dst_before:5d}] rel=-{rel} (src={src_addr})")
-        elif cmd_code == 7:  # XOR relative copy
-            rel = rom[pos]
-            pos += 1
-            src_addr = len(dst) - rel
-            start_len = len(dst)
-            for i in range(length):
-                src_idx = src_addr + (i % rel) if rel > 0 else src_addr
-                if 0 <= src_idx < len(dst):
-                    dst.append(dst[src_idx] ^ 0xFF)
-                else:
-                    dst.append(0xFF)
-            print(f"  [{cmd_pos:06x}] {CMD_NAMES[cmd_code]:10s} len={length:4d} => dst[{dst_before:5d}] rel=-{rel} (src={src_addr}) (XOR)")
+                dst.append(dst[source + i] ^ mask)
+            print(f"  [{cmd_pos:06x}] {CMD_NAMES[cmd_code]:10s} len={length:4d} => dst[{dst_before:5d}] from_addr={source}")
 
         cmd_count += 1
 
@@ -124,8 +86,8 @@ def trace_lz5(rom, start_pc, max_cmds=50):
     return bytes(dst)
 
 def main():
-    with open(ROM_PATH, "rb") as f:
-        rom = f.read()
+    rom_path, _ = diagnostic_paths()
+    rom = rom_path.read_bytes()
 
     rom_start = 0x200 if len(rom) % 0x8000 == 0x200 else 0
 

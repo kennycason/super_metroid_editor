@@ -46,6 +46,8 @@ data class AppSettings(
     val retroArchNwaPort: Int = 55355,
     val theme: String = "DARK",
     val fontSize: String = "MEDIUM",
+    /** App-wide opt-in for unfinished tools, such as room generation. */
+    val experimentalEnabled: Boolean = false,
     val emulatorAudioVolume: Float = 1.0f,
     val emulatorAudioMuted: Boolean = false,
     val emulatorWindowWidth: Float = 512f,
@@ -61,7 +63,7 @@ data class AppSettings(
     /** Enabled overlay names. Null uses defaults. Layer 1 is visible unless HIDE_LAYER1 is present. */
     val roomEditorEnabledTileOverlays: List<String>? = null,
     /** Stable Rooms sidebar tab name; view preference, not project content. */
-    val roomSidebarTab: String = "TILESET",
+    val roomSidebarTab: String = "ROOM_INFO",
     val mainSidebarWidthDp: Float = 340f,
     val sidebarBottomPaneHeightDp: Float = 0f,
     val asmProblemsPaneHeightDp: Float = 180f,

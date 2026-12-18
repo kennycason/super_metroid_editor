@@ -301,7 +301,9 @@ class SpritePixelEditorStateTest {
 
             // Select a different region as paste target
             state.selX1 = 2; state.selY1 = 2; state.selX2 = 2; state.selY2 = 2
-            state.pasteClipboard()
+            assertTrue(state.pasteClipboard())
+            assertEquals(transparent, state.px(2, 2), "Paste is a preview")
+            assertTrue(state.commitFloatingSelection())
             assertEquals(red, state.px(2, 2))
         }
 
@@ -316,9 +318,55 @@ class SpritePixelEditorStateTest {
             state.captureSelection()
 
             state.selActive = false
-            state.pasteClipboard()
+            assertTrue(state.pasteClipboard())
+            assertEquals(transparent, state.px(0, 0))
+            assertTrue(state.commitFloatingSelection())
             assertEquals(green, state.px(0, 0))
         }
+    }
+
+    @Test
+    fun `paste preview clips every edge and flipping copies never clears the source`() {
+        for ((x, y) in listOf(3 to 3, -1 to -1, 3 to 0, 0 to -1)) {
+            val initial = IntArray(16) { blue }.also { it[0] = red; it[1] = transparent; it[4] = green; it[5] = white }
+            val state = SpritePixelEditorState(4, 4, initial, listOf(transparent, red, green, blue, white))
+            state.selActive = true
+            state.selX2 = 1
+            state.selY2 = 1
+            state.captureSelection()
+            state.pasteClipboard()
+            assertArrayEquals(initial, state.pixels)
+            assertTrue(state.applyTransform(Transform.FLIP_H))
+            state.moveFloatingSelectionTo(x, y)
+            assertTrue(state.commitFloatingSelection())
+            for (py in 0..3) for (px in 0..3) {
+                val expected = if (px - x in 0..1 && py - y in 0..1) {
+                    intArrayOf(transparent, red, white, green)[(py - y) * 2 + px - x]
+                } else initial[py * 4 + px]
+                assertEquals(expected, state.px(px, py))
+            }
+            assertEquals(1, state.undoStack.size)
+            state.undo()
+            assertArrayEquals(initial, state.pixels)
+            state.redo()
+            assertEquals(1, state.undoStack.size)
+        }
+    }
+
+    @Test
+    fun `copying a transformed paste and canceling preserves pixels and history`() {
+        val state = make4x4(red, green, blue, white)
+        state.selActive = true
+        state.selX2 = 1
+        state.captureSelection()
+        state.pasteClipboard()
+        state.applyTransform(Transform.FLIP_H)
+        state.captureSelection()
+        assertArrayEquals(intArrayOf(green, red), state.clipboardPixels)
+        state.cancelFloatingSelection()
+        assertArrayEquals(make4x4(red, green, blue, white).pixels, state.pixels)
+        assertEquals(0, state.undoStack.size)
+        assertTrue(state.selActive)
     }
 
     @Nested

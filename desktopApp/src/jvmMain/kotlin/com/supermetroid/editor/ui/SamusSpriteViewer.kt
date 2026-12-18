@@ -409,21 +409,24 @@ fun SamusSpriteViewer(
     if (catalogVisible) {
         val snapshot = catalogSnapshot
         if (snapshot != null) {
-            CommunitySamusCatalogBrowser(
-                snapshot = snapshot,
-                activeCatalogName = activeCommunitySource?.catalogName,
-                activeRomReady = activeCommunitySource?.injectionArtifact != null,
-                downloadingName = downloadingCatalogName,
-                isDownloaded = { sprite -> communityCatalog.isDownloaded(snapshot, sprite) },
-                loadShowcase = { sprite -> communityCatalog.loadShowcase(snapshot, sprite) },
-                onDownloadPreview = ::downloadCatalogPreview,
-                onUseInProject = ::useCatalogSpriteInProject,
-                onOpenDetails = ::openCatalogSpriteDetails,
-                onRefresh = ::refreshCatalog,
-                onImportFile = ::openCommunitySheet,
-                onBack = { catalogVisible = false },
-                modifier = modifier,
-            )
+            Column(modifier.fillMaxSize()) {
+                AutoCreditsControl(editorState)
+                CommunitySamusCatalogBrowser(
+                    snapshot = snapshot,
+                    activeCatalogName = activeCommunitySource?.catalogName,
+                    activeRomReady = activeCommunitySource?.injectionArtifact != null,
+                    downloadingName = downloadingCatalogName,
+                    isDownloaded = { sprite -> communityCatalog.isDownloaded(snapshot, sprite) },
+                    loadShowcase = { sprite -> communityCatalog.loadShowcase(snapshot, sprite) },
+                    onDownloadPreview = ::downloadCatalogPreview,
+                    onUseInProject = ::useCatalogSpriteInProject,
+                    onOpenDetails = ::openCatalogSpriteDetails,
+                    onRefresh = ::refreshCatalog,
+                    onImportFile = ::openCommunitySheet,
+                    onBack = { catalogVisible = false },
+                    modifier = Modifier.weight(1f),
+                )
+            }
         } else {
             CommunitySamusCatalogStatus(
                 message = catalogError ?: "Fetching the latest names, artists, and versions from MapRandoSprites.",
@@ -463,6 +466,7 @@ fun SamusSpriteViewer(
     } == true
 
     Column(modifier = modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        if (communitySession != null || activeCommunitySource != null) AutoCreditsControl(editorState)
         // ── Header ──
         Surface(
             modifier = Modifier.fillMaxWidth(),
@@ -950,6 +954,7 @@ private fun createCommunitySamusProjectSource(
         catalogRevision = session.catalogRevision,
         sourceUrl = session.sourceUrl,
         injectionArtifact = injectionArtifact,
+        creditsName = metadata?.creditsName,
     )
 }
 

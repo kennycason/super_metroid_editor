@@ -300,6 +300,8 @@ internal class AsmWorkspaceState(
         private set
     var romPreview by mutableStateOf<AsmRomPreview?>(null)
         private set
+    var allocationFailure by mutableStateOf<com.supermetroid.editor.rom.RomSegmentFailure?>(null)
+        private set
     var romSpacePlan by mutableStateOf<AsmRomSpacePlan?>(null)
         private set
     var requestedRomSpaceBank by mutableStateOf<Int?>(null)
@@ -437,6 +439,7 @@ internal class AsmWorkspaceState(
         get() = currentRomSha256 != null && currentRomSha256 == referenceWorkspace?.metadata?.romSha256
     val hasReferenceWorkspace: Boolean get() = referenceWorkspace != null
     val hasProjectWorkspace: Boolean get() = projectWorkspace != null
+    internal fun isBoundToProject(path: String): Boolean = boundProjectEnabled && boundProjectFilePath == path
     val projectAsmUpdateAvailable: Boolean
         get() = projectWorkspace?.baselineRevision?.let { it != baselineUpdater.targetRevision } == true
     val projectModifiedFileIds: Set<String>
@@ -1361,6 +1364,7 @@ internal class AsmWorkspaceState(
     private fun clearRomPreview() {
         romPreview = null
         romSpacePlan = null
+        allocationFailure = null
         romPreviewProjectRevision = null
         romPreviewBuildGeneratedAt = null
         romPreviewSymbols = null
@@ -1438,6 +1442,23 @@ internal class AsmWorkspaceState(
         if (addToHistory) forwardStack.clear()
     }
 
+    internal fun allocationSources(segmentId: String, sourceMacro: String?): List<AllocationSource> {
+        if (workspaceKind != AsmWorkspaceKind.PROJECT || projectWorkspace == null) return emptyList()
+        return runCatching {
+            allocationSources(segmentId, sourceMacro, assetFile = { id ->
+                projectRepository.managedAssets(boundProjectFilePath).singleOrNull { it.id == id }?.sourceFileId
+            }) { file -> workspace?.index?.file(file)?.let { projectSourceText(file) } }
+        }.getOrDefault(emptyList())
+    }
+
+    internal fun openAllocationSource(segmentId: String, sourceMacro: String?, target: AllocationSource) {
+        val current = allocationSources(segmentId, sourceMacro).singleOrNull {
+            it.fileId == target.fileId && it.name == target.name
+        }
+        if (current != null) openSource(current.fileId, current.lineIndex)
+        else error = "The allocation source changed. Refresh SMEDIT Result."
+    }
+
     fun openRomSpaceBank(bank: Int, addToHistory: Boolean = true) {
         selectRomPreviewView(AsmRomPreviewView.SPACE, addToHistory)
         requestedRomSpaceBank = bank and 0xFF
@@ -1472,6 +1493,7 @@ internal class AsmWorkspaceState(
             val attempt = withContext(Dispatchers.Default) { builder() }
             refreshBuildReport()
             romSpacePlan = attempt.spacePlan
+            allocationFailure = attempt.allocationFailure
             if (attempt.preview == null) {
                 romPreview = null
                 romPreviewProjectRevision = null
@@ -1496,6 +1518,7 @@ internal class AsmWorkspaceState(
         } catch (problem: Exception) {
             romPreview = null
             romSpacePlan = null
+            allocationFailure = null
             romPreviewProjectRevision = null
             romPreviewBuildGeneratedAt = null
             romPreviewSymbols = null
@@ -1519,9 +1542,11 @@ internal class AsmWorkspaceState(
             val result = runProjectBuildWithOutput(builder)
             refreshBuildReport()
             romSpacePlan = result.spacePlan
+            allocationFailure = result.allocationFailure
             mergeProjectBuildOutput(result.output)
             mergeProjectBuildOutput(buildReport?.output.orEmpty())
             if (result.preview == null) {
+                romPreview = null
                 val message = result.error ?: "ROM build did not complete. No ROM was written."
                 retainOrCreateBuildFailure(message)
                 finishProjectBuild(false, message)
@@ -1536,6 +1561,9 @@ internal class AsmWorkspaceState(
             }
         } catch (problem: Exception) {
             refreshBuildReport()
+            allocationFailure = null
+            romSpacePlan = null
+            romPreview = null
             val message = problem.message ?: "ROM build did not complete"
             retainOrCreateBuildFailure(message)
             mergeProjectBuildOutput(buildReport?.output.orEmpty())
@@ -1554,6 +1582,7 @@ internal class AsmWorkspaceState(
         builder: suspend ((String) -> Unit) -> Boolean,
     ): Boolean {
         projectBuildStatus = AsmProjectBuildStatus.BUILDING
+        allocationFailure = null
         projectBuildOutput = listOf("Run build started…")
         buildOutputRequestSerial++
         error = null
@@ -2472,6 +2501,9 @@ internal class AsmWorkspaceState(
         return replacementCount
     }
 
+    /** Inspection must never open a file, seed an undo stack or adopt an automatic draft. */
+    internal fun bufferedProjectText(fileId: String): String? = sourceBuffers[fileId]
+
     fun hasUnsavedSourceChanges(fileId: String): Boolean = fileId in dirtySourceFileIds
 
     /** A reciprocal asset transaction may durably replace one declaration
@@ -2823,6 +2855,7 @@ internal class AsmWorkspaceState(
             buildReport = null
             romPreview = null
             romSpacePlan = null
+            allocationFailure = null
             openSource(fileId, addToHistory = false)
             true
         } catch (problem: Exception) {

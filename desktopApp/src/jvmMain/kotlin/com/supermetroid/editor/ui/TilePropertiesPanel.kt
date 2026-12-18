@@ -507,7 +507,16 @@ internal fun TilePropertiesPanel(
                 Spacer(modifier = Modifier.height(4.dp))
                 val allDoors = remember(roomId, editorState.editVersion) { editorState.doorEntries.toList() }
                 val connectionIndex = propsBts and 0x7F
-                val currentDoor = allDoors.getOrNull(connectionIndex)
+                val storedDoor = allDoors.getOrNull(connectionIndex)
+                val stamp = remember(roomId, blockX, blockY, editorState.editVersion) {
+                    editorState.standardDoorwayEdits(blockX, blockY)
+                }
+                val shared = remember(roomId, blockX, blockY, connectionIndex, storedDoor, editorState.editVersion) {
+                    storedDoor?.isConnection == true &&
+                        editorState.isDoorConnectionSharedOutsideDoorway(blockX, blockY, connectionIndex)
+                }
+                // Painting Door initially assigns BTS 0. Never retarget a disconnected exit via that default.
+                val currentDoor = storedDoor.takeUnless { shared }
                 var advancedDoorFields by remember(roomId, blockX, blockY, connectionIndex) { mutableStateOf(false) }
                 @Composable
                 fun AdvancedToggle() {
@@ -518,6 +527,7 @@ internal fun TilePropertiesPanel(
                     }
                 }
                 val arrivalBinding = editorState.doorArrivalBindings[connectionIndex]
+                val cameraOwned = currentDoor?.let { editorState.doorCameraSetup(roomId, connectionIndex, it, romParser).mode != com.supermetroid.editor.data.CameraMode.PRESERVE } == true
                 val declarationIdentity = editorState.doorSourceIdentities[connectionIndex]
                 val doorDefinitionAddress = currentDoor?.takeIf { it.isConnection }
                     ?.let { semanticAsmAddress(RomConstants.BANK_FX, it.doorDefPtr) }
@@ -540,25 +550,13 @@ internal fun TilePropertiesPanel(
                         fontSize = LocalEditorTheme.current.fontSize.value.detail, color = MaterialTheme.colorScheme.error)
                 }
                 val projectRoom = editorState.project.newRoomForPreviewId(roomId)
-                val canGrowConnections = editorState.canEditDoorStructure(roomId)
-                val connectionSharedOutsideDoorway = remember(
-                    blockX, blockY, connectionIndex, currentDoor, editorState.editVersion,
-                ) {
-                    currentDoor != null && editorState.isDoorConnectionSharedOutsideDoorway(
-                        blockX, blockY, connectionIndex,
-                    )
-                }
-                val pickerDirection = if (connectionSharedOutsideDoorway && canGrowConnections) {
-                    editorState.suggestedDoorDirection(blockX, blockY)
-                } else {
-                    currentDoor?.direction?.and(0x03)
-                        ?: editorState.suggestedDoorDirection(blockX, blockY)
-                }
+                val canGrowConnections = editorState.canAddDoorwayConnection(roomId)
+                val pickerDirection = currentDoor?.direction?.and(0x03)
+                    ?: editorState.suggestedDoorDirection(blockX, blockY)
 
                 fun createConnectionForDoorway(opening: DoorwayOpening) {
-                    require(canGrowConnections) { "Door-list growth requires ASM mode for existing rooms." }
-                    require(allDoors.size < 16) { "A room can currently have at most 16 connections" }
-                    if (projectRoom == null) {
+                    require(canGrowConnections) { "This room cannot add another connection." }
+                    if (projectRoom == null || editorState.asmNavigationEnabled) {
                         editorState.addSourceDoorwayConnection(roomId, opening, blockX, blockY) { propsBts = (propsBts and 0x80) or it }
                         return
                     }
@@ -577,12 +575,12 @@ internal fun TilePropertiesPanel(
                         editorState.rollbackAddedProjectRoomDoor(roomId, addedIndex)
                         throw failure
                     }
-                    propsBts = addedIndex
+                    propsBts = (propsBts and 0x80) or addedIndex
                     editorState.linkDoorwayTilesToConnection(blockX, blockY, addedIndex)
                 }
 
                 fun selectDoorway(opening: DoorwayOpening) {
-                    if (currentDoor == null || (connectionSharedOutsideDoorway && canGrowConnections)) {
+                    if (currentDoor == null) {
                         createConnectionForDoorway(opening)
                         return
                     }
@@ -610,7 +608,7 @@ internal fun TilePropertiesPanel(
                             bitflag = bitflag,
                             screenX = opening.screenX,
                             screenY = opening.screenY,
-                            entryCode = if (arrivalBinding != null) currentDoor.entryCode else match?.entryCode ?: 0,
+                            entryCode = if (arrivalBinding != null || cameraOwned) currentDoor.entryCode else match?.entryCode ?: 0,
                             doorCapCode = opening.doorCapCode,
                         ),
                         expectedIdentity = declarationIdentity,
@@ -622,6 +620,37 @@ internal fun TilePropertiesPanel(
                     (sharedRooms.size < 2 || !editorState.asmNavigationEnabled ||
                         currentDoor?.let { editorState.canEditSharedDoor(it.doorDefPtr) } == true)
                 if (currentDoor?.isConnection != false) {
+                    if (stamp.isNotEmpty() && editorState.doorPreviewProblem == null) {
+                        TextButton(onClick = {
+                            if (roomId == editorState.currentRoomId && stamp == editorState.standardDoorwayEdits(blockX, blockY)) {
+                                editorState.applyBulkEdits("Complete four-block doorway", stamp)
+                            } else doorConnectionError = "The doorway changed. Select the tile again."
+                        }, contentPadding = PaddingValues(0.dp)) {
+                            Text("Complete 4-block doorway", fontSize = uiFont.detail)
+                        }
+                    }
+                    if (currentDoor == null && editorState.doorPreviewProblem == null) {
+                        val travel = doorDirectionName(pickerDirection).replaceFirstChar { it.uppercase() }
+                        Text("Travel $travel · arrive at ${incomingDoorEdgeName(pickerDirection)} edge", fontSize = uiFont.detail)
+                        val back = remember(roomId, blockX, blockY, romParser, canGrowConnections, editorState.editVersion) {
+                            if (canGrowConnections) editorState.returnOpening(blockX, blockY, romParser) else null
+                        }
+                        if (back != null) {
+                            val name = rooms.firstOrNull { it.getRoomIdAsInt() == back.roomId }?.name
+                                ?: "room ${back.roomId.toString(16).uppercase()}"
+                            TextButton(onClick = {
+                                doorConnectionError = runCatching {
+                                    require(roomId == editorState.currentRoomId && editorState.returnOpening(blockX, blockY, romParser) == back) {
+                                        "The incoming door changed. Review it again."
+                                    }
+                                    selectDoorway(back)
+                                }.exceptionOrNull()?.message
+                            }, contentPadding = PaddingValues(0.dp)) {
+                                Text("Add return to $name · ${oneBasedRoomCoordinate(back.screenX, back.screenY)}",
+                                    fontSize = uiFont.detail)
+                            }
+                        }
+                    }
                     DoorDestinationPicker(
                         currentDoor = currentDoor,
                         sourceRoomId = roomId,
@@ -629,8 +658,7 @@ internal fun TilePropertiesPanel(
                         rooms = rooms.filter { it.getRoomIdAsInt() != roomId },
                         romParser = romParser,
                         editorState = editorState,
-                        enabled = connectionFieldsEditable && (currentDoor != null || (canGrowConnections && roomHeader != null)) &&
-                            ((currentDoor != null && !connectionSharedOutsideDoorway) || !canGrowConnections || allDoors.size < 16),
+                        enabled = connectionFieldsEditable && (currentDoor != null || (canGrowConnections && roomHeader != null)),
                         selectionKey = Triple(blockX, blockY, declarationIdentity ?: connectionIndex),
                         onDoorwaySelected = { opening ->
                             doorConnectionError = runCatching { selectDoorway(opening) }.exceptionOrNull()?.message
@@ -651,13 +679,16 @@ internal fun TilePropertiesPanel(
                 if (currentDoor == null) {
                     if (editorState.doorPreviewProblem == null) {
                         Text(
-                            if (allDoors.isEmpty()) "This doorway has no connection yet."
+                            if (shared && canGrowConnections) "This tile shares connection ${connectionIndex + 1}. Choosing a destination creates a separate connection."
+                            else if (shared) "Another doorway uses this connection. Its destination is protected."
+                            else if (allDoors.isEmpty()) "This doorway has no connection yet."
                             else "BTS ${propsBts.toString(16).uppercase().padStart(2, '0')} is not linked to a connection.",
                             fontSize = uiFont.detail,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         if (!canGrowConnections) Text(
-                            "This room's door list cannot grow in this workflow. Reuse a stored connection under Advanced.",
+                            if (allDoors.size >= 16) "All 16 connections are in use. Reuse a stored connection under Advanced."
+                            else "This room's door list cannot grow here. Reuse a stored connection under Advanced.",
                             fontSize = uiFont.statusBar, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     AdvancedToggle()
@@ -698,18 +729,6 @@ internal fun TilePropertiesPanel(
                         Text(currentDoor.directionName, fontSize = uiFont.detail, modifier = Modifier.weight(1f))
                     }
                     if (connectionDiagnostic?.needsAttention == true) DoorConnectionHealthCard(connectionDiagnostic)
-                    if (connectionSharedOutsideDoorway) {
-                        Text(
-                            if (canGrowConnections) {
-                                "Connection ${connectionIndex + 1} is also used by another doorway. Choosing a destination here will give this doorway its own connection."
-                            } else {
-                                "Connection ${connectionIndex + 1} is also used by another doorway; changes here affect both openings."
-                            },
-                            fontSize = LocalEditorTheme.current.fontSize.value.statusBar,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-
                     val arrivalAddress = semanticAsmAddress(RomConstants.BANK_ROOM_DATA, currentDoor.entryCode)
                     if (arrivalBinding != null && onNavigateToDoorArrival != null) {
                         TextButton(onClick = { onNavigateToDoorArrival(connectionIndex, false, declarationIdentity) }) {
@@ -730,8 +749,10 @@ internal fun TilePropertiesPanel(
                             "screen (${currentDoor.screenX + 1}, ${currentDoor.screenY + 1})",
                             fontSize = LocalEditorTheme.current.fontSize.value.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
+                    RoomDoorCameraProblem(editorState, romParser, connectionIndex, currentDoor) { advancedDoorFields = true }
                     AdvancedToggle()
                     if (advancedDoorFields) {
+                        RoomDoorCameraControls(editorState, romParser, connectionIndex, currentDoor, connectionFieldsEditable)
                         StoredConnectionPicker()
                         if (connectionFieldsEditable) {
                             // Human-facing, one-based screen selector. ROM values stay zero-based internally.
@@ -848,7 +869,7 @@ internal fun TilePropertiesPanel(
                                 editorState.updateDoor(connectionIndex, currentDoor.copy(
                                     screenX = v,
                                     bitflag = newBitflag,
-                                    entryCode = if (arrivalBinding != null) currentDoor.entryCode else match?.entryCode ?: currentDoor.entryCode,
+                                    entryCode = if (arrivalBinding != null || cameraOwned) currentDoor.entryCode else match?.entryCode ?: currentDoor.entryCode,
                                     doorCapCode = derivedCap ?: match?.doorCapCode ?: currentDoor.doorCapCode
                                 ), expectedIdentity = declarationIdentity)
                             }
@@ -866,7 +887,7 @@ internal fun TilePropertiesPanel(
                                 editorState.updateDoor(connectionIndex, currentDoor.copy(
                                     screenY = v,
                                     bitflag = newBitflag,
-                                    entryCode = if (arrivalBinding != null) currentDoor.entryCode else match?.entryCode ?: currentDoor.entryCode,
+                                    entryCode = if (arrivalBinding != null || cameraOwned) currentDoor.entryCode else match?.entryCode ?: currentDoor.entryCode,
                                     doorCapCode = derivedCap ?: match?.doorCapCode ?: currentDoor.doorCapCode
                                 ), expectedIdentity = declarationIdentity)
                             }
@@ -987,7 +1008,7 @@ internal fun TilePropertiesPanel(
                                 )
                             }
                             Spacer(modifier = Modifier.height(2.dp))
-                            if (arrivalBinding == null) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                            if (arrivalBinding == null && !cameraOwned) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                                 Text("Entry ASM:", fontSize = LocalEditorTheme.current.fontSize.value.detail, color = labelColor, modifier = Modifier.width(tilePropertiesLabelWidth()))
                                 var asmText by remember(currentDoor) {
                                     mutableStateOf("0x${currentDoor.entryCode.toString(16).uppercase().padStart(4, '0')}")
@@ -1494,7 +1515,7 @@ internal fun TilePropertiesPanel(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text((if (existingDoorCap != null) "Change Door Cap" else "+ Add Door Cap") +
-                            if (autoDir != null) " · $autoDir" else "",
+                            if (autoDir != null) " · faces $autoDir" else "",
                             fontSize = LocalEditorTheme.current.fontSize.value.body,
                             color = MaterialTheme.colorScheme.onTertiaryContainer)
                     }
@@ -1524,7 +1545,7 @@ internal fun TilePropertiesPanel(
                     if (autoDir != null) {
                         Text(
                             if (doorCapSuggestion?.snappedToDoorway == true) {
-                                "Nearby doorway: $autoDir · anchor ${oneBasedRoomCoordinate(doorCapSuggestion.anchorX, doorCapSuggestion.anchorY)}"
+                                "Cap faces $autoDir · anchor ${oneBasedRoomCoordinate(doorCapSuggestion.anchorX, doorCapSuggestion.anchorY)}"
                             } else {
                                 "Auto: $autoDir"
                             },

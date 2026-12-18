@@ -154,7 +154,7 @@ class BossSpriteAuditTest {
     fun `render boss audit with name table awareness`() {
         val rp = loadTestRom() ?: return
         val scanner = BossPoseScanner(rp)
-        val outDir = File("/tmp/boss_audit_v2")
+        val outDir = File(TestRomHelper.outputDir(), "boss_audit_v2")
         outDir.mkdirs()
 
         val bosses = listOf(

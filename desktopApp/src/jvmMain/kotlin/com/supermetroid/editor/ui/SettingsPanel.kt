@@ -60,6 +60,8 @@ fun SettingsPopup(
     onHighlightRoomItemsChange: (Boolean) -> Unit = {},
     onShowRoomEnemyNamesChange: (Boolean) -> Unit = {},
     onShowRoomFlatSlopeSurfacesChange: (Boolean) -> Unit = {},
+    experimentalEnabled: Boolean = false,
+    onExperimentalEnabledChange: (Boolean) -> Unit = {},
     onWindowSizeRequest: (width: Int, height: Int) -> Unit = { _, _ -> },
 ) {
     Popup(
@@ -138,6 +140,8 @@ fun SettingsPopup(
                         onHighlightRoomItemsChange = onHighlightRoomItemsChange,
                         onShowRoomEnemyNamesChange = onShowRoomEnemyNamesChange,
                         onShowRoomFlatSlopeSurfacesChange = onShowRoomFlatSlopeSurfacesChange,
+                        experimentalEnabled = experimentalEnabled,
+                        onExperimentalEnabledChange = onExperimentalEnabledChange,
                     )
                     1 -> EmulatorSettingsTab(emulatorWorkspaceState, currentFontSize)
                     2 -> AiSettingsTab(aiWorkspaceState, currentFontSize)
@@ -324,6 +328,8 @@ private fun GeneralSettingsTab(
     onHighlightRoomItemsChange: (Boolean) -> Unit,
     onShowRoomEnemyNamesChange: (Boolean) -> Unit,
     onShowRoomFlatSlopeSurfacesChange: (Boolean) -> Unit,
+    experimentalEnabled: Boolean,
+    onExperimentalEnabledChange: (Boolean) -> Unit,
 ) {
     // ── Theme Section ──
     Text(
@@ -420,6 +426,8 @@ private fun GeneralSettingsTab(
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
 
+    ExperimentalFeaturesSetting(experimentalEnabled, onExperimentalEnabledChange)
+
     // ── Room Editor Section ──
     Text(
         "Room Editor",
@@ -511,6 +519,19 @@ private fun GeneralSettingsTab(
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
+}
+
+@Composable
+internal fun ExperimentalFeaturesSetting(enabled: Boolean, onEnabledChange: (Boolean) -> Unit) {
+    val fs = LocalEditorTheme.current.fontSize.value
+    Text("Experimental", fontSize = fs.body, fontWeight = FontWeight.SemiBold)
+    SettingsCheckboxRow(
+        label = "Enable experimental features",
+        description = "Show unfinished tools, including room generation.",
+        checked = enabled,
+        onCheckedChange = onEnabledChange,
+        fontSize = fs,
+    )
 }
 
 @Composable
@@ -732,7 +753,7 @@ private fun EmulatorSettingsTab(
             )
         }
         Text(
-            "Follow emulator room in editor",
+            if (workspaceState.isExternalBackend) "Follow emulator room in editor" else "Follow emulator room and loaded state in editor",
             fontSize = currentFontSize.detail,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )

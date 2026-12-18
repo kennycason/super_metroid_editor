@@ -24,6 +24,44 @@ object RomValidator {
         val message: String,
     )
 
+    /** Capture identities before planning mutates the buffer. An unreadable
+     * output must never silently disappear from the postflight scan. */
+    class RoomInventory internal constructor(
+        val roomIds: List<Int>,
+        private val readable: Map<Int, Int?>,
+    ) {
+        fun verify(parser: RomParser, newRoomIds: Collection<Int> = emptyList()): List<Issue> = buildList {
+            for (id in readable.keys + newRoomIds) {
+                val header = parser.readRoomHeader(id)
+                val expected = readable[id]
+                val label = "Room 0x${id.toString(16).uppercase()}"
+                if (header == null) {
+                    add(Issue(Severity.ERROR, "Room Header", id, label, "$label is unreadable after export"))
+                } else if (expected != null || id in newRoomIds) {
+                    val states = parser.inspectRoomStates(id)
+                    val reason = when {
+                        !states.isComplete -> "incomplete selector graph or missing default"
+                        expected != null && states.states.size < expected -> "expected at least $expected states, found ${states.states.size}"
+                        else -> continue
+                    }
+                    add(Issue(Severity.ERROR, "Room States", id, header.name, "$label has $reason after export"))
+                }
+            }
+        }
+    }
+
+    fun captureRoomInventory(parser: RomParser, project: SmEditProject? = null): RoomInventory {
+        val ids = parser.roomCatalog.rooms.map { it.getRoomIdAsInt() }.distinct()
+        val readable = mutableMapOf<Int, Int?>()
+        for (id in ids) {
+            if (parser.readRoomHeader(id) == null) continue
+            val edits = project?.rooms?.get(project.roomKey(id))
+            val authored = edits?.takeIf { it.stateGraphChanged || it.asmStateSelectorsSourceVersion != 0 }
+            readable[id] = authored?.states?.size ?: parser.inspectRoomStates(id).takeIf { it.isComplete }?.states?.size
+        }
+        return RoomInventory(ids, readable)
+    }
+
     private fun hasCompleteAreaSaveMigration(
         parser: RomParser,
         project: SmEditProject,

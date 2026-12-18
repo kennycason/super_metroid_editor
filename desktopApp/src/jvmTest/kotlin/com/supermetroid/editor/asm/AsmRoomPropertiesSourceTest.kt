@@ -53,7 +53,7 @@ class AsmRoomPropertiesSourceTest {
         return Fixture(workspace, bridge, project, editor, file)
     }
 
-    @Test fun `planned state edit is non mutating and rejects stale source`() = runBlocking {
+    @Test fun `planned state edit is non mutating and rejects stale source`() = runBlocking<Unit> {
         val f = fixture()
         f.adopt()
         val stateId = f.room.states.first().id

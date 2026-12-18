@@ -23,7 +23,7 @@ private const val NMI_FLAG_BG2_ENEMY_VRAM_TRANSFER_ADDR = 0x0E1E
 private const val ENEMY_BG2_TILEMAP_SIZE_ADDR = 0x179A
 private const val SCROLLS_ADDRESS = 0x7ECD20
 private const val SCROLLS_LOW_BYTE = 0x20
-private const val LAST_SUPPORTED_SCROLL_LOW_BYTE = 0x7F
+private const val LAST_SUPPORTED_SCROLL_LOW_BYTE = 0x51 // $32 scroll bytes; explored map starts at $7E:CD52.
 
 fun shouldClearEnemyBg2TransferOnDoor(sourceRoomId: Int, destRoomId: Int): Boolean =
     sourceRoomId == MOTHER_BRAIN_ROOM_ID && destRoomId != MOTHER_BRAIN_ROOM_ID
@@ -31,7 +31,7 @@ fun shouldClearEnemyBg2TransferOnDoor(sourceRoomId: Int, destRoomId: Int): Boole
 fun parseDoorScrollWrites(
     romParser: RomParser,
     entryCode: Int,
-    maxBytes: Int = 80,
+    maxBytes: Int = 1024,
 ): List<DoorScrollWrite> = analyzeDoorScrollAsm(romParser, entryCode, maxBytes).writes
 
 /**
@@ -44,13 +44,14 @@ fun parseDoorScrollWrites(
 fun analyzeDoorScrollAsm(
     romParser: RomParser,
     entryCode: Int,
-    maxBytes: Int = 80,
+    maxBytes: Int = 1024,
 ): DoorAsmScrollAnalysis {
-    if (entryCode == 0 || entryCode == 0xFFFF) {
+    if (entryCode !in 0x8000..0xFFFE) {
         return DoorAsmScrollAnalysis(emptyList(), false, true, false)
     }
     val pc = runCatching { romParser.snesToPc(0x8F0000 or entryCode) }.getOrNull()
         ?: return DoorAsmScrollAnalysis(emptyList(), false, false, false)
+    val limit = minOf(maxBytes, 0x10000 - entryCode, romParser.romData.size - pc)
     val writes = mutableListOf<DoorScrollWrite>()
     val accumulatorWidths = mutableListOf<Boolean>()
     var accumulator8Bit = false
@@ -66,7 +67,7 @@ fun analyzeDoorScrollAsm(
         if (accumulatorValue != null && !accumulatorUsedForScroll) hasOtherEffects = true
     }
 
-    while (i < maxBytes) {
+    while (i < limit) {
         val b = romParser.readByteAt(pc + i)
         when (b) {
             0x08 -> { // PHP
@@ -81,7 +82,7 @@ fun analyzeDoorScrollAsm(
                 i++
             }
             0xC2, 0xE2 -> { // REP/SEP #imm8
-                if (i + 1 >= maxBytes) break
+                if (i + 1 >= limit) break
                 val mask = romParser.readByteAt(pc + i + 1)
                 if ((mask and 0x20) != 0) accumulator8Bit = b == 0xE2
                 i += 2
@@ -89,7 +90,7 @@ fun analyzeDoorScrollAsm(
             0xA9 -> { // LDA #immM
                 finishAccumulator()
                 val operandBytes = if (accumulator8Bit) 1 else 2
-                if (i + operandBytes >= maxBytes) break
+                if (i + operandBytes >= limit) break
                 val immediate = romParser.readByteAt(pc + i + 1) or
                     (if (operandBytes == 2) romParser.readByteAt(pc + i + 2) shl 8 else 0)
                 accumulatorValue = if (accumulator8Bit && accumulatorHighByteKnown) (requireNotNull(accumulatorValue) and 0xFF00) or immediate else immediate
@@ -98,18 +99,19 @@ fun analyzeDoorScrollAsm(
                 i += 1 + operandBytes
             }
             0x8F -> { // STA long
-                if (i + 3 >= maxBytes) break
+                if (i + 3 >= limit) break
                 val address = romParser.readByteAt(pc + i + 1) or
                     (romParser.readByteAt(pc + i + 2) shl 8) or
                     (romParser.readByteAt(pc + i + 3) shl 16)
                 val value = accumulatorValue
-                if (value != null && address in SCROLLS_ADDRESS..(SCROLLS_ADDRESS + 0x5F)) {
+                if (value != null && address in SCROLLS_ADDRESS..(SCROLLS_ADDRESS + 0x31)) {
                     val lowByte = address and 0xFF
                     if (lowByte in SCROLLS_LOW_BYTE..LAST_SUPPORTED_SCROLL_LOW_BYTE) {
                         writes.add(DoorScrollWrite(value and 0xFF, lowByte))
                         if (!accumulator8Bit && !accumulatorHighByteKnown) hasOtherEffects = true
-                        else if (!accumulator8Bit && lowByte < LAST_SUPPORTED_SCROLL_LOW_BYTE) {
-                            writes.add(DoorScrollWrite((value shr 8) and 0xFF, lowByte + 1))
+                        else if (!accumulator8Bit) {
+                            if (lowByte < LAST_SUPPORTED_SCROLL_LOW_BYTE) writes.add(DoorScrollWrite((value shr 8) and 0xFF, lowByte + 1))
+                            else hasOtherEffects = true // The high byte would write past the camera grid.
                         }
                         accumulatorUsedForScroll = true
                     } else {

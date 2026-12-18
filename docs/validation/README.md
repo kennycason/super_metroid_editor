@@ -1,6 +1,19 @@
 # Disassembly Parity Program
 
-Last updated: 2026-10-18
+Updated 2026-12-16
+
+## December parity updates
+
+The room manifest now models `$82:EB3D` with a Blue bottom row and Green
+upper rows for preset zero. This changes initial grids in 19 vanilla states.
+The sprite editor catalog has 123 entries after excluding `$EFFF`. The
+[rendering regression](../../shared/src/jvmTest/kotlin/com/supermetroid/editor/rom/EnemySpriteRegressionTest.kt)
+checks that exclusion. The source audit still covers 164 species, with 159
+available previews and zero failed species. Its digest includes display names,
+catalog membership, renderer paths and frame counts.
+
+Use [the parity guide](../../parity/README.md) for pinned fixtures and
+[the contributor guide](../../AGENTS.md) for JVM discovery and skip reporting.
 
 This is the working ledger for validating SMEDIT against the exact Super Metroid
 assembly and extracted assets. The immediate goal is not to make SMEDIT depend on
@@ -177,9 +190,9 @@ The exact assembly's source-bank ownership is:
 | Bomb/Golden Torizo | `$AA` |
 | Botwoon | `$B3` |
 
-Several existing docs instead group these under `$A2`, `$A7`, or `$A8`. The boss
-species table in `docs/graphics/sprites.md` also assigns Draygon, Ridley, and Mother
-Brain IDs that belong to unrelated ordinary enemies. Verified anchor IDs include:
+The earlier review found shifted species IDs for Draygon, Ridley and Mother
+Brain. The [sprite tables](../graphics/sprites.md) now carry the corrected IDs.
+Verify future changes against these anchors.
 
 - Draygon body/eye/tail/arms: `$DE3F/$DE7F/$DEBF/$DEFF`
 - Ridley: `$E17F` (Ceres Ridley: `$E13F`)
@@ -187,7 +200,7 @@ Brain IDs that belong to unrelated ordinary enemies. Verified anchor IDs include
 - Phantoon: `$E4BF` plus `$E4FF/$E53F/$E57F` parts
 - Mother Brain phase 1/2: `$EC3F/$EC7F`
 
-Status: **Mismatch — canonical docs must be regenerated from symbols/headers**
+**The three sprite table mismatches were resolved.** Keep source parity as a separate check for the other banks and entries.
 
 #### 4. Hardcoded constants have no drift detector
 

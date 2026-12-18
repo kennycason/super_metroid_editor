@@ -24,7 +24,7 @@ class RidleyRenderTest {
         val poses = ridley.loadPoses()
         println("Found ${poses.size} Ridley poses:")
 
-        val outDir = File("/tmp/ridley_poses")
+        val outDir = File(TestRomHelper.outputDir(), "ridley_poses")
         outDir.mkdirs()
 
         for ((i, pose) in poses.withIndex()) {
@@ -71,7 +71,7 @@ class RidleyRenderTest {
             0x9F00 to "wings_20entries",
         )
 
-        val outDir = File("/tmp/ridley_renders")
+        val outDir = File(TestRomHelper.outputDir(), "ridley_renders")
         outDir.mkdirs()
 
         for ((addr, label) in largeSpritemapAddrs) {
@@ -98,7 +98,7 @@ class RidleyRenderTest {
             val bi = BufferedImage(assembled.width, assembled.height, BufferedImage.TYPE_INT_ARGB)
             bi.setRGB(0, 0, assembled.width, assembled.height, assembled.pixels, 0, assembled.width)
             ImageIO.write(bi, "png", File(outDir, "ridley_$label.png"))
-            println("    Saved to /tmp/ridley_renders/ridley_$label.png")
+            println("    Saved to ${TestRomHelper.outputDir()}/ridley_renders/ridley_$label.png")
         }
 
         // Also scan for ALL spritemaps with 10+ entries in the AI bank

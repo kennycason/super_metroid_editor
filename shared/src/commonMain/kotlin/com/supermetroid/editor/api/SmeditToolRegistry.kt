@@ -728,6 +728,18 @@ data class SmeditRoomScrollsDetails(
     val heightScreens: Int,
     val sourceManaged: Boolean,
     val states: List<SmeditRoomScrollState>,
+    val cameraPresets: List<com.supermetroid.editor.data.RoomCameraPreset> = emptyList(),
+    val cameraTriggers: List<com.supermetroid.editor.data.RoomCameraTrigger> = emptyList(),
+)
+
+@Serializable
+data class SmeditDoorCameraDetails(
+    val setup: com.supermetroid.editor.data.DoorCameraSetup,
+    val explanation: String,
+    val problem: String? = null,
+    val gridsByState: Map<String, List<Int>> = emptyMap(),
+    /** setup describes the effective behavior; true means no advanced override was authored. */
+    val usesDefault: Boolean = false,
 )
 
 @Serializable
@@ -769,6 +781,7 @@ data class SmeditRoomDoor(
     val arrivalLabel: String? = null,
     val shared: Boolean,
     val sharedConsumers: List<SmeditDoorConsumer> = emptyList(),
+    val camera: SmeditDoorCameraDetails? = null,
 )
 
 @Serializable
@@ -867,6 +880,7 @@ data class SmeditRoomTilesDetails(
     val tilesetPaletteId: String,
     val hasLayer2: Boolean,
     val tiles: List<SmeditRoomTileDetails>,
+    val reusableLibraryBackground: Boolean = false,
 )
 
 @Serializable
@@ -1107,6 +1121,9 @@ interface SmeditWorkspaceAccess {
     fun roomEnemies(roomId: Int): SmeditRoomEnemiesDetails? = null
     fun roomScrolls(roomId: Int): SmeditRoomScrollsDetails? = null
     fun roomDoors(roomId: Int): SmeditRoomDoorsDetails? = null
+    fun roomConnections(roomId: Int, destinationRoomId: Int?, limit: Int): SmeditRoomConnectionsDetails? = null
+    fun explainRoomBuild(roomId: Int, stateId: String?, resource: String, index: Int): SmeditRoomBuildExplanation? = null
+    fun explainTileBuild(roomId: Int, stateId: String?, x: Int, y: Int, layer: Int): SmeditTileBuildExplanation? = null
     fun roomTiles(
         roomId: Int,
         stateId: String?,
@@ -1329,7 +1346,7 @@ class SmeditToolRegistry(private val access: SmeditWorkspaceAccess) {
         ),
         SmeditToolDefinition(
             name = "list_room_scrolls",
-            description = "Inspect each room state's effective initial Red/Blue/Green screen-scroll grid. This is the room-entry camera grid, not scroll-trigger PLM command streams.",
+            description = "Inspect each room state's effective initial Red/Blue/Green screen-scroll grid, named camera presets and camera-owned trigger areas. Ordinary scroll-trigger PLM commands are inspected separately.",
             inputSchema = objectSchema(
                 properties = mapOf("room_id" to stringSchema("Room id in hexadecimal, such as 91F8, 0x91F8, or $91F8.")),
                 required = listOf("room_id"),
@@ -1338,10 +1355,52 @@ class SmeditToolRegistry(private val access: SmeditWorkspaceAccess) {
         ),
         SmeditToolDefinition(
             name = "list_room_doors",
-            description = "Inspect every existing door-list slot in one room, including exact compare-and-set fields, source declaration identity, destination semantics, shared-record consumers, and native elevator-routing placeholders.",
+            description = "Inspect every door-list slot, compare-and-set fields, stable identity, destination, shared consumers, elevator placeholders, and starting-camera policy with resolved state grids or a problem explanation.",
             inputSchema = objectSchema(
                 properties = mapOf("room_id" to stringSchema("Room id in hexadecimal, such as 91F8, 0x91F8, or $91F8.")),
                 required = listOf("room_id"),
+            ),
+            effect = SmeditToolEffect.READ_ONLY,
+        ),
+        SmeditToolDefinition(
+            name = "inspect_room_connections",
+            description = "Read current incoming/outgoing room links and optionally find the fewest known directed door transitions to another room. Includes project and live managed source edits, missing-data warnings and reverse room links. Topology only, not playability or reciprocal-door proof. Never builds or changes selection. Use list_room_doors before mutations.",
+            inputSchema = objectSchema(
+                properties = mapOf(
+                    "room_id" to stringSchema("Source room id in hexadecimal."),
+                    "destination_room_id" to stringSchema("Optional hexadecimal destination for a directed route search."),
+                    "limit" to integerSchema("Maximum entries per incoming, outgoing, route and problem list. Defaults to 30.", 1, 100),
+                ),
+                required = listOf("room_id"),
+            ),
+            effect = SmeditToolEffect.READ_ONLY,
+        ),
+        SmeditToolDefinition(
+            name = "explain_room_build",
+            description = "Compare a door, PLM, enemy or FX row across working, saved and last desktop build. Includes counts, ownership, source location and verified record address. Read only.",
+            inputSchema = objectSchema(
+                properties = mapOf(
+                    "room_id" to stringSchema("Room id in hexadecimal."),
+                    "state_id" to stringSchema("Stable state id. Omit for the default state."),
+                    "resource" to enumSchema("Ordered room table.", listOf("doors", "plms", "enemies", "fx")),
+                    "index" to integerSchema("Zero-based row, default 0. Compare the same list position in each revision.", 0, 255),
+                ),
+                required = listOf("room_id", "resource"),
+            ),
+            effect = SmeditToolEffect.READ_ONLY,
+        ),
+        SmeditToolDefinition(
+            name = "explain_tile_build",
+            description = "Compare one room block in working, saved and last built data. Includes layout ownership, source line (one-based), shared states, target exclusions, freshness, and compressed level location. Read only. Never starts a build.",
+            inputSchema = objectSchema(
+                properties = mapOf(
+                    "room_id" to stringSchema("Room id in hexadecimal."),
+                    "state_id" to stringSchema("Stable state id. Omit for the default state."),
+                    "x" to integerSchema("Zero-based block column.", 0, 255),
+                    "y" to integerSchema("Zero-based block row.", 0, 255),
+                    "layer" to integerSchema("Layer 1 (default) or embedded Layer 2.", 1, 2),
+                ),
+                required = listOf("room_id", "x", "y"),
             ),
             effect = SmeditToolEffect.READ_ONLY,
         ),
@@ -1577,7 +1636,7 @@ class SmeditToolRegistry(private val access: SmeditWorkspaceAccess) {
         ),
         SmeditToolDefinition(
             name = "create_room",
-            description = "Stage creation of one blank project-owned room for approval. Placement must be an explicitly empty room/minimap footprint. The new room has a durable project identity, an empty editable layout with embedded Layer 2, default None FX, blue initial scrolls, automatic pause-map outline tiles, and no objects, enemies, doors, or save station.",
+            description = "Stage a project-owned room for approval. Omit both map coordinates to find empty space. One screen is 16x16 blocks. Seed terrain and embedded L2 with regions, or reuse a library_background from a matching tileset instead of embedded L2. Default None FX, blue scrolls, automatic map outline, no objects, enemies or doors.",
             inputSchema = objectSchema(
                 properties = mapOf(
                     "name" to stringSchema("New room display name; SMEDIT derives a unique handle."),
@@ -1586,9 +1645,11 @@ class SmeditToolRegistry(private val access: SmeditWorkspaceAccess) {
                     "map_y" to integerSchema("Top room-coordinate row on the engine-safe 31-row area map.", 0, 30),
                     "width" to integerSchema("Room width in screens.", 1, 16),
                     "height" to integerSchema("Room height in screens.", 1, 16),
-                    "tileset" to integerSchema("Initial tileset id.", 0, 28),
+                    "tileset" to integerSchema("Initial tileset id. Match the donor for the same graphics.", 0, 28),
+                    "library_background" to roomLibraryBackgroundSchema(),
+                    "regions" to roomRegionsSchema(),
                 ),
-                required = listOf("name", "area", "map_x", "map_y", "width", "height", "tileset"),
+                required = listOf("name", "area", "width", "height", "tileset"),
             ),
             effect = SmeditToolEffect.MUTATION,
         ),
@@ -1997,15 +2058,17 @@ class SmeditToolRegistry(private val access: SmeditWorkspaceAccess) {
         ),
         SmeditToolDefinition(
             name = "set_room_tiles",
-            description = "Stage exact room block changes for explicit approval. For a lossless donor-tile copy from inspect_room_tiles, send x, y, layer, block_word, and optional bts; omit metatile_id, block_type, h_flip, and v_flip. Matching redundant decoded fields are accepted, but conflicting values are rejected with the exact edit index. For component edits, omit block_word and supply only the components to change; all other components are preserved. all_states edits every distinct layout resource; single_state safely forks a shared layout before editing it. This changes room layout blocks, not the globally shared tileset metatile definition. ASM-source-owned layouts are rejected until source-backed tile writes are available.",
+            description = "Stage room blocks for approval. Choose regions for copy, tile and fill, tile_edits for individual blocks, or library_background to reuse a matching library program while keeping the current motion and embedded plane. For a lossless donor-tile copy from inspect_room_tiles, send x, y, layer, block_word, and optional bts; omit metatile_id, block_type, h_flip, and v_flip. Matching redundant decoded fields are accepted, but conflicting values are rejected with the exact edit index. For component edits, omit block_word and supply only the components to change; all other components are preserved. all_states edits every distinct layout resource; single_state safely forks a shared layout before editing it. This changes room layout blocks, not the globally shared tileset metatile definition. ASM-source-owned layouts are rejected until source-backed tile writes are available.",
             inputSchema = objectSchema(
                 properties = mapOf(
                     "room_id" to stringSchema("Target room id in hexadecimal."),
                     "state_scope" to enumSchema("Whether to edit every state or exactly one state.", listOf("all_states", "single_state")),
                     "state_id" to stringSchema("Stable state id; required for single_state."),
                     "tile_edits" to roomTileEditsSchema(),
+                    "library_background" to roomLibraryBackgroundSchema(),
+                    "regions" to roomRegionsSchema(),
                 ),
-                required = listOf("room_id", "state_scope", "tile_edits"),
+                required = listOf("room_id", "state_scope"),
             ),
             effect = SmeditToolEffect.MUTATION,
         ),
@@ -2304,6 +2367,51 @@ class SmeditToolRegistry(private val access: SmeditWorkspaceAccess) {
                         ?: return failure("room_doors_unavailable", "Door connections for ${formatRoomId(roomId)} are not safely readable.")
                     success(json.encodeToJsonElement(SmeditRoomDoorsDetails.serializer(), details))
                 }
+                "inspect_room_connections" -> {
+                    val roomId = arguments.string("room_id")?.let(::parseRoomId)
+                        ?: return failure("invalid_room_id", "Supply a hexadecimal room_id.")
+                    val destination = arguments.string("destination_room_id")?.let(::parseRoomId)
+                    if ("destination_room_id" in arguments && destination == null) {
+                        return failure("invalid_room_id", "Supply a hexadecimal destination_room_id or omit it.")
+                    }
+                    val limit = arguments.boundedInt("limit", 30, 1, 100)
+                        ?: return failure("invalid_arguments", "Supply a limit from 1 to 100.")
+                    val result = access.roomConnections(roomId, destination, limit)
+                        ?: return failure("room_connections_unavailable", "Load a ROM and choose rooms in the current catalog.")
+                    success(json.encodeToJsonElement(SmeditRoomConnectionsDetails.serializer(), result))
+                }
+                "explain_room_build" -> {
+                    val roomId = arguments.string("room_id")?.let(::parseRoomId)
+                        ?: return failure("invalid_room_id", "Supply a hexadecimal room_id.")
+                    val resource = arguments.string("resource")?.takeIf { it in setOf("doors", "plms", "enemies", "fx") }
+                        ?: return failure("invalid_arguments", "Choose doors, plms, enemies or fx.")
+                    val index = arguments.boundedInt("index", 0, 0, 255)
+                        ?: return failure("invalid_arguments", "Supply a row index from 0 to 255.")
+                    val stateId = arguments.string("state_id")?.trim()?.takeIf(String::isNotEmpty)
+                    if ("state_id" in arguments && stateId == null) {
+                        return failure("invalid_arguments", "Supply a stable state_id or omit it for the default.")
+                    }
+                    val result = access.explainRoomBuild(roomId, stateId, resource, index)
+                        ?: return failure("resource_unavailable", "Select a readable room, state and record index.")
+                    success(json.encodeToJsonElement(SmeditRoomBuildExplanation.serializer(), result))
+                }
+                "explain_tile_build" -> {
+                    val roomId = arguments.string("room_id")?.let(::parseRoomId)
+                        ?: return failure("invalid_room_id", "Supply a hexadecimal room_id.")
+                    val x = arguments.optionalInt("x")
+                    val y = arguments.optionalInt("y")
+                    val layer = arguments.boundedInt("layer", 1, 1, 2)
+                    if (x == null || x !in 0..255 || y == null || y !in 0..255 || layer == null) {
+                        return failure("invalid_arguments", "Use x and y from 0 to 255 and layer 1 or 2.")
+                    }
+                    val stateId = arguments.string("state_id")?.trim()?.takeIf(String::isNotEmpty)
+                    if ("state_id" in arguments && stateId == null) {
+                        return failure("invalid_arguments", "Supply a stable state_id or omit it for the default.")
+                    }
+                    val result = access.explainTileBuild(roomId, stateId, x, y, layer)
+                        ?: return failure("tile_unavailable", "Select a readable room, state and in-bounds block.")
+                    success(json.encodeToJsonElement(SmeditTileBuildExplanation.serializer(), result))
+                }
                 "inspect_room_tiles" -> {
                     val rawId = arguments.string("room_id")
                         ?: return failure("invalid_arguments", "room_id is required.")
@@ -2576,6 +2684,9 @@ class SmeditToolRegistry(private val access: SmeditWorkspaceAccess) {
         ) = buildJsonObject {
             put("type", "object")
             put("properties", JsonObject(properties))
+            if (properties.values.any { it["\$ref"] == JsonPrimitive(CONDITION_REF) }) {
+                put("\$defs", buildJsonObject { put("roomCondition", conditionDefinition()) })
+            }
             put("required", JsonArray(required.map(::JsonPrimitive)))
             put("additionalProperties", false)
         }
@@ -2647,6 +2758,48 @@ class SmeditToolRegistry(private val access: SmeditWorkspaceAccess) {
             })
         }
 
+        private fun roomLibraryBackgroundSchema() = objectSchema(mapOf(
+            "room_id" to stringSchema("Donor hex room with reusable library background. Check inspect_room_tiles first."),
+            "state_id" to stringSchema("Stable donor state ID."),
+        ), listOf("room_id", "state_id"))
+
+        const val EDIT_DRAFT_REGIONS = "edit_draft_regions"
+
+        /** Supplied by the desktop only during a draft revision. Never part of the ordinary tool list. */
+        fun draftRegionsTool(attached: Boolean) = SmeditToolDefinition(
+            name = EDIT_DRAFT_REGIONS,
+            description = "Apply ordered region edits to the current pending draft. Keep everything else. Requires approval." +
+                if (attached) " copy_selection and tile_selection read the attached rectangle locally. Omit all source_* fields for these operations. For copy_selection match the exact selection size." else "",
+            inputSchema = objectSchema(mapOf("regions" to roomRegionsSchema(attached)), listOf("regions")),
+            effect = SmeditToolEffect.MUTATION,
+        )
+
+        private fun roomRegionsSchema(attached: Boolean = false) = buildJsonObject {
+            put("type", "array")
+            put("minItems", 1)
+            put("maxItems", 32)
+            put("description", "Ordered rectangles in zero-based blocks. Last write wins. Donors are frozen before any writes. Up to 65536 block-layer writes. L1 includes collision and BTS unless graphics_only. L2 is embedded only. No objects or door connections.")
+            put("items", objectSchema(mapOf(
+                "op" to enumSchema("Copy once, tile a repeating rectangle or fill with a word.",
+                    if (attached) listOf("copy_selection", "tile_selection", "copy", "tile", "fill")
+                    else listOf("copy", "tile", "fill")),
+                "layers" to enumSchema("Layers to edit.", listOf("l1", "l2", "both")),
+                "x" to integerSchema("Destination left.", 0, 255),
+                "y" to integerSchema("Destination top.", 0, 255),
+                "width" to integerSchema("Destination block count across.", 1, 256),
+                "height" to integerSchema("Destination block count down.", 1, 256),
+                "source_room_id" to stringSchema("Copy/tile donor hex room ID."),
+                "source_state_id" to stringSchema("Copy/tile stable donor state ID."),
+                "source_x" to integerSchema("Copy/tile donor left.", 0, 255),
+                "source_y" to integerSchema("Copy/tile donor top.", 0, 255),
+                "source_width" to integerSchema("Tile only. Repeat this many blocks horizontally.", 1, 256),
+                "source_height" to integerSchema("Tile only. Repeat this many blocks vertically.", 1, 256),
+                "graphics_only" to booleanSchema("Copy/tile while preserving L1 collision and BTS."),
+                "block_word" to integerSchema("Fill only. Exact block word.", 0, 65535),
+                "bts" to integerSchema("L1 fill only. Omit to preserve current BTS.", 0, 255),
+            ), listOf("op", "layers", "x", "y", "width", "height")))
+        }
+
         private fun roomTileEditsSchema() = buildJsonObject {
             put("type", "array")
             put("description", "One through 256 explicit block edits. Exact-copy mode uses block_word plus optional bts. Component mode omits block_word and supplies at least one of metatile_id, block_type, bts, h_flip, or v_flip. Do not copy every decoded inspect_room_tiles field into an exact edit.")
@@ -2704,9 +2857,18 @@ class SmeditToolRegistry(private val access: SmeditWorkspaceAccess) {
             })
         }
 
-        private fun stateConditionSchema(description: String, depth: Int = 0): JsonObject = buildJsonObject {
-            put("type", "object")
+        // Each tool is its own JSON Schema document. Share one recursive
+        // definition inside it, keeping argument and approval validation local.
+        private const val CONDITION_REF = "#/\$defs/roomCondition"
+
+        private fun stateConditionSchema(description: String) = buildJsonObject {
+            put("\$ref", CONDITION_REF)
             put("description", description)
+        }
+
+        private fun conditionDefinition() = buildJsonObject {
+            put("type", "object")
+            put("description", "Typed condition. At most 64 nodes and 8 levels of nesting.")
             put("properties", buildJsonObject {
                 put("kind", enumSchema("Typed condition kind.", ProjectRoomStateConditionKind.entries.filter { it.isRoomSelectorKind }.map { it.name }))
                 put("argument", integerSchema("Optional native/semantic argument word.", 0, 0xFFFF))
@@ -2726,11 +2888,7 @@ class SmeditToolRegistry(private val access: SmeditWorkspaceAccess) {
                     put("type", "array")
                     put("description", "Child trees for ALL_OF/ANY_OF; omit or use an empty list for leaf conditions.")
                     put("maxItems", 64)
-                    put("items", if (depth < 8) stateConditionSchema("Nested typed condition.", depth + 1) else buildJsonObject {
-                        put("type", "object")
-                        put("properties", buildJsonObject {})
-                        put("additionalProperties", false)
-                    })
+                    put("items", buildJsonObject { put("\$ref", CONDITION_REF) })
                 })
             })
             put("required", JsonArray(listOf("kind").map(::JsonPrimitive)))

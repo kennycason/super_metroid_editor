@@ -1,5 +1,7 @@
 package com.supermetroid.editor.ui
 
+import com.supermetroid.editor.rom.RomSegmentAllocationException
+import com.supermetroid.editor.rom.RomSegmentFailure
 import com.supermetroid.editor.asm.AsmCompiledBuildBase
 import com.supermetroid.editor.asm.AsmBuildArtifactRepository
 import com.supermetroid.editor.asm.AsmCompilationException
@@ -114,12 +116,33 @@ internal object ProjectFileService {
         onLog: (String) -> Unit,
         onStatus: (String) -> Unit,
         projectFilePath: String = "",
+    ): String? = export(project, romParser, onLog, onStatus, projectFilePath, includeIps = false)
+
+    fun exportToIps(
+        project: SmEditProject,
+        romParser: RomParser,
+        onLog: (String) -> Unit,
+        onStatus: (String) -> Unit,
+        projectFilePath: String = "",
+    ): String? = export(project, romParser, onLog, onStatus, projectFilePath, includeIps = true)
+
+    internal fun export(
+        project: SmEditProject,
+        romParser: RomParser,
+        onLog: (String) -> Unit,
+        onStatus: (String) -> Unit,
+        projectFilePath: String,
+        includeIps: Boolean,
+        onPublished: (RomBuildResult) -> Unit = {},
     ): String? = withBuildFailureReport(project, projectFilePath, onLog, onStatus, "Export failed safely") { status ->
         val (buildProject, compiledAsmBase) = prepareBuildBase(project, projectFilePath, romParser, onLog, status)
         val exporter = RomExporter(buildProject, romParser, onLog, status, compiledAsmBase = compiledAsmBase, projectFilePath = projectFilePath)
         val built = exporter.build()
-        exporter.export(built).also { path ->
-            if (path != null && built != null) publishRoomData(project, projectFilePath, romParser, built, onLog)
+        exporter.export(built, includeIps).also { path ->
+            if (path != null && built != null) {
+                publishRoomData(project, projectFilePath, romParser, built, onLog)
+                onPublished(built)
+            }
         }
     }
 
@@ -129,9 +152,11 @@ internal object ProjectFileService {
         onLog: (String) -> Unit,
         onStatus: (String) -> Unit,
         projectFilePath: String = "",
+        onCompilerAllocationFailure: (RomSegmentFailure) -> Unit = {},
         onRomSpaceSnapshot: (RomSpaceBuildSnapshot) -> Unit = {},
-    ): RomBuildResult? = withBuildFailureReport(project, projectFilePath, onLog, onStatus, "Export preview failed safely") { status ->
-        val (buildProject, compiledAsmBase) = prepareBuildBase(project, projectFilePath, romParser, onLog, status)
+    ): RomBuildResult? = withBuildFailureReport(project, projectFilePath, onLog, onStatus,
+        "Export preview failed safely", onCompilerAllocationFailure) { status ->
+        val (buildProject, compiledAsmBase) = prepareBuildBase(project, projectFilePath, romParser, onLog, status, onRomSpaceSnapshot)
         RomExporter(
             project = buildProject,
             romParser = romParser,
@@ -165,6 +190,7 @@ internal object ProjectFileService {
         onLog: (String) -> Unit,
         onStatus: (String) -> Unit,
         failurePrefix: String,
+        onCompilerAllocationFailure: (RomSegmentFailure) -> Unit = {},
         build: ((String) -> Unit) -> T?,
     ): T? {
         var latestStatus = ""
@@ -175,6 +201,8 @@ internal object ProjectFileService {
         val result = try {
             build(::status)
         } catch (problem: Exception) {
+            generateSequence<Throwable>(problem) { it.cause }.filterIsInstance<RomSegmentAllocationException>()
+                .firstOrNull()?.failure?.let(onCompilerAllocationFailure)
             val message = "$failurePrefix: ${problem.message ?: problem::class.simpleName}"
             onLog("ERROR: $message")
             status(message)
@@ -191,38 +219,13 @@ internal object ProjectFileService {
         return result
     }
 
-    fun exportToIps(
-        project: SmEditProject,
-        romParser: RomParser,
-        onLog: (String) -> Unit,
-        onStatus: (String) -> Unit,
-        projectFilePath: String = "",
-    ): String? {
-        val original = romParser.getRomData()
-        val smcPath = exportToRom(project, romParser, onLog, onStatus, projectFilePath) ?: return null
-        val patched = File(smcPath).readBytes()
-        val ipsData = buildIpsPatch(original, patched)
-        val ipsFile = File(smcPath).let { File(it.parentFile, "${it.nameWithoutExtension}.ips") }
-        try {
-            writeBytesAtomically(ipsFile, ipsData)
-        } catch (e: Exception) {
-            val message = "Export failed safely while writing IPS: ${e.message ?: e::class.simpleName}"
-            onLog("ERROR: $message")
-            onStatus(message)
-            return null
-        }
-        val message = "Exported IPS: ${ipsFile.absolutePath} (${ipsData.size} bytes)"
-        onLog(message)
-        onStatus(message)
-        return ipsFile.absolutePath
-    }
-
     private fun prepareBuildBase(
         savedProject: SmEditProject,
         projectFilePath: String,
         romParser: RomParser,
         onLog: (String) -> Unit,
         onStatus: (String) -> Unit,
+        onRomSpaceSnapshot: (RomSpaceBuildSnapshot) -> Unit = {},
     ): Pair<SmEditProject, AsmCompiledBuildBase?> {
         if (savedProject.asmWorkspace.buildMode == ProjectRomBuildMode.PATCHED_ROM) {
             val project = savedProject
@@ -502,6 +505,7 @@ internal object ProjectFileService {
             project = project,
             romParser = romParser,
             onLog = planningLog::add,
+            onRomSpaceSnapshot = { if (it.allocationFailure != null) onRomSpaceSnapshot(it) },
             onStatus = {},
             logWritePlanDetails = false,
             compiledAsmBase = initial,
@@ -674,6 +678,7 @@ internal object ProjectFileService {
             com.supermetroid.editor.asm.validateProjectRoomSeedAnchors(project,
                 AsmWlaSymbolParser.parse(materializedCompile.compilerSymbols.toString(Charsets.UTF_8)).labels, linkedCatalog.symbols, linkedCatalog.originalText)
             materializedCompile.copy(
+                generatedStateOrder = sourceSelectors.mapValues { it.value.order.toList() },
                 compilerOutput = (initial.compilerOutput + materializedCompile.compilerOutput).distinct(),
                 expectedFinalParitySha256 = asmGeneratedParitySha256(planned.resultRom),
                 expectedFinalRomBytes = planned.resultRom.copyOf(),

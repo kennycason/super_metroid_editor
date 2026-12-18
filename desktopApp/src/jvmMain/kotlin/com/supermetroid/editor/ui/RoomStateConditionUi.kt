@@ -290,13 +290,18 @@ internal fun RoomStateSimulatorDialog(
     itemPickupOptions: List<ItemPickupConditionOption>,
     onDismiss: () -> Unit,
     incomingDoorOptions: List<IncomingDoorConditionOption> = emptyList(),
+    initialEntrance: IncomingDoorConditionOption? = null,
+    destinationName: String? = null,
+    arrival: @Composable (String, IncomingDoorConditionOption, (RoomStateSimulationContext) -> Unit) -> Unit = { _, _, _ -> },
 ) {
-    var context by remember(states, area) {
-        mutableStateOf(RoomStateSimulationContext(area = area, maxEnergy = 99, currentEnergy = 99))
+    var context by remember(states, area, incomingDoorOptions, initialEntrance) {
+        mutableStateOf(RoomStateSimulationContext(area = area, maxEnergy = 99, currentEnergy = 99,
+            incomingDoorPointer = initialEntrance?.pointer, incomingSourceDoor = initialEntrance?.sourceDoor))
     }
     val leaves = states.flatMap { it.second.flattened() }
         .filter { it.kind != ProjectRoomStateConditionKind.ALL_OF && it.kind != ProjectRoomStateConditionKind.ANY_OF }
-    val matches = states.map { it.second.matches(context) }
+    val unsupported = leaves.any { it.kind == ProjectRoomStateConditionKind.WRAM_EQUALS }
+    val matches = states.map { !unsupported && it.second.matches(context) }
     val winner = matches.indexOfFirst { it }
 
     fun toggleSet(source: Set<Int>, value: Int, checked: Boolean): Set<Int> =
@@ -304,19 +309,20 @@ internal fun RoomStateSimulatorDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Simulate room load") },
+        title = { Text(destinationName?.let { "Arrival in $it" } ?: "Simulate room load") },
         text = {
             Column(
                 modifier = Modifier.requiredSizeIn(maxHeight = 680.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(7.dp),
             ) {
                 Text(
-                    "Set the load-time values below. The first matching branch wins; later matching " +
-                        "branches are intentionally skipped.",
+                    "Set the load-time values below. The first matching branch wins. The game skips later matches.",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                if (unsupported) Text("These selectors read WRAM. A runtime snapshot is required to resolve this load.")
                 states.forEachIndexed { index, (_, condition) ->
                     val status = when {
+                        unsupported -> "unknown"
                         index == winner -> "SELECTED"
                         matches[index] -> "matches later"
                         else -> "does not match"
@@ -350,10 +356,13 @@ internal fun RoomStateSimulatorDialog(
                 Divider()
                 Text("Inputs", fontWeight = FontWeight.SemiBold)
 
-                val incomingDoors = leaves.filter { it.kind == ProjectRoomStateConditionKind.INCOMING_DOOR }
-                    .map { condition -> incomingDoorOptions.firstOrNull { it.matches(condition) }
-                        ?: IncomingDoorConditionOption.fromCondition(condition) }.distinct()
-                if (incomingDoors.isNotEmpty()) {
+                // A door may affect FX, the background or scrolls even in a single-state room.
+                val incomingDoors = incomingDoorOptions
+                    .filter { it == initialEntrance || it.sourceDoor != null || it.pointer != null }
+                    .distinctBy { it.sourceDoor ?: it.pointer }
+                if (initialEntrance != null) {
+                    Text(initialEntrance.label, fontSize = ROOM_INFO_BODY_FONT_SIZE)
+                } else if (incomingDoors.isNotEmpty()) {
                     var expanded by remember { mutableStateOf(false) }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Incoming door", modifier = Modifier.width(130.dp), fontSize = ROOM_INFO_BODY_FONT_SIZE)
@@ -369,14 +378,14 @@ internal fun RoomStateSimulatorDialog(
                             ) {
                                 Text(
                                     incomingDoors.firstOrNull { it.pointer == context.incomingDoorPointer && it.sourceDoor == context.incomingSourceDoor }?.label
-                                        ?: "None / another door",
+                                        ?: "Choose entrance",
                                     modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
                                     fontSize = ROOM_INFO_BODY_FONT_SIZE,
                                 )
                             }
                             ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
                                 DropdownMenuItem(
-                                    text = { Text("None / another door") },
+                                    text = { Text("Choose entrance") },
                                     onClick = { context = context.copy(incomingDoorPointer = null, incomingSourceDoor = null); expanded = false },
                                 )
                                 incomingDoors.forEach { door ->
@@ -392,6 +401,15 @@ internal fun RoomStateSimulatorDialog(
                         }
                     }
                 }
+
+                val chosen = incomingDoors.firstOrNull {
+                    it.pointer == context.incomingDoorPointer && it.sourceDoor == context.incomingSourceDoor
+                }
+                if (chosen != null && winner >= 0) arrival(states[winner].first, chosen) { sampled ->
+                    // Use live values with the simulator's symbolic identity for a relocated entrance.
+                    context = sampled.copy(incomingDoorPointer = chosen.pointer, incomingSourceDoor = chosen.sourceDoor)
+                }
+                if (incomingDoors.isEmpty()) Text("No readable incoming connections.", fontSize = ROOM_INFO_CAPTION_FONT_SIZE)
 
                 val eventIds = buildSet {
                     leaves.filter { it.kind == ProjectRoomStateConditionKind.EVENT_SET }

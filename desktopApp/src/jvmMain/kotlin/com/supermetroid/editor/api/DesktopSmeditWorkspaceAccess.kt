@@ -23,9 +23,9 @@ import com.supermetroid.editor.rom.DraygonSpritemap
 import com.supermetroid.editor.rom.SpritePalettes
 import com.supermetroid.editor.rom.TileGraphics
 import com.supermetroid.editor.rom.baseSourceStateIndex
-import com.supermetroid.editor.rom.toRomPlmEntry
 import com.supermetroid.editor.rom.displaySummary
 import com.supermetroid.editor.rom.embeddedLayer2StartOffset
+import com.supermetroid.editor.rom.readEditableLibraryBackground
 import com.supermetroid.editor.rom.emptyDefaultFxEntry
 import com.supermetroid.editor.rom.ensureStateManifest
 import com.supermetroid.editor.rom.withFxChange
@@ -36,6 +36,14 @@ import com.supermetroid.editor.rom.readSourceEnemyPopulation
 import com.supermetroid.editor.rom.nativeDoorConsumers
 import com.supermetroid.editor.asm.snapshotRoomForResize
 import com.supermetroid.editor.ui.EditorState
+import com.supermetroid.editor.ui.captureRoomConnections
+import com.supermetroid.editor.ui.previewDoorCamera
+import com.supermetroid.editor.ui.doorCameraSetup
+import com.supermetroid.editor.ui.doorCameraOverride
+import com.supermetroid.editor.ui.RoomBuildInspection
+import com.supermetroid.editor.ui.RoomBuildResource
+import com.supermetroid.editor.ui.explainResource
+import com.supermetroid.editor.ui.replayPlmChanges
 import com.supermetroid.editor.ui.MusicAiSupport
 import com.supermetroid.editor.ui.MusicCatalog
 import com.supermetroid.editor.ui.MusicExpression
@@ -732,7 +740,7 @@ internal class DesktopSmeditWorkspaceAccess(
                 xraySpecialCasingPointer = sourceFields["xraySpecialCasingPtr"],
                 mainAsmPointer = sourceFields["mainAsmPtr"],
                 plmSetPointer = sourceFields["plmSetPtr"],
-                backgroundPointer = sourceFields["bgDataPtr"],
+                backgroundPointer = state.libraryBackgroundPointer ?: sourceFields["bgDataPtr"],
                 setupAsmPointer = sourceFields["setupAsmPtr"],
                 fxEntries = effectiveEntries.map { entry -> fxDetails(entry, synthesizedDefault && entry.isDefault) },
             )
@@ -982,7 +990,10 @@ internal class DesktopSmeditWorkspaceAccess(
             } else {
                 val sourceIndex = state.baseSourceStateIndex() ?: return@mapIndexedNotNull null
                 val base = runtimeStates.getOrNull(sourceIndex)?.plmSetPtr?.let(currentParser::parsePlmSet).orEmpty()
-                applyPlmChanges(applyPlmChanges(base, room.plmChanges), state.plmChanges)
+                base.toMutableList().apply {
+                    replayPlmChanges(room.plmChanges)
+                    replayPlmChanges(state.plmChanges)
+                }
             }
             SmeditRoomItemState(
                 id = state.id,
@@ -1060,7 +1071,10 @@ internal class DesktopSmeditWorkspaceAccess(
                 val sourceIndex = state.baseSourceStateIndex() ?: return@mapIndexedNotNull null
                 val base = runtimeStates.getOrNull(sourceIndex)?.plmSetPtr?.let(currentParser::parsePlmSet)
                     ?: return@mapIndexedNotNull null
-                applyPlmChanges(applyPlmChanges(base, room.plmChanges), state.plmChanges)
+                base.toMutableList().apply {
+                    replayPlmChanges(room.plmChanges)
+                    replayPlmChanges(state.plmChanges)
+                }
             }
             SmeditRoomObjectState(
                 id = state.id,
@@ -1280,7 +1294,14 @@ internal class DesktopSmeditWorkspaceAccess(
             heightScreens = height,
             sourceManaged = sourceManaged,
             states = states,
+            cameraPresets = room.cameraPresets.toList(),
+            cameraTriggers = room.cameraTriggers.toList(),
         )
+    }
+
+    override fun roomConnections(roomId: Int, destinationRoomId: Int?, limit: Int): SmeditRoomConnectionsDetails? {
+        val currentParser = parser() ?: return null
+        return editorState.captureRoomConnections(currentParser, roomInfos()).describeRoomConnections(roomId, destinationRoomId, limit)
     }
 
     override fun roomDoors(roomId: Int): SmeditRoomDoorsDetails? {
@@ -1288,7 +1309,7 @@ internal class DesktopSmeditWorkspaceAccess(
         val header = currentParser.readRoomHeader(roomId) ?: return null
         val roomNameById = roomInfos().associate { it.getRoomIdAsInt() to it.name }
         val room = editorState.project.rooms[editorState.project.roomKey(roomId)]
-        val sourceManaged = room?.asmDoorSourceVersion != 0
+        val sourceManaged = (room?.asmDoorSourceVersion ?: 0) != 0
         val sourceEntries = if (sourceManaged) {
             val view = editorState.asmPlmSourceBridge?.doors?.view(roomId) ?: return null
             if (view.problem != null) return null
@@ -1344,6 +1365,10 @@ internal class DesktopSmeditWorkspaceAccess(
                 arrivalLabel = source?.arrival?.label,
                 shared = shared,
                 sharedConsumers = sharedConsumers,
+                camera = if (!door.isConnection) null else editorState.previewDoorCamera(roomId, index, door, currentParser).let { plan ->
+                    SmeditDoorCameraDetails(editorState.doorCameraSetup(roomId, index, door, currentParser), plan.explanation, plan.problem, plan.grids,
+                        usesDefault = editorState.doorCameraOverride(roomId, index, door) == null)
+                },
             )
         }
         return SmeditRoomDoorsDetails(
@@ -1366,8 +1391,20 @@ internal class DesktopSmeditWorkspaceAccess(
         val tileset: Int,
         val data: ByteArray,
         val layer2Start: Int?,
+        val reusableLibraryBackground: Boolean,
         val graphics: TileGraphics,
     )
+
+    override fun explainRoomBuild(roomId: Int, stateId: String?, resource: String, index: Int): SmeditRoomBuildExplanation? {
+        val kind = RoomBuildResource.entries.singleOrNull { it.key == resource } ?: return null
+        return RoomBuildInspection.capture(editorState, parser() ?: return null, roomId, stateId).explainResource(kind, index)
+    }
+
+    override fun explainTileBuild(roomId: Int, stateId: String?, x: Int, y: Int, layer: Int): SmeditTileBuildExplanation? {
+        val currentParser = parser() ?: return null
+        return RoomBuildInspection.capture(editorState, currentParser, roomId, stateId)
+            .explain(x, y, layer)
+    }
 
     override fun roomTiles(
         roomId: Int,
@@ -1496,6 +1533,8 @@ internal class DesktopSmeditWorkspaceAccess(
             tileset = tileset,
             data = data,
             layer2Start = layer2Start,
+            reusableLibraryBackground = state.libraryBackgroundEdits == null &&
+                stateDetails.backgroundPointer?.takeIf { it != 0 }?.let(currentParser::readEditableLibraryBackground) != null,
             graphics = graphics,
         )
     }
@@ -1512,6 +1551,7 @@ internal class DesktopSmeditWorkspaceAccess(
         tileset = tileset,
         tilesetPaletteId = "tileset:$tileset",
         hasLayer2 = layer2Start != null,
+        reusableLibraryBackground = reusableLibraryBackground,
         tiles = tiles,
     )
 
@@ -1646,62 +1686,11 @@ internal class DesktopSmeditWorkspaceAccess(
     }
 
     override fun searchDocs(query: String, limit: Int): List<SmeditDocumentationMatch> {
-        val root = documentationRoot() ?: return emptyList()
-        val phrase = query.trim().lowercase()
-        val tokens = phrase.split(Regex("[^a-z0-9]+"))
-            .filter { it.length >= 3 }
-            .distinct()
-        if (phrase.isEmpty()) return emptyList()
-        data class ScoredMatch(val score: Int, val match: SmeditDocumentationMatch)
-
-        return root.walkTopDown()
-            .filter { file ->
-                file.isFile && file.length() <= MAX_DOCUMENTATION_BYTES &&
-                    file.extension.lowercase() in DOCUMENTATION_EXTENSIONS
-            }
-            .flatMap { file ->
-                val relativePath = file.relativeTo(root).invariantSeparatorsPath
-                val pathText = relativePath.lowercase()
-                runCatching { file.readLines() }.getOrDefault(emptyList()).asSequence().mapIndexedNotNull { index, line ->
-                    val text = line.trim()
-                    if (text.isEmpty()) return@mapIndexedNotNull null
-                    val lower = text.lowercase()
-                    val tokenHits = tokens.count { it in lower }
-                    val pathHits = tokens.count { it in pathText }
-                    val exactPhrase = phrase.length >= 3 && phrase in lower
-                    if (!exactPhrase && tokenHits == 0 && pathHits == 0) return@mapIndexedNotNull null
-                    ScoredMatch(
-                        score = (if (exactPhrase) 1000 else 0) + tokenHits * 20 + pathHits * 3,
-                        match = SmeditDocumentationMatch(relativePath, index + 1, text.take(MAX_DOCUMENTATION_SNIPPET)),
-                    )
-                }
-            }
-            .sortedWith(compareByDescending<ScoredMatch> { it.score }.thenBy { it.match.path }.thenBy { it.match.line })
-            .take(limit.coerceIn(1, 100))
-            .map(ScoredMatch::match)
-            .toList()
+        return SmeditDocumentation.search(query, limit)
     }
 
-    override fun readDoc(path: String, startLine: Int, maxLines: Int): SmeditDocumentationExcerpt? {
-        val root = documentationRoot() ?: return null
-        val normalized = path.trim().replace('\\', '/')
-        if (normalized.startsWith('/') || normalized.split('/').any { it == ".." }) return null
-        val file = runCatching { File(root, normalized).canonicalFile }.getOrNull() ?: return null
-        val rootPath = root.canonicalFile.path + File.separator
-        if (!file.path.startsWith(rootPath) || !file.isFile || file.length() > MAX_DOCUMENTATION_BYTES ||
-            file.extension.lowercase() !in DOCUMENTATION_EXTENSIONS
-        ) return null
-        val lines = runCatching { file.readLines() }.getOrNull() ?: return null
-        val from = (startLine - 1).coerceAtLeast(0)
-        if (from >= lines.size) return null
-        val selected = lines.subList(from, minOf(lines.size, from + maxLines.coerceIn(1, 200)))
-        return SmeditDocumentationExcerpt(
-            path = file.relativeTo(root).invariantSeparatorsPath,
-            startLine = from + 1,
-            endLine = from + selected.size,
-            text = selected.joinToString("\n").take(MAX_DOCUMENTATION_EXCERPT),
-        )
-    }
+    override fun readDoc(path: String, startLine: Int, maxLines: Int): SmeditDocumentationExcerpt? =
+        SmeditDocumentation.read(path, startLine, maxLines)
 
     override fun projectFiles(): List<SmeditProjectFileSummary> = readableProjectFiles().map { file ->
         val lines = runCatching { file.readLines() }.getOrDefault(emptyList())
@@ -2071,17 +2060,6 @@ internal class DesktopSmeditWorkspaceAccess(
         }
     }
 
-    private fun documentationRoot(): File? {
-        val seeds = buildList {
-            add(File(System.getProperty("user.dir")))
-            editorState.projectFilePath.takeIf(String::isNotBlank)?.let { add(File(it).absoluteFile.parentFile) }
-        }
-        return seeds.asSequence().flatMap { seed ->
-            generateSequence(runCatching { seed.canonicalFile }.getOrNull()) { it.parentFile }.take(12)
-        }.map { File(it, "docs") }
-            .firstOrNull { it.isDirectory && File(it, "CONTEXT.md").isFile }
-    }
-
     private fun effectiveRoom(base: Room, currentParser: RomParser): Room {
         val edits = editorState.project.rooms[editorState.project.roomKey(base.roomId)] ?: return base
         val header = edits.effectiveHeaderChange
@@ -2115,18 +2093,6 @@ internal class DesktopSmeditWorkspaceAccess(
     private fun formatMetatile(value: Int): String = "0x" + value.toString(16).uppercase().padStart(3, '0')
     private fun formatByte(value: Int): String = "0x" + value.toString(16).uppercase().padStart(2, '0')
 
-    private fun applyPlmChanges(
-        source: List<RomParser.PlmEntry>,
-        changes: List<com.supermetroid.editor.data.PlmChange>,
-    ): List<RomParser.PlmEntry> = source.toMutableList().also { result ->
-        changes.forEach { change ->
-            when (change.action) {
-                "add" -> result += change.toRomPlmEntry()
-                "remove" -> result.removeAll { it.id == change.plmId && it.x == change.x && it.y == change.y }
-            }
-        }
-    }
-
     private fun bgr555ToRgbHex(color: Int): String {
         val red = color and 0x1F
         val green = (color ushr 5) and 0x1F
@@ -2139,10 +2105,8 @@ internal class DesktopSmeditWorkspaceAccess(
         val SCROLL_VALUE_NAMES = listOf("Red", "Blue", "Green")
         val DOOR_CLOSURE_NAMES = listOf("None", "Blue door", "Escape gate")
         val CONFIG_VALUE_ALIASES = setOf("seconds", "total_seconds", "totalSeconds")
-        val DOCUMENTATION_EXTENSIONS = setOf("md", "txt")
         val PROJECT_TEXT_EXTENSIONS = setOf("md", "txt", "rst", "adoc", "json", "toml", "yaml", "yml", "cfg", "ini", "csv")
         val PROJECT_IGNORED_DIRECTORIES = setOf("states", "saves", "save-states", "build", "out")
-        const val MAX_DOCUMENTATION_BYTES = 2L * 1024L * 1024L
         const val MAX_PROJECT_TEXT_BYTES = 2L * 1024L * 1024L
         const val MAX_DOCUMENTATION_SNIPPET = 700
         const val MAX_DOCUMENTATION_EXCERPT = 30_000

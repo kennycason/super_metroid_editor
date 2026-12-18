@@ -45,7 +45,7 @@ current workspace contains that destination.
 
 | ID | Visual Editor | ASM source | Primary implementation |
 |---|---|---|---|
-| `room-records` | Rooms · Room Info | `bank_8F.asm` | `AsmRoomPropertiesBridge.kt`, `AsmRoomPropertiesSource.kt`, `AsmRoomSelectorsBridge.kt`, `AsmRoomSelectorsSource.kt` |
+| `room-records` | Rooms · Info | `bank_8F.asm` | `AsmRoomPropertiesBridge.kt`, `AsmRoomPropertiesSource.kt`, `AsmRoomSelectorsBridge.kt`, `AsmRoomSelectorsSource.kt` |
 | `room-layouts` | Rooms · Layout canvas | `bank_8F.asm` | `AsmRoomLayoutBridge.kt`, `AsmRoomLayoutSource.kt`, `AsmRoomThemeSource.kt` |
 | `placed-objects` | Rooms · Objects | `bank_8F.asm`, `macros.asm` | `AsmPlmSourceBridge.kt`, `AsmRoomObjectSource.kt` |
 | `doors-arrivals-saves` | Rooms · Door connections | `bank_83.asm`, `bank_8F.asm` | `AsmDoorSourceBridge.kt`, `AsmDoorArrivalsSource.kt` |
@@ -64,6 +64,11 @@ current workspace contains that destination.
 | `end-credits` | Text | `project/smedit_credits.asm` | `AsmCreditsSourceBridge.kt` |
 | `gameplay-tuning` | Enemy tuning · Boss tuning · Patches | `bank_A0.asm`, `bank_B4.asm`, `bank_93.asm`, `bank_8D.asm`, `bank_90.asm` | `AsmEnemyTuningBridge.kt`, `AsmBeamDamageBridge.kt`, `AsmBossStatsBridge.kt`, `AsmEnvironmentalDamageBridge.kt`, `AsmDataPatchBridge.kt`, `AsmPatchToggleController.kt` |
 | `fast-doors` | Patches | `project/fast_doors.asm` | `AsmFastDoorsModule.kt` |
+
+Connections may explicitly assign their starting camera to the shared
+[camera resolver](../project/camera_automation_plan.md). That policy owns only the
+generated arrival camera word and routine. Custom arrival ASM retains its own
+authority; preset triggers are generated alongside ordinary authored object rows.
 | `sound-music` | Sound tools · independent | `bank_CF..DE.asm`, `data/Music_*.bin` | `AsmSemanticBridge.kt` |
 | `custom-source` | No Visual Editor · intentional | `main.asm`, `project/*.asm` | `AsmProjectWorkspace.kt`, `AsmCheckedHook.kt` |
 

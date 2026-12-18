@@ -72,7 +72,7 @@ class AsmInitialScrollSourceTest {
         assertTrue(room.scrollChanges.isEmpty())
     }
 
-    @Test fun `AI planning stages atomic state local source edits with a stale source guard`() = runBlocking {
+    @Test fun `AI planning stages atomic state local source edits with a stale source guard`() = runBlocking<Unit> {
         val f = fixture()
         f.bridge.initialScrolls.migrate(0x91F8, "Landing Site")
         val room = f.project.rooms.getValue("91F8")
@@ -142,7 +142,7 @@ class AsmInitialScrollSourceTest {
         assertContains(f.bridge.sourceText(), "db \$80")
     }
 
-    @Test fun `initial source survives state cloning reordering and removes only unreachable owned tables`() = runBlocking {
+    @Test fun `initial source survives state cloning reordering and removes only unreachable owned tables`() = runBlocking<Unit> {
         val f = fixture()
         f.bridge.initialScrolls.migrate(0x91F8, "Test")
         val editor = f.editor()

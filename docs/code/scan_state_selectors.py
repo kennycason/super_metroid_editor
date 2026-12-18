@@ -21,6 +21,8 @@ import os
 from collections import defaultdict, OrderedDict
 from pathlib import Path
 
+from room_state import read_state_data
+
 SCRIPT_DIR = Path(__file__).parent.parent.parent
 ROOM_MAPPING = SCRIPT_DIR / "shared/src/commonMain/resources/room_mapping_complete.json"
 
@@ -95,20 +97,9 @@ def validate_state_ptr(rom, state_ptr_16, has_header):
     if pc < 0 or pc + 26 > len(rom):
         return False, pc
 
-    level_data_ptr = read_u16(rom, pc)
-    tileset = rom[pc + 2]
-    music_data = rom[pc + 3]
-    music_track = rom[pc + 4]
-    fx_ptr = read_u16(rom, pc + 6)
-    enemy_set_ptr = read_u16(rom, pc + 8)
-    enemy_gfx_ptr = read_u16(rom, pc + 10)
-
-    # Sanity: level data pointer should be in $C0-$CE bank range (high nybble)
-    # or at least non-zero
-    if level_data_ptr == 0:
-        return False, pc
-
-    return True, pc
+    # A valid LoROM level address must point into the upper half of a bank.
+    level = read_state_data(rom, pc)["level_data"]
+    return bool(level & 0x8000) and snes_to_pc(level, has_header) < len(rom), pc
 
 
 def parse_state_selectors(rom, room_id, has_header, verbose=False):

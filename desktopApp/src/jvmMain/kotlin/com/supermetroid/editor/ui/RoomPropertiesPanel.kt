@@ -40,6 +40,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.supermetroid.editor.emulator.DoorArrivalObservation
 import com.supermetroid.editor.data.FxChange
 import com.supermetroid.editor.data.ItemStateScope
 import com.supermetroid.editor.data.ProjectRoomStateCondition
@@ -52,6 +53,7 @@ import com.supermetroid.editor.data.RoomInfo
 import com.supermetroid.editor.data.ScrollCommand
 import com.supermetroid.editor.data.StateDataChange
 import com.supermetroid.editor.rom.RomConstants
+import com.supermetroid.editor.rom.toProjectCondition
 import com.supermetroid.editor.rom.RomParser
 import com.supermetroid.editor.data.ProjectRomBuildMode
 import com.supermetroid.editor.rom.baseSourceStateIndex
@@ -77,7 +79,7 @@ private val CRE_BITFLAG_NAMES = mapOf(
 // Names verified against the native FX handler dispatch.
 private val FX_TYPE_OPTIONS = com.supermetroid.editor.rom.NativeFxTypes.names.toList()
 
-private val SCROLL_COLORS = mapOf(
+internal val SCROLL_COLORS = mapOf(
     0x00 to Color(0xFFCC3030),
     0x01 to Color(0xFF3060CC),
     0x02 to Color(0xFF30AA40),
@@ -129,6 +131,8 @@ internal fun RoomPropertiesPanel(
     onNavigateToDoors: ((Int) -> Unit)? = null,
     onWorkspaceChanged: (() -> Unit)? = null,
     onReassignRoomArea: ((Int, Int) -> Unit)? = null,
+    observation: DoorArrivalObservation? = null,
+    onSelectRoom: ((RoomInfo) -> Unit)? = null,
     scrollState: ScrollState = rememberScrollState(),
 ) {
     val asmLinkCallback = editorState.projectAsmNavigation(onNavigateToAsm)
@@ -159,20 +163,17 @@ internal fun RoomPropertiesPanel(
             RoomStateUiItem(
                 id = "state-${index + 1}",
                 baseSourceStateIndex = index,
-                condition = projectRoomStateCondition(
-                    // Opaque ROM predicates are shown explicitly below, not as this
-                    // inert UI placeholder. Creating an editable manifest rejects them.
-                    if (state.condition.kind == com.supermetroid.editor.rom.RoomStateConditionKind.ASM_ONLY) ProjectRoomStateConditionKind.NEVER
-                    else ProjectRoomStateConditionKind.valueOf(state.condition.kind.name),
-                    state.condition.argument,
-                    state.condition.negated,
-                ),
+                // Opaque predicates are locked below and never simulated.
+                condition = if (state.condition.kind == com.supermetroid.editor.rom.RoomStateConditionKind.ASM_ONLY)
+                    projectRoomStateCondition(ProjectRoomStateConditionKind.NEVER) else state.condition.toProjectCondition(),
                 edits = null,
             )
         }
     }
     // Source undo/redo and ASM navigation select states too; do not keep a second selection here.
-    val selectedStateId = editorState.currentStateId?.takeIf { id -> states.any { it.id == id } } ?: states.lastOrNull()?.id
+    val selectedStateId = editorState.currentStateId?.takeIf { id -> states.any { it.id == id } }
+        ?: states.getOrNull(editorState.currentStateIndex)?.id
+        ?: states.lastOrNull()?.id
     val selectedStateItem = states.firstOrNull { it.id == selectedStateId } ?: states.lastOrNull()
     val selectedStateIdx = states.indexOf(selectedStateItem).coerceAtLeast(0)
     var showRomAddresses by remember(room.roomId) { mutableStateOf(false) }
@@ -358,6 +359,12 @@ internal fun RoomPropertiesPanel(
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
+        if (runtimeSnapshot != null && !opaqueRom && selectedStateItem != null) {
+            ExplainRoomBuild(
+                editorState, romParser, runtimeSnapshot, selectedStateItem.id,
+                runtimeNavigation.copy(openLayout = layoutSourceLink, openSource = editorState.projectAsmNavigation(runtimeNavigation.openSource)),
+            )
+        }
         editorState.selectorPreviewProblem?.let {
             Text((when (editorState.selectorProjectionStatus) {
                 com.supermetroid.editor.asm.AsmSelectorProjectionStatus.STALE -> "Showing last valid selector preview. "
@@ -542,12 +549,20 @@ internal fun RoomPropertiesPanel(
         }
 
         if (showStateSimulator && selectorsEditable) {
+            val entrances = remember(room.roomId, romParser, editorState.editVersion, editorState.currentBuildStamp) {
+                editorState.roomEntrances(room.roomId, romParser)
+            }
             RoomStateSimulatorDialog(
                 states = states.map { it.id to it.condition },
-                area = room.area,
+                area = effectiveArea,
                 itemPickupOptions = itemPickupOptions,
                 onDismiss = { showStateSimulator = false },
-                incomingDoorOptions = editorState.incomingDoorConditionOptions(room.roomId, romParser),
+                incomingDoorOptions = entrances.map { it.option },
+                arrival = { state, option, applyInputs ->
+                    entrances.firstOrNull { it.option == option }?.let {
+                        RoomArrivalPanel(editorState, romParser, room, state, it, observation, applyInputs) { showStateSimulator = false }
+                    }
+                },
             )
         }
 
@@ -1100,7 +1115,10 @@ internal fun RoomPropertiesPanel(
 
         Spacer(modifier = Modifier.height(4.dp))
 
-        RoomDoorsSection(room.roomId, romParser, editorState, roomInfos, onNavigateToDoors, onWorkspaceChanged)
+        RoomDoorsSection(room.roomId, romParser, editorState, roomInfos, onNavigateToDoors, onWorkspaceChanged,
+            observation, onSelectRoom, itemPickupOptions)
+
+        RoomCameraSection(editorState, romParser)
 
         Spacer(modifier = Modifier.height(4.dp))
 

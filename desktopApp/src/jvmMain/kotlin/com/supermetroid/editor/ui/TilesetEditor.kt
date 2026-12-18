@@ -1430,10 +1430,11 @@ private fun TileToolbarInfo(
 ) {
     val fs = LocalEditorTheme.current.fontSize.value
     val eff = editorState.getEffectiveTileDefault(tilesetId, metatileIndex)
-    var blockType by remember(tilesetId, metatileIndex) { mutableStateOf(eff.blockType) }
-    var bts by remember(tilesetId, metatileIndex) { mutableStateOf(eff.bts) }
+    var blockType by remember(tilesetId, metatileIndex, eff) { mutableStateOf(eff.blockType) }
+    var bts by remember(tilesetId, metatileIndex, eff) { mutableStateOf(eff.bts) }
     val hasOverride = editorState.hasProjectOverride(tilesetId, metatileIndex)
     val hardcoded = TilesetDefaults.get(metatileIndex)
+    val vanilla = VanillaTileDefaults.get(tilesetId, metatileIndex)
 
     val tg = editorState.editorTileGraphics
     val preview = remember(tilesetId, metatileIndex, previewVersion) {
@@ -1450,12 +1451,14 @@ private fun TileToolbarInfo(
 
     val sourceText = when {
         hasOverride -> "Project default"
+        vanilla != null -> "Vanilla default"
         hardcoded != null -> "Built-in default"
+        eff.blockType != 0 -> "Room default"
         else -> "No default"
     }
     val sourceColor = when {
         hasOverride -> Color(0xFF66BB6A)
-        hardcoded != null -> Color(0xFF42A5F5)
+        vanilla != null || hardcoded != null -> Color(0xFF42A5F5)
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
 

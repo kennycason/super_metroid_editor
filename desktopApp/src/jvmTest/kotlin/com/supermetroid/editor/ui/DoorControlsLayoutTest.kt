@@ -23,6 +23,9 @@ import com.supermetroid.editor.data.ProjectRomBuildMode
 import com.supermetroid.editor.data.Room
 import com.supermetroid.editor.data.RoomInfo
 import com.supermetroid.editor.data.SmEditProject
+import com.supermetroid.editor.data.SmEditProjectFormat
+import com.supermetroid.editor.headless.SmeditBuildRequest
+import com.supermetroid.editor.headless.SmeditBuildService
 import com.supermetroid.editor.asm.*
 import com.supermetroid.editor.rom.RomParser
 import com.supermetroid.editor.rom.TestRomHelper
@@ -39,6 +42,50 @@ import kotlin.test.*
 @OptIn(ExperimentalComposeUiApi::class)
 class DoorControlsLayoutTest {
     @TempDir lateinit var directory: File
+
+    @Test fun `camera defaults are hidden until Advanced and selecting Automatic is a read only no op`() {
+        for (asm in listOf(false, true)) {
+            val fixture = fixture(asm)
+            val before = Json.encodeToString(SmEditProject.serializer(), fixture.editor.project)
+            val history = fixture.editor.undoStack.toList()
+            val dirty = fixture.editor.dirty
+            withScene(content = { tilePanel(fixture) }) { scene, render ->
+                assertTrue(nodes(scene).none { text(it).startsWith("Arrival camera:") })
+                assertTrue(nodes(scene).none { text(it) == "Review camera setup" })
+                click(nodes(scene).single { text(it) == "▸ Advanced" }); render()
+                val camera = nodes(scene).single { text(it) == "Arrival camera: Automatic ▾" }
+                val destination = fixture.rooms.single { it.getRoomIdAsInt() == fixture.editor.doorEntries.first().destRoomPtr }
+                assertTrue(nodes(scene).any { text(it) == "Camera when entering ${destination.name}" })
+                click(camera); render()
+                click(nodes(scene).single { text(it) == "Automatic (recommended)" }); render()
+                assertEquals(before, Json.encodeToString(SmEditProject.serializer(), fixture.editor.project))
+                assertEquals(history, fixture.editor.undoStack)
+                assertEquals(dirty, fixture.editor.dirty)
+            }
+        }
+    }
+
+    @Test fun `ambiguous inferred camera is visible normally and Review opens its Advanced override`() {
+        val fixture = fixture(asm = false)
+        val editor = fixture.editor
+        editor.loadRoom(0x91F8, fixture.parser, assertNotNull(fixture.parser.readRoomHeader(0x91F8)))
+        editor.updateDoor(0, editor.doorEntries.first().copy(destRoomPtr = 0x99BD, bitflag = 0x0400,
+            doorCapCode = 0x0601, screenX = 0, screenY = 0, entryCode = 0))
+        val reference = fixture.parser.parseDoorList(assertNotNull(fixture.parser.readRoomHeader(0x92FD)).doorOut).first()
+        editor.project.getOrCreateRoom(0x92FD).apply {
+            doorChanges += com.supermetroid.editor.data.DoorChange(0, 0x99BD, 0, 0, 0, 0, 0x8000, 0)
+            cameraEntries[com.supermetroid.editor.rom.cameraDoorKey(reference.doorDefPtr, 0)] =
+                com.supermetroid.editor.data.DoorCameraSetup(com.supermetroid.editor.data.CameraMode.PRESERVE)
+        }
+        val before = Json.encodeToString(SmEditProject.serializer(), editor.project)
+        withScene(content = { Column { RoomDoorsSection(0x91F8, fixture.parser, editor, fixture.rooms, null, null) } }) { scene, render ->
+            assertTrue(nodes(scene).any { text(it).startsWith("Arrival camera needs attention:") })
+            assertTrue(nodes(scene).none { text(it).startsWith("Arrival camera:") })
+            click(nodes(scene).single { text(it) == "Review camera setup" }); render()
+            assertTrue(nodes(scene).any { text(it) == "Arrival camera: Automatic ▾" })
+            assertEquals(before, Json.encodeToString(SmEditProject.serializer(), editor.project))
+        }
+    }
 
     @Test
     fun `long connection and destination names fit selected controls and wider menus at every font size`() {
@@ -385,6 +432,88 @@ class DoorControlsLayoutTest {
             assertTrue("Room Header" in labels, "The actual editable header section remains")
             assertTrue("Space Usage" in labels)
         }
+    }
+
+    @Test
+    fun `a new left exit keeps the right exit and offers the exact return in a new room`() {
+        val fixture = fixture(asm = false)
+        val editor = fixture.editor
+        val definition = editor.createNewRoom(NewRoomCreationRequest("Doorway test", false,
+            area = 0, mapX = 2, mapY = 2, width = 2, height = 2, tileset = 0), fixture.parser)
+        var workspace = editor.prepareWorkspaceParser(fixture.parser)
+        val rooms = workspace.roomCatalog.rooms
+        val targetId = definition.previewRoomId
+        val sourceId = 0x99BD
+        val target = assertNotNull(workspace.readRoomHeader(targetId))
+        val source = assertNotNull(workspace.readRoomHeader(sourceId))
+        editor.loadRoom(targetId, workspace, target)
+        editor.setTileProperties(31, 25, 9, 0)
+        editor.applyBulkEdits("Complete doorway", editor.standardDoorwayEdits(31, 25))
+        val opening = editor.effectiveDoorwayOpenings(targetId, 1, workspace).single()
+        assertEquals(4, opening.tileCount)
+
+        editor.loadRoom(sourceId, workspace, source)
+        val original = editor.doorEntries.toList()
+        assertEquals(0, original.first().direction and 3)
+        editor.setTileProperties(0, 9, 9, 0)
+        withScene(font = FontSize.LARGER, content = {
+            TilePropertiesPanel(0, 9, 696, 9, 0, editorState = editor, romParser = workspace,
+                rooms = rooms, roomHeader = source, roomId = sourceId, emulatorConnected = false,
+                onMoveSamusHere = null, onDismiss = {})
+        }) { scene, render ->
+            assertTrue(nodes(scene).any { text(it) == "Travel Left · arrive at right edge" })
+            click(nodes(scene).single { text(it) == "Complete 4-block doorway" })
+            render()
+            assertEquals("Right", editor.suggestedDoorCapPlacement(0, 9)?.direction)
+            chooseRoom(scene, render, rooms.single { it.getRoomIdAsInt() == targetId })
+            assertEquals(original, editor.doorEntries)
+            click(tagged(scene, "door-destination-picker"))
+            render()
+            click(nodes(scene).last { text(it) == doorDestinationLabel(1, 1, 1) })
+            render()
+        }
+        assertEquals(original.size + 1, editor.doorEntries.size)
+        assertEquals(original, editor.doorEntries.dropLast(1))
+        assertEquals(opening.doorCapCode, editor.doorEntries.last().doorCapCode)
+        assertTrue(editor.undo())
+        assertEquals(original, editor.doorEntries)
+        for (y in 6..9) assertEquals(0, editor.readBts(0, y))
+        assertTrue(editor.redo())
+        for (y in 6..9) assertEquals(original.size, editor.readBts(0, y))
+        editor.updateDoor(original.size, editor.doorEntries.last().copy(distFromDoor = 28))
+        editor.loadRoom(targetId, workspace, target)
+        assertTrue(editor.incomingDoorConditionOptions(targetId, workspace).isEmpty())
+        withScene(content = {
+            TilePropertiesPanel(31, 25, 255, 9, 0, editorState = editor, romParser = workspace,
+                rooms = rooms, roomHeader = target, roomId = targetId, emulatorConnected = false,
+                onMoveSamusHere = null, onWorkspaceChanged = { workspace = editor.prepareWorkspaceParser() }, onDismiss = {})
+        }) { scene, render ->
+            click(nodes(scene).single { text(it).startsWith("Add return to Green Pirates Shaft") })
+            render()
+        }
+        assertFalse(doorDiagnosticsForRoom(sourceId, workspace, editor, rooms).getValue(original.size).needsAttention)
+        assertFalse(doorDiagnosticsForRoom(targetId, workspace, editor, rooms).getValue(0).needsAttention)
+
+        val saved = SmEditProjectFormat.decode(SmEditProjectFormat.encode(editor.project.copy(romPath = "fixture.sfc")))
+        val result = SmeditBuildService().build(fixture.parser.copyRomData(), SmeditBuildRequest(), saved)
+        val built = RomParser(result.romBytes)
+        val header = assertNotNull(built.readRoomHeader(sourceId))
+        assertNotEquals(source.doorOut, header.doorOut)
+        val exits = built.parseDoorList(header.doorOut)
+        assertEquals(original, exits.dropLast(1))
+        val exit = exits.last()
+        assertEquals(1, exit.direction and 3)
+        assertEquals(28, exit.distFromDoor)
+        assertEquals(opening.doorCapCode, exit.doorCapCode)
+        val destination = assertNotNull(built.readRoomHeader(exit.destRoomPtr))
+        val reverse = built.parseDoorList(destination.doorOut).single()
+        assertEquals(sourceId, reverse.destRoomPtr)
+        assertEquals(0, reverse.direction and 3)
+        assertEquals(0x0601, reverse.doorCapCode)
+        val level = built.decompressLZ2(header.levelDataPtr)
+        val grid = assertNotNull(com.supermetroid.editor.procgen.LevelGrid.parse(level, header.width * 16, header.height * 16))
+        for (y in 6..9) assertEquals(original.size, grid.bts(0, y))
+        for (y in 70..73) assertEquals(0, grid.bts(15, y))
     }
 
     private data class Fixture(val parser: RomParser, val editor: EditorState, val room: Room, val rooms: List<RoomInfo>)

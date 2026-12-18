@@ -64,10 +64,10 @@ internal data class AsmArrivalScrollProgram(
                         val address = if (operand == "Scrolls") 0x7ECD20 else if (operand.startsWith("Scrolls+"))
                             AsmPlmDocument.literal(operand.removePrefix("Scrolls+"))?.let { 0x7ECD20 + it }
                         else AsmPlmDocument.literal(operand)
-                        if (address == null || address !in 0x7ECD20..0x7ECD7F || value == null || !byteMode && !highByteKnown) return null
+                        if (address == null || address !in 0x7ECD20..0x7ECD51 || value == null || !byteMode && !highByteKnown) return null
                         writes.add(DoorScrollWrite(value and 255, address and 255))
                         if (!byteMode) {
-                            if (address == 0x7ECD7F) return null
+                            if (address == 0x7ECD51) return null
                             writes.add(DoorScrollWrite(value ushr 8, (address and 255) + 1))
                         }
                     }
@@ -110,4 +110,19 @@ internal data class AsmArrivalScrollProgram(
             appendLine("endmacro")
         }
     }
+}
+
+/** Baseline ROM decoding is evidence only while the corresponding native source is unchanged. */
+internal fun verifiedNativeArrivalProgram(text: String, originalText: String, label: String, expected: List<DoorScrollWrite>): AsmArrivalScrollProgram? {
+    fun body(source: String): String? {
+        val matches = Regex("(?m)^${Regex.escape(label)}:[^\\r\\n]*(?:\\r?\\n|$)").findAll(source).toList()
+        if (matches.size != 1) return null
+        val lines = source.substring(matches.single().range.last + 1).lineSequence().take(1024).toList()
+        val end = lines.indexOfFirst { asmCodeBeforeComment(it).trim().equals("rts", true) }
+        return if (end < 0) null else lines.take(end + 1).joinToString("\n")
+    }
+    val original = body(originalText) ?: return null
+    val current = body(text) ?: return null
+    if (AsmArrivalScrollProgram.code(original) != AsmArrivalScrollProgram.code(current)) return null
+    return AsmArrivalScrollProgram.parse(current, allowContext = false)?.takeIf { it.writes == expected && !it.delegatesToNative }
 }

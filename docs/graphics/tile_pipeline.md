@@ -22,6 +22,44 @@ Room State Header (26 bytes in bank $8F)
 
 ---
 
+## Tile painting defaults in SMEDIT
+
+Tileset graphics have no intrinsic collision table. Block type and BTS belong to
+individual room placements, so SMEDIT bundles numeric observations from every
+room state in a clean vanilla JU ROM. The reference contains 5,460 defaults
+across all 29 tilesets, keyed by tileset and metatile. Palette variants sharing
+both metatile definitions and graphics share their observations.
+
+Painting uses the project override first, then the vanilla reference, built-in
+functional defaults, observations from opened rooms of the same tileset, and
+finally air. The Tiles tab labels reference entries **Vanilla default**. Editing
+the type or BTS there saves a project override; **Reset** restores the reference.
+Existing room placements are unchanged until edited.
+
+For graphics with multiple vanilla uses, the most common type/BTS combination
+wins; ties prefer non-air, then the lowest type/BTS. Slopes are normalized to the
+unflipped artwork so brush flips mirror collision as well as graphics. Air,
+solid and door BTS default to zero; a door's destination index must be assigned
+for its new placement. Horizontal/vertical extension offsets are omitted because
+they depend on neighboring blocks. Graphics seen only in embedded Layer 2 default
+to air. Unobserved graphics use the fallbacks above, and customized artwork may
+need a project override.
+
+Regenerate the checked-in reference with JDK 17 and a private clean, unheadered
+ROM (the fixture helper verifies its size and SHA-256):
+
+```sh
+SMEDIT_TEST_ROM=/path/to/clean-vanilla.sfc ./gradlew :desktopApp:extractVanillaTileDefaults
+```
+
+`desktopApp/src/jvmMain/resources/vanilla_tile_defaults.tsv` ships only numeric
+properties and observation counts, with no graphics or room-layout bytes. Its
+`samples` column counts placements matching the winning combination;
+`alternatives` counts distinct observed combinations (zero for background-only
+entries). Normal use needs no download or reference-ROM scan.
+
+---
+
 ## 1. Tileset Pointer Table at `$8F:E6A2`
 
 ### Location

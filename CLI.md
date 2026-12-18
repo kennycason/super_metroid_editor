@@ -239,9 +239,11 @@ Enemy, beam, boss, generated hook, physics, and controller config keys match the
 }
 ```
 
-Config validation is strict by default. Unknown config keys and out-of-range values fail the build. Set `strictConfigValidation` to `false` in JSON or pass `--lenient-config` to report those issues as warnings.
+Unknown request fields always fail decoding, including misspellings such as `patchess`. Within a patch configuration, unknown keys and out-of-range values fail by default. Set `strictConfigValidation` to `false` or use `--lenient-config` to receive warnings for those patch values.
 
 ## Build Outputs
+
+Use distinct paths for the ROM, config, referenced project, ROM output, IPS and report. SMEDIT checks the entire set before building. Even without `--rom`, a patch-only build protects the base ROM path recorded in the project. It rejects aliases to inputs, duplicate destinations, hard-link collisions and symbolic-link output files. Each output is staged in its destination directory. All staging must succeed before publication begins. If a later replacement fails, the command lists any files already published. Atomic replacement is per file where the filesystem supports it.
 
 Generate an IPS without providing a ROM:
 
@@ -307,9 +309,16 @@ Boss behavior config types are `phantoon`, `kraid`, `ridley`, `draygon`, `spore_
 
 IPS-only generation supports fixed-address data, including beam damage, boss stats, boss behavior, boss-defeated flags, hyper beam, enemy header stats, Samus physics, and controller remaps. Tileset palette randomization, palette colorize, dynamic enemy palettes, enemy drop tables, enemy vulnerability tables, and `room_name_pause_map` require `--rom` because SMEDIT must inspect the base ROM's compressed palette pointers, enemy table pointers, pause-map hook bytes, or free space before writing or relocating data.
 
-Build v1 intentionally does not yet export the full desktop project pipeline. If a `.smedit` project includes room edits, graphics tile edits, metatile table edits, palette effect metadata, text edits, minimap edits, music edits, or custom ASM, the CLI emits a warning that those project sections were ignored. Explicitly requested unsupported config patches fail instead of silently doing nothing.
+### Project support
 
-No desktop config patch types are currently listed as unsupported by `patches`.
+| Request | Behavior |
+|---|---|
+| `--rom` and a project with `baseRom` | The headerless length and SHA-256 must match. Renaming the file is fine. |
+| ROM-backed room, minimap and map-station edits | Supported through the shared exporters. A room or complete state graph becoming unreadable blocks publication. |
+| Patch-only build | ROM-dependent edits produce warnings. Review `warnings` before using an IPS. The base identity cannot be checked without the ROM. |
+| `ASM_SOURCE`, authored ASM ownership, `expandRomTo4MiB`, native `visualPalettes` or `visualTileBlocks` | Use the desktop exporter. These requests cannot be satisfied by supplying project JSON alone. |
+| ROM-backed custom graphics tiles, metatile tables, text, music and custom ASM edits | Unsupported sections stop the build with a diagnostic. |
+| Config patches | Use `patches` or the service's `GET /metadata` for capabilities. The desktop `intro_sequence` patch is unsupported in the headless engine. |
 
 ## Programmatic API
 

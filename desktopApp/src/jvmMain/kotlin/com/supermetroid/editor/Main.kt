@@ -11,9 +11,11 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.widthIn
 import com.supermetroid.editor.ui.ProjectToolbar
+import com.supermetroid.editor.ui.FollowLiveRoom
 import com.supermetroid.editor.ui.ProjectToolbarActionPadding
 import com.supermetroid.editor.ui.ProjectToolbarActionMinWidth
 import com.supermetroid.editor.ui.ProjectRunControls
+import com.supermetroid.editor.ui.ProjectToolbarBuildStatus
 import com.supermetroid.editor.asm.RoomAsmSourceRequest
 import com.supermetroid.editor.asm.RoomAsmSourceKind
 import com.supermetroid.editor.asm.AsmRoomSourceLink
@@ -32,7 +34,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.ArrowForward
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Gamepad
+// import androidx.compose.material.icons.filled.Gamepad
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
@@ -136,7 +138,6 @@ import com.supermetroid.editor.ui.SamusTrackerState
 import com.supermetroid.editor.ui.MinimapCanvas
 import com.supermetroid.editor.ui.MinimapEditorState
 import com.supermetroid.editor.ui.MinimapSidebar
-import com.supermetroid.editor.ui.NewRoomCreationRequest
 import com.supermetroid.editor.ui.PatchEditorCanvas
 import com.supermetroid.editor.ui.PatchListPanel
 import com.supermetroid.editor.ui.PatternEditorCanvas
@@ -470,6 +471,7 @@ fun main() = application {
     
     val appSettings = remember { AppConfig.load() }
     val roomsSidebarState = remember { RoomsSidebarState(appSettings.roomSidebarTab) }
+    var experimentalEnabled by remember { mutableStateOf(appSettings.experimentalEnabled) }
     var showRoomItemNames by remember { mutableStateOf(appSettings.roomEditorShowItemNames) }
     var showRoomMetaNames by remember { mutableStateOf(appSettings.roomEditorShowMetaNames) }
     var highlightRoomItems by remember { mutableStateOf(appSettings.roomEditorHighlightItems) }
@@ -517,12 +519,7 @@ fun main() = application {
                 } else {
                     val parser = romParser
                     if (parser?.roomCatalog?.editable == true) {
-                        scope.launch {
-                            if (asmWorkspaceState.saveAllSources()) {
-                                if (editorState.project.asmWorkspace.enabled) editorState.saveProjectAsync(parser, true)
-                                else editorState.saveProject(parser)
-                            }
-                        }
+                        scope.launch { editorState.saveProjectWithSources(parser) }
                     }
                 }
                 true
@@ -1069,13 +1066,6 @@ fun main() = application {
                 }
             }
 
-            suspend fun saveAsmForExecution(): Boolean {
-                if (!editorState.project.asmWorkspace.enabled) return true
-                editorState.setProjectRomBuildMode(ProjectRomBuildMode.ASM_SOURCE)
-                if (!asmWorkspaceState.saveAllSources()) return false
-                return editorState.saveProjectAsync()
-            }
-
             fun buildAsmProject() {
                 if (leftTab == TAB_ASM && asmWorkspaceState.isLibrarySourceSelected) {
                     scope.launch { asmWorkspaceState.assembleLibraryModule(romParser) }
@@ -1083,7 +1073,7 @@ fun main() = application {
                 }
                 val parser = romParser ?: return
                 scope.launch {
-                    if (saveAsmForExecution()) {
+                    if (editorState.saveForExecution()) {
                         val succeeded = asmWorkspaceState.validateProjectBuild { onBuildOutput ->
                             editorState.buildRomPreview(parser, onBuildOutput)
                         }
@@ -1103,7 +1093,7 @@ fun main() = application {
                 asmWorkspaceState.openRomSpaceBank(bank)
                 val parser = romParser ?: return
                 scope.launch {
-                    if (saveAsmForExecution()) {
+                    if (editorState.saveForExecution()) {
                         asmWorkspaceState.buildRomPreview {
                             editorState.buildRomPreview(parser)
                         }
@@ -1113,7 +1103,7 @@ fun main() = application {
 
             fun runProjectInEmulator() {
                 scope.launch {
-                    if (!saveAsmForExecution()) return@launch
+                    if (!editorState.saveForExecution()) return@launch
                     emulatorWorkspaceState.requestRun()
                     emulatorEnabled = true
                 }
@@ -1200,61 +1190,32 @@ fun main() = application {
                             }
                         }
                         val libraryModuleActive = leftTab == TAB_ASM && asmWorkspaceState.isLibrarySourceSelected
-                        if (editorState.project.asmWorkspace.enabled || libraryModuleActive) {
-                            val assemblyReport = if (libraryModuleActive) {
-                                asmWorkspaceState.selectedFileId?.let(asmWorkspaceState::libraryBuildReport)
-                            } else asmWorkspaceState.buildReport
-                            val buildFailed = assemblyReport?.let {
-                                !it.succeeded && !it.validationOnly
-                            } == true && !asmWorkspaceState.previewBusy && !editorState.romBuildInProgress
-                            val running = if (libraryModuleActive) asmWorkspaceState.assemblingLibraryFileId != null
-                            else asmWorkspaceState.previewBusy
-                            OutlinedButton(
-                                onClick = ::buildAsmProject,
-                                modifier = Modifier.defaultMinSize(minWidth = ProjectToolbarActionMinWidth),
-                                contentPadding = ProjectToolbarActionPadding,
-                                enabled = (romEditable || libraryModuleActive) && !asmWorkspaceState.busy &&
-                                    !asmWorkspaceState.previewBusy && !editorState.romBuildInProgress,
-                                shape = RoundedCornerShape(6.dp),
-                                colors = ButtonDefaults.outlinedButtonColors(
-                                    containerColor = if (buildFailed) MaterialTheme.colorScheme.error.copy(alpha = 0.12f)
-                                        else androidx.compose.ui.graphics.Color.Transparent,
-                                    contentColor = if (buildFailed) MaterialTheme.colorScheme.error
-                                        else MaterialTheme.colorScheme.primary,
-                                ),
-                            ) {
-                                if (running) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(16.dp),
-                                        strokeWidth = 2.dp,
-                                    )
-                                    Spacer(Modifier.width(4.dp))
-                                }
-                                Text(
-                                    when {
-                                        libraryModuleActive && running -> "ASSEMBLING…"
-                                        libraryModuleActive && buildFailed -> "ASSEMBLY FAILED"
-                                        libraryModuleActive && assemblyReport?.succeeded == true -> "ASSEMBLE ✓"
-                                        libraryModuleActive -> "ASSEMBLE"
-                                        running -> "BUILDING…"
-                                        buildFailed -> "BUILD FAILED"
-                                        asmWorkspaceState.sourceBuildRequired -> "BUILD*"
-                                        asmWorkspaceState.projectBuildStatus == AsmProjectBuildStatus.SUCCEEDED -> "BUILD ✓"
-                                        else -> "BUILD"
-                                    },
-                                    fontSize = fs.detail,
-                                    softWrap = false,
-                                )
-                            }
+                        val assemblyReport = if (libraryModuleActive) {
+                            asmWorkspaceState.selectedFileId?.let(asmWorkspaceState::libraryBuildReport)
+                        } else asmWorkspaceState.buildReport
+                        val buildRunning = if (libraryModuleActive) asmWorkspaceState.assemblingLibraryFileId != null
+                            else asmWorkspaceState.previewBusy || editorState.romBuildInProgress
+                        val buildStatus = when {
+                            buildRunning -> ProjectToolbarBuildStatus.BUILDING
+                            assemblyReport?.let { !it.succeeded && !it.validationOnly } == true -> ProjectToolbarBuildStatus.FAILED
+                            libraryModuleActive && assemblyReport?.succeeded == true -> ProjectToolbarBuildStatus.SUCCEEDED
+                            libraryModuleActive -> ProjectToolbarBuildStatus.IDLE
+                            asmWorkspaceState.sourceBuildRequired -> ProjectToolbarBuildStatus.REQUIRED
+                            asmWorkspaceState.projectBuildStatus == AsmProjectBuildStatus.SUCCEEDED -> ProjectToolbarBuildStatus.SUCCEEDED
+                            else -> ProjectToolbarBuildStatus.IDLE
                         }
                         ProjectRunControls(
                             aiConfigured = aiWorkspaceState.hasAnyCredential,
                             aiOpen = aiWindowFloating,
                             onToggleAi = { aiWindowFloating = !aiWindowFloating },
+                            onBuild = ::buildAsmProject,
+                            buildEnabled = (romEditable || libraryModuleActive) && !asmWorkspaceState.busy &&
+                                !asmWorkspaceState.previewBusy && !editorState.romBuildInProgress,
+                            buildStatus = buildStatus,
+                            libraryModuleActive = libraryModuleActive,
                             onRun = ::runProjectInEmulator,
                             runEnabled = romEditable && !asmWorkspaceState.busy &&
                                 !asmWorkspaceState.previewBusy && !editorState.romBuildInProgress,
-                            running = editorState.romBuildInProgress,
                         )
                         OutlinedButton(
                             modifier = Modifier.defaultMinSize(minWidth = ProjectToolbarActionMinWidth),
@@ -1276,12 +1237,12 @@ fun main() = application {
                                     else MaterialTheme.colorScheme.surface,
                             ),
                         ) {
-                            Icon(
-                                Icons.Default.Gamepad,
-                                contentDescription = "Toggle emulator window",
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Spacer(Modifier.width(4.dp))
+                            // Icon(
+                            //     Icons.Default.Gamepad,
+                            //     contentDescription = "Toggle emulator window",
+                            //     modifier = Modifier.size(16.dp),
+                            // )
+                            // Spacer(Modifier.width(4.dp))
                             Text("EMU", fontSize = fs.detail, softWrap = false)
                         }
                         OutlinedButton(
@@ -1332,14 +1293,8 @@ fun main() = application {
                                         asmWorkspaceState.saveSource()
                                         return@launch
                                     }
-                                    if (asmWorkspaceState.unsavedSourceFileIds.isNotEmpty()) {
-                                        editorState.setProjectRomBuildMode(ProjectRomBuildMode.ASM_SOURCE)
-                                    }
-                                    if (asmWorkspaceState.saveAllSources()) {
-                                        val parser = romParser
-                                        if (editorState.project.asmWorkspace.enabled) editorState.saveProjectAsync(parser, true)
-                                        else editorState.saveProject(parser)
-                                    }
+                                    val parser = romParser ?: return@launch
+                                    editorState.saveProjectWithSources(parser)
                                 }
                             },
                             enabled = romEditable || savingLibraryModule,
@@ -1354,18 +1309,20 @@ fun main() = application {
                             modifier = Modifier.defaultMinSize(minWidth = ProjectToolbarActionMinWidth),
                             contentPadding = ProjectToolbarActionPadding,
                             onClick = {
-                                romParser?.let { editorState.exportToRom(it) }
+                                val parser = romParser ?: return@Button
+                                scope.launch { editorState.exportToRomAsync(parser) }
                             },
-                            enabled = romEditable,
+                            enabled = romEditable && !editorState.romBuildInProgress && !asmWorkspaceState.busy,
                             shape = RoundedCornerShape(6.dp),
                         ) { Text("Export ROM", fontSize = fs.body, softWrap = false) }
                         Button(
                             modifier = Modifier.defaultMinSize(minWidth = ProjectToolbarActionMinWidth),
                             contentPadding = ProjectToolbarActionPadding,
                             onClick = {
-                                romParser?.let { editorState.exportToIps(it) }
+                                val parser = romParser ?: return@Button
+                                scope.launch { editorState.exportToIpsAsync(parser) }
                             },
-                            enabled = romEditable,
+                            enabled = romEditable && !editorState.romBuildInProgress && !asmWorkspaceState.busy,
                             shape = RoundedCornerShape(6.dp),
                         ) { Text("Export IPS", fontSize = fs.body, softWrap = false) }
                         Box {
@@ -1391,6 +1348,11 @@ fun main() = application {
                                     emulatorWorkspaceState = emulatorWorkspaceState,
                                     aiWorkspaceState = aiWorkspaceState,
                                     editorState = editorState,
+                                    experimentalEnabled = experimentalEnabled,
+                                    onExperimentalEnabledChange = { enabled ->
+                                        experimentalEnabled = enabled
+                                        AppConfig.update { copy(experimentalEnabled = enabled) }
+                                    },
                                     showRoomItemNames = showRoomItemNames,
                                     showRoomMetaNames = showRoomMetaNames,
                                     highlightRoomItems = highlightRoomItems,
@@ -1628,6 +1590,7 @@ fun main() = application {
                                 when (leftTab) {
                                     TAB_ROOMS -> {
                                         RoomsTabSidebar(
+                                            observation = emulatorWorkspaceState.lastDoorArrival,
                                             rooms = rooms,
                                             selectedRoom = selectedRoom,
                                             onRoomSelected = ::selectRoomFromNavigation,
@@ -1635,6 +1598,7 @@ fun main() = application {
                                             editorState = editorState,
                                             asmWorkspaceState = asmWorkspaceState,
                                             sidebarState = roomsSidebarState,
+                                            experimentalEnabled = experimentalEnabled,
                                             onCreateRoom = { request ->
                                                 runCatching {
                                                     val parser = checkNotNull(romParser) { "Open a ROM first" }
@@ -2167,13 +2131,9 @@ fun main() = application {
                             },
                         )
 
-                        // Sync map editor to emulator room when followLiveRoom is on
-                        LaunchedEffect(emulatorWorkspaceState.snapshot?.roomId, emulatorWorkspaceState.followLiveRoom) {
-                            emulatorWorkspaceState.roomToFollow(rooms)?.let { room ->
-                                selectedRoom = room
-                                val romPath = RomPreferences.getLastRomPath()
-                                if (romPath != null) saveLastRoom(romPath, room)
-                            }
+                        FollowLiveRoom(emulatorWorkspaceState, editorState, romParser, rooms) { room ->
+                            selectedRoom = room
+                            RomPreferences.getLastRomPath()?.let { saveLastRoom(it, room) }
                         }
                     }
 

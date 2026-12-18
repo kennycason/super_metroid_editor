@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 from typing import Dict, List, Sequence, Tuple
 
@@ -145,7 +146,7 @@ def frame_geometry(entries: Sequence[Dict[str, object]]) -> Dict[str, object]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--disassembly", type=Path, default=DEFAULT_DISASSEMBLY)
+    parser.add_argument("--disassembly", type=Path, default=os.getenv("SMEDIT_DISASSEMBLY_DIR") or DEFAULT_DISASSEMBLY)
     parser.add_argument("--report-dir", type=Path, default=DEFAULT_REPORT_DIR)
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
     args = parser.parse_args()

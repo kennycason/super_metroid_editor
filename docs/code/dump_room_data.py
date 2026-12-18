@@ -27,6 +27,8 @@ import sys
 import os
 from pathlib import Path
 
+from room_state import read_state_data
+
 SCRIPT_DIR = Path(__file__).parent.parent.parent
 ROOM_MAPPING = SCRIPT_DIR / "shared/src/commonMain/resources/room_mapping_complete.json"
 
@@ -46,6 +48,7 @@ STATE_CODE_NAMES = {
     0xE5E6: "Default",
     0xE5EB: "Door",
     0xE5FF: "TourianBoss01",
+    0xE60F: "Never",
     0xE612: "IsEventSet",
     0xE629: "IsBossDead",
     0xE640: "UNUSED_E640",
@@ -163,7 +166,7 @@ def dump_room(rom, room_id, has_header):
             print(f"       state_ptr=0x{state_ptr:04X} → PC 0x{spc:06X}")
             print(f"       Raw: {raw}")
             pos += 5
-        elif code in (0xE5FF, 0xE640, 0xE652, 0xE669, 0xE678):
+        elif code in (0xE5FF, 0xE60F, 0xE640, 0xE652, 0xE669, 0xE678):
             state_ptr = read_u16(rom, pos+2)
             spc = snes_to_pc(0x8F0000 | state_ptr, has_header)
             state_offsets.append(spc)
@@ -185,31 +188,16 @@ def dump_room(rom, room_id, has_header):
         if spc + 26 > len(rom):
             print(f"  State {si}: OUT OF BOUNDS (PC 0x{spc:06X})")
             continue
-        sd = {
-            'level_data': read_u16(rom, spc),
-            'tileset': rom[spc+2],
-            'music_data': rom[spc+3],
-            'music_track': rom[spc+4],
-            'fx_ptr': read_u16(rom, spc+6),
-            'enemy_set': read_u16(rom, spc+8),
-            'enemy_gfx': read_u16(rom, spc+10),
-            'bg_scroll': read_u16(rom, spc+12),
-            'scrolls': read_u16(rom, spc+14),
-            'special': read_u16(rom, spc+16),
-            'main_asm': read_u16(rom, spc+18),
-            'plm_set': read_u16(rom, spc+20),
-            'bg_data': read_u16(rom, spc+22),
-            'setup_asm': read_u16(rom, spc+24),
-        }
+        sd = read_state_data(rom, spc)
         raw = ' '.join(f'{rom[spc+i]:02X}' for i in range(26))
         print(f"  State {si} at PC 0x{spc:06X}:")
-        print(f"    level_data=0x{sd['level_data']:04X} tileset={sd['tileset']} "
+        print(f"    level_data=0x{sd['level_data']:06X} tileset={sd['tileset']} "
               f"music={sd['music_data']:02X}/{sd['music_track']:02X}")
         print(f"    fx=0x{sd['fx_ptr']:04X} enemies=0x{sd['enemy_set']:04X} "
               f"enemy_gfx=0x{sd['enemy_gfx']:04X}")
         print(f"    bg_scroll=0x{sd['bg_scroll']:04X} scrolls=0x{sd['scrolls']:04X} "
               f"special=0x{sd['special']:04X}")
-        print(f"    main_asm=0x{sd['main_asm']:04X} plm_set=0x{sd['plm_set']:04X} "
+        print(f"    main_asm=0x{sd['main_asm']:04X} plm_set=0x{sd['plm_set_ptr']:04X} "
               f"bg_data=0x{sd['bg_data']:04X} setup_asm=0x{sd['setup_asm']:04X}")
         print(f"    Raw: {raw}")
 

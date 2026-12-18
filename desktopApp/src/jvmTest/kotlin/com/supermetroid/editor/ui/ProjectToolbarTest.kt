@@ -13,17 +13,22 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.ComposeScene
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import org.jetbrains.skia.Surface
+import kotlinx.coroutines.runBlocking
 import kotlin.test.*
 
 class ProjectToolbarTest {
@@ -31,6 +36,72 @@ class ProjectToolbarTest {
     private fun nodes(scene: ComposeScene) = scene.roots.flatMap { descendants(it.semanticsOwner.unmergedRootSemanticsNode) }
     private fun tagged(scene: ComposeScene, tag: String) = nodes(scene).single {
         it.config.contains(SemanticsProperties.TestTag) && it.config[SemanticsProperties.TestTag] == tag
+    }
+
+    @Test fun `build and run keep their positions through exports and build status changes`() = runBlocking<Unit> {
+        for (width in listOf(240, 700)) for (font in listOf(FontSize.SMALL, FontSize.LARGER)) {
+            var status by mutableStateOf(ProjectToolbarBuildStatus.IDLE)
+            var libraryModuleActive by mutableStateOf(false)
+            val theme = EditorThemeState().apply { fontSize.value = font }
+            withHeadlessComposeScene(Constraints.fixed(width, 260), content = {
+                CompositionLocalProvider(LocalEditorTheme provides theme) {
+                    MaterialTheme {
+                        Box {
+                            ProjectToolbar(Modifier.fillMaxWidth(), leadingContent = {
+                                Text("Project", modifier = Modifier.size(100.dp, 24.dp))
+                            }) {
+                                ProjectRunControls(
+                                    aiConfigured = false,
+                                    aiOpen = false,
+                                    onToggleAi = {},
+                                    onBuild = {},
+                                    buildEnabled = status != ProjectToolbarBuildStatus.BUILDING,
+                                    buildStatus = status,
+                                    libraryModuleActive = libraryModuleActive,
+                                    onRun = {},
+                                    runEnabled = status != ProjectToolbarBuildStatus.BUILDING,
+                                )
+                                for (label in listOf("Export ROM", "Export IPS")) {
+                                    OutlinedButton(
+                                        onClick = { status = ProjectToolbarBuildStatus.BUILDING },
+                                        modifier = Modifier.testTag(label),
+                                        contentPadding = ProjectToolbarActionPadding,
+                                    ) { Text(label, fontSize = font.body, softWrap = false) }
+                                }
+                            }
+                        }
+                    }
+                }
+            }) { scene, render ->
+                fun action(description: String) = nodes(scene).single {
+                    it.config.getOrNull(SemanticsProperties.ContentDescription) == listOf(description)
+                }
+                fun build() = action(if (libraryModuleActive) "Assemble library module" else "Build project")
+                fun bounds() = listOf(build().boundsInRoot, action("Run project").boundsInRoot,
+                    tagged(scene, "Export ROM").boundsInRoot, tagged(scene, "Export IPS").boundsInRoot)
+                val initial = bounds()
+                assertEquals(initial[0].right + 8f, initial[1].left)
+                assertEquals(initial[0].top, initial[1].top)
+                assertTrue(initial.all { it.left >= 0 && it.right <= width })
+                for (export in listOf("Export ROM", "Export IPS")) {
+                    assertTrue(tagged(scene, export).config[SemanticsActions.OnClick].action!!.invoke())
+                    render()
+                    assertEquals(initial, bounds(), "$width/$font/$export shifted the toolbar")
+                    assertTrue(build().config.contains(SemanticsProperties.Disabled))
+                    assertTrue(action("Run project").config.contains(SemanticsProperties.Disabled))
+                    status = ProjectToolbarBuildStatus.IDLE
+                    render()
+                    assertEquals(initial, bounds(), "$export completion shifted the toolbar")
+                }
+                for (library in listOf(false, true)) for (state in ProjectToolbarBuildStatus.values()) {
+                    libraryModuleActive = library
+                    status = state
+                    render()
+                    assertEquals(initial, bounds(), "$width/$font/$library/$state shifted the toolbar")
+                    assertTrue(build().config.contains(SemanticsProperties.StateDescription))
+                }
+            }
+        }
     }
 
     @Test fun `whole toolbar controls wrap without tall labels clipping or excess empty height`() {

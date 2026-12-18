@@ -180,7 +180,7 @@ class AsmFxSourceTest {
         assertTrue(room.states.filter { it.id != state }.all { f.bridge.fx.view(room.roomId, it.id).resource!!.entries.isEmpty() })
     }
 
-    @Test fun `invalid and foreign door drafts remain saveable but cannot be overwritten from stale GUI`() = runBlocking {
+    @Test fun `invalid and foreign door drafts remain saveable but cannot be overwritten from stale GUI`() = runBlocking<Unit> {
         val f = fixture()
         f.bridge.fx.migrate(0x91F8, "Test")
         val editor = f.editor()

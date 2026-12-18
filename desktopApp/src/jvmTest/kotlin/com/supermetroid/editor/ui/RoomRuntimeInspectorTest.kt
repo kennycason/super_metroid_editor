@@ -31,6 +31,7 @@ class RoomRuntimeInspectorTest {
         val snapshot = buildRoomRuntimeSnapshot(room, parser, editor, asm)
 
         assertEquals(RoomRuntimeResourceKind.entries.toSet(), snapshot.resources.map { it.kind }.toSet())
+        assertEquals(RoomRuntimeOwnership.NATIVE, snapshot.resources.single { it.kind == RoomRuntimeResourceKind.LAYOUT }.ownership)
         assertEquals(projectBefore, Json.encodeToString(SmEditProject.serializer(), editor.project))
         assertEquals(historyBefore, editor.undoStack)
         assertFalse(editor.dirty)

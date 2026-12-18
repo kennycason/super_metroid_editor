@@ -164,6 +164,55 @@ class RomSegmentAllocationTest {
         assertEquals(0x400, placed.allocation.canonicalPcOffset)
     }
 
+    @Test
+    fun `failed alignment uses headerless offsets and identifies reservations by the same owner`() {
+        val header = 0x200
+        val allocator = RomFreeSpaceAllocator(
+            ByteArray(header + 0x10000) { 0xFF.toByte() },
+            { snesToPc(it) + header }, { pcToSnes(it - header) }, guardBytes = 0, pcAlignmentOrigin = header,
+            verifiedFreeRanges = listOf(
+                RomVerifiedFreeRange(0x80, header + 0x100, header + 0x122, 0xFF, "small"),
+                RomVerifiedFreeRange(0x81, header + 0x8001, header + 0x8030, 0xFF, "large"),
+            ),
+        )
+        val registry = RomSegmentAllocationRegistry(allocator)
+        val first = RomSegmentRequest("room:a", "rooms", RomSegmentKind.ROOM_DATA, "room A", 2, allowedBanks = listOf(0x80))
+        val placed = registry.reserve(first)
+        val next = first.copy(id = "room:b", size = 40, alignment = 16, allowedBanks = listOf(0x80, 0x81))
+        val failure = assertFailsWith<RomSegmentAllocationException> { registry.reserve(next) }.failure
+        assertEquals(50, failure.totalCompatibleBytes)
+        assertEquals(32, failure.largestCompatibleBytes)
+        assertEquals(0x818010, failure.largestBlock?.largestSnesStart)
+        assertEquals(0x81802F, failure.largestBlock?.largestSnesEndInclusive)
+        assertEquals(listOf("rooms"), failure.blockingOwners)
+        assertEquals(listOf(placed.allocation), failure.banks.first().reservations)
+        assertTrue(failure.fragmented)
+        assertTrue(failure.message().contains("room:b"))
+        assertTrue(failure.message().contains("818010"))
+        assertEquals(failure, registry.failure(next))
+    }
+
+    @Test
+    fun `impossible lengths and alignment cannot wrap into a verified range`() {
+        val allocator = RomFreeSpaceAllocator(
+            ByteArray(0x8200) { 0xFF.toByte() }, { snesToPc(it) + 512 }, { pcToSnes(it - 512) },
+            guardBytes = 0, pcAlignmentOrigin = 512,
+            verifiedFreeRanges = listOf(RomVerifiedFreeRange(0x80, 513, 530, 0xFF, "test")),
+        )
+        val registry = RomSegmentAllocationRegistry(allocator)
+        val request = RomSegmentRequest("huge", "rooms", RomSegmentKind.ROOM_DATA, "huge", Int.MAX_VALUE,
+            allowedBanks = listOf(0x80))
+        val oversized = assertFailsWith<RomSegmentAllocationException> { registry.reserve(request) }.failure
+        assertTrue(oversized.exceedsBank)
+        assertTrue(oversized.safeNextActions.first().contains("32 KiB"))
+        val failure = assertFailsWith<RomSegmentAllocationException> {
+            registry.reserve(request.copy(size = 1, alignment = Int.MAX_VALUE))
+        }.failure
+        assertEquals(0, failure.totalCompatibleBytes)
+        assertEquals(null, failure.largestCompatibleBank)
+        assertTrue(registry.snapshot(request.allowedBanks).allocations.isEmpty())
+    }
+
     private fun snesToPc(snesAddress: Int): Int {
         val bank = snesAddress ushr 16 and 0xFF
         val address = snesAddress and 0xFFFF

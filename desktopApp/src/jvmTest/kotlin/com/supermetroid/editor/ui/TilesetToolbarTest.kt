@@ -29,25 +29,20 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalComposeUiApi::class)
 class TilesetToolbarTest {
     @Test
-    fun `narrow tileset toolbar wraps complete controls and keeps metadata legible`() = runBlocking {
+    fun `narrow tileset toolbar wraps complete controls and keeps metadata legible`() = runBlocking<Unit> {
         val parser = TestRomHelper.requireRomParser()
         val editor = EditorState().apply {
             testMode = true
             initTestLevel(blocksWide = 1, blocksTall = 1)
-            val level = requireNotNull(workingLevelData)
-            level[2] = 0x03
-            level[3] = 0x01
-            // Learn the slope from a room edit without creating a tileset default.
-            setTileProperties(0, 0, blockType = 0x1, bts = 0)
             assertTrue(loadEditorTileset(13, parser))
-            selectEditorMetatile(259)
+            selectEditorMetatile(325)
         }
         val tileset = TilesetEditorState().apply { refreshGrid(editor.editorTileGraphics) }
         val theme = EditorThemeState().apply { fontSize.value = FontSize.LARGER }
-        val labels = listOf("Tileset 13", "#259 (0x103)", "0x1 Slope", "Half solid: bottom", "No default",
+        val labels = listOf("Tileset 13", "#325 (0x145)", "0x1 Slope", "Half solid: bottom", "Vanilla default",
             "Compose", "Pixels", "Export", "Import", "Revert", "200%")
 
-        withHeadlessComposeScene(Constraints.fixed(1300, 420), content = {
+        withHeadlessComposeScene(Constraints.fixed(1500, 420), content = {
             CompositionLocalProvider(LocalEditorTheme provides theme) {
                 MaterialTheme(typography = theme.fontSize.value.materialTypography()) {
                     TilesetCanvas(parser, editor, tileset, Modifier.fillMaxSize())
@@ -71,9 +66,9 @@ class TilesetToolbarTest {
                 }
             }
 
-            val wide = labelBounds(1300)
+            val wide = labelBounds(1500)
             val wideCenter = wide.getValue("Tileset 13").center.y
-            assertTrue(wide.values.all { abs(it.center.y - wideCenter) <= 1f })
+            assertTrue(wide.values.all { abs(it.center.y - wideCenter) <= 1f }, "Expected one row: $wide")
 
             scene.constraints = Constraints.fixed(720, 420)
             render()
@@ -84,6 +79,19 @@ class TilesetToolbarTest {
             scene.constraints = Constraints.fixed(500, 420)
             render()
             labelBounds(500)
+
+            fun hasLabel(label: String) = nodes(scene).any { node ->
+                node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == label }
+            }
+            editor.setTileDefault(13, 325, blockType = 8, bts = 0)
+            awaitComposeValue(render, "Changing a default should update its source and properties") {
+                Unit.takeIf { hasLabel("Project default") && hasLabel("0x8 Solid") && hasLabel("Reset") }
+            }
+            editor.clearTileDefault(13, 325)
+            awaitComposeValue(render, "Reset should restore the vanilla slope and hide the override control") {
+                Unit.takeIf { hasLabel("Vanilla default") && hasLabel("0x1 Slope") &&
+                    hasLabel("Half solid: bottom") && !hasLabel("Reset") }
+            }
         }
     }
 

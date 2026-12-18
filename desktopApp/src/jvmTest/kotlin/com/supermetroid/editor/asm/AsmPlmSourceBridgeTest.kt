@@ -1042,7 +1042,7 @@ class AsmPlmSourceBridgeTest {
         partial.awaitSourceIndexing()
     }
 
-    @Test fun `source-only room edits keep invalid draft visible and never resume independent GUI deltas`() = runBlocking {
+    @Test fun `source-only room edits keep invalid draft visible and never resume independent GUI deltas`() = runBlocking<Unit> {
         val (workspace, bridge, project) = fixture()
         bridge.migrateRoom(0x91F8, "Landing Site")
         val before = bridge.sourceText()

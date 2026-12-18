@@ -499,8 +499,8 @@ Current piano-roll editing behavior:
 
 ## External Resources
 
-- **SM-SPC**: `/Users/kenny/code/super_metroid/SM-SPC/` — fully symbolic SPC engine source (asar-assemblable)
-- **SM disassembly**: `/Users/kenny/code/super_metroid/sm_disassembly/src/` — CPU-side bank sources
-- **sm decompilation**: `/Users/kenny/code/super_metroid/sm/` — C reimplementation, including `src/spc_player.c`, `src/spc_player.h`, and `src/spc_variables.h`
+- **SM-SPC**: `~/code/super_metroid/SM-SPC/` — fully symbolic SPC engine source (asar-assemblable)
+- **SM disassembly**: `~/code/super_metroid/sm_disassembly/src/` — CPU-side bank sources
+- **sm decompilation**: `~/code/super_metroid/sm/` — C reimplementation, including `src/spc_player.c`, `src/spc_player.h`, and `src/spc_variables.h`
 - **Sounds reference**: `docs/reference/sounds.txt` — community reference for all sound hex edits
 - **Hex edits**: `docs/rom/hex_edits.txt` (lines 1190+) — sound effect tables and ROM offsets

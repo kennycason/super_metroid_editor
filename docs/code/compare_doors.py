@@ -22,6 +22,8 @@ import struct
 import sys
 import os
 from pathlib import Path
+
+from room_state import read_state_data
 from collections import defaultdict
 
 SCRIPT_DIR = Path(__file__).parent.parent.parent
@@ -168,7 +170,7 @@ def find_all_state_data_offsets(rom, room_id, has_header):
                 if spc + 26 <= len(rom):
                     results.append(spc)
             pos += 5
-        elif code in (0xE5FF, 0xE640, 0xE652, 0xE669, 0xE678):
+        elif code in (0xE5FF, 0xE60F, 0xE640, 0xE652, 0xE669, 0xE678):
             if pos + 3 < len(rom):
                 sp = read_u16(rom, pos + 2)
                 spc = snes_to_pc(0x8F0000 | sp, has_header)
@@ -198,26 +200,6 @@ def parse_plm_set(rom, plm_set_ptr, has_header):
         plms.append({'id': plm_id, 'x': x, 'y': y, 'param': param})
         pc += 6
     return plms
-
-
-def read_state_data(rom, state_pc):
-    """Read the 26-byte state data block."""
-    return {
-        'level_data': read_u16(rom, state_pc),
-        'tileset': rom[state_pc + 2],
-        'music_data': rom[state_pc + 3],
-        'music_track': rom[state_pc + 4],
-        'fx_ptr': read_u16(rom, state_pc + 6),
-        'enemy_set_ptr': read_u16(rom, state_pc + 8),
-        'enemy_gfx_ptr': read_u16(rom, state_pc + 10),
-        'bg_scrolling': read_u16(rom, state_pc + 12),
-        'room_scrolls_ptr': read_u16(rom, state_pc + 14),
-        'room_special_ptr': read_u16(rom, state_pc + 16),
-        'main_asm_ptr': read_u16(rom, state_pc + 18),
-        'plm_set_ptr': read_u16(rom, state_pc + 20),
-        'bg_data_ptr': read_u16(rom, state_pc + 22),
-        'setup_asm_ptr': read_u16(rom, state_pc + 24),
-    }
 
 
 def compare_room(rom1, rom2, room_id, has_header1, has_header2, name):

@@ -1,6 +1,8 @@
 package com.supermetroid.editor.ui
 
 import com.supermetroid.editor.asm.AsmCompiledBuildBase
+import com.supermetroid.editor.data.ProjectPaths
+import com.supermetroid.editor.util.StagedOutputs
 import com.supermetroid.editor.data.RoomRepository
 import com.supermetroid.editor.data.PatchRepository
 import com.supermetroid.editor.data.PatchWrite
@@ -11,6 +13,8 @@ import com.supermetroid.editor.data.declaresSharedRomWrite
 import com.supermetroid.editor.data.enabledPatchVariantConflicts
 import com.supermetroid.editor.data.enabledPatchIncompatibilities
 import com.supermetroid.editor.data.withVanillaHexPatchPreconditions
+import com.supermetroid.editor.rom.RomSegmentAllocationException
+import com.supermetroid.editor.rom.RomSegmentFailure
 import com.supermetroid.editor.rom.BossSpriteExportSafety
 import com.supermetroid.editor.rom.BabyMetroidPatch
 import com.supermetroid.editor.rom.CommunitySamusSourceCodec
@@ -223,6 +227,7 @@ internal data class RomBuildResult(
     val romSpaceAfter: RomFreeSpaceSnapshot = RomFreeSpaceSnapshot(emptyList(), emptyList()),
     /** Actual build placements keyed by durable project room ID. Disposable, never written into project data. */
     val newRoomIds: Map<String, Int> = emptyMap(),
+    val sourceStateOrder: Map<Int, List<String>> = emptyMap(),
 ) {
     val hasSemanticEdits: Boolean
         get() = roomsPatched > 0 || patchesApplied > 0 || musicPatched > 0 ||
@@ -236,6 +241,7 @@ internal data class RomSpaceBuildSnapshot(
     val romBodySize: Int,
     val before: RomFreeSpaceSnapshot,
     val current: RomFreeSpaceSnapshot,
+    val allocationFailure: RomSegmentFailure?,
     val writeReport: RomWritePlanReport,
 )
 
@@ -529,11 +535,13 @@ internal class RomExporter(
         }
         val allocatorBanks = List((exportBase.size - headerSize) / 0x8000) { 0x80 + it }
         val romSpaceBefore = segmentRegistry.baselineSnapshot(allocatorBanks)
+        var allocationFailure: RomSegmentFailure? = null
         try {
         val roomsPatched = mutableSetOf<String>()
         var newRoomIds = compiledAsmBase?.generatedNewRoomIds.orEmpty()
 
-        val validationRoomIds = RoomRepository().getAllRooms().map { it.getRoomIdAsInt() }
+        val inventory = RomValidator.captureRoomInventory(buildBaseParser, project)
+        val validationRoomIds = inventory.roomIds
         val baselineIssues = RomValidator.validate(
             parser = buildBaseParser,
             roomIds = validationRoomIds,
@@ -746,12 +754,9 @@ internal class RomExporter(
             )
             freeSpaceAllocator.requireTypedReservations()
             writePlan.requirePreassembledWritesConsumed()
-        } catch (e: RomWritePlanException) {
-            val message = "Export failed safely: ${e.message}"
-            onLog("ERROR: $message")
-            onStatus(message)
-            return null
         } catch (e: Exception) {
+            allocationFailure = generateSequence<Throwable>(e) { it.cause }
+                .filterIsInstance<RomSegmentAllocationException>().firstOrNull()?.failure
             val message = "Export failed safely: ${e.message ?: e::class.simpleName}"
             onLog("ERROR: $message")
             onStatus(message)
@@ -831,6 +836,7 @@ internal class RomExporter(
                 romSpaceBefore = romSpaceBefore,
                 romSpaceAfter = romSpaceAfter,
                 newRoomIds = newRoomIds,
+                sourceStateOrder = compiledAsmBase?.generatedStateOrder.orEmpty(),
             )
         }
 
@@ -849,9 +855,10 @@ internal class RomExporter(
             return null
         }
 
-        val postflightErrors = RomValidator.validate(
-            parser = RomParser(romData),
-            roomIds = validationRoomIds,
+        val postflightParser = RomParser(romData)
+        val postflightErrors = inventory.verify(postflightParser, newRoomIds.values) + RomValidator.validate(
+            parser = postflightParser,
+            roomIds = (validationRoomIds + newRoomIds.values).distinct(),
         ).filter { issue ->
             issue.severity == RomValidator.Severity.ERROR && issue !in baselineIssues
         }
@@ -889,6 +896,7 @@ internal class RomExporter(
             romSpaceBefore = romSpaceBefore,
             romSpaceAfter = romSpaceAfter,
             newRoomIds = newRoomIds,
+            sourceStateOrder = compiledAsmBase?.generatedStateOrder.orEmpty(),
         )
         } finally {
             onRomSpaceSnapshot(
@@ -897,18 +905,39 @@ internal class RomExporter(
                     romBodySize = exportBase.size - headerSize,
                     before = romSpaceBefore,
                     current = freeSpaceAllocator.snapshot(allocatorBanks),
+                    allocationFailure = allocationFailure,
                     writeReport = writePlan.report(),
                 ),
             )
         }
     }
 
-    fun export(preparedBuild: RomBuildResult? = build()): String? {
-        val path = projectFilePath.ifBlank { File(project.romPath).resolveSibling("${File(project.romPath).nameWithoutExtension}.smedit").path }
-        val out = com.supermetroid.editor.data.ProjectPaths.forProject(path).romOutput(project)
+    /** IPS is derived from the same verified bytes as the ROM. Never read
+     * back an intermediate output that another export could have replaced. */
+    fun export(preparedBuild: RomBuildResult? = build(), includeIps: Boolean = false): String? {
         val build = preparedBuild ?: return null
+        val path = projectFilePath.ifBlank { File(project.romPath).resolveSibling("${File(project.romPath).nameWithoutExtension}.smedit").path }
+        val paths = ProjectPaths.forProject(path)
+        val out = paths.romOutput(project)
+        val ips = if (includeIps) File(out.parentFile, "${out.nameWithoutExtension}.ips") else null
         try {
-            writeBytesAtomically(out, build.resultRom)
+            val outputs = StagedOutputs(
+                inputs = listOf(paths.projectFile, paths.resolveBaseRom(project.romPath)),
+                destinations = listOfNotNull(out, ips),
+            )
+            val patch = ips?.let { buildIpsPatch(build.loadedRom, build.resultRom) }
+            outputs.publish { target, temp ->
+                FileOutputStream(temp).use { stream ->
+                    stream.write(if (target == out) build.resultRom else checkNotNull(patch))
+                    stream.fd.sync()
+                }
+            }
+            if (ips != null) {
+                val message = "Exported IPS: ${ips.absolutePath} (${checkNotNull(patch).size} bytes)"
+                onLog(message)
+                onStatus(message)
+                return ips.absolutePath
+            }
         } catch (e: Exception) {
             val message = "Export failed safely while writing output: ${e.message ?: e::class.simpleName}"
             onLog("ERROR: $message")
@@ -2760,34 +2789,4 @@ internal class RomExporter(
         onLog("=== End Verification ===\n")
         return verifyErrors
     }
-
-    /**
-     * Export an IPS patch by diffing the patched ROM against the original.
-     * Reuses [exportToRom] to build the patched data, then generates IPS records
-     * for every changed byte range.
-     */
-    fun exportIps(): String? {
-        val romPath = project.romPath
-        if (romPath.isEmpty()) return null
-
-        val original = romParser.getRomData()
-        val smcPath = export() ?: return null
-        val patched = File(smcPath).readBytes()
-
-        val ipsData = buildIpsPatch(original, patched)
-        val ipsFile = File(smcPath).let { File(it.parentFile, "${it.nameWithoutExtension}.ips") }
-        try {
-            writeBytesAtomically(ipsFile, ipsData)
-        } catch (e: Exception) {
-            val msg = "Export failed safely while writing IPS: ${e.message ?: e::class.simpleName}"
-            onLog("ERROR: $msg")
-            onStatus(msg)
-            return null
-        }
-        val msg = "Exported IPS: ${ipsFile.absolutePath} (${ipsData.size} bytes)"
-        onLog(msg)
-        onStatus(msg)
-        return ipsFile.absolutePath
-    }
-
 }

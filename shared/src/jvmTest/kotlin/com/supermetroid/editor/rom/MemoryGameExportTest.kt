@@ -38,8 +38,9 @@ private fun RenderedFrame.trimTransparent(padding: Int = 1): RenderedFrame {
 /**
  * Export enemy sprites and item-room data for the Super Metroid memory game.
  * Run with SMEDIT_TEST_ROM and JDK 17:
- *   JAVA_HOME=... SMEDIT_TEST_ROM=... ./gradlew :shared:cleanJvmTest :shared:jvmTest --tests "*.MemoryGameExportTest"
+ *   JAVA_HOME=... SMEDIT_TEST_ROM=... ./gradlew :shared:memoryGameExport
  */
+@org.junit.jupiter.api.Tag("asset-export")
 class MemoryGameExportTest {
 
     private fun loadTestRom(): RomParser? = TestRomHelper.loadRomParser()

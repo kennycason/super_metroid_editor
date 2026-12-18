@@ -145,6 +145,17 @@ class SmeditServiceTest {
         assertTrue(body.patches.any { it.id == "skip_intro_and_ceres" })
         assertTrue(body.patches.any { it.id == "energy_free_shinesparks" })
         assertTrue(body.patches.any { it.id == "spider_ball" })
+        val intro = body.patches.single { it.id == "intro_sequence" }
+        assertFalse(intro.headlessSupported)
+        assertFalse(intro.supportsPatchOnly)
+        val unsupported = client.post("/patch?format=json") {
+            contentType(ContentType.Application.Json)
+            setBody(json.encodeToString(patchRequest(
+                SmeditBuildRequest(patches = mapOf(intro.id to SmeditPatchRequest())),
+                romBytes = higherJumpBaseRom(),
+            )))
+        }
+        assertEquals(HttpStatusCode.BadRequest, unsupported.status)
         assertTrue(body.rooms.any { it.id == "0x91F8" && it.name == "Landing Site" })
         assertTrue(body.randomization.presets.contains("spicy"))
         assertTrue(body.randomization.beams.contains("power"))

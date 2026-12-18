@@ -1,11 +1,14 @@
 package com.supermetroid.editor.asm
 
 import com.supermetroid.editor.data.ProjectCreditsGroup
+import com.supermetroid.editor.data.ProjectCreditAttribution
 import com.supermetroid.editor.data.ProjectRomBuildMode
 import com.supermetroid.editor.data.SmEditProject
 import com.supermetroid.editor.rom.CreditsData
 import com.supermetroid.editor.rom.RomParser
 import java.io.File
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 
 /**
  * Strict, generated project module for custom end credits. Only the declaration
@@ -25,6 +28,7 @@ internal object AsmCreditsSourceModule {
     private const val GENERATED_END = "; --- generated credits payload end ---"
     private const val GROUP = "; CREDIT GROUP: "
     private const val NAME = "; CREDIT NAME: "
+    private const val ATTRIBUTION = "; CREDIT ATTRIBUTION: "
 
     fun parse(text: String, parser: RomParser): List<ProjectCreditsGroup> {
         require(text.lineSequence().count { it.trimEnd() == SIGNATURE } == 1) {
@@ -60,6 +64,12 @@ internal object AsmCreditsSourceModule {
                         "$FILE declaration line ${index + 1} has a name before its group."
                     }
                     groups.last().names += line.removePrefix(NAME)
+                }
+                line.startsWith(ATTRIBUTION) -> {
+                    require(groups.isNotEmpty() && groups.last().attribution == null) { "Attribution needs one preceding credit group." }
+                    groups[groups.lastIndex] = groups.last().copy(
+                        attribution = Json.decodeFromString<ProjectCreditAttribution>(line.removePrefix(ATTRIBUTION)),
+                    )
                 }
                 else -> error(
                     "$FILE declaration line ${index + 1} must use '$GROUP' or '$NAME'.",
@@ -98,6 +108,7 @@ internal object AsmCreditsSourceModule {
             appendLine(DECLARATIONS_BEGIN)
             groups.forEach { group ->
                 append(GROUP).appendLine(group.header)
+                group.attribution?.let { append(ATTRIBUTION).appendLine(Json.encodeToString(it)) }
                 group.names.forEach { name -> append(NAME).appendLine(name) }
             }
             appendLine(DECLARATIONS_END)
@@ -271,5 +282,5 @@ private fun List<ProjectCreditsGroup>.deepCreditsCopy(): List<ProjectCreditsGrou
 
 private fun List<ProjectCreditsGroup>.sameCredits(other: List<ProjectCreditsGroup>): Boolean =
     size == other.size && zip(other).all { (left, right) ->
-        left.header == right.header && left.names == right.names
+        left == right
     }

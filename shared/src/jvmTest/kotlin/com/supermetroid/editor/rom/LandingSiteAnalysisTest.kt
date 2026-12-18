@@ -16,7 +16,7 @@ class LandingSiteAnalysisTest {
         val room = parser.readRoomHeader(0x91F8)!!
         val levelData = parser.decompressLZ2(room.levelDataPtr)
         
-        val output = File("/tmp/landing_site_analysis.txt")
+        val output = File(TestRomHelper.outputDir(), "landing_site_analysis.txt")
         val sb = StringBuilder()
         
         val blocksWide = room.width * 16  // 144

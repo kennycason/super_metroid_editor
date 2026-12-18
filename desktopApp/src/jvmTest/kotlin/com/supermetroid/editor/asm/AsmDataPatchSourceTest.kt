@@ -482,7 +482,7 @@ class AsmDataPatchSourceTest {
         assertTrue(f.workspace.undoSourceEdit("bank_81.asm"), f.workspace.error); assertEquals(exact, f.bridge.texts())
     }
 
-    @Test fun `unrelated comments stay unowned and cold snapshots reject values wider than their byte`() = runBlocking {
+    @Test fun `unrelated comments stay unowned and cold snapshots reject values wider than their byte`() = runBlocking<Unit> {
         val f = fixture(); val timer = f.patch("ceres_escape_seconds")
         val text = f.workspace.projectSourceText("bank_80.asm")
         assertTrue(f.workspace.updateSourceEditText("bank_80.asm", text + "; documentation\n"))

@@ -9,6 +9,10 @@ Make rooms, runtime room states, shared resources, and newly created rooms first
 ROM addresses are build output, not project identity. The model must preserve standard game behavior,
 surface unsupported custom behavior explicitly, and reject unsafe builds rather than guessing.
 
+[Entrance camera policies and presets](camera_automation_plan.md) are resolved from
+current destination states at preview/build time. Camera-owned trigger areas and
+ordinary authored PLMs retain separate ownership and share the final room exporter.
+
 This work is intentionally staged: read and explain state logic first, then persist state-scoped
 changes, then author selectors and new rooms.
 
@@ -81,7 +85,7 @@ the interface, not arbitrary code behavior or hidden references. See the lifecyc
 recorded UX questions in [the ASM workspace guide](../asm/reference_workspace.md#source-owned-state-lifecycle-and-projection-status).
 
 Existing-room enemy populations and their GFX lists are reciprocal in ASM mode.
-The first actor edit or **Room Info → Enemy Actors / Enemy Graphics → ASM** adopts
+The first actor edit or **Info → Enemy Actors / Enemy Graphics → ASM** adopts
 all effective state lists, retaining their ordering, eight per-actor words and
 required kill quota. Both resource types live in one authored `bank_A1.asm` buffer
 so an edit has one source/undo boundary; checked placements still target `$A1`
@@ -98,7 +102,7 @@ Project-created rooms and mixed old-ROM/source undo remain
 explicit guarded boundaries. This is byte/ownership parity, not simulation of AI
 or proof that arbitrary companion arrangements form a playable encounter.
 
-Room Info's **Edit Objects** dialog is a normal visual field editor, not an ASM
+Info's **Edit Objects** dialog is a normal visual field editor, not an ASM
 mode selector. A separate right-aligned **ASM** action opens source only with
 Project ASM enabled and the ASM source build selected. All editor-to-source links
 use that same boundary; ROM mode keeps the standalone ASM reference browser but
@@ -124,7 +128,7 @@ scroll trigger, and do not infer object movement from a tile selection. See
 [compound pattern strokes](../asm/reference_workspace.md#compound-tile--object-pattern-strokes).
 
 Ordinary room FX now uses the same reciprocal authority in ASM projects.
-**Room Info → Default FX → ASM** or a door row's **ASM** link adopts effective
+**Info → Default FX → ASM** or a door row's **ASM** link adopts effective
 values into `bank_83.asm`; `asmFxSourceVersion = 1` retains ownership only and
 common/state/door deltas retire with Undo/Redo. Complete ordered tables preserve
 incoming-door branches, Default and the two-byte no-FX stop. State-local visual
@@ -229,6 +233,10 @@ names, not allocation addresses. Build resolves pointers and checks command byte
 against actual Asar output. Initial room scroll tables and Door ASM remain
 separate resources. See [scroll-trigger authoring](../asm/reference_workspace.md#reciprocal-scroll-trigger-commands).
 
+[Camera automation](camera_automation_plan.md) resolves added or retargeted entrances
+by default. Native/custom behavior is retained, advanced overrides and named
+presets express exceptions, and genuine ambiguity is shown in the normal door flow.
+
 Save stations now also pair PLM placement with source-owned fourteen-byte load
 records. GUI spawn fields and raw authored words are reciprocal, with one Apply/
 undo action and complete build claims. The area/slot record is shared across room
@@ -317,7 +325,7 @@ arrival execution, and room-only JSON export refuses to discard its source/code
 dependencies. See [managed arrival ASM](../asm/reference_workspace.md#managed-arrival-asm-and-symbolic-connections).
 
 Existing-room area moves are coordinated in ASM source mode.
-Room Info and minimap area actions automatically adopt supported headers and
+Info and minimap area actions automatically adopt supported headers and
 affected DoorDefs, then publish header/map placement, visible/reveal map cells,
 incoming/outgoing cross-area flags and ordinary save migration as one shared
 source/canvas/minimap Undo/Redo action. Save PLMs in every state retain their
@@ -362,7 +370,7 @@ Selector conditions/code, structural dimensions/pointers and map migrations
 remain independent workflows; no source values are duplicated in JSON. See
 [header/state fields](../asm/reference_workspace.md#reciprocal-room-headerstate-fields).
 
-**Room Info → Layout → ASM** adopts effective L1/BTS/L2 into editable decoded
+**Info → Layout → ASM** adopts effective L1/BTS/L2 into editable decoded
 `dw`/`db` macros, retiring JSON tile deltas with one undo boundary. Painting and
 raw code edit one asset; state wrappers retain complete shared/private resources.
 The source pane's **Edit room** link selects a state using that layout. Build
@@ -422,10 +430,21 @@ so DoorDefs, AreaSave entries, load stations, and hardcoded engine comparisons c
 same room ID. Export round trips the relocated graph through the normal parser and remains inside the
 transactional ROM write plan.
 
-The room-state simulator now accepts only inputs used by the current graph and shows the first branch
-that would win plus later branches that also match. A duplicated state copies the selected state's
-effective project deltas; unedited ROM resources stay linked and later state-local edits use
-copy-on-write. Layouts can be made unique, copied between states, applied from a selection to several
+The room-state simulator shows the first matching branch and later matches. Choose any readable
+entrance, even when the graph has no door condition, to [preview arrival effects](explain_build.md#preview-an-arrival).
+A detached copy of the winning state supplies the preview. `RoomStateLoader` resolves its header and
+initial grid using the same rules as room entry and state switching. Only **Show arrival on map**
+switches the canvas. A selector requiring WRAM leaves the result unknown without a runtime snapshot.
+
+`RoomDoorEditing.kt` resolves effective connections, plans door geometry, checks references and
+calculates doorway index shifts before deletion. `EditorState` owns canvas updates and undo.
+The [in-app comparison](explain_build.md#compare-a-live-arrival) resolves project identities
+against the last successful current build. Preview room IDs and preview door pointers can change
+when the build relocates a room. An observation establishes the physical destination and DoorDef.
+Two source slots sharing that same DoorDef are indistinguishable at arrival.
+
+A duplicated state copies the selected state's effective project deltas. Unedited ROM resources
+stay linked and later state-local edits use copy-on-write. Layouts can be made unique, copied between states, applied from a selection to several
 states, explicitly shared, or reverted as one whole resource. Relinking for non-layout
 resources, state-triggered actions, and separate-background/custom-code authoring remain deferred
 extensions. Project-owned room creation now builds on the completed
@@ -542,10 +561,68 @@ The door/world graph is related but separate. Door edges connect rooms; a room's
 ordered decision tree that determines the content loaded at a node. The graph can eventually
 annotate a room with state-dependent door caps or traversal changes without conflating the models.
 
+## Room selection and paste
+
+Select a rectangle, copy it, then paste with Cmd/Ctrl+V. Move the preview or use the
+arrow keys, then click or press Enter to place it. Escape cancels the preview.
+A paste can cross any room edge. Only overlapping cells are written, and undo
+restores them together.
+
+Horizontal and vertical flips mirror slope collision through BTS bits 6 and 7 as
+well as the artwork. Existing artwork flips are independent of the collision
+orientation. Extension blocks reverse their signed offsets along the mirrored
+axis. Other BTS values, such as door indices, remain unchanged.
+
+## Reskin a room (experimental)
+
+Open a room and choose **Rooms → Generate → Reskin room…**. Select a tileset and
+inspect the before and after images. Try **Big Boy Room** for gold Tourian walls or
+**Metroid Room 2** for industrial trim. The style samples terrain from rooms that
+use the same background program. Turn off **Use a matching library background**
+to keep the current background while trying a different style.
+
+Choose **Layers → Background only** to reuse a library background with the room's
+current graphics. The preview covers each affected state. Applying it edits the
+background program and its motion while preserving the complete level stream.
+It also replaces any custom library background edits shown in the before image.
+States must use compatible graphics. A cross-area combination such as Brinstar
+terrain with Lower Norfair background art requires a combined graphics set,
+because Layer 1 and Layer 2 share the room state's tileset and VRAM allocation.
+
+- **Preview state** switches the comparison. **Apply to this room** changes all
+  affected states shown in the dialog. Shared layouts are converted once. No other
+  room is edited. Switching rooms closes the preview.
+- Click an image to enlarge it or use **Hide background** to isolate Layer 1.
+  Approximate counts cover fallback choices such as sand and unmatched slopes.
+  Missing decorations and room-specific artwork can still escape detection.
+  Check doors, shafts and special terrain in game.
+- Open the same dialog to **Undo reskin** or **Redo reskin** in the current session.
+  Each room has its own history. A newer conflicting edit blocks restoration.
+  To try a different style, choose the same tileset again on a previously reskinned
+  room. Native layouts already using that tileset are left alone.
+
+Only Layer 1 metatile numbers and flips change in the layout. Block types, BTS,
+embedded Layer 2 bytes and state selectors stay intact. The tileset, library
+program and scrolling settings can change. Explicit clears, manual overrides,
+older pointers without automatic assignment records, custom library edits and
+edited embedded backgrounds are protected. Check retained backgrounds against
+the new graphics. Unsupported graphics, special rooms, shared state records and
+ASM-owned layouts or properties prevent application.
+
+Run `./gradlew :desktopApp:jvmTest --tests '*.RoomReskinTest'` with a private
+`SMEDIT_TEST_ROM`. Tests exercise room changes during preview, independent undo
+and ROM readback, including a comparison against every other room's state records.
+
+### Community theme scope
+
+Mosaic importing and previews are deferred at the user's request as of 2026-12-17.
+The current reskin derives its terrain examples and backgrounds from the loaded
+ROM. Revisit community theme integration only after a new explicit request.
+
 ## New Rooms
 
 Project-owned room creation is implemented in the native model. The Rooms list `+` action can create
-a blank room or snapshot the currently previewed state. A blank room receives a complete header,
+a blank room, snapshot the currently previewed state or import [room JSON](#room-json-10). A blank room receives a complete header,
 one mandatory default state, editable Layer 1/BTS/embedded Layer 2 data, blue scrolls, empty PLM,
 enemy, and enemy-GFX sets, a default FX entry, and an empty terminated door list. A clone snapshots
 the visible layout, scrolls, PLMs, enemies, enemy GFX, FX, state properties, and optionally copies
@@ -557,17 +634,38 @@ untouched copy of the input ROM so the normal parser, renderer, and editing tool
 same native structure they use for existing rooms. Saving preserves the semantic model; building
 allocates fresh physical addresses and returns the stable-ID-to-room-ID mapping.
 
-Every door tile uses the same two-stage destination picker in the tile-properties panel: search for
-a room by name, ID, or area, then select one of the real compatible doorway openings found in that
-room's effective tile layout. The picker includes unsaved project edits and unlinked openings in new
-rooms; it does not guess from existing DoorDefs. If the source doorway has no DoorDef, choosing the
-destination opening creates one behind the scenes. If a freshly painted doorway still shares another opening's BTS, choosing its
-destination privately forks the connection and assigns the entire contiguous doorway pattern,
-preventing mixed BTS indices across the opening. The doorway shape supplies the initial horizontal
-or vertical direction, and only destination edges compatible with that direction are selectable. Room Info remains
-the overview for inspecting and shrinking the complete door list; new connections always begin from
-doorway tiles. Connections use named destinations, direction, and bounded one-based entrance screens.
-Door destinations are stored as `rom:91F8` or
+### Place a doorway
+
+1. In Layer 1, right-click a block on the screen edge and select **Door**. For a standard
+   centered opening, select a block in rows 7–10 on a side wall or columns 7–10 on a floor
+   or ceiling. **Complete 4-block doorway** sets the remaining trigger blocks in one undoable
+   edit. It keeps their graphics and refuses to join a different doorway. Clear the approach
+   and finish the wall art separately.
+2. Check **Travel**. A left-wall exit travels left and arrives at the destination's right
+   edge. The optional door cap on the source wall faces right into the room. Complete
+   the strip first so **Add Door Cap** can snap to the correct anchor.
+3. Search for a room by name, ID or area and select its destination opening. The list uses
+   the current layout for the active room and the preview state for other rooms, including
+   unsaved project and ASM layouts. It includes unlinked openings and reports the trigger
+   length. Choosing a room alone leaves the connection unchanged.
+4. For a two-way path, Cmd/Ctrl-click the connected doorway, then inspect the opening at the
+   other end. **Add return to …** appears on an unlinked or shared opening when exactly one
+   incoming connection matches its screen, direction and cap and has one matching source
+   opening. Otherwise use the normal picker. A return is always an explicit edit.
+
+Newly painted door blocks initially store BTS 0. When another disconnected doorway uses that
+slot, the picker shows the new travel direction. Choosing a destination allocates a private
+connection and relinks the selected contiguous strip. Until then the tile still uses the stored
+slot. **Advanced → Stored connection (BTS)** lets you reuse an existing connection intentionally.
+An existing, unshared connection keeps its own travel direction.
+
+Loaded ROM can append connections to ordinary native lists from the tile inspector. Existing
+indices and native DoorDef addresses stay fixed. Header redirects, native elevator-routing
+slots and lists with 16 entries cannot take a new connection this way. Use Undo to reverse
+the addition and link together during the edit session. General removal and reordering of
+native connections require ASM mode. Info shows the list and arrival previews.
+
+For project-owned rooms, door destinations are stored as `rom:91F8` or
 `project:room-1` references and resolved only after all new headers exist, including forward and
 cyclic links. Removing a connection is blocked while doorway tiles reference its BTS index; higher
 indices are shifted safely. Removal is also blocked while a room-state condition, door-specific FX
@@ -618,6 +716,25 @@ Current follow-ups are generator output into a new room, semantic room import, e
 door-list growth/removal, and managed ROM expansion when verified free space is exhausted. A
 separate static template library is deferred because Clone current state already supplies the
 practical template workflow.
+
+## Room JSON 1.0
+
+1. Select a room and the state to share. In the map export menu choose **Export as JSON**.
+2. In **Rooms → + → Import JSON…**, select the file. Review the state, counts, area, suggested empty footprint and name. You can move the room before confirming.
+3. Choose **Import room**. Each import creates an independent project room with a new stable ID, unique handle, one default state and automatic pause-map tiles. Reusing a name never overwrites an existing room. Save the project to keep it.
+
+This is a snapshot of the effective selected state. Full import requires the same base ROM SHA-256 and any referenced project room IDs. It carries the visible layout, BTS, optional embedded Layer 2, initial scrolls, header settings, tileset, music, library program reference, enemies and graphics, objects, scroll-trigger commands, default FX and independent outgoing doors. The project allocates fresh addresses. Inspect gameplay-specific object parameters such as pickup flags before using a copy alongside its donor.
+
+**Layout only** is preselected for legacy files and different base ROMs. It keeps the dimensions, tileset index, layout and initial scroll grid. Door collision blocks become non-triggering graphics with cleared BTS. Other resources and code pointers are discarded. The destination ROM supplies the graphics at that tileset index.
+
+Save stations, incoming connections, return links, per-entrance FX and the selector graph stay in the source project. Symbolic arrival routines, executable grey door conditions and custom library tile edits need their project source. Export refuses those dependencies. Full import rejects unresolved destinations, unverified routines and incompatible data. Choose Layout only to recover the layout when a dependency cannot be resolved. A successful import still needs a build and playtest.
+
+### File compatibility
+
+- The writer emits `"version": "1.0"`. Future 1.x releases may add optional fields with defaults. Preserve existing field names, types, units and meanings. A breaking change requires a new major version.
+- The reader accepts numeric minor versions such as `"1.12"` and ignores unknown fields. Unknown fields are not retained on re-export. Old exports with an integer `1` or no version remain readable. Other major versions are rejected.
+- Files are limited to 2 MiB. `levelDataBase64` carries decompressed native layout bytes. Read the L1 allocation length before locating BTS or embedded Layer 2. The new room seed compacts padded native allocations to visible cells. `scrollData` has one value from 0 through 2 per screen.
+- `RoomJson.kt` validates the file and resolves dependencies. `RoomCreation.kt` handles placement and builds the same project model as the blank and clone paths. Run `python3 tools/context.py room-json` for tests.
 
 ## Development Project Format
 

@@ -415,7 +415,7 @@ class AsmProjectRoomLayoutTest {
         assertEquals(clone.doors.single().arrivalAsmLabel, f.bridge.doors.view(clone.previewRoomId).resource!!.entries.single().arrival!!.label)
     }
 
-    @Test fun `project-room deletion checks live symbolic consumers but does not mistake retired door macros for active links`() = runBlocking {
+    @Test fun `project-room deletion checks live symbolic consumers but does not mistake retired door macros for active links`() = runBlocking<Unit> {
         val f = fixture()
         val sibling = f.editor.createNewRoom(NewRoomCreationRequest("Destination", false, area = 1, mapX = 42, mapY = 20,
             width = 1, height = 1, tileset = 0), f.preview)

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Dump the raw tileset table entries to verify pointer reading."""
 
-ROM_PATH = "test-resources/Super Metroid (JU) [!].smc"
+from diagnostic_paths import diagnostic_paths
+
 
 def snes_to_pc(snes_addr):
     bank = (snes_addr >> 16) & 0xFF
@@ -9,8 +10,8 @@ def snes_to_pc(snes_addr):
     return ((bank & 0x7F) * 0x8000) + (addr & 0x7FFF)
 
 def main():
-    with open(ROM_PATH, "rb") as f:
-        rom = f.read()
+    rom_path, _ = diagnostic_paths()
+    rom = rom_path.read_bytes()
     rom_start = 0x200 if len(rom) % 0x8000 == 0x200 else 0
 
     table_pc = snes_to_pc(0x8FE6A2) + rom_start

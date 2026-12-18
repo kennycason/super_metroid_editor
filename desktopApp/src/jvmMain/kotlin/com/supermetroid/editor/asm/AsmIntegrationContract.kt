@@ -42,7 +42,7 @@ internal data class AsmConformanceDecision(
 )
 
 internal enum class AsmIntegrationVisualEditor(val displayName: String) {
-    ROOM_INFO("Rooms · Room Info"),
+    ROOM_INFO("Rooms · Info"),
     ROOM_LAYOUT("Rooms · Layout canvas"),
     ROOM_OBJECTS("Rooms · Objects"),
     ROOM_CONNECTIONS("Rooms · Door connections"),
@@ -147,14 +147,15 @@ internal object AsmIntegrationContracts {
             id = "doors-arrivals-saves",
             title = "Doors, arrivals, entrance FX, and save spawns",
             authority = "Symbolic DoorDef/arrival/save declarations",
-            shape = "Stable door identities with supported arrival adapters and ordinary save rows",
-            boundary = "Indexed/special loads and arbitrary arrival code remain ASM only",
+            shape = "Stable door identities, inferred camera defaults with advanced overrides, supported arrivals and ordinary save rows",
+            boundary = "Camera automation replaces proven scroll-only behavior; indexed/special loads and arbitrary arrivals retain ASM ownership",
             location = location(AsmIntegrationVisualEditor.ROOM_CONNECTIONS, setOf("bank_83.asm", "bank_8F.asm"),
                 implementation(AsmDoorSourceBridge::class), implementation(AsmDoorArrivalsSource::class)),
             aliases = true,
             relocation = true,
             fast = setOf(
                 "${ASM_TEST}AsmDoorSourceTest",
+                "${UI_TEST}RoomCameraEditingTest",
                 "${ASM_TEST}AsmDoorArrivalsSourceTest",
                 "${ASM_TEST}AsmSaveStationSourceTest",
             ),
@@ -315,7 +316,7 @@ internal object AsmIntegrationContracts {
             id = "end-credits",
             title = "English NTSC end-credit groups",
             authority = "Managed declarations in project/smedit_credits.asm",
-            shape = "Up to five A-Z header/name groups with generated compressed tilemap and bank-local instruction list",
+            shape = "Up to five ordered A-Z header/name groups with optional community attribution, generated compressed tilemap and bank-local instruction list",
             boundary = "Native sections, arbitrary instruction programs, unsupported glyphs, and PAL/regional branches remain ASM only",
             location = location(AsmIntegrationVisualEditor.TEXT, setOf("project/smedit_credits.asm"),
                 implementation(AsmCreditsSourceBridge::class)),

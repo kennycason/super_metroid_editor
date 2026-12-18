@@ -12,6 +12,12 @@ the loaded ROM remains the private asset source and comparison input. The curren
 tileset defaults, patches, custom graphics, patterns, minimap and map-station edits, text and room
 name overrides, custom ASM, music edits, project UI settings, and ROM build-label fields.
 
+Rooms may also store optional `cameraEntries`, `cameraPresets` and `cameraTriggers`.
+These hold semantic policies, grids and activation areas, never generated routine
+addresses. Missing entries use the inferred default: added or retargeted ordinary
+connections receive automatic setup; native and custom behavior is retained. See
+[camera ownership and export](camera_automation_plan.md#ownership-and-export).
+
 `customGfx.samusCommunitySource` is an optional project-owned SpriteSomething/MapRando
 Samus source. It embeds the original PNG with its layout ID, SHA-256, attribution, and
 catalog provenance so the project does not depend on a machine-local download cache.
@@ -260,6 +266,27 @@ authored data. Existing rooms remain keyed by their source room-header ID. Proje
 IDs such as `room-1`; their `previewRoomId` is a rebuildable workspace adapter and is never used to
 resolve exported doors or treated as persistent identity.
 
+## Save and export ordering
+
+UI saves queue behind one another. Each save captures a detached project under
+the save lock. A completed write clears the dirty indicator only for the same
+project, path and edit revision. A synchronous caller that cannot take the lock
+returns a failure and leaves the user's pending changes intact.
+
+Export ROM and Export IPS first save pending project ASM buffers. A draft
+requires ASM source mode. A clean workspace retains its selected mode. A failed
+save, project switch or newer edits during persistence stop the export. Background
+work receives a project snapshot and its matching file path together.
+
+Export IPS stages the companion ROM and patch from the same verified build
+before replacing either file. The CLI and desktop both reject input aliases,
+symbolic-link outputs and conflicting destinations. Replacement is atomic
+per file when supported. A failure after a move lists already published paths.
+
+Offline normalization preserves authored scene identities. If an older project
+omits the scene list or an individual ID, the converter derives the missing
+identity from project ID and scene position. New scenes still get fresh IDs.
+
 ## Project Format and Versioning
 
 There is one development format, identified by an explicit envelope:
@@ -292,6 +319,14 @@ values, compiled addresses or transient GUI projections. See the
 [source ownership contract](../asm/reference_workspace.md#reciprocal-sourcegui-ownership--first-authoring-slice),
 [structural doors](../asm/reference_workspace.md#structural-door-lists) and
 [symbolic conditions](../asm/reference_workspace.md#symbolic-incoming-door-conditions).
+
+In Loaded ROM, an ordinary native room can store a `doorChanges` entry with `added: true`.
+Its zero-based `doorIndex` belongs to a contiguous suffix after the original list. Absent or
+false means a field override on an existing slot. Destination preview IDs follow the usual
+remapping when project rooms move. At build time the exporter allocates 12 bytes in `$83`
+per addition and a terminated pointer list in `$8F`. It validates every final layout against
+the new count. A pending addition has no physical pointer for an incoming-door selector.
+Adopting the list into ASM converts additions to structural entries and retires the GUI records.
 
 ### Explicit Offline Normalization
 

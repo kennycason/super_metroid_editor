@@ -52,6 +52,16 @@ editor instead of offering a dangerous flattened edit.
 These are fail-closed export rules, not claims that the bosses cannot be edited. The
 correct source-backed edit model is tracked as parity milestone P0.6.
 
+## Pixel selection and paste
+
+In the sprite pixel editor, choose **Select (S)** and drag a rectangle. **Copy**,
+**Cut** and **Paste** are in the toolbar and support Cmd/Ctrl+C, X and V.
+Paste opens a movable preview. Drag it, use arrow keys, or flip and rotate it
+before choosing **Place pixels** or pressing Enter. Escape cancels placement.
+Pastes can cross the image edges, and transparent pixels overwrite the destination.
+Each placement is one undoable edit. The editor's **Apply** also places a pending
+preview before saving the pixels.
+
 ## Overview
 
 ### Source-backed ship, weapon and cinematic previews

@@ -120,6 +120,25 @@ kotlin {
 
 val regularJvmTest = tasks.named<org.gradle.api.tasks.testing.Test>("jvmTest")
 
+tasks.register<JavaExec>("generateAsmContext") {
+    group = "documentation"
+    description = "Refresh the checked ASM ownership and proof index for tools/context.py"
+    dependsOn("jvmTestClasses")
+    classpath = regularJvmTest.get().classpath
+    mainClass.set("com.supermetroid.editor.asm.AsmContextManifest")
+    args(rootProject.file("tools/asm-context.json").absolutePath)
+}
+
+tasks.register<JavaExec>("extractVanillaTileDefaults") {
+    group = "development"
+    description = "Extract tile collision defaults from the clean SMEDIT_TEST_ROM fixture"
+    dependsOn("jvmTestClasses")
+    classpath = regularJvmTest.get().classpath
+    mainClass.set("com.supermetroid.editor.ui.ExtractVanillaTileDefaults")
+    systemProperty("smedit.repositoryRoot", rootProject.projectDir.absolutePath)
+    args(project.file("src/jvmMain/resources/vanilla_tile_defaults.tsv").absolutePath)
+}
+
 val asmFastProofSuites = listOf(
     "com.supermetroid.editor.asm.AsmIntegrationContractTest",
     "com.supermetroid.editor.asm.AsmRoomPropertiesSourceTest",
@@ -130,6 +149,7 @@ val asmFastProofSuites = listOf(
     "com.supermetroid.editor.asm.AsmPlmSourceBridgeTest",
     "com.supermetroid.editor.asm.AsmRoomObjectSourceTest",
     "com.supermetroid.editor.asm.AsmDoorSourceTest",
+    "com.supermetroid.editor.ui.RoomCameraEditingTest",
     "com.supermetroid.editor.asm.AsmDoorArrivalsSourceTest",
     "com.supermetroid.editor.asm.AsmSaveStationSourceTest",
     "com.supermetroid.editor.asm.AsmFxSourceTest",
@@ -200,8 +220,15 @@ tasks.register<org.gradle.api.tasks.testing.Test>("asmReciprocityTest") {
     systemProperty("compose.application.resources.dir", platformAppResourcesDirectory.get().asFile.absolutePath)
 }
 
-tasks.named("jvmProcessResources") {
+// Only reviewed application references are bundled. Project notes and old
+// reviews use separate sources and cannot shadow the installed documentation.
+tasks.named<org.gradle.language.jvm.tasks.ProcessResources>("jvmProcessResources") {
     dependsOn(prepareAsmModuleTemplates)
+    val manifest = file("src/jvmMain/resources/smedit-docs/index.txt")
+    from(rootProject.file("docs")) {
+        include(manifest.readLines().filter(String::isNotBlank))
+        into("smedit-docs")
+    }
 }
 
 tasks.register<org.gradle.api.tasks.testing.Test>("asmReferenceIntegrationTest") {
@@ -227,6 +254,7 @@ tasks.register<org.gradle.api.tasks.testing.Test>("asmBuildIntegrationTest") {
     useJUnitPlatform()
     filter {
         includeTestsMatching("com.supermetroid.editor.ui.AsmBuildPipelineIntegrationTest")
+        includeTestsMatching("com.supermetroid.editor.ui.LayoutBuildRoundTripTest")
         includeTestsMatching("com.supermetroid.editor.asm.AsmProjectCompilerTest")
     }
     systemProperty("smedit.requireParityFixtures", "true")

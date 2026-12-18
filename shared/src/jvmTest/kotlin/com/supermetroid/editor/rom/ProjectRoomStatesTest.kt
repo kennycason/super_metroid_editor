@@ -25,9 +25,14 @@ class ProjectRoomStatesTest {
     @Test
     fun `typed condition enums stay synchronized without serializing opaque runtime predicates`() {
         assertEquals(
-            // ASM_ONLY is an inspection result, never a guessed serializable GUI condition.
-            RoomStateConditionKind.entries.filter { it != RoomStateConditionKind.ASM_ONLY }.map { it.name },
-            ProjectRoomStateConditionKind.entries.map { it.name },
+            RoomStateConditionKind.entries.filterNot {
+                it == RoomStateConditionKind.ASM_ONLY || it == RoomStateConditionKind.ROOM_ENEMY_QUOTA_MET
+            }.map { it.name },
+            ProjectRoomStateConditionKind.entries.filter { it.isRoomSelectorKind }.map { it.name },
+        )
+        assertEquals(
+            listOf(ProjectRoomStateConditionKind.ROOM_ENEMY_QUOTA_MET, ProjectRoomStateConditionKind.WRAM_EQUALS),
+            ProjectRoomStateConditionKind.entries.filterNot { it.isRoomSelectorKind },
         )
         assertEquals(
             RoomStateConditionArgumentKind.entries.map { it.name },

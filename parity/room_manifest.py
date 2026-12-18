@@ -598,8 +598,10 @@ def resource_manifest(
             pointer = int(state["scrollPtr"])
             screen_count = int(room["width"]) * int(room["height"])
             if pointer == 0:
-                values = [1] * screen_count
-                mode = "all-blue-sentinel"
+                # $82:EB3D starts at green and writes preset + 1 only on the bottom row.
+                width = int(room["width"])
+                values = [2] * (screen_count - width) + [1] * width
+                mode = "blue-bottom-row-sentinel"
             elif pointer == 1:
                 values = [2] * screen_count
                 mode = "all-green-sentinel"

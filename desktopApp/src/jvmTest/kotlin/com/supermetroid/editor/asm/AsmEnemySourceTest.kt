@@ -197,7 +197,7 @@ class AsmEnemySourceTest {
         assertEquals(3, f.bridge.enemies.view(room.roomId, state).resource!!.population.entries.first().extra2)
     }
 
-    @Test fun `raw missing GFX and zero or overflowing transfers fail instead of inferring pixel aliases`() = runBlocking {
+    @Test fun `raw missing GFX and zero or overflowing transfers fail instead of inferring pixel aliases`() = runBlocking<Unit> {
         val f = fixture(); f.bridge.enemies.migrate(0x91F8, "Test")
         val room = f.project.rooms.getValue("91F8")
         val state = room.states.last().id
@@ -255,7 +255,7 @@ class AsmEnemySourceTest {
         assertEquals(1, Regex("(?m)^macro SmeditEnemies_91F8_Population_").findAll(f.bridge.enemies.sourceText()).count())
     }
 
-    @Test fun `headered allocation claims use body offsets and missing or competing inputs fail closed`() = runBlocking {
+    @Test fun `headered allocation claims use body offsets and missing or competing inputs fail closed`() = runBlocking<Unit> {
         val f = fixture(); f.bridge.enemies.migrate(0x91F8, "Test")
         val room = f.project.rooms.getValue("91F8")
         val inputs = mapOf(room.roomId to AsmEnemySource(f.bridge.enemies.sourceText()).resources(room))

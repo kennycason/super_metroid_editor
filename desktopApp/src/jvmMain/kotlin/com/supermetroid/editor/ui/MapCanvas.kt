@@ -103,7 +103,10 @@ import androidx.compose.ui.input.pointer.pointerHoverIcon
 import java.awt.event.MouseEvent
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -140,6 +143,8 @@ private const val ROOM_MIN_ZOOM = 0.25f
 private const val ROOM_MAX_ZOOM = 4f
 private const val ROOM_ZOOM_EPSILON = 0.0005f
 private val inMemoryRoomZooms = mutableStateMapOf<Int, Float>()
+
+internal val FontSize.roomToolbarHeight: Dp get() = (body.value + 18).dp
 
 data class SamusTrackerState(
     val x: Float,
@@ -805,6 +810,10 @@ internal fun MapCanvas(
                 }
 
                 // ─── Compact toolbar ─────────────────────────────
+                val toolbarFont = LocalEditorTheme.current.fontSize.value
+                val controlHeight = toolbarFont.roomToolbarHeight
+                val toolIcon = (toolbarFont.body.value + 4).dp
+                val actionIcon = toolIcon + 1.dp
                 FlowRow(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -816,16 +825,16 @@ internal fun MapCanvas(
                         FilterChip(
                             selected = !layer2Selected,
                             onClick = { selectRoomLayer(RoomEditLayer.LAYER1) },
-                            label = { Text(TileOverlay.LAYER1.label, fontSize = 11.sp) },
-                            modifier = Modifier.height(28.dp)
+                            label = { Text(TileOverlay.LAYER1.label, fontSize = toolbarFont.tabLabel) },
+                            modifier = Modifier.height(controlHeight)
                         )
                         if (canEditLayer2) {
                             FilterChip(
                                 selected = editingLayer2,
                                 enabled = renderData != null,
                                 onClick = { selectRoomLayer(RoomEditLayer.LAYER2) },
-                                label = { Text(TileOverlay.LAYER2.label, fontSize = 11.sp) },
-                                modifier = Modifier.height(28.dp),
+                                label = { Text(TileOverlay.LAYER2.label, fontSize = toolbarFont.tabLabel) },
+                                modifier = Modifier.height(controlHeight),
                             )
                         }
                         if (hasLibraryBackground) {
@@ -833,8 +842,8 @@ internal fun MapCanvas(
                                 selected = librarySelected,
                                 enabled = renderData != null,
                                 onClick = { selectRoomLayer(RoomEditLayer.LAYER2, library = true) },
-                                label = { Text(if (libraryContext == null) "$LIBRARY_BG_LABEL · View only" else LIBRARY_BG_LABEL, fontSize = 11.sp) },
-                                modifier = Modifier.height(28.dp),
+                                label = { Text(if (libraryContext == null) "$LIBRARY_BG_LABEL · View only" else LIBRARY_BG_LABEL, fontSize = toolbarFont.tabLabel) },
+                                modifier = Modifier.height(controlHeight),
                             )
                         }
                         if (libraryBrush != null && libraryContext != null) {
@@ -842,8 +851,8 @@ internal fun MapCanvas(
                                 selected = librarySelected && libraryBrush.previewRoom,
                                 enabled = librarySelected,
                                 onClick = { libraryBrush.previewRoom = !libraryBrush.previewRoom; mapFocusReq.requestFocus() },
-                                label = { Text("Room preview", fontSize = 11.sp) },
-                                modifier = Modifier.height(28.dp),
+                                label = { Text("Room preview", fontSize = toolbarFont.tabLabel) },
+                                modifier = Modifier.height(controlHeight),
                             )
                             if (libraryContext.sharingStates.size > 1) {
                                 LibraryBackgroundScope(libraryContext, libraryBrush, enabled = editingLibraryLayer2)
@@ -855,8 +864,8 @@ internal fun MapCanvas(
                                         selected = pickerOpen,
                                         enabled = editingLibraryLayer2 && editorState.tileGraphics != null,
                                         onClick = { pickerOpen = true },
-                                        label = { Text("BG tiles ▾", fontSize = 11.sp) },
-                                        modifier = Modifier.height(28.dp),
+                                        label = { Text("BG tiles ▾", fontSize = toolbarFont.tabLabel) },
+                                        modifier = Modifier.height(controlHeight),
                                     )
                                     val graphics = editorState.tileGraphics
                                     if (editingLibraryLayer2 && graphics != null) {
@@ -871,33 +880,33 @@ internal fun MapCanvas(
                                 }
                             }
                         }
-                        Text("│", fontSize = 10.sp, color = MaterialTheme.colorScheme.outlineVariant)
+                        Text("│", fontSize = toolbarFont.detail, color = MaterialTheme.colorScheme.outlineVariant)
                     }
 
                     // Zoom
-                    Text("${(zoomLevel * 100).toInt()}%", fontSize = 10.sp,
-                        modifier = Modifier.width(32.dp).alignByBaseline())
+                    Text("${(zoomLevel * 100).toInt()}%", fontSize = toolbarFont.detail,
+                        modifier = Modifier.widthIn(min = (toolbarFont.detail.value * 3.2f).dp).alignByBaseline())
                     Slider(
                         value = zoomLevel,
                         onValueChange = { zoomState.value = it; mapFocusReq.requestFocus() },
                         valueRange = ROOM_MIN_ZOOM..ROOM_MAX_ZOOM,
                         steps = 14,
-                        modifier = Modifier.width(80.dp).height(28.dp)
+                        modifier = Modifier.width(80.dp).height(controlHeight)
                     )
 
                     // Grid toggle
                     FilterChip(
                         selected = showGrid,
                         onClick = { showGrid = !showGrid; mapFocusReq.requestFocus() },
-                        label = { Text("Grid", fontSize = 9.sp) },
-                        modifier = Modifier.height(28.dp)
+                        label = { Text("Grid", fontSize = toolbarFont.detail) },
+                        modifier = Modifier.height(controlHeight)
                     )
                     // Short Charge Ruler toggle
                     FilterChip(
                         selected = showShortChargeRuler,
                         onClick = { showShortChargeRuler = !showShortChargeRuler; mapFocusReq.requestFocus() },
-                        label = { Text("Ruler", fontSize = 9.sp) },
-                        modifier = Modifier.height(28.dp)
+                        label = { Text("Ruler", fontSize = toolbarFont.detail) },
+                        modifier = Modifier.height(controlHeight)
                     )
                     if (showShortChargeRuler) {
                         StutterSelector(
@@ -910,7 +919,7 @@ internal fun MapCanvas(
                         )
                     }
 
-                    Text("│", fontSize = 10.sp, color = MaterialTheme.colorScheme.outlineVariant)
+                    Text("│", fontSize = toolbarFont.detail, color = MaterialTheme.colorScheme.outlineVariant)
 
                     // Tile Meta multi-select dropdown (trigger: icon like map + label, same color as map square)
                     val firstOverlay = visibleOverlays.firstOrNull()
@@ -920,7 +929,7 @@ internal fun MapCanvas(
                     Box {
                         Surface(
                             modifier = Modifier
-                                .height(28.dp)
+                                .height(controlHeight)
                                 .widthIn(min = 136.dp)
                                 .clickable { tileMetaExpanded = true },
                             shape = MaterialTheme.shapes.small,
@@ -932,16 +941,16 @@ internal fun MapCanvas(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 if (firstOverlay != null) {
-                                    TileMetaIcon(overlay = firstOverlay, sizeDp = 16.dp, borderDp = 2.dp, fontSize = 9.sp)
+                                    TileMetaIcon(overlay = firstOverlay, sizeDp = actionIcon, borderDp = 2.dp, fontSize = toolbarFont.statusBar)
                                 }
                                 Text(
                                     text = if (overlayCount > 0) "Tile Meta ($overlayCount)" else "Tile Meta",
-                                    fontSize = 12.sp,
+                                    fontSize = toolbarFont.body,
                                     color = triggerFg
                                 )
                                 Text(
                                     text = "▼",
-                                    fontSize = 8.sp,
+                                    fontSize = toolbarFont.statusBar,
                                     color = triggerFg.copy(alpha = 0.8f)
                                 )
                             }
@@ -954,7 +963,7 @@ internal fun MapCanvas(
                                 val isOn = overlay in visibleOverlays
                                 DropdownMenuItem(
                                     enabled = !editingLibraryLayer2 || overlay == TileOverlay.LAYER2,
-                                    modifier = Modifier.height(if (overlay == TileOverlay.LAYER3) 42.dp else 32.dp),
+                                    modifier = Modifier.heightIn(min = if (overlay == TileOverlay.LAYER3) 42.dp else controlHeight),
                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
                                     text = {
                                         Row(
@@ -967,18 +976,18 @@ internal fun MapCanvas(
                                                 onCheckedChange = null,
                                                 modifier = Modifier.size(20.dp),
                                             )
-                                            TileMetaIcon(overlay = overlay, sizeDp = 14.dp, borderDp = 2.dp, fontSize = 7.sp)
+                                            TileMetaIcon(overlay = overlay, sizeDp = actionIcon, borderDp = 2.dp, fontSize = toolbarFont.statusBar)
                                             if (overlay == TileOverlay.LAYER3) {
                                                 Column {
-                                                    Text(overlay.label, fontSize = 12.sp)
+                                                    Text(overlay.label, fontSize = toolbarFont.body)
                                                     Text(
                                                         "Liquid, fog, and rain",
-                                                        fontSize = 8.sp,
+                                                        fontSize = toolbarFont.statusBar,
                                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                     )
                                                 }
                                             } else {
-                                                Text(overlay.label, fontSize = 12.sp)
+                                                Text(overlay.label, fontSize = toolbarFont.body)
                                             }
                                         }
                                     },
@@ -996,9 +1005,9 @@ internal fun MapCanvas(
                     }
 
                     if (layoutContext != null) {
-                        Text("│", fontSize = 10.sp, color = MaterialTheme.colorScheme.outlineVariant)
+                        Text("│", fontSize = toolbarFont.detail, color = MaterialTheme.colorScheme.outlineVariant)
                         Surface(
-                            modifier = Modifier.height(28.dp),
+                            modifier = Modifier.height(controlHeight),
                             shape = MaterialTheme.shapes.small,
                             color = MaterialTheme.colorScheme.primary.copy(alpha = 0.10f),
                         ) {
@@ -1008,7 +1017,7 @@ internal fun MapCanvas(
                             ) {
                                 Text(
                                     "State: ${layoutContext.stateName}",
-                                    fontSize = 10.sp,
+                                    fontSize = toolbarFont.detail,
                                     fontWeight = FontWeight.SemiBold,
                                 )
                             }
@@ -1022,7 +1031,7 @@ internal fun MapCanvas(
                             }
                             Surface(
                                 modifier = Modifier
-                                    .height(28.dp)
+                                    .height(controlHeight)
                                     .clickable(enabled = hasLayoutActions && !librarySelected) {
                                         layoutScopeExpanded = true
                                     },
@@ -1034,8 +1043,8 @@ internal fun MapCanvas(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                                 ) {
-                                    Text(layoutLabel, fontSize = 10.sp)
-                                    if (hasLayoutActions) Text("▾", fontSize = 8.sp)
+                                    Text(layoutLabel, fontSize = toolbarFont.detail)
+                                    if (hasLayoutActions) Text("▾", fontSize = toolbarFont.statusBar)
                                 }
                             }
                             DropdownMenu(
@@ -1046,10 +1055,10 @@ internal fun MapCanvas(
                                     DropdownMenuItem(
                                         text = {
                                             Column {
-                                                Text("Make layout unique to this state…", fontSize = 10.sp)
+                                                Text("Make layout unique to this state…", fontSize = toolbarFont.detail)
                                                 Text(
                                                     "Forks the complete layout from ${layoutContext.sharingStateCount} states",
-                                                    fontSize = 8.sp,
+                                                    fontSize = toolbarFont.statusBar,
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 )
                                             }
@@ -1058,25 +1067,25 @@ internal fun MapCanvas(
                                             layoutScopeExpanded = false
                                             showMakeUniqueLayoutDialog = true
                                         },
-                                        modifier = Modifier.height(40.dp),
+                                        modifier = Modifier.heightIn(min = 40.dp),
                                     )
                                 }
                                 Divider()
                                 DropdownMenuItem(
-                                    text = { Text("Copy layout from state…", fontSize = 10.sp) },
+                                    text = { Text("Copy layout from state…", fontSize = toolbarFont.detail) },
                                     onClick = {
                                         layoutScopeExpanded = false
                                         showCopyLayoutDialog = true
                                     },
-                                    modifier = Modifier.height(32.dp),
+                                    modifier = Modifier.heightIn(min = controlHeight),
                                 )
                                 DropdownMenuItem(
-                                    text = { Text("Use another state’s layout…", fontSize = 10.sp) },
+                                    text = { Text("Use another state’s layout…", fontSize = toolbarFont.detail) },
                                     onClick = {
                                         layoutScopeExpanded = false
                                         showShareLayoutDialog = true
                                     },
-                                    modifier = Modifier.height(32.dp),
+                                    modifier = Modifier.heightIn(min = controlHeight),
                                 )
                                 if (layoutContext.hasResourceEdits) {
                                     DropdownMenuItem(
@@ -1084,7 +1093,7 @@ internal fun MapCanvas(
                                             Text(
                                                 if (layoutContext.isShared) "Revert shared layout edits…"
                                                 else "Revert unique layout edits…",
-                                                fontSize = 10.sp,
+                                                fontSize = toolbarFont.detail,
                                             )
                                         },
                                         onClick = {
@@ -1095,7 +1104,7 @@ internal fun MapCanvas(
                                                 LayoutEditScope.THIS_STATE
                                             }
                                         },
-                                        modifier = Modifier.height(32.dp),
+                                        modifier = Modifier.heightIn(min = controlHeight),
                                     )
                                 }
                             }
@@ -1104,29 +1113,29 @@ internal fun MapCanvas(
 
                     // ─── Editor tools ─────────────────────────────
                     if (editorState != null) {
-                        Text("│", fontSize = 10.sp, color = MaterialTheme.colorScheme.outlineVariant)
+                        Text("│", fontSize = toolbarFont.detail, color = MaterialTheme.colorScheme.outlineVariant)
 
                         // Tool selection with icons
                         FilterChip(
                             selected = editorState.activeTool == EditorTool.SELECT,
                             enabled = !viewingLibraryLayer2,
                             onClick = { selectRoomTool(EditorTool.SELECT) },
-                            label = { Icon(Icons.Default.SelectAll, contentDescription = "Select (Q)", modifier = Modifier.size(14.dp)) },
-                            modifier = Modifier.height(28.dp)
+                            label = { Icon(Icons.Default.SelectAll, contentDescription = "Select (Q)", modifier = Modifier.size(toolIcon)) },
+                            modifier = Modifier.height(controlHeight)
                         )
                         FilterChip(
                             selected = editorState.activeTool == EditorTool.PAINT,
                             enabled = !viewingLibraryLayer2,
                             onClick = { selectRoomTool(EditorTool.PAINT) },
-                            label = { Icon(Icons.Default.Brush, contentDescription = "Paint (P)", modifier = Modifier.size(14.dp)) },
-                            modifier = Modifier.height(28.dp)
+                            label = { Icon(Icons.Default.Brush, contentDescription = "Paint (P)", modifier = Modifier.size(toolIcon)) },
+                            modifier = Modifier.height(controlHeight)
                         )
                         FilterChip(
                             selected = editorState.activeTool == EditorTool.FILL,
                             enabled = !viewingLibraryLayer2,
                             onClick = { selectRoomTool(EditorTool.FILL) },
-                            label = { Icon(Icons.Default.FormatColorFill, contentDescription = "Fill (F/G)", modifier = Modifier.size(14.dp)) },
-                            modifier = Modifier.height(28.dp)
+                            label = { Icon(Icons.Default.FormatColorFill, contentDescription = "Fill (F/G)", modifier = Modifier.size(toolIcon)) },
+                            modifier = Modifier.height(controlHeight)
                         )
                         FilterChip(
                             selected = editorState.activeTool == EditorTool.ERASE,
@@ -1134,45 +1143,45 @@ internal fun MapCanvas(
                             onClick = { selectRoomTool(EditorTool.ERASE) },
                             label = {
                                 Icon(Icons.Outlined.Delete, contentDescription = if (editingLibraryLayer2) "Restore tile (E)" else "Erase (E)",
-                                    modifier = Modifier.size(14.dp))
+                                    modifier = Modifier.size(toolIcon))
                             },
-                            modifier = Modifier.height(28.dp)
+                            modifier = Modifier.height(controlHeight)
                         )
                         FilterChip(
                             selected = editorState.activeTool == EditorTool.SAMPLE,
                             enabled = !viewingLibraryLayer2,
                             onClick = { selectRoomTool(EditorTool.SAMPLE) },
-                            label = { Icon(Icons.Default.Colorize, contentDescription = "Sample (I)", modifier = Modifier.size(14.dp)) },
-                            modifier = Modifier.height(28.dp)
+                            label = { Icon(Icons.Default.Colorize, contentDescription = "Sample (I)", modifier = Modifier.size(toolIcon)) },
+                            modifier = Modifier.height(controlHeight)
                         )
 
-                        Text("│", fontSize = 10.sp, color = MaterialTheme.colorScheme.outlineVariant)
+                        Text("│", fontSize = toolbarFont.detail, color = MaterialTheme.colorScheme.outlineVariant)
 
                         // Undo / Redo with icons
                         @Suppress("UNUSED_VARIABLE") val uv = editorState.undoVersion
                         IconButton(
                             onClick = { editorState.undo(); mapFocusReq.requestFocus() },
                             enabled = editorState.undoStack.isNotEmpty(),
-                            modifier = Modifier.size(28.dp)
+                            modifier = Modifier.size(controlHeight)
                         ) {
                             Icon(Icons.Default.Undo, contentDescription = "Undo",
-                                modifier = Modifier.size(16.dp),
+                                modifier = Modifier.size(actionIcon),
                                 tint = if (editorState.undoStack.isNotEmpty()) MaterialTheme.colorScheme.onSurface
                                        else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f))
                         }
                         IconButton(
                             onClick = { editorState.redo(); mapFocusReq.requestFocus() },
                             enabled = editorState.redoStack.isNotEmpty(),
-                            modifier = Modifier.size(28.dp)
+                            modifier = Modifier.size(controlHeight)
                         ) {
                             Icon(Icons.Default.Redo, contentDescription = "Redo",
-                                modifier = Modifier.size(16.dp),
+                                modifier = Modifier.size(actionIcon),
                                 tint = if (editorState.redoStack.isNotEmpty()) MaterialTheme.colorScheme.onSurface
                                        else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f))
                         }
 
 
-                        Text("│", fontSize = 10.sp, color = MaterialTheme.colorScheme.outlineVariant)
+                        Text("│", fontSize = toolbarFont.detail, color = MaterialTheme.colorScheme.outlineVariant)
 
                         // Flip / Rotate buttons
                         val canTransformBrushOrSelection = editingLibraryLayer2 || (!librarySelected &&
@@ -1180,10 +1189,10 @@ internal fun MapCanvas(
                         IconButton(
                             onClick = { transformRoomTiles(RoomTileTransformShortcut.FLIP_HORIZONTAL) },
                             enabled = canTransformBrushOrSelection,
-                            modifier = Modifier.size(28.dp)
+                            modifier = Modifier.size(controlHeight)
                         ) {
                             Icon(Icons.Default.Flip, contentDescription = "Horizontal flip (X)",
-                                modifier = Modifier.size(16.dp),
+                                modifier = Modifier.size(actionIcon),
                                 tint = if (if (editingLibraryLayer2) libraryBrush?.word?.and(0x4000) == 0x4000 else editorState.brush?.hFlip == true)
                                     MaterialTheme.colorScheme.primary
                                        else if (canTransformBrushOrSelection) MaterialTheme.colorScheme.onSurface
@@ -1192,10 +1201,10 @@ internal fun MapCanvas(
                         IconButton(
                             onClick = { transformRoomTiles(RoomTileTransformShortcut.FLIP_VERTICAL) },
                             enabled = canTransformBrushOrSelection,
-                            modifier = Modifier.size(28.dp)
+                            modifier = Modifier.size(controlHeight)
                         ) {
                             Icon(Icons.Default.Flip, contentDescription = "Vertical flip (Y)",
-                                modifier = Modifier.size(16.dp).graphicsLayer(rotationZ = 90f),
+                                modifier = Modifier.size(actionIcon).graphicsLayer(rotationZ = 90f),
                                 tint = if (if (editingLibraryLayer2) libraryBrush?.word?.and(0x8000) == 0x8000 else editorState.brush?.vFlip == true)
                                     MaterialTheme.colorScheme.primary
                                        else if (canTransformBrushOrSelection) MaterialTheme.colorScheme.onSurface
@@ -1204,28 +1213,28 @@ internal fun MapCanvas(
                         IconButton(
                             onClick = { transformRoomTiles(RoomTileTransformShortcut.ROTATE_CLOCKWISE) },
                             enabled = canTransformBrushOrSelection,
-                            modifier = Modifier.size(28.dp)
+                            modifier = Modifier.size(controlHeight)
                         ) {
                             Icon(Icons.Default.RotateRight, contentDescription = "Rotate clockwise (R)",
-                                modifier = Modifier.size(16.dp),
+                                modifier = Modifier.size(actionIcon),
                                 tint = if (canTransformBrushOrSelection) MaterialTheme.colorScheme.onSurface
                                        else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f))
                         }
 
                         // ─── Save Picture ────────────────────────────────
                         if (renderData != null) {
-                            Text("│", fontSize = 10.sp, color = MaterialTheme.colorScheme.outlineVariant)
+                            Text("│", fontSize = toolbarFont.detail, color = MaterialTheme.colorScheme.outlineVariant)
                             val coroutineScopeForSave = rememberCoroutineScope()
                             var exportMenuExpanded by remember { mutableStateOf(false) }
                             Box {
                                 IconButton(
                                     onClick = { exportMenuExpanded = true },
-                                    modifier = Modifier.size(28.dp)
+                                    modifier = Modifier.size(controlHeight)
                                 ) {
                                     Icon(
                                         Icons.Default.SaveAlt,
                                         contentDescription = "Export room",
-                                        modifier = Modifier.size(16.dp),
+                                        modifier = Modifier.size(actionIcon),
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
@@ -1234,7 +1243,7 @@ internal fun MapCanvas(
                                     onDismissRequest = { exportMenuExpanded = false }
                                 ) {
                                     DropdownMenuItem(
-                                        text = { Text("Export as PNG", fontSize = 12.sp) },
+                                        text = { Text("Export as PNG", fontSize = toolbarFont.body) },
                                         onClick = {
                                             exportMenuExpanded = false
                                             coroutineScopeForSave.launch {
@@ -1275,7 +1284,7 @@ internal fun MapCanvas(
                                         }
                                     )
                                     DropdownMenuItem(
-                                        text = { Text("Export as JSON", fontSize = 12.sp) },
+                                        text = { Text("Export as JSON", fontSize = toolbarFont.body) },
                                         onClick = {
                                             exportMenuExpanded = false
                                             if (editorState != null && romParser != null && room != null) {
@@ -1625,13 +1634,21 @@ internal fun MapCanvas(
                             LaunchedEffect(Unit) { mapFocusReq.requestFocus() }
                             val scrollTargetX = editorState?.scrollTargetBlockX ?: -1
                             val scrollTargetY = editorState?.scrollTargetBlockY ?: -1
+                            var locatedBlock by remember(room, editorState?.currentStateId) { mutableStateOf<Pair<Int, Int>?>(null) }
+                            LaunchedEffect(locatedBlock) {
+                                if (locatedBlock != null) {
+                                    kotlinx.coroutines.delay(1800)
+                                    locatedBlock = null
+                                }
+                            }
                             LaunchedEffect(scrollTargetX, scrollTargetY) {
                                 if (scrollTargetX >= 0 && scrollTargetY >= 0 && editorState != null) {
                                     val tilePx = 16f * zoomLevel * density
-                                    val targetPxX = (scrollTargetX * tilePx).toInt()
-                                    val targetPxY = (scrollTargetY * tilePx).toInt()
+                                    val targetPxX = ((scrollTargetX + 0.5f) * tilePx).toInt()
+                                    val targetPxY = ((scrollTargetY + 0.5f) * tilePx).toInt()
                                     hScrollState.scrollTo((targetPxX - canvasViewW / 2).coerceIn(0, hScrollState.maxValue))
                                     vScrollState.scrollTo((targetPxY - canvasViewH / 2).coerceIn(0, vScrollState.maxValue))
+                                    locatedBlock = scrollTargetX to scrollTargetY
                                     editorState.scrollTargetBlockX = -1
                                     editorState.scrollTargetBlockY = -1
                                 }
@@ -2037,24 +2054,30 @@ internal fun MapCanvas(
                                             }
                                         }
                                         if (previewBitmap != null) {
-                                            val tileSize = 16f * zoomLevel
-                                            val offX = hx * tileSize
-                                            val offY = hy * tileSize
-                                            Image(
-                                                bitmap = previewBitmap,
-                                                contentDescription = if (floating != null) "Selection preview" else "Brush preview",
+                                            Canvas(
                                                 modifier = Modifier
-                                                    .offset(x = (offX).dp, y = (offY).dp)
-                                                    .requiredWidth((b.cols * 16 * zoomLevel).dp)
-                                                    .requiredHeight((b.rows * 16 * zoomLevel).dp),
-                                                contentScale = ContentScale.FillBounds
-                                            )
+                                                    .requiredWidth((data.width * zoomLevel).dp)
+                                                    .requiredHeight((data.height * zoomLevel).dp)
+                                                    .semantics {
+                                                        contentDescription = if (floating != null) "Selection preview" else "Brush preview"
+                                                    }
+                                            ) {
+                                                clipRect {
+                                                    drawImage(
+                                                        previewBitmap,
+                                                        dstOffset = IntOffset((hx * size.width / data.blocksWide).roundToInt(), (hy * size.height / data.blocksTall).roundToInt()),
+                                                        dstSize = IntSize((b.cols * size.width / data.blocksWide).roundToInt(), (b.rows * size.height / data.blocksTall).roundToInt()),
+                                                        filterQuality = FilterQuality.None,
+                                                    )
+                                                }
+                                            }
                                         }
                                         if (floating != null) {
                                             Canvas(
                                                 modifier = Modifier
                                                     .requiredWidth((data.width * zoomLevel).dp)
                                                     .requiredHeight((data.height * zoomLevel).dp)
+                                                    .clipToBounds()
                                             ) {
                                                 val tileW = size.width / data.blocksWide
                                                 val tileH = size.height / data.blocksTall
@@ -2194,6 +2217,32 @@ internal fun MapCanvas(
                                                     pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(6f, 4f))
                                                 )
                                             )
+                                        }
+                                    }
+                                    val cameraTriggers = editorState?.let { es ->
+                                        es.project.rooms[es.project.roomKey(es.currentRoomId)]?.cameraTriggers.orEmpty().filter {
+                                            (it.stateId == "*" || it.stateId == es.currentStateId) &&
+                                                (TileOverlay.SCROLL_PLMS in activeOverlays || it.id == es.cameraTriggerFocusId)
+                                        }
+                                    }.orEmpty()
+                                    if (cameraTriggers.isNotEmpty()) Canvas(Modifier.requiredWidth((data.width * zoomLevel).dp)
+                                        .requiredHeight((data.height * zoomLevel).dp)) {
+                                        val tileW = size.width / data.blocksWide
+                                        val tileH = size.height / data.blocksTall
+                                        cameraTriggers.forEach { trigger ->
+                                            val origin = androidx.compose.ui.geometry.Offset(trigger.x * tileW, trigger.y * tileH)
+                                            val area = androidx.compose.ui.geometry.Size(trigger.width * tileW, trigger.height * tileH)
+                                            drawRect(Color(0xFFFFA040).copy(alpha = 0.25f), origin, area)
+                                            drawRect(Color(0xFFFFA040), origin, area, style = androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx()))
+                                        }
+                                    }
+                                    // Keep the user's selection intact when locating an item or inspector tile.
+                                    locatedBlock?.let { (x, y) ->
+                                        Canvas(Modifier.requiredWidth((data.width * zoomLevel).dp).requiredHeight((data.height * zoomLevel).dp)) {
+                                            val tile = androidx.compose.ui.geometry.Size(size.width / data.blocksWide, size.height / data.blocksTall)
+                                            val origin = androidx.compose.ui.geometry.Offset(x * tile.width, y * tile.height)
+                                            drawRect(Color.Black, origin, tile, style = androidx.compose.ui.graphics.drawscope.Stroke(5f))
+                                            drawRect(Color.Yellow, origin, tile, style = androidx.compose.ui.graphics.drawscope.Stroke(2.5f))
                                         }
                                     }
                                     // Live Samus tracker (emulator overlay)

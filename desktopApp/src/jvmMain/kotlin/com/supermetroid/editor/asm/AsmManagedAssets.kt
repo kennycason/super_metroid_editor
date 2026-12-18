@@ -283,7 +283,7 @@ internal object AsmManagedAssets {
             val allocation = try {
                 registry.reserve(request).allocation
             } catch (problem: RomSegmentAllocationException) {
-                error(problem.message + ". Increase project ROM capacity or free/relocate another owner.")
+                throw IllegalStateException(problem.message + ". Increase project ROM capacity or free/relocate another owner.", problem)
             }
             AsmManagedAssetPlacement(record, allocation, bytes)
         }

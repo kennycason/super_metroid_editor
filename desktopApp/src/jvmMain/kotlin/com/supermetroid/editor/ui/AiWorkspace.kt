@@ -34,10 +34,12 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -46,6 +48,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
@@ -88,6 +92,9 @@ import com.supermetroid.editor.ai.StoredAiRoomTileChangePlan
 import com.supermetroid.editor.ai.StoredAiRoomTilesMutationPlan
 import com.supermetroid.editor.ai.StoredAiMusicMutationPlan
 import com.supermetroid.editor.ai.StoredAiMusicInstrumentMutationChange
+import com.supermetroid.editor.api.DraftSelection
+import com.supermetroid.editor.api.RoomDraftAccess
+import com.supermetroid.editor.api.previewStates
 import com.supermetroid.editor.api.SmeditToolRegistry
 import com.supermetroid.editor.api.SmeditToolEffect
 import com.supermetroid.editor.api.SmeditToolResult
@@ -121,6 +128,8 @@ import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -157,7 +166,7 @@ data class AiMutationNotice(
     val title: String? = null,
 ) : AiConversationItem
 
-enum class AiToolActivityStatus { RUNNING, SUCCEEDED, FAILED, AWAITING_APPROVAL, APPLIED, REJECTED, UNDONE, REDONE }
+enum class AiToolActivityStatus { RUNNING, SUCCEEDED, FAILED, AWAITING_APPROVAL, APPLIED, REJECTED, SUPERSEDED, UNDONE, REDONE }
 
 enum class AiMutationAction { APPLYING, REJECTING }
 
@@ -213,6 +222,52 @@ class AiWorkspaceState(
     var promptDraft by mutableStateOf("")
     var pendingMutation by mutableStateOf<SmeditMutationPlan?>(null)
         private set
+    internal val roomDraftAccess = mutationController as? RoomDraftAccess
+    private var pendingRoomInput: RoomRevisionInput? = null
+    internal var revisingRoom by mutableStateOf(false)
+        private set
+    internal var draftSelection by mutableStateOf<DraftSelection?>(null)
+        private set
+    internal val revisingRegions: Boolean
+        get() = draftSelection != null || pendingRoomInput is RoomRevisionInput.Regions
+
+    internal fun requestRoomChanges(planId: String) {
+        if (!interactionInFlight && pendingMutation?.id == planId && pendingRoomInput != null) revisingRoom = true
+    }
+
+    internal fun attachSelection(selection: DraftSelection) {
+        val plan = pendingMutation ?: return
+        if (interactionInFlight || pendingRoomInput == null || plan.id != selection.planId ||
+            selection.stateId !in plan.previewStates) return
+        draftSelection = selection
+        revisingRoom = true
+    }
+
+    internal fun removeSelection() {
+        if (!interactionInFlight) draftSelection = null
+    }
+
+    internal fun cancelRoomChanges() {
+        if (!interactionInFlight) clearRevision()
+    }
+
+    private fun clearRevision() {
+        revisingRoom = false
+        draftSelection = null
+    }
+
+    private fun clearPendingMutation() {
+        pendingMutation = null
+        pendingRoomInput = null
+        clearRevision()
+    }
+
+    private fun showProposal(plan: SmeditMutationPlan, input: RoomRevisionInput) {
+        pendingRoomInput = input.takeIf { roomDraftAccess != null && (plan.roomCreation != null || plan.roomTiles != null) }
+        pendingMutation = plan
+        mutationPlans += AiMutationPlanMessage(plan, AiToolActivityStatus.AWAITING_APPROVAL, nextSequence())
+    }
+
     var mutationActionInFlight by mutableStateOf<AiMutationAction?>(null)
         private set
     val interactionInFlight: Boolean
@@ -351,7 +406,7 @@ class AiWorkspaceState(
     }
 
     private fun clearConversationMemory() {
-        pendingMutation = null
+        clearPendingMutation()
         mutationActionInFlight = null
         previousResponseId = null
         messages.clear()
@@ -1134,24 +1189,39 @@ class AiWorkspaceState(
             errorMessage = "Add a ${selectedProvider.displayName} API key in Settings → AI."
             return
         }
+        val revision = if (revisingRoom) RoomRevisionTurn(
+            requireNotNull(pendingMutation), requireNotNull(roomDraftAccess), requireNotNull(pendingRoomInput), draftSelection,
+        ) else null
         requestInFlight = true
         errorMessage = null
         conversationModelId = modelId
         addChatMessage(AiChatRole.USER, normalized)
         val plansCreatedAfterSequence = nextConversationSequence
         try {
+            val definitions = toolRegistry?.definitions.orEmpty()
             val reply = withTimeout(requestTimeoutMillis) {
                 provider.createResponse(
                     apiKey = credential.value,
                     modelId = modelId,
-                    prompt = normalized,
+                    prompt = revision?.prompt(normalized) ?: normalized,
                     previousResponseId = previousResponseId,
-                    runtimeContext = providerRuntimeContext(plansCreatedAfterSequence),
-                    toolDefinitions = toolRegistry?.definitions.orEmpty(),
+                    runtimeContext = providerRuntimeContext(plansCreatedAfterSequence, revision),
+                    toolDefinitions = revision?.tools(definitions) ?: definitions,
                     executeTool = toolRegistry?.let { registry ->
-                        { call -> executeToolCall(registry, call) }
+                        { call -> executeToolCall(registry, call, revision) }
                     },
                 )
+            }
+            currentCoroutineContext().ensureActive()
+            if (revision != null) {
+                val candidate = revision.candidate
+                if (candidate != null) {
+                    check(requestInFlight && pendingMutation?.id == revision.original.id) { "The original draft is no longer active." }
+                    candidate.publish()
+                    updatePlanStatus(revision.original.id, AiToolActivityStatus.SUPERSEDED)
+                    updateActivity(revision.original.id, AiToolActivityStatus.SUPERSEDED)
+                    showProposal(requireNotNull(candidate.planning.plan), requireNotNull(revision.nextInput))
+                }
             }
             previousResponseId = reply.responseId
             commitAssistantReply(reply.text, plansCreatedAfterSequence)
@@ -1165,13 +1235,18 @@ class AiWorkspaceState(
         } catch (e: Exception) {
             addRequestNotice(e.message ?: "The AI request failed.")
         } finally {
+            if (revision != null && pendingMutation?.id == revision.original.id) {
+                revision.candidate?.planning?.plan?.let { updateActivity(it.id, AiToolActivityStatus.FAILED) }
+                addMutationNotice(revision.original.id, "The previous draft is still available for review. No changes were applied.")
+            }
+            clearRevision()
             requestInFlight = false
         }
     }
 
     fun requestCancelled() {
         if (!requestInFlight) return
-        requestInFlight = false
+        // Keep the composer locked until the cancelled job has discarded any revision candidate.
         addRequestNotice("The request was cancelled. No unapproved project changes were applied.", isError = false)
     }
 
@@ -1183,7 +1258,8 @@ class AiWorkspaceState(
         "it must not block a new mutation tool call. A mutation tool successfully called during this request may " +
         "create a new pending plan."
 
-    private fun providerRuntimeContext(currentUserSequence: Long): String {
+    private fun providerRuntimeContext(currentUserSequence: Long, revision: RoomRevisionTurn?): String {
+        val context = revision?.context() ?: approvalRuntimeContext()
         val lastAssistantSequence = messages.asSequence()
             .filter { it.role == AiChatRole.ASSISTANT }
             .maxOfOrNull(AiChatMessage::sequence)
@@ -1196,9 +1272,9 @@ class AiWorkspaceState(
             }
             .toList()
             .takeLast(3)
-        if (failedTurnPrompts.isEmpty()) return approvalRuntimeContext()
+        if (failedTurnPrompts.isEmpty()) return context
         return buildString {
-            append(approvalRuntimeContext())
+            append(context)
             append("\n\nLocal user request(s) after the last successful provider response are included below because " +
                 "their provider turns failed or timed out. The current prompt may refer to them:\n")
             failedTurnPrompts.forEach { prompt ->
@@ -1258,20 +1334,20 @@ class AiWorkspaceState(
     private fun abandonPendingPlan(message: String) {
         val plan = pendingMutation ?: return
         runCatching { mutationController?.reject(plan.id) }
-        pendingMutation = null
+        clearPendingMutation()
         updatePlanStatus(plan.id, AiToolActivityStatus.REJECTED)
         updateActivity(plan.id, AiToolActivityStatus.REJECTED)
         addMutationNotice(plan.id, message)
     }
 
-    suspend fun approvePendingMutation() {
-        if (mutationActionInFlight != null) return
-        val plan = pendingMutation ?: return
+    suspend fun approvePendingMutation(planId: String? = pendingMutation?.id) {
+        if (interactionInFlight) return
+        val plan = pendingMutation?.takeIf { it.id == planId } ?: return
         mutationActionInFlight = AiMutationAction.APPLYING
         try {
             delay(MUTATION_ACTION_FEEDBACK_DELAY_MS)
             val transition = requireNotNull(mutationController) { "SMEDIT mutation approval is unavailable." }.approve(plan.id)
-            pendingMutation = null
+            clearPendingMutation()
             updatePlanStatus(plan.id, AiToolActivityStatus.APPLIED)
             addMutationNotice(plan.id, transition.summary)
             updateActivity(plan.id, AiToolActivityStatus.APPLIED)
@@ -1285,14 +1361,14 @@ class AiWorkspaceState(
         }
     }
 
-    suspend fun rejectPendingMutation() {
-        if (mutationActionInFlight != null) return
-        val plan = pendingMutation ?: return
+    suspend fun rejectPendingMutation(planId: String? = pendingMutation?.id) {
+        if (interactionInFlight) return
+        val plan = pendingMutation?.takeIf { it.id == planId } ?: return
         mutationActionInFlight = AiMutationAction.REJECTING
         try {
             delay(MUTATION_ACTION_FEEDBACK_DELAY_MS)
             requireNotNull(mutationController) { "SMEDIT mutation approval is unavailable." }.reject(plan.id)
-            pendingMutation = null
+            clearPendingMutation()
             updatePlanStatus(plan.id, AiToolActivityStatus.REJECTED)
             addMutationNotice(plan.id, "Rejected ${plan.title.lowercase()}. No project data changed.")
             updateActivity(plan.id, AiToolActivityStatus.REJECTED)
@@ -1375,7 +1451,14 @@ class AiWorkspaceState(
         if (index >= 0) toolActivity[index] = toolActivity[index].copy(status = status)
     }
 
-    internal fun executeToolCall(registry: SmeditToolRegistry, call: AiToolCall): SmeditToolResult {
+    internal fun executeToolCall(registry: SmeditToolRegistry, call: AiToolCall): SmeditToolResult =
+        executeToolCall(registry, call, null)
+
+    private fun executeToolCall(
+        registry: SmeditToolRegistry,
+        call: AiToolCall,
+        revision: RoomRevisionTurn?,
+    ): SmeditToolResult {
         val activity = AiToolActivity(
             callId = call.callId,
             name = call.name,
@@ -1384,6 +1467,8 @@ class AiWorkspaceState(
         )
         toolActivity += activity
         var plan: SmeditMutationPlan? = null
+        val isMutation = registry.definition(call.name)?.effect == SmeditToolEffect.MUTATION ||
+            (revision != null && call.name == SmeditToolRegistry.EDIT_DRAFT_REGIONS)
         val result = call.argumentError?.let { problem ->
             SmeditToolResult(
                 output = buildJsonObject {
@@ -1395,7 +1480,7 @@ class AiWorkspaceState(
                 },
                 isError = true,
             )
-        } ?: if (registry.definition(call.name)?.effect == SmeditToolEffect.MUTATION) {
+        } ?: if (isMutation) {
             val controller = mutationController
             if (controller == null) {
                 SmeditToolResult(
@@ -1409,18 +1494,13 @@ class AiWorkspaceState(
                     isError = true,
                 )
             } else {
-                controller.plan(call.name, call.arguments).also { planning ->
-                    plan = planning.plan
-                    if (planning.plan != null) {
-                        pendingMutation = planning.plan
-                        mutationPlans += AiMutationPlanMessage(
-                            plan = planning.plan,
-                            status = AiToolActivityStatus.AWAITING_APPROVAL,
-                            sequence = nextSequence(),
-                        )
-                        persistConversation()
-                    }
-                }.result
+                val planning = revision?.stage(call) ?: controller.plan(call.name, call.arguments)
+                plan = planning.plan
+                if (revision == null && planning.plan != null) {
+                    showProposal(planning.plan, RoomRevisionInput.Full(call.arguments))
+                    persistConversation()
+                }
+                planning.result
             }
         } else registry.execute(call.name, call.arguments)
         val index = toolActivity.indexOfFirst { it.callId == call.callId }
@@ -1435,7 +1515,7 @@ class AiWorkspaceState(
                 planId = plan?.id,
             )
         }
-        if (result.isError && registry.definition(call.name)?.effect == SmeditToolEffect.MUTATION) {
+        if (result.isError && isMutation) {
             val error = result.output["error"] as? JsonObject
             val code = (error?.get("code") as? JsonPrimitive)?.contentOrNull
             val message = (error?.get("message") as? JsonPrimitive)?.contentOrNull
@@ -1445,7 +1525,7 @@ class AiWorkspaceState(
                 text = if (code.isNullOrBlank()) message else "$message (error: $code)",
                 isError = true,
                 title = "SMEDIT rejected ${call.name}",
-            deduplicateConsecutive = true,
+                deduplicateConsecutive = true,
             )
         }
         return result
@@ -1782,8 +1862,8 @@ fun AiWorkspaceCanvas(
                             is AiMutationPlanMessage -> AiMutationApprovalCard(
                                 state = state,
                                 message = item,
-                                onApprove = { actionScope.launch { state.approvePendingMutation() } },
-                                onReject = { actionScope.launch { state.rejectPendingMutation() } },
+                                onApprove = { actionScope.launch { state.approvePendingMutation(item.plan.id) } },
+                                onReject = { actionScope.launch { state.rejectPendingMutation(item.plan.id) } },
                                 smartLinkRoomIds = smartLinkRoomIds,
                                 asmSmartLinksEnabled = asmSmartLinksEnabled,
                                 onSmartLink = onSmartLink,
@@ -1807,6 +1887,31 @@ fun AiWorkspaceCanvas(
                 }
             }
         }
+        val composerFocus = remember { FocusRequester() }
+        LaunchedEffect(state.revisingRoom, state.draftSelection) {
+            if (state.revisingRoom) composerFocus.requestFocus()
+        }
+        if (state.revisingRoom) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                val action = if (state.revisingRegions) "Revising tiles" else "Revising"
+                Text("$action · ${state.pendingMutation?.title}", Modifier.weight(1f),
+                    fontSize = fs.detail, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (!state.requestInFlight) {
+                    TextButton(onClick = state::cancelRoomChanges) { Text("Cancel revision", fontSize = fs.detail) }
+                }
+            }
+            state.draftSelection?.let { selection ->
+                Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = AI_CONTROL_SHAPE) {
+                    Row(Modifier.fillMaxWidth().padding(start = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        val scope = if (state.pendingMutation?.roomTiles?.stateScope == "all_states") " · Edits all states" else ""
+                        Text(selection.label + scope, Modifier.weight(1f), fontSize = fs.detail)
+                        TextButton(onClick = state::removeSelection, enabled = !state.interactionInFlight) {
+                            Text("Remove", fontSize = fs.detail)
+                        }
+                    }
+                }
+            }
+        }
         Row(
             modifier = Modifier.fillMaxWidth().heightIn(min = 96.dp).testTag("ai-composer"),
             verticalAlignment = Alignment.CenterVertically,
@@ -1815,9 +1920,9 @@ fun AiWorkspaceCanvas(
             OutlinedTextField(
                 value = state.promptDraft,
                 onValueChange = { state.promptDraft = it },
-                modifier = Modifier.weight(1f).heightIn(min = 96.dp, max = 240.dp).testTag("ai-prompt"),
+                modifier = Modifier.weight(1f).heightIn(min = 96.dp, max = 240.dp).focusRequester(composerFocus).testTag("ai-prompt"),
                 textStyle = LocalTextStyle.current.copy(fontSize = fs.body),
-                placeholder = { Text("Ask SMEDIT AI…", fontSize = fs.body) },
+                placeholder = { Text(if (state.revisingRoom) "Describe the changes you want…" else "Ask SMEDIT AI…", fontSize = fs.body) },
                 enabled = !state.interactionInFlight,
                 minLines = 3,
                 maxLines = 10,
@@ -1840,7 +1945,7 @@ fun AiWorkspaceCanvas(
                     },
                     enabled = state.promptDraft.isNotBlank() && state.selectedModelId != null && !state.interactionInFlight,
                     shape = AI_CONTROL_SHAPE,
-                ) { Text("Send", fontSize = fs.body) }
+                ) { Text(if (state.revisingRoom) "Revise draft" else "Send", fontSize = fs.body) }
             }
         }
         }
@@ -2033,6 +2138,7 @@ private fun AiMutationApprovalCard(
             AiToolActivityStatus.AWAITING_APPROVAL -> "Approval required"
             AiToolActivityStatus.APPLIED -> "Approved plan"
             AiToolActivityStatus.REJECTED -> "Rejected plan"
+            AiToolActivityStatus.SUPERSEDED -> "Replaced draft"
             AiToolActivityStatus.UNDONE -> "Undone plan"
             AiToolActivityStatus.REDONE -> "Redone plan"
             AiToolActivityStatus.RUNNING -> "Preparing plan"
@@ -2053,6 +2159,7 @@ private fun AiMutationApprovalCard(
                 onSmartLink,
                 fontSize = fs.body,
             )
+            if (message.status == AiToolActivityStatus.SUPERSEDED) return@Column
             when (plan.kind) {
                 SmeditMutationPlanKind.ASM_MODULE -> plan.asmModule?.let { module ->
                     module.sourceId?.let { source ->
@@ -2543,23 +2650,33 @@ private fun AiMutationApprovalCard(
                 }
             }
             plan.warnings.forEach { warning ->
+                // For layout tools these rows describe region operations and their scope.
+                val layoutDetails = plan.roomTiles != null || plan.roomCreation != null
                 AiSmartText(
-                    "Warning: $warning",
+                    if (layoutDetails) warning else "Warning: $warning",
                     smartLinkRoomIds,
                     asmSmartLinksEnabled,
                     onSmartLink,
                     fontSize = fs.detail,
-                    color = MaterialTheme.colorScheme.error,
+                    color = if (layoutDetails) LocalContentColor.current else MaterialTheme.colorScheme.error,
                 )
             }
             if (awaitingApproval) {
+                val access = state.roomDraftAccess
+                if (access != null && plan.previewStates.isNotEmpty()) {
+                    DisableSelection {
+                        key(plan.id) {
+                            AiRoomPreview(plan, access, !state.interactionInFlight, state::attachSelection)
+                        }
+                    }
+                }
                 Text(
-                    "Approve applies this frozen plan atomically. Newer overlapping edits block approval.",
+                    "Approve applies this plan in one step. Newer overlapping edits block approval.",
                     fontSize = fs.detail,
                     color = MaterialTheme.colorScheme.onPrimaryContainer,
                 )
                 DisableSelection {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
                             onClick = onApprove,
                             enabled = !state.requestInFlight && mutationAction == null,
@@ -2570,6 +2687,13 @@ private fun AiMutationApprovalCard(
                                 Spacer(Modifier.size(6.dp))
                             }
                             Text(if (mutationAction == AiMutationAction.APPLYING) "Applying…" else "Approve", fontSize = fs.body)
+                        }
+                        if (access != null && (plan.roomCreation != null || plan.roomTiles != null)) {
+                            OutlinedButton(
+                                onClick = { state.requestRoomChanges(plan.id) },
+                                enabled = !state.interactionInFlight && !state.revisingRoom,
+                                shape = AI_CONTROL_SHAPE,
+                            ) { Text("Revise", fontSize = fs.body) }
                         }
                         OutlinedButton(
                             onClick = onReject,

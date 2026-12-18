@@ -44,6 +44,7 @@ class AsmPreparedBuildDiskCacheTest {
             generatedRoomClaims = listOf(AsmGeneratedRoomClaim("room", "Room", 12, byteArrayOf(12, 13))),
             generatedRoomIds = setOf("91F8"),
             generatedNewRoomIds = mapOf("new-room" to 0xE00000),
+            generatedStateOrder = mapOf(0x91F8 to listOf("state-2", "state-1")),
             generatedRoomSource = "; generated\n",
             generatedPatchClaims = listOf(AsmGeneratedPatchClaim("patch", "Patch", 16, byteArrayOf(16))),
             preassembledAssetWrites = listOf(
@@ -82,6 +83,7 @@ class AsmPreparedBuildDiskCacheTest {
         assertArrayEquals(base.romBytes, loaded.romBytes)
         assertEquals(base.sourceOwnedRanges, loaded.sourceOwnedRanges)
         assertEquals(base.generatedRoomIds, loaded.generatedRoomIds)
+        assertEquals(base.generatedStateOrder, loaded.generatedStateOrder)
         assertEquals(base.preassembledAssetWrites, loaded.preassembledAssetWrites)
         assertEquals(base.segmentPlacements, loaded.segmentPlacements)
         assertEquals(base.patchDataLocations, loaded.patchDataLocations)

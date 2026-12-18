@@ -74,6 +74,11 @@ import com.supermetroid.editor.asm.SAVED_ASM_MODULE_PREFIX
 import com.supermetroid.editor.asm.AsmModuleSource
 import com.supermetroid.editor.asm.AsmWorkspaceState
 import com.supermetroid.editor.asm.normalizeProjectModuleName
+import com.supermetroid.editor.ui.suggestRoomPosition
+import com.supermetroid.editor.ui.resolveRoomDoors
+import com.supermetroid.editor.ui.AiRoomDraft
+import com.supermetroid.editor.ui.DraftLayout
+import com.supermetroid.editor.ui.draftLayout
 import com.supermetroid.editor.ui.EditorState
 import com.supermetroid.editor.ui.NewRoomCreationRequest
 import com.supermetroid.editor.ui.AiPaletteMutation
@@ -418,7 +423,7 @@ internal class DesktopSmeditMutationController(
     private val workspaceRebuilt: (RomParser) -> Unit = {},
     private val asmWorkspaceState: AsmWorkspaceState? = null,
     private val parser: () -> RomParser? = { editorState.roomSourceParser },
-) : SmeditMutationController {
+) : SmeditMutationController, RoomDraftAccess {
     private sealed interface PendingPlan {
         val presentation: SmeditMutationPlan
         val projectId: String
@@ -522,6 +527,7 @@ internal class DesktopSmeditMutationController(
         val after: SmEditProject,
         val sourceRomDigest: String,
         val workspaceRevisionDigest: String?,
+        val donors: List<RegionStamp>,
     ) : PendingPlan
 
     private data class AppliedRoomCreationAction(
@@ -670,7 +676,9 @@ internal class DesktopSmeditMutationController(
         override val projectId: String,
         val before: RoomModelSnapshot,
         val after: RoomModelSnapshot,
-        val sourceRomDigest: String? = null,
+        val sourceRomDigest: String,
+        val donors: List<RegionStamp> = emptyList(),
+        val background: RegionBackground? = null,
     ) : PendingPlan
 
     private data class AppliedRoomContentAction(
@@ -1784,7 +1792,11 @@ internal class DesktopSmeditMutationController(
         )
     }
 
-    private fun planRoomCreation(operation: String, arguments: JsonObject): SmeditMutationPlanningResult {
+    private fun planRoomCreation(
+        operation: String,
+        arguments: JsonObject,
+        stage: (PendingPlan) -> Unit = { pending = it },
+    ): SmeditMutationPlanningResult {
         require(operation == "blank" || operation == "clone")
         val toolName = if (operation == "clone") CLONE_ROOM else CREATE_ROOM
         val summary = workspace.workspaceSummary()
@@ -1797,9 +1809,14 @@ internal class DesktopSmeditMutationController(
             ?: return failure("invalid_arguments", "name is required and cannot be blank.")
         val area = arguments.intIn("area", 0, 6)
             ?: return failure("invalid_arguments", "area must be an integer from 0 (Crateria) through 6 (Ceres).")
-        val mapX = arguments.intIn("map_x", 0, MinimapData.MAP_WIDTH - 1)
+        val automatic = operation == "blank" && "map_x" !in arguments && "map_y" !in arguments
+        val position = if (!automatic) null else runCatching {
+            editorState.suggestRoomPosition(currentParser, area, requireNotNull(arguments.intIn("width", 1, 16)),
+                requireNotNull(arguments.intIn("height", 1, 16)))
+        }.getOrNull() ?: return failure("placement_unavailable", "No empty footprint found. Check the dimensions and area.")
+        val mapX = position?.first ?: arguments.intIn("map_x", 0, MinimapData.MAP_WIDTH - 1)
             ?: return failure("invalid_arguments", "map_x must be an integer from 0 through ${MinimapData.MAP_WIDTH - 1}.")
-        val mapY = arguments.intIn("map_y", 0, MinimapData.ROOM_MAP_HEIGHT - 1)
+        val mapY = position?.second ?: arguments.intIn("map_y", 0, MinimapData.ROOM_MAP_HEIGHT - 1)
             ?: return failure("invalid_arguments", "map_y must be an integer from 0 through ${MinimapData.ROOM_MAP_HEIGHT - 1}.")
         val copyDoors = if (operation == "clone") {
             arguments.optionalBoolean("copy_doors")
@@ -1859,7 +1876,12 @@ internal class DesktopSmeditMutationController(
         }
         val detached = EditorState().also { it.installDetachedAiPlanningProject(snapshotProject(before)) }
         val created: ProjectNewRoom
+        val regions: RoomTileRegions?
         try {
+            regions = arguments["regions"]?.let {
+                require(operation == "blank") { "Only create_room accepts layout regions." }
+                RoomTileRegions(editorState, currentParser, it, width * 16, height * 16)
+            }
             if (sourceRoomId != null) {
                 val runtime = workspace.roomRuntime(sourceRoomId)
                 created = if (runtime != null) {
@@ -1888,19 +1910,34 @@ internal class DesktopSmeditMutationController(
                         currentParser,
                     )
                 }
-            } else created = detached.createNewRoom(
-                NewRoomCreationRequest(name, false, false, area, mapX, mapY, width, height, tileset),
-                currentParser,
-            )
+            } else {
+                val bg = arguments["library_background"]?.let { editorState.regionBackground(currentParser, it) }
+                require(bg == null || bg.tileset == tileset) { "Match the donor tileset ${bg?.tileset} for this library background." }
+                val blank = detached.createNewRoom(
+                    NewRoomCreationRequest(name, false, false, area, mapX, mapY, width, height, tileset,
+                        includeEmbeddedLayer2 = bg == null, libraryBackgroundPointer = bg?.pointer, libraryBackgroundMotion = bg?.motion),
+                    currentParser,
+                )
+                created = if (regions == null) blank else {
+                    val data = regions.render(Base64.getDecoder().decode(blank.initialState.levelDataBase64))
+                    val seed = blank.initialState.copy(levelDataBase64 = Base64.getEncoder().encodeToString(data))
+                    blank.copy(initialState = seed).also { detached.project.newRooms[detached.project.newRooms.lastIndex] = it }
+                }
+            }
         } catch (problem: Exception) {
             return failure("room_creation_plan_failed", problem.message ?: "The room could not be safely staged.")
         }
         val after = snapshotProject(detached.project)
         val behavior = if (operation == "blank") {
-            listOf(
-                "Creates an empty Layer 1/BTS/embedded Layer 2 layout, blue initial scroll cells, default None FX, and no objects, enemies, doors, or save station.",
-                "Adds automatic vanilla pause-map outline tiles inside the requested empty footprint.",
-            )
+            buildList {
+                add(if (regions == null) "Starts with an empty editable room layout."
+                    else "Creates an editable layout from these regions in order. Block indices use the destination tileset.")
+                if (automatic) add("Suggested empty position ($mapX, $mapY).")
+                arguments["library_background"]?.let { add("Uses the library background and motion from $it.") }
+                if (regions != null) addAll(regions.summary)
+                add("Blue initial scroll cells, default None FX, and no objects, enemies, doors, or save station.")
+                add("Adds automatic vanilla pause-map outline tiles inside the requested empty footprint.")
+            }
         } else {
             buildList {
                 add("Copies only source state '$sourceStateId' into the new room's single default state; it does not copy the source room's state graph.")
@@ -1949,14 +1986,15 @@ internal class DesktopSmeditMutationController(
                 "Live ASM source changed while the room plan was being staged. Reinspect the source room and try again.",
             )
         }
-        pending = RoomCreationPlan(
+        stage(RoomCreationPlan(
             presentation = presentation,
             projectId = project.projectId,
             before = before,
             after = after,
             sourceRomDigest = romDigest(currentParser),
             workspaceRevisionDigest = sourceWorkspaceRevision,
-        )
+            donors = regions?.sources.orEmpty(),
+        ))
         return SmeditMutationPlanningResult(
             SmeditToolResult(buildJsonObject {
                 put("ok", true)
@@ -1990,6 +2028,9 @@ internal class DesktopSmeditMutationController(
         mapY: Int,
         copyDoors: Boolean,
     ): ProjectNewRoom {
+        require(!copyDoors || runtime.doors.none { it.camera?.setup?.mode?.let { mode -> mode != com.supermetroid.editor.data.CameraMode.PRESERVE } == true }) {
+            "Camera-managed outgoing connections depend on their destination project. Choose Keep existing camera behavior before copying those doors, or clone with copy_doors=false."
+        }
         val errors = runtime.problems.filter { it.severity.equals("error", ignoreCase = true) }
         require(errors.isEmpty()) {
             "Clone blocked by ${errors.first().category}: ${errors.first().message}"
@@ -2054,6 +2095,15 @@ internal class DesktopSmeditMutationController(
                 },
                 greyDoorUnlock = objectEntry.greyDoorUnlock,
             )
+        }.toMutableList()
+        val camera = detached.project.rooms[detached.project.roomKey(sourceRoomId)]
+        val occupied = plms.mapTo(mutableSetOf()) { it.x to it.y }
+        camera?.cameraTriggers.orEmpty().filter { it.stateId == "*" || it.stateId == sourceStateId }.forEach { trigger ->
+            val preset = requireNotNull(camera?.cameraPresets?.singleOrNull { it.id == trigger.presetId }) { "Repair the camera trigger's preset before cloning this state." }
+            val entries = com.supermetroid.editor.rom.cameraTriggerEntries(trigger, preset, runtime.widthScreens, runtime.heightScreens, 0)
+            require(entries.all { occupied.add(it.x to it.y) }) { "The camera trigger overlaps another object. Move its activation area before cloning this state." }
+            scrollCommands[plms.size] = preset.values.mapIndexed { index, value -> ScrollCommand(index, value) }
+            plms.addAll(entries.map { ProjectPlmEntry(it.id, it.x, it.y, it.param) })
         }
         val enemies = sourceRuntime.enemies.sortedBy(SmeditPlacedEnemy::index).map { enemy ->
             ProjectEnemyEntry(
@@ -4235,6 +4285,9 @@ internal class DesktopSmeditMutationController(
         if (current.arrivalLabel != null && entryCode != current.entryCode) {
             return failure("managed_arrival_immutable", "Door ${doorIndex + 1} uses symbolic arrival '${current.arrivalLabel}'. Edit that ASM binding instead of replacing its numeric entry code.")
         }
+        if (entryCode != current.entryCode && current.camera?.setup?.mode?.let { it != com.supermetroid.editor.data.CameraMode.PRESERVE } == true) {
+            return failure("camera_owned_arrival", "This connection generates its arrival camera at build time. Choose Keep existing behavior in the editor before assigning custom arrival ASM.")
+        }
         val sourceRoom = workspace.room(roomId)
             ?: return failure("room_not_found", "No readable source room exists at ${formatRoomId(roomId)}.")
         val destinationRoom = workspace.room(destinationId)
@@ -4319,10 +4372,14 @@ internal class DesktopSmeditMutationController(
             val nativeHeader = currentParser.readRoomHeader(roomId)
                 ?: return failure("room_not_found", "No readable room exists at ${formatRoomId(roomId)}.")
             val native = currentParser.parseDoorList(nativeHeader.doorOut).getOrNull(doorIndex)
-                ?: return failure("door_not_found", "Door index $doorIndex is no longer present in the source ROM.")
             val staged = snapshotRoomForResize(project.rooms[key] ?: RoomEdits(roomId))
+            val appended = staged.doorChanges.singleOrNull { it.doorIndex == doorIndex && it.added }
+            if (native == null && (appended == null || current.doorDefPointer != 0)) {
+                return failure("door_not_found", "Door index $doorIndex is no longer present in the room.")
+            }
             staged.doorChanges.removeAll { it.doorIndex == doorIndex }
-            if (afterEntry.copy(doorDefPtr = native.doorDefPtr) != native) staged.doorChanges += change
+            if (native == null) staged.doorChanges += change.copy(added = true)
+            else if (afterEntry.copy(doorDefPtr = native.doorDefPtr) != native) staged.doorChanges += change
             modelBefore = RoomModelSnapshot(roomId, project.rooms[key]?.let(::snapshotRoomForResize))
             modelAfter = RoomModelSnapshot(roomId, staged)
             sourceBefore = null
@@ -4373,24 +4430,12 @@ internal class DesktopSmeditMutationController(
         )
     }
 
-    private data class RequestedRoomTileEdit(
-        val x: Int,
-        val y: Int,
-        val layer: Int,
-        val blockWord: Int?,
-        val metatileId: Int?,
-        val blockType: Int?,
-        val bts: Int?,
-        val hFlip: Boolean?,
-        val vFlip: Boolean?,
-    )
-
-    private data class ParsedRoomTileEdits(
-        val edits: List<RequestedRoomTileEdit> = emptyList(),
-        val error: String? = null,
-    )
-
-    private fun planRoomTiles(arguments: JsonObject): SmeditMutationPlanningResult {
+    private fun planRoomTiles(
+        arguments: JsonObject,
+        prior: RoomContentPlan? = null,
+        selected: SelectedBlocks? = null,
+        stage: (PendingPlan) -> Unit = { pending = it },
+    ): SmeditMutationPlanningResult {
         val rawRoomId = arguments.string("room_id")
             ?: return failure("invalid_arguments", "room_id is required.")
         val roomId = parseRoomId(rawRoomId)
@@ -4407,9 +4452,13 @@ internal class DesktopSmeditMutationController(
         if (scope == "all_states" && requestedStateId != null) {
             return failure("invalid_arguments", "state_id must be omitted for all_states.")
         }
-        val parsedEdits = parseRoomTileEdits(arguments)
+        if ((arguments.keys - setOf("room_id", "state_scope", "state_id", "tile_edits", "regions", "library_background")).isNotEmpty())
+            return failure("invalid_arguments", "Unexpected room tile fields. Put region arguments inside regions.")
+        val library = arguments["library_background"]
+        if (listOf("regions", "tile_edits", "library_background").count { it in arguments } != 1)
+            return failure("invalid_arguments", "Choose one of regions, tile_edits or library_background.")
+        val parsedEdits = if ("tile_edits" in arguments) parseRoomTileEdits(arguments) else ParsedRoomTileEdits()
         parsedEdits.error?.let { return failure("invalid_arguments", it) }
-        val requestedEdits = parsedEdits.edits
         val currentParser = parser()
             ?: return failure("workspace_unavailable", "Open a project or editable ROM before changing room tiles.")
         val summary = workspace.workspaceSummary()
@@ -4440,8 +4489,17 @@ internal class DesktopSmeditMutationController(
         }
         if (targets.isEmpty()) return failure("state_not_found", "State '$requestedStateId' does not exist in ${formatRoomId(roomId)}.")
 
+        val background = try {
+            library?.let {
+                editorState.requireIdleRoomCanvas(roomId)
+                editorState.regionBackground(currentParser, it)
+            }
+        } catch (problem: Exception) {
+            return failure("invalid_background", problem.message ?: "Could not read the background.")
+        }
         val forkedStateIds = mutableListOf<String>()
-        if (scope == "single_state") {
+        var undoFork: (() -> Unit)? = null
+        if (scope == "single_state" && background == null) {
             val state = targets.single()
             val oldResource = state.resources.level
             if (staged.states.count { it.resources.level == oldResource } > 1) {
@@ -4449,19 +4507,78 @@ internal class DesktopSmeditMutationController(
                 staged.levelResourceOperations[oldResource]?.let { operations ->
                     staged.levelResourceOperations[newResource] = operations.toMutableList()
                 }
+                staged.embeddedLayer2Overrides[oldResource]?.let { staged.embeddedLayer2Overrides[newResource] = it }
+                val previousLinks = state.resources
+                val wasLinked = state.levelResourceChanged
                 state.resources = state.resources.copy(level = newResource)
                 state.levelResourceChanged = false
                 forkedStateIds += state.id
+                undoFork = {
+                    state.resources = previousLinks
+                    state.levelResourceChanged = wasLinked
+                    staged.levelResourceOperations.remove(newResource)
+                    staged.embeddedLayer2Overrides.remove(newResource)
+                    forkedStateIds.clear()
+                }
             }
         }
 
         val widthBlocks = roomDetails.widthScreens * 16
         val heightBlocks = roomDetails.heightScreens * 16
         val affectedStates = mutableSetOf<String>()
+        val regions = try {
+            arguments["regions"]?.let {
+                editorState.requireIdleRoomCanvas(roomId)
+                RoomTileRegions(editorState, currentParser, it, widthBlocks, heightBlocks, selected)
+            }
+        } catch (error: Exception) {
+            return failure("invalid_region", error.message ?: "Invalid tile region.")
+        }
         val changePreview = mutableListOf<SmeditRoomTileChangePlan>()
         var changedBlockCount = 0
-        for ((resourceId, resourceStates) in targets.groupBy { it.resources.level }) {
+        val backgroundChanges = mutableListOf<String>()
+        val previous = prior?.let { requireNotNull(it.after.room) }
+        var changedDraft = false
+        if (prior?.background != null) {
+            // The original library choice is independent of any embedded-plane writes.
+            for (state in targets) {
+                val pointer = requireNotNull(previous).states.single { it.id == state.id }.libraryBackgroundPointer
+                if (state.libraryBackgroundPointer != pointer) {
+                    state.libraryBackgroundPointer = pointer
+                    state.reskinBackgroundPointer = null
+                    affectedStates += state.id
+                }
+            }
+        }
+        if (background != null) {
+            for (state in targets) {
+                val details = roomDetails.states.singleOrNull { it.id == state.id }
+                    ?: return failure("state_unreadable", "Inspect the selected state again.")
+                if (state.libraryBackgroundEdits != null)
+                    return failure("custom_background", "Use the background editor to review the existing custom edits.")
+                if (details.tileset != background.tileset)
+                    return failure("tileset_mismatch", "Match donor tileset ${background.tileset} before reusing its background.")
+                val old = details.backgroundPointer ?: return failure("state_unreadable", "Missing background pointer.")
+                if (old == background.pointer) continue
+                state.libraryBackgroundPointer = background.pointer
+                state.reskinBackgroundPointer = null
+                affectedStates += state.id
+                backgroundChanges += "${state.id} · ${formatWord(old)} → ${formatWord(background.pointer)}"
+            }
+        }
+        // Legacy per-state operations replay last. Edit those states independently to keep that order.
+        val individual = if (regions == null) emptySet() else targets.filter { state ->
+            state.operations.any { it.edits.isNotEmpty() }
+        }.mapTo(hashSetOf()) { it.resources.level }
+        val layouts = if (background != null) emptyList() else targets.groupBy { state ->
+            state.resources.level to state.id.takeIf { state.resources.level in individual }
+        }.values
+        if (regions != null && regions.writes * layouts.size > 65536)
+            return failure("invalid_region", "Split the request. This exceeds 65,536 block-layer writes across the selected layouts.")
+        val doorCount = if (regions != null) editorState.resolveRoomDoors(roomId, currentParser).size else 0
+        for (resourceStates in layouts) {
             val representative = resourceStates.first()
+            val resourceId = representative.resources.level
             val data = runCatching {
                 editorState.effectiveLevelDataForAi(staged, representative, currentParser)
             }.getOrNull() ?: return failure(
@@ -4470,6 +4587,21 @@ internal class DesktopSmeditMutationController(
             )
             val hasLayer2 = embeddedLayer2StartOffset(data, widthBlocks * heightBlocks) != null
             val edits = mutableListOf<TileEdit>()
+            val requestedEdits = if (regions == null) parsedEdits.edits else try {
+                // Apply a follow-up to the proposed state. Record only the net delta from the live project,
+                // so ten revisions still produce one operation per affected layout.
+                val input = if (previous == null) data else requireNotNull(editorState.effectiveLevelDataForAi(
+                    previous, previous.states.single { it.id == representative.id }, currentParser,
+                ))
+                val output = regions.render(input, doorCount)
+                if (!input.contentEquals(output)) changedDraft = true
+                editorState.buildLevelDataDiff(data, output, widthBlocks, heightBlocks).map { edit ->
+                    RequestedRoomTileEdit(edit.blockX, edit.blockY, edit.layer, edit.newBlockWord,
+                        null, null, edit.newBts, null, null)
+                }
+            } catch (error: Exception) {
+                return failure("invalid_region", error.message ?: "Could not apply the region.")
+            }
             for (request in requestedEdits) {
                 if (request.x !in 0 until widthBlocks || request.y !in 0 until heightBlocks) {
                     return failure(
@@ -4514,19 +4646,24 @@ internal class DesktopSmeditMutationController(
                 }
             }
             if (edits.isNotEmpty()) {
-                staged.levelResourceOperations.getOrPut(resourceId, ::mutableListOf).add(
-                    EditOperation("AI edit ${edits.size} room tile(s)", edits),
-                )
+                val operation = EditOperation("AI edit ${edits.size} room tile(s)", edits)
+                if (resourceId in individual)
+                    representative.operations.add(operation)
+                else staged.levelResourceOperations.getOrPut(resourceId, ::mutableListOf).add(operation)
             }
         }
-        if (changedBlockCount == 0) return failure("no_changes", "Every targeted tile already has the requested values.")
+        if (prior != null && !changedDraft) return failure("no_changes", "The draft already contains these tiles.")
+        if (changedBlockCount > 65536) return failure("invalid_region", "The combined draft exceeds 65,536 block-layer edits.")
+        if (affectedStates.isEmpty()) return failure("no_changes", "The selected states already have the requested values.")
+        // A revision can revert the last tile edit but keep the proposed library background.
+        if (changedBlockCount == 0) undoFork?.invoke()
 
         val before = RoomModelSnapshot(roomId, live?.let(::snapshotRoomForResize))
         val after = RoomModelSnapshot(roomId, staged)
         val presentation = SmeditMutationPlan(
             id = UUID.randomUUID().toString(),
             toolName = SET_ROOM_TILES,
-            title = "Edit room tiles in ${roomDetails.name}",
+            title = if (background == null) "Edit room tiles in ${roomDetails.name}" else "Reuse library background in ${roomDetails.name}",
             musicData = 0,
             musicTrack = 0,
             affectedRoomCount = 1,
@@ -4538,7 +4675,20 @@ internal class DesktopSmeditMutationController(
                 if (forkedStateIds.isNotEmpty()) {
                     add("Forks the shared layout for ${forkedStateIds.joinToString()} so other states remain unchanged.")
                 }
-                if (changePreview.size < changedBlockCount) add("The approval card shows only the first ${changePreview.size} changed state/block entries.")
+                if (background != null) {
+                    add("Reuse the library background from $library. Preserve existing motion and embedded Layer 2.")
+                    addAll(backgroundChanges)
+                }
+                prior?.background?.source?.let { source ->
+                    add("Retains the library background from ${source.state} in ${formatRoomId(source.room)}.")
+                }
+                if (prior != null) add("Counts include earlier edits. Regions describe the latest revision.")
+                if (regions != null) {
+                    add("$changedBlockCount block-layer changes across distinct layouts. Coordinates count from zero.")
+                    addAll(regions.summary)
+                    if (regions.sources.isNotEmpty()) add("Copies block indices. Different tilesets can render differently. Doors and objects are separate.")
+                }
+                if (changePreview.size < changedBlockCount) add("The text list samples the first changes.")
             },
             kind = SmeditMutationPlanKind.ROOM_TILES,
             roomTiles = SmeditRoomTilesMutationPlan(
@@ -4550,13 +4700,14 @@ internal class DesktopSmeditMutationController(
                 changes = changePreview,
             ),
         )
-        pending = RoomContentPlan(presentation, project.projectId, before, after)
+        stage(RoomContentPlan(presentation, project.projectId, before, after,
+            romDigest(currentParser), (prior?.donors.orEmpty() + regions?.sources.orEmpty()).distinct(), background ?: prior?.background))
         return SmeditMutationPlanningResult(
             result = SmeditToolResult(buildJsonObject {
                 put("ok", true)
                 put("status", "approval_required")
                 put("plan_id", presentation.id)
-                put("tool", SET_ROOM_TILES)
+                put("tool", if (prior == null) SET_ROOM_TILES else SmeditToolRegistry.EDIT_DRAFT_REGIONS)
                 put("room_id", formatRoomId(roomId))
                 put("affected_state_count", affectedStates.size)
                 put("changed_block_count", changedBlockCount)
@@ -4693,118 +4844,6 @@ internal class DesktopSmeditMutationController(
             }, isError = false),
             plan = presentation,
         )
-    }
-
-    private fun parseRoomTileEdits(arguments: JsonObject): ParsedRoomTileEdits {
-        fun invalid(message: String) = ParsedRoomTileEdits(error = message)
-        val values = arguments["tile_edits"] as? JsonArray
-            ?: return invalid("tile_edits must be an array containing 1 through 256 edits.")
-        if (values.size !in 1..256) {
-            return invalid("tile_edits contains ${values.size} entries; expected 1 through 256.")
-        }
-
-        val allowedFields = setOf(
-            "x", "y", "layer", "block_word", "metatile_id", "block_type", "bts", "h_flip", "v_flip",
-        )
-        val coordinates = mutableMapOf<Triple<Int, Int, Int>, Int>()
-        val result = mutableListOf<RequestedRoomTileEdit>()
-        values.forEachIndexed { index, element ->
-            val label = "tile_edits[$index]"
-            val item = element as? JsonObject ?: return invalid("$label must be an object.")
-            val unknown = item.keys - allowedFields
-            if (unknown.isNotEmpty()) {
-                return invalid("$label contains unsupported field(s): ${unknown.sorted().joinToString()}.")
-            }
-
-            fun integer(name: String, range: IntRange): Int? {
-                val value = item[name] ?: return null
-                return (value as? JsonPrimitive)?.intOrNull?.takeIf { it in range }
-            }
-            fun boolean(name: String): Boolean? {
-                val value = item[name] ?: return null
-                return (value as? JsonPrimitive)?.booleanOrNull
-            }
-            fun invalidInteger(name: String, range: IntRange): ParsedRoomTileEdits =
-                invalid("$label.$name must be an integer from ${range.first} through ${range.last}.")
-
-            val x = integer("x", 0..255) ?: return invalidInteger("x", 0..255)
-            val y = integer("y", 0..255) ?: return invalidInteger("y", 0..255)
-            val layer = if ("layer" in item) {
-                integer("layer", TILE_EDIT_LAYER_1..TILE_EDIT_LAYER_2)
-                    ?: return invalidInteger("layer", TILE_EDIT_LAYER_1..TILE_EDIT_LAYER_2)
-            } else {
-                TILE_EDIT_LAYER_1
-            }
-
-            val blockWord = if ("block_word" in item) {
-                integer("block_word", 0..0xFFFF) ?: return invalidInteger("block_word", 0..0xFFFF)
-            } else null
-            val metatileId = if ("metatile_id" in item) {
-                integer("metatile_id", 0..0x3FF) ?: return invalidInteger("metatile_id", 0..0x3FF)
-            } else null
-            val blockType = if ("block_type" in item) {
-                integer("block_type", 0..15) ?: return invalidInteger("block_type", 0..15)
-            } else null
-            val bts = if ("bts" in item) {
-                integer("bts", 0..255) ?: return invalidInteger("bts", 0..255)
-            } else null
-            val hFlip = if ("h_flip" in item) {
-                boolean("h_flip") ?: return invalid("$label.h_flip must be true or false.")
-            } else null
-            val vFlip = if ("v_flip" in item) {
-                boolean("v_flip") ?: return invalid("$label.v_flip must be true or false.")
-            } else null
-
-            if (listOf(blockWord, metatileId, blockType, bts, hFlip, vFlip).all { it == null }) {
-                return invalid(
-                    "$label must provide block_word (with optional bts) or at least one component field: " +
-                        "metatile_id, block_type, bts, h_flip, or v_flip.",
-                )
-            }
-            if (layer == TILE_EDIT_LAYER_2) {
-                if (blockType != null) return invalid("$label.block_type is unavailable on Layer 2.")
-                if (bts != null) return invalid("$label.bts is unavailable on Layer 2.")
-                if (blockWord != null && blockWord > 0x0FFF) {
-                    return invalid("$label.block_word is 0x${blockWord.toString(16).uppercase()}; Layer 2 words must be 0x0000 through 0x0FFF.")
-                }
-            }
-
-            if (blockWord != null) {
-                val decodedMetatile = blockWord and 0x3FF
-                val decodedBlockType = blockWord ushr 12 and 0xF
-                val decodedHFlip = blockWord and 0x0400 != 0
-                val decodedVFlip = blockWord and 0x0800 != 0
-                if (metatileId != null && metatileId != decodedMetatile) {
-                    return invalid("$label.metatile_id is $metatileId but block_word encodes $decodedMetatile; omit the decoded field or make it match.")
-                }
-                if (blockType != null && blockType != decodedBlockType) {
-                    return invalid("$label.block_type is $blockType but block_word encodes $decodedBlockType; omit the decoded field or make it match.")
-                }
-                if (hFlip != null && hFlip != decodedHFlip) {
-                    return invalid("$label.h_flip is $hFlip but block_word encodes $decodedHFlip; omit the decoded field or make it match.")
-                }
-                if (vFlip != null && vFlip != decodedVFlip) {
-                    return invalid("$label.v_flip is $vFlip but block_word encodes $decodedVFlip; omit the decoded field or make it match.")
-                }
-            }
-
-            val coordinate = Triple(x, y, layer)
-            coordinates.put(coordinate, index)?.let { previous ->
-                return invalid("$label duplicates tile_edits[$previous] at ($x,$y) on Layer $layer; combine the fields into one edit.")
-            }
-            result += RequestedRoomTileEdit(
-                x = x,
-                y = y,
-                layer = layer,
-                blockWord = blockWord,
-                metatileId = metatileId.takeIf { blockWord == null },
-                blockType = blockType.takeIf { blockWord == null },
-                bts = bts,
-                hFlip = hFlip.takeIf { blockWord == null },
-                vFlip = vFlip.takeIf { blockWord == null },
-            )
-        }
-        return ParsedRoomTileEdits(edits = result)
     }
 
     private fun nextAiLevelResourceId(room: RoomEdits): String {
@@ -5592,6 +5631,150 @@ internal class DesktopSmeditMutationController(
         )
     }
 
+    /** Check the same inputs before preview, replacement and publication. Never materialize a live room here. */
+    private fun checkRoomDraft(plan: PendingPlan, operation: String): RomParser {
+        requireProject(plan.projectId)
+        val current = requireNotNull(parser()) { "The room source ROM is unavailable." }
+        when (plan) {
+            is RoomCreationPlan -> {
+                requireProjectSnapshot(plan.before, operation)
+                editorState.checkRegionSources(current, plan.donors, null)
+                require(romDigest(current) == plan.sourceRomDigest) {
+                    "AI $operation was blocked because the room workspace changed after this clone/create plan was staged. Nothing was changed."
+                }
+                require(workspace.mutationRevision() == plan.workspaceRevisionDigest) {
+                    "AI $operation was blocked because live ASM source changed after this clone/create plan was staged. Nothing was changed."
+                }
+            }
+            is RoomContentPlan -> {
+                require(romDigest(current) == plan.sourceRomDigest) { "The source ROM changed. Stage the room edit again." }
+                editorState.checkRegionSources(current, plan.donors, plan.background)
+                requireRoomModels(listOf(plan.before), operation)
+                editorState.requireIdleRoomCanvas(plan.before.roomId)
+            }
+            else -> error("This plan has no room layout.")
+        }
+        return current
+    }
+
+    override fun roomDraft(planId: String, stateId: String): AiRoomDraft {
+        val plan = checkNotNull(pending?.takeIf { it.presentation.id == planId }) { "This plan has expired." }
+        require(stateId in plan.presentation.previewStates) { "This state is outside the proposed layout." }
+        val current = checkRoomDraft(plan, "preview")
+        val before = if (plan is RoomContentPlan) draftLayout(plan.before, current, stateId) else null
+        return AiRoomDraft(editorState, current, before, proposedLayout(plan, current, stateId))
+    }
+
+    private fun draftLayout(snapshot: RoomModelSnapshot, parser: RomParser, stateId: String) =
+        editorState.draftLayout(parser, snapshot.room?.let(::snapshotRoomForResize) ?: RoomEdits(snapshot.roomId), stateId)
+
+    private fun proposedLayout(plan: PendingPlan, parser: RomParser, stateId: String): DraftLayout = when (plan) {
+        is RoomCreationPlan -> plan.after.newRooms.single { it.id == plan.presentation.roomCreation?.projectRoomId }.draftLayout()
+        is RoomContentPlan -> draftLayout(plan.after, parser, stateId)
+        else -> error("This plan has no room layout.")
+    }
+
+    private fun reviseDraftRegions(
+        original: PendingPlan,
+        parser: RomParser,
+        arguments: JsonObject,
+        selection: DraftSelection?,
+        stage: (PendingPlan) -> Unit,
+    ): SmeditMutationPlanningResult {
+        val plan = original.presentation
+        require(plan.roomTiles != null || plan.roomCreation != null) { "Choose a pending room creation or tile edit." }
+        require(arguments.keys == setOf("regions")) { "Provide only regions. The pending draft fixes the room and state scope." }
+        val selected = selection?.let {
+            require(it.planId == plan.id && it.stateId in plan.previewStates) { "The attached selection has expired." }
+            val layout = if (it.before) {
+                require(original is RoomContentPlan) { "A new room has no before layout." }
+                draftLayout(original.before, parser, it.stateId)
+            } else proposedLayout(original, parser, it.stateId)
+            it.resolve(layout)
+        }
+        val input = arguments.getValue("regions")
+        if (original is RoomContentPlan) {
+            val target = requireNotNull(plan.roomTiles)
+            val request = buildJsonObject {
+                put("room_id", target.roomId)
+                put("state_scope", target.stateScope)
+                if (target.stateScope == "single_state") put("state_id", target.stateIds.single())
+                put("regions", input)
+            }
+            return planRoomTiles(request, original, selected, stage)
+        }
+        require(original is RoomCreationPlan)
+        val creation = requireNotNull(plan.roomCreation)
+        val after = snapshotProject(original.after)
+        val index = after.newRooms.indexOfFirst { it.id == creation.projectRoomId }
+        val room = after.newRooms[index]
+        val layout = room.draftLayout()
+        val regions = RoomTileRegions(editorState, parser, input, layout.width, layout.height, selected)
+        val result = regions.render(layout.data, room.doors.size)
+        if (result.contentEquals(layout.data)) return failure("no_changes", "The draft already contains these tiles.")
+        val seed = room.initialState.copy(levelDataBase64 = Base64.getEncoder().encodeToString(result))
+        after.newRooms[index] = room.copy(initialState = seed)
+        val revised = plan.copy(
+            id = UUID.randomUUID().toString(),
+            warnings = listOf("Latest edits to the proposed layout") + regions.summary,
+        )
+        stage(original.copy(presentation = revised, after = after, donors = (original.donors + regions.sources).distinct()))
+        return SmeditMutationPlanningResult(SmeditToolResult(buildJsonObject {
+            put("ok", true)
+            put("status", "approval_required")
+            put("plan_id", revised.id)
+            put("tool", SmeditToolRegistry.EDIT_DRAFT_REGIONS)
+            put("message", "Revised the pending room layout. Approval is required. No project data changed.")
+        }, false), revised)
+    }
+
+    override fun reviseRoom(
+        planId: String,
+        tool: String,
+        arguments: JsonObject,
+        selection: DraftSelection?,
+    ): RoomRevision {
+        val original = pending?.takeIf { it.presentation.id == planId }
+            ?: return RoomRevision(failure("expired_plan", "This proposal is no longer pending."))
+        val plan = original.presentation
+        val sameTarget = when {
+            plan.roomTiles != null -> with(plan.roomTiles) {
+                arguments.string("room_id")?.let(::parseRoomId) == parseRoomId(roomId) &&
+                    arguments.string("state_scope") == stateScope &&
+                    (stateScope == "all_states" || arguments.string("state_id")?.trim() == stateIds.singleOrNull())
+            }
+            plan.roomCreation != null -> with(plan.roomCreation) {
+                operation == "blank" || (arguments.string("source_room_id")?.let(::parseRoomId) == sourceRoomId?.let(::parseRoomId) &&
+                    arguments.string("source_state_id")?.trim() == sourceStateId)
+            }
+            else -> false
+        }
+        val incremental = tool == SmeditToolRegistry.EDIT_DRAFT_REGIONS
+        if (!incremental && (selection != null || tool != plan.toolName || !sameTarget)) {
+            return RoomRevision(failure("revision_target", "Revise only ${plan.toolName} with the same room and state scope."))
+        }
+        return try {
+            val current = checkRoomDraft(original, "revision")
+            var replacement: PendingPlan? = null
+            val result = when (tool) {
+                SmeditToolRegistry.EDIT_DRAFT_REGIONS -> reviseDraftRegions(original, current, arguments, selection) { replacement = it }
+                SET_ROOM_TILES -> planRoomTiles(arguments) { replacement = it }
+                CREATE_ROOM -> planRoomCreation("blank", arguments) { replacement = it }
+                CLONE_ROOM -> planRoomCreation("clone", arguments) { replacement = it }
+                else -> error("This proposal cannot be revised.")
+            }
+            val candidate = replacement ?: return RoomRevision(result)
+            RoomRevision(result) {
+                check(pending === original) { "The proposal changed while the revision was being prepared." }
+                checkRoomDraft(original, "revision")
+                checkRoomDraft(candidate, "revision")
+                pending = candidate
+            }
+        } catch (problem: Exception) {
+            RoomRevision(failure("room_revision_failed", problem.message ?: "Could not revise the proposed layout."))
+        }
+    }
+
     override fun approve(planId: String): SmeditMutationTransition {
         val plan = pending?.takeIf { it.presentation.id == planId }
             ?: error("The pending AI plan is no longer available.")
@@ -5686,15 +5869,7 @@ internal class DesktopSmeditMutationController(
                 transition(plan.presentation, "Applied")
             }
             is RoomCreationPlan -> {
-                requireProject(plan.projectId)
-                val currentParser = parser() ?: error("The room source ROM is unavailable.")
-                requireProjectSnapshot(plan.before, "approval")
-                require(romDigest(currentParser) == plan.sourceRomDigest) {
-                    "AI approval was blocked because the room workspace changed after this clone/create plan was staged. Nothing was changed."
-                }
-                require(workspace.mutationRevision() == plan.workspaceRevisionDigest) {
-                    "AI approval was blocked because live ASM source changed after this clone/create plan was staged. Nothing was changed."
-                }
+                val currentParser = checkRoomDraft(plan, "approval")
                 val rollback = snapshotProject(editorState.project)
                 val rebuilt = try {
                     restoreRoomCreationFields(plan.after)
@@ -5836,13 +6011,8 @@ internal class DesktopSmeditMutationController(
                 transition(plan.presentation, "Applied")
             }
             is RoomContentPlan -> {
-                requireProject(plan.projectId)
-                plan.sourceRomDigest?.let { expected ->
-                    require(parser()?.let(::romDigest) == expected) {
-                        "The source ROM changed after the room reset was planned. Stage the reset again."
-                    }
-                }
-                applyRoomContent(plan.before, plan.after, "approval")
+                checkRoomDraft(plan, "approval")
+                replaceRoomContent(plan.before, plan.after)
                 undoStack += AppliedRoomContentAction(plan)
                 redoStack.clear()
                 pending = null
@@ -6145,6 +6315,7 @@ internal class DesktopSmeditMutationController(
                 val currentParser = parser() ?: error("The room source ROM is unavailable.")
                 val undone = requireNotNull(action.undone) { "The room-creation action has not been undone." }
                 requireProjectSnapshot(undone, "redo")
+                editorState.checkRegionSources(currentParser, action.plan.donors, null)
                 require(romDigest(currentParser) == action.undoneRomDigest) {
                     "AI redo was blocked because the room workspace changed after undo. Nothing was changed."
                 }
@@ -6250,8 +6421,8 @@ internal class DesktopSmeditMutationController(
                 editorState.recordExternalDoorMutation(plan.roomId)
             }
             is AppliedRoomContentAction -> {
-                requireProject(action.projectId)
-                applyRoomContent(action.plan.before, action.plan.after, "redo")
+                checkRoomDraft(action.plan, "redo")
+                replaceRoomContent(action.plan.before, action.plan.after)
             }
             is AppliedMusicCatalogAction -> {
                 requireProject(action.projectId)
@@ -6314,6 +6485,10 @@ internal class DesktopSmeditMutationController(
     private fun applyRoomContent(expected: RoomModelSnapshot, target: RoomModelSnapshot, operation: String) {
         requireRoomModels(listOf(expected), operation)
         editorState.requireIdleRoomCanvas(target.roomId)
+        replaceRoomContent(expected, target)
+    }
+
+    private fun replaceRoomContent(expected: RoomModelSnapshot, target: RoomModelSnapshot) {
         try {
             restoreRoomModels(listOf(target))
         } catch (problem: Throwable) {

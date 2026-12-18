@@ -5,79 +5,14 @@ Render tileset 18 grid using non-interleaved decode and compare.
 """
 from PIL import Image
 
-ROM_PATH = "test-resources/Super Metroid (JU) [!].smc"
+from diagnostic_paths import decompress_lz5, diagnostic_paths
+
 
 def snes_to_pc(snes_addr):
     bank = (snes_addr >> 16) & 0xFF
     addr = snes_addr & 0xFFFF
     return ((bank & 0x7F) * 0x8000) + (addr & 0x7FFF)
 
-def decompress_lz5(rom, start_pc):
-    dst = bytearray()
-    pos = start_pc
-    while pos < len(rom):
-        cmd = rom[pos]
-        if cmd == 0xFF:
-            break
-        top_bits = (cmd >> 5) & 7
-        if top_bits == 7:
-            cmd_code = (cmd >> 2) & 7
-            length = ((cmd & 0x03) << 8 | rom[pos + 1]) + 1
-            pos += 2
-        else:
-            cmd_code = top_bits
-            length = (cmd & 0x1F) + 1
-            pos += 1
-        if cmd_code == 0:
-            dst.extend(rom[pos:pos+length])
-            pos += length
-        elif cmd_code == 1:
-            dst.extend(bytes([rom[pos]]) * length)
-            pos += 1
-        elif cmd_code == 2:
-            b1, b2 = rom[pos], rom[pos+1]
-            pos += 2
-            for i in range(length):
-                dst.append(b1 if i % 2 == 0 else b2)
-        elif cmd_code == 3:
-            b = rom[pos]; pos += 1
-            for i in range(length):
-                dst.append((b + i) & 0xFF)
-        elif cmd_code == 4:
-            addr = rom[pos] | (rom[pos+1] << 8); pos += 2
-            sl = len(dst)
-            for i in range(length):
-                si = addr + i
-                if si < sl:
-                    dst.append(dst[si])
-                elif addr < sl:
-                    dst.append(dst[addr + ((si - addr) % (sl - addr))])
-                else:
-                    dst.append(0)
-        elif cmd_code == 5:
-            addr = rom[pos] | (rom[pos+1] << 8); pos += 2
-            sl = len(dst)
-            for i in range(length):
-                si = addr + i
-                if si < sl:
-                    dst.append(dst[si] ^ 0xFF)
-                elif addr < sl:
-                    dst.append(dst[addr + ((si - addr) % (sl - addr))] ^ 0xFF)
-                else:
-                    dst.append(0xFF)
-        elif cmd_code == 6:
-            rel = rom[pos]; pos += 1
-            sa = len(dst) - rel
-            for i in range(length):
-                si = sa + (i % rel) if rel > 0 else sa
-                dst.append(dst[si] if 0 <= si < len(dst) else 0)
-        elif cmd_code == 7:
-            rel = rom[pos]; pos += 1
-            sa = len(dst) - rel
-            for i in range(length):
-                si = sa + (i % rel) if rel > 0 else sa
-                dst.append((dst[si] ^ 0xFF) if 0 <= si < len(dst) else 0xFF)
-    return bytes(dst)
 
 def parse_bgr555_palette(data):
     """Parse BGR555 palette data → array of 8×16 RGBA tuples."""
@@ -178,8 +113,9 @@ def render_tileset_grid(gfx_data, palette, metatiles, decode_fn):
     return img
 
 def main():
-    with open(ROM_PATH, "rb") as f:
-        rom = f.read()
+    rom_path, output_dir = diagnostic_paths()
+    output_dir.mkdir(parents=True, exist_ok=True)
+    rom = rom_path.read_bytes()
     rom_start = 0x200 if len(rom) % 0x8000 == 0x200 else 0
 
     # Read tileset 18 pointers
@@ -204,14 +140,14 @@ def main():
     # Render with standard 4bpp
     print("Rendering with standard 4bpp...")
     img_std = render_tileset_grid(gfx_data, palette, metatiles, decode_tile_standard)
-    img_std.save("/tmp/ceres_ts18_standard.png")
-    print("Saved /tmp/ceres_ts18_standard.png")
+    img_std.save(output_dir / "ceres_ts18_standard.png")
+    print(f"Saved {output_dir}/ceres_ts18_standard.png")
 
     # Render with non-interleaved 4bpp
     print("Rendering with non-interleaved 4bpp...")
     img_ni = render_tileset_grid(gfx_data, palette, metatiles, decode_tile_noninterleaved)
-    img_ni.save("/tmp/ceres_ts18_noninterleaved.png")
-    print("Saved /tmp/ceres_ts18_noninterleaved.png")
+    img_ni.save(output_dir / "ceres_ts18_noninterleaved.png")
+    print(f"Saved {output_dir}/ceres_ts18_noninterleaved.png")
 
     # Also render tileset 20 (Ceres Ridley area)
     entry20 = table_pc + 20 * 9
@@ -223,9 +159,9 @@ def main():
 
     print(f"\nTileset 20: gfx=0x{gfx_ptr20:06x} ({len(gfx_data20)} bytes)")
     img_std20 = render_tileset_grid(gfx_data20, palette20, metatiles, decode_tile_standard)
-    img_std20.save("/tmp/ceres_ts20_standard.png")
+    img_std20.save(output_dir / "ceres_ts20_standard.png")
     img_ni20 = render_tileset_grid(gfx_data20, palette20, metatiles, decode_tile_noninterleaved)
-    img_ni20.save("/tmp/ceres_ts20_noninterleaved.png")
+    img_ni20.save(output_dir / "ceres_ts20_noninterleaved.png")
     print("Saved ts20 standard and non-interleaved")
 
 if __name__ == "__main__":

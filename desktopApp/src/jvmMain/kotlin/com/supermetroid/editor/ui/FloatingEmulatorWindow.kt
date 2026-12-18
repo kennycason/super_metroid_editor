@@ -930,11 +930,7 @@ fun FloatingEmulatorWindow(
                                 onDismissRequest = { showDevTools = false },
                                 modifier = Modifier.widthIn(min = windowWidth.coerceAtMost(500f).dp),
                             ) {
-                                FloatingDevToolsPanel(
-                                    workspaceState = workspaceState,
-                                    rooms = rooms,
-                                    romParser = romParser,
-                                )
+                                FloatingDevToolsPanel(workspaceState, rooms, editorState)
                             }
                         }
                     }
@@ -1183,12 +1179,23 @@ private fun MiniSpriteIcon(bitmap: ImageBitmap, sprite: MiniSpriteCoord, sizeDp:
 private fun FloatingDevToolsPanel(
     workspaceState: EmulatorWorkspaceState,
     rooms: List<RoomInfo>,
-    romParser: RomParser?,
+    editor: EditorState,
 ) {
+    val running = workspaceState.runningRom
+    if (running == null) {
+        Text("Start the in-app emulator to warp through a door.", Modifier.padding(12.dp))
+        return
+    }
+    val evidence = editor.lastRoomBuild?.takeIf { it.romSha256 == running.sha256 }
+    fun physical(room: RoomInfo): Int? {
+        val id = room.getRoomIdAsInt()
+        val projectId = editor.project.newRoomForPreviewId(id)?.id
+        return if (evidence != null) evidence.physicalRoom(id, projectId) else id.takeIf { projectId == null }
+    }
     val scope = rememberCoroutineScope()
     var searchQuery by remember { mutableStateOf("") }
-    var selectedRoom by remember { mutableStateOf<RoomInfo?>(null) }
-    var selectedDoorIndex by remember { mutableStateOf(0) }
+    var selectedRoom by remember(running, rooms) { mutableStateOf<RoomInfo?>(null) }
+    var selectedDoorIndex by remember(running, selectedRoom) { mutableStateOf(0) }
     var doorExpanded by remember { mutableStateOf(false) }
 
     val filteredRooms = remember(searchQuery, rooms) {
@@ -1199,11 +1206,10 @@ private fun FloatingDevToolsPanel(
         }.take(50)
     }
 
-    val doors = remember(selectedRoom, romParser) {
-        val rp = romParser ?: return@remember emptyList()
-        val room = selectedRoom ?: return@remember emptyList()
-        val header = rp.readRoomHeader(room.getRoomIdAsInt()) ?: return@remember emptyList()
-        rp.parseDoorList(header.doorOut)
+    val source = selectedRoom?.let(::physical)
+    val doors = remember(source, running) {
+        val header = source?.let(running.parser::readRoomHeader) ?: return@remember emptyList()
+        running.parser.parseDoorList(header.doorOut)
     }
 
     Column(
@@ -1214,7 +1220,7 @@ private fun FloatingDevToolsPanel(
             .padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Text("Room Warp", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+        Text("Room Warp · regular doors only", fontWeight = FontWeight.Bold, fontSize = 12.sp)
 
         // Room search
         AppTextInput(
@@ -1243,7 +1249,6 @@ private fun FloatingDevToolsPanel(
                         )
                         .clickable {
                             selectedRoom = room
-                            selectedDoorIndex = 0
                         }
                         .padding(horizontal = 8.dp, vertical = 3.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -1284,7 +1289,7 @@ private fun FloatingDevToolsPanel(
                         val destName = if (door?.isElevatorPlaceholder == true) {
                             "Slot ${selectedDoorIndex + 1} · native elevator routing"
                         } else if (door != null) {
-                            val destRoom = rooms.firstOrNull { it.getRoomIdAsInt() == door.destRoomPtr }
+                            val destRoom = rooms.firstOrNull { physical(it) == door.destRoomPtr }
                             "Connection ${selectedDoorIndex + 1} · travels ${door.directionName.lowercase()} → " +
                                 (destRoom?.name ?: "0x${door.destRoomPtr.toString(16)}")
                         } else "Select door"
@@ -1302,7 +1307,7 @@ private fun FloatingDevToolsPanel(
                     ) {
                         doors.forEachIndexed { index, door ->
                             if (!door.isConnection) return@forEachIndexed
-                            val destRoom = rooms.firstOrNull { it.getRoomIdAsInt() == door.destRoomPtr }
+                            val destRoom = rooms.firstOrNull { physical(it) == door.destRoomPtr }
                             DropdownMenuItem(
                                 text = {
                                     Text(
@@ -1322,10 +1327,13 @@ private fun FloatingDevToolsPanel(
 
                 Button(
                     onClick = {
-                        val dp = doors.getOrNull(selectedDoorIndex)?.doorDefPtr ?: return@Button
-                        scope.launch { workspaceState.warpToDoor(dp) }
+                        val room = source ?: return@Button
+                        val index = selectedDoorIndex
+                        scope.launch { workspaceState.warpToDoor(running, room, index) }
                     },
-                    enabled = workspaceState.session.active && doors.getOrNull(selectedDoorIndex)?.isConnection == true,
+                    enabled = workspaceState.session.active && doors.getOrNull(selectedDoorIndex)?.let {
+                        it.isConnection && !it.isElevator
+                    } == true,
                 ) {
                     Text("Warp", fontSize = 11.sp)
                 }

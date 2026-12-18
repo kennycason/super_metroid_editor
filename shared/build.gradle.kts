@@ -138,7 +138,7 @@ kotlin {
             // Source/ROM parity has its own fixture-generating parityTest task.
             // Running those 25 heavyweight tests again in the ordinary suite can
             // exhaust the test worker while building the all-species render atlas.
-            useJUnitPlatform { excludeTags("parity", "community-samus") }
+            useJUnitPlatform { excludeTags("parity", "community-samus", "asset-export") }
             systemProperty("smedit.expandedRomFixture", System.getProperty("smedit.expandedRomFixture", ""))
             systemProperty("smedit.expandedRomRenderOut", System.getProperty("smedit.expandedRomRenderOut", ""))
         }
@@ -174,6 +174,15 @@ tasks.named("jvmProcessResources") {
 }
 
 val regularJvmTest = tasks.named<org.gradle.api.tasks.testing.Test>("jvmTest")
+
+tasks.register<org.gradle.api.tasks.testing.Test>("memoryGameExport") {
+    group = "verification"
+    description = "Run the opt-in local asset export suite"
+    dependsOn(tasks.named("jvmTestClasses"))
+    testClassesDirs = regularJvmTest.get().testClassesDirs
+    classpath = regularJvmTest.get().classpath
+    useJUnitPlatform { includeTags("asset-export") }
+}
 
 tasks.register<org.gradle.api.tasks.testing.Test>("spcRuntimeSmokeTest") {
     group = "verification"
@@ -224,6 +233,9 @@ tasks.register<org.gradle.api.tasks.testing.Test>("parityTest") {
         rootProject.tasks.named("paritySamus"),
         rootProject.tasks.named("parityRooms"),
         rootProject.tasks.named("parityScrollRuntime"),
+        rootProject.tasks.named("parityBackgrounds"),
+        rootProject.tasks.named("parityMinimap"),
+        rootProject.tasks.named("parityLoadStations"),
     )
     testClassesDirs = regularJvmTest.get().testClassesDirs
     classpath = regularJvmTest.get().classpath

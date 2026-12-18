@@ -26,6 +26,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import java.io.File
 import kotlin.io.path.createTempDirectory
@@ -163,6 +164,20 @@ class DesktopSmeditWorkspaceAccessTest {
         val matches = access.searchDocs("state-sensitive room music", limit = 10)
         assertTrue(matches.any { it.path == "ai/semantic_safety.md" })
 
+        assertTrue(access.searchDocs("FX", 5).any { "FX" in it.text })
+        assertEquals("project/layer2_editing_test_notes.md", access.searchDocs("L2", 1).single().path)
+        assertEquals("ai/semantic_safety.md", access.searchDocs("room runtime inspector", 1).single().path)
+        val drafts = access.searchDocs("room draft previews", 1).single()
+        assertEquals("ai/semantic_safety.md", drafts.path)
+        val rules = assertNotNull(access.readDoc(drafts.path, drafts.line, 30)).text
+        assertContains(rules, "one complete replacement")
+        assertContains(rules, "AI undo history")
+        assertEquals("project/explain_build.md", access.searchDocs("explain this build", 1).single().path)
+        val guide = assertNotNull(access.readDoc("project/explain_build.md", 1, 100)).text
+        assertTrue("explain_tile_build" in guide)
+        assertTrue("explain_room_build" in guide)
+        assertTrue("Show arrival on map" in guide)
+        assertNull(access.readDoc("project/codebase_notes.md", 1, 10))
         val excerpt = access.readDoc("ai/semantic_safety.md", startLine = 1, maxLines = 40)
         assertTrue(excerpt?.text?.contains("State-sensitive room music") == true)
         assertNull(access.readDoc("../README.md", startLine = 1, maxLines = 20))

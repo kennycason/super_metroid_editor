@@ -18,6 +18,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import com.supermetroid.editor.ui.ProjectRunControls
 import com.supermetroid.editor.ui.ProjectToolbar
+import com.supermetroid.editor.ui.ProjectToolbarBuildStatus
 import com.supermetroid.editor.ui.withHeadlessComposeScene
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
@@ -37,10 +38,11 @@ class AiNavigationTest {
     }
 
     @Test
-    fun `configured AI toggles beside Run even when the toolbar wraps`() = runBlocking {
+    fun `configured AI toggles beside build and run even when the toolbar wraps`() = runBlocking<Unit> {
         var aiConfigured by mutableStateOf(false)
         var aiOpen by mutableStateOf(false)
         var runCount = 0
+        var buildCount = 0
         withHeadlessComposeScene(Constraints.fixed(240, 160), content = {
             MaterialTheme {
                 Box {
@@ -51,9 +53,12 @@ class AiNavigationTest {
                             aiConfigured = aiConfigured,
                             aiOpen = aiOpen,
                             onToggleAi = { aiOpen = !aiOpen },
+                            onBuild = { buildCount++ },
+                            buildEnabled = true,
+                            buildStatus = ProjectToolbarBuildStatus.IDLE,
+                            libraryModuleActive = false,
                             onRun = { runCount++ },
                             runEnabled = true,
-                            running = false,
                         )
                     }
                 }
@@ -61,15 +66,20 @@ class AiNavigationTest {
         }) { scene, render ->
             fun label(text: String) = scene.roots.flatMap { descendants(it.semanticsOwner.unmergedRootSemanticsNode) }
                 .singleOrNull { it.config.getOrNull(SemanticsProperties.Text)?.singleOrNull()?.text == text }
+            fun action(description: String) = scene.roots.flatMap { descendants(it.semanticsOwner.unmergedRootSemanticsNode) }
+                .single { it.config.getOrNull(SemanticsProperties.ContentDescription) == listOf(description) }
 
-            assertNotNull(label("RUN"))
+            assertNotNull(action("Run project"))
+            assertNotNull(action("Build project"))
             assertNull(label("AI"))
             aiConfigured = true
             render()
             val ai = button(assertNotNull(label("AI")))
-            val run = button(assertNotNull(label("RUN")))
+            val build = action("Build project")
+            val run = action("Run project")
             assertEquals(ai.boundsInRoot.top, run.boundsInRoot.top)
-            assertEquals(ai.boundsInRoot.right + 8f, run.boundsInRoot.left)
+            assertEquals(ai.boundsInRoot.right + 8f, build.boundsInRoot.left)
+            assertEquals(build.boundsInRoot.right + 8f, run.boundsInRoot.left)
             assertTrue(ai.boundsInRoot.top > assertNotNull(label("Project")).boundsInRoot.bottom)
 
             assertTrue(ai.config[SemanticsActions.OnClick].action!!.invoke())
@@ -77,9 +87,14 @@ class AiNavigationTest {
             render()
             assertTrue(button(assertNotNull(label("AI"))).config[SemanticsActions.OnClick].action!!.invoke())
             assertFalse(aiOpen)
+            assertEquals(0, buildCount)
+            assertEquals(0, runCount)
+            assertTrue(build.config[SemanticsActions.OnClick].action!!.invoke())
+            assertEquals(1, buildCount)
             assertEquals(0, runCount)
             assertTrue(run.config[SemanticsActions.OnClick].action!!.invoke())
             assertEquals(1, runCount)
+            assertEquals(1, buildCount)
         }
     }
 

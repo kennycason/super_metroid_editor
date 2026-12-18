@@ -100,6 +100,15 @@ class ProjectRoomExporterTest {
 
     @Test
     fun `source layout can relocate into managed expanded banks`() {
+        exerciseLayoutRelocation(oversized = false)
+    }
+
+    @Test
+    fun `source layout cannot span two expanded banks`() {
+        exerciseLayoutRelocation(oversized = true)
+    }
+
+    private fun exerciseLayoutRelocation(oversized: Boolean) {
         val vanilla = TestRomHelper.requireRomBytes()
         val rom = vanilla.copyOf(RomConstants.EXPANDED_ROM_SIZE).also {
             it.fill(0xFF.toByte(), vanilla.size, it.size)
@@ -110,12 +119,16 @@ class ProjectRoomExporterTest {
         val original = parser.decompressLZ2(originalState.levelDataPtr)
         val incompressible = original.copyOf()
         var random = 0x13579BDF
-        for (index in 2 until incompressible.size) {
+        // Leave a compressible tail for the relocation case. A level must fit one bank.
+        val end = if (oversized) incompressible.size else incompressible.size / 2
+        for (index in 2 until end) {
             random = random * 1103515245 + 12345
             incompressible[index] = (random ushr 16).toByte()
         }
         val originalCompressedSize = parser.decompressLZ2WithSize(originalState.levelDataPtr).second
-        assertTrue(LZ5Compressor.compress(incompressible).size > originalCompressedSize)
+        val compressedSize = LZ5Compressor.compress(incompressible).size
+        assertTrue(compressedSize > originalCompressedSize)
+        assertEquals(oversized, compressedSize > 0x8000 - 2)
 
         // Remove every vanilla relocation candidate without disturbing the
         // expanded banks that this test is proving.
@@ -135,12 +148,19 @@ class ProjectRoomExporterTest {
             )
         }
 
-        val result = ProjectRoomExporter(
+        val exporter = ProjectRoomExporter(
             project = project,
             romParser = parser,
             romData = rom,
             sourceLayouts = mapOf(room.roomId to sourceLayouts),
-        ).exportRooms()
+        )
+        if (oversized) {
+            val failure = assertFailsWith<RomSegmentAllocationException> { exporter.exportRooms() }.failure
+            assertEquals(compressedSize, failure.request.size)
+            assertTrue(failure.largestCompatibleBytes < compressedSize)
+            return
+        }
+        val result = exporter.exportRooms()
 
         val exported = RomParser(rom)
         val pointer = exported.parseRoomStatesWithData(room.roomId).single().levelDataPtr
@@ -216,15 +236,12 @@ class ProjectRoomExporterTest {
             )
         }
 
-        val failure = assertFailsWith<ProjectRoomExportException> {
-            ProjectRoomExporter(
-                project = project,
-                romParser = parser,
-                romData = rom,
-            ).exportRooms()
-        }
-
-        assertTrue(failure.message.orEmpty().contains("avoid corrupting adjacent data"))
+        val failure = assertFailsWith<RomSegmentAllocationException> {
+            ProjectRoomExporter(project, parser, rom).exportRooms()
+        }.failure
+        assertEquals(listOf(0x8F), failure.request.allowedBanks)
+        assertTrue("scroll data" in failure.request.label)
+        assertTrue(failure.largestCompatibleBytes < failure.request.size)
     }
 
     @Test

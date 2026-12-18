@@ -27,6 +27,8 @@ data class RomSegmentRequest(
     val allowedBanks: List<Int>,
     /** Human-readable pointer/runtime restriction, retained by the planner. */
     val constraint: String? = null,
+    /** Identity of the authored resource. Never infer a source location from the display label. */
+    val sourceMacro: String? = null,
 ) {
     fun validate(): RomSegmentRequest = apply {
         require(id.isNotBlank() && id.length <= 240 && id.none { it == '\n' || it == '\r' }) {
@@ -53,42 +55,62 @@ data class RomSegmentPlacement(
     }
 }
 
+/** Capacities exclude alignment padding and respect the same protected ranges as reserve(). */
+data class RomSegmentBankCapacity(
+    val bank: Int,
+    val totalBytes: Int,
+    val largestBytes: Int,
+    val largestSnesStart: Int?,
+    val reservations: List<RomAllocation>,
+) {
+    val largestSnesEndInclusive: Int? get() = largestSnesStart?.let { it + largestBytes - 1 }
+}
+
 data class RomSegmentFailure(
     val request: RomSegmentRequest,
-    val totalCompatibleBytes: Int,
-    val largestCompatibleBytes: Int,
-    val largestCompatibleBank: Int?,
-    val blockingOwners: List<String>,
+    val banks: List<RomSegmentBankCapacity>,
 ) {
-    val fragmented: Boolean get() = totalCompatibleBytes >= request.size && largestCompatibleBytes < request.size
+    val totalCompatibleBytes = banks.sumOf { it.totalBytes }
+    val largestBlock = banks.maxByOrNull { it.largestBytes }?.takeIf { it.largestBytes > 0 }
+    val largestCompatibleBytes = largestBlock?.largestBytes ?: 0
+    val largestCompatibleBank = largestBlock?.bank
+    val blockingOwners = banks.flatMap { it.reservations }.mapNotNull { it.request?.owner }.distinct().sorted()
+    val exceedsBank: Boolean get() = request.size > 0x8000
+    val fragmented: Boolean get() = !exceedsBank && totalCompatibleBytes >= request.size && largestCompatibleBytes < request.size
     val safeNextActions: List<String> get() = buildList {
-        if (fragmented) {
-            add("move or remove another planned segment in the ROM Space Planner so one compatible block is contiguous")
+        if (exceedsBank) {
+            add("Reduce this segment to fit one 32 KiB LoROM bank. Adding banks cannot increase that limit")
+        } else if (fragmented) {
+            add("Use the ROM Space Planner to identify allocations you can move or remove to free a contiguous block")
         } else {
-            add("reduce this segment or release another allocation in one of its allowed banks")
+            add("Reduce this segment or release another allocation in one of its allowed banks")
         }
-        if (request.allowedBanks.any { it in 0xE0..0xFF }) {
-            add("use the project's supported 4 MiB capacity if it is not already enabled")
+        if (!exceedsBank && request.allowedBanks.any { id -> id >= 0xE0 && banks.none { it.bank == id } }) {
+            add("Check whether the project's 4 MiB capacity can provide an allowed expansion bank")
         }
-        add("keep the declared pointer/bank constraint; do not hand-edit the generated address")
+        add("Preserve the declared pointer and bank constraints when moving a segment")
     }
 
     fun message(): String = buildString {
+        fun hex(value: Int) = "\$" + value.toString(16).uppercase()
         append(request.label).append(" needs ").append(request.size).append(" contiguous bytes")
         append(" aligned to ").append(request.alignment)
-        append(" in ").append(request.allowedBanks.joinToString { "\$" + it.toString(16).uppercase().padStart(2, '0') })
-        if (largestCompatibleBank != null) {
-            append("; largest compatible block is ").append(largestCompatibleBytes)
-                .append(" bytes in bank \$").append(largestCompatibleBank.toString(16).uppercase().padStart(2, '0'))
-            append(" (").append(totalCompatibleBytes).append(" total compatible bytes)")
+        append(" in ").append(request.allowedBanks.joinToString { hex(it) })
+        append(". Segment ").append(request.id).append(" · owner ").append(request.owner)
+        if (largestBlock != null) {
+            append(". The largest compatible block is ").append(largestCompatibleBytes)
+                .append(" bytes in bank ").append(hex(largestBlock.bank))
+                .append(" (").append(hex(requireNotNull(largestBlock.largestSnesStart)))
+                .append("–").append(hex(requireNotNull(largestBlock.largestSnesEndInclusive))).append(")")
         } else {
-            append("; no verified compatible free range is available")
+            append(". No verified compatible free range is available")
         }
+        append(". ").append(totalCompatibleBytes).append(" total compatible bytes")
         if (fragmented) append(". Compatible space is fragmented")
-        if (blockingOwners.isNotEmpty()) append(". Planned owner(s) using those banks: ")
-            .append(blockingOwners.joinToString())
-        request.constraint?.let { append(". Constraint: ").append(it) }
-        append(". Safe next steps: ").append(safeNextActions.joinToString("; "))
+        if (blockingOwners.isNotEmpty()) append(". Reservations in these banks belong to ")
+            .append(blockingOwners.joinToString(limit = 8))
+        request.constraint?.let { append(". Constraint · ").append(it) }
+        append(". Safe next steps · ").append(safeNextActions.joinToString(". "))
     }
 }
 
@@ -135,30 +157,22 @@ class RomSegmentAllocationRegistry(private val allocator: RomFreeSpaceAllocator)
     fun baselineSnapshot(banks: Iterable<Int>): RomFreeSpaceSnapshot = allocator.baselineSnapshot(banks)
 
     fun failure(request: RomSegmentRequest): RomSegmentFailure {
+        request.validate()
         val snapshot = allocator.snapshot(request.allowedBanks)
-        val compatible = snapshot.banks.filter { it.bank in request.allowedBanks }
-        val largest = compatible.maxByOrNull { bank ->
-            bank.ranges.maxOfOrNull { range -> allocator.alignedCapacity(range.pcStart, range.pcEndExclusive, request.alignment) } ?: 0
+        val reservations = snapshot.allocations.groupBy { it.bank }
+        val banks = snapshot.banks.map { bank ->
+            fun capacity(range: RomFreeSpaceRange) =
+                allocator.alignedCapacity(range.pcStart, range.pcEndExclusive, request.alignment)
+            val largest = bank.ranges.maxByOrNull(::capacity)?.takeIf { capacity(it) > 0 }
+            RomSegmentBankCapacity(
+                bank = bank.bank,
+                totalBytes = bank.ranges.sumOf(::capacity),
+                largestBytes = largest?.let(::capacity) ?: 0,
+                largestSnesStart = largest?.let { allocator.alignedSnesStart(it.pcStart, request.alignment) },
+                reservations = reservations[bank.bank].orEmpty(),
+            )
         }
-        val largestBytes = largest?.ranges?.maxOfOrNull { range ->
-            allocator.alignedCapacity(range.pcStart, range.pcEndExclusive, request.alignment)
-        } ?: 0
-        val owners = snapshot.allocations.asSequence()
-            .filter { it.bank in request.allowedBanks }
-            .mapNotNull { it.request?.owner }
-            .filter { it != request.owner }
-            .distinct()
-            .sorted()
-            .toList()
-        return RomSegmentFailure(
-            request = request,
-            totalCompatibleBytes = compatible.sumOf { bank ->
-                bank.ranges.sumOf { range -> allocator.alignedCapacity(range.pcStart, range.pcEndExclusive, request.alignment) }
-            },
-            largestCompatibleBytes = largestBytes,
-            largestCompatibleBank = largest?.bank,
-            blockingOwners = owners,
-        )
+        return RomSegmentFailure(request, banks)
     }
 
 }

@@ -356,7 +356,7 @@ class AsmRoomLayoutSourceTest {
         assertEquals(0, f.editor.readBlockWord(8, 8))
     }
 
-    @Test fun `invalid drafts retain last valid preview and block GUI writes and builds`() = runBlocking {
+    @Test fun `invalid drafts retain last valid preview and block GUI writes and builds`() = runBlocking<Unit> {
         val f = fixture()
         f.adopt()
         val good = f.bridge.sourceText()
