@@ -6950,6 +6950,7 @@ private fun AsmEditableSourcePane(
                                     })
                                 }
                                 menuGroup {
+                                    addAll(asmVisualEditorContextMenuItems(visualEditorLinksAt(contextLine), onOpenVisualEditors))
                                     add(ContextMenuItem("Find in this file\t$ASM_MODIFIER_LABEL+F") { find.show() })
                                     add(ContextMenuItem("Go to Definition\t$ASM_MODIFIER_LABEL+D") {
                                         asmOpenEditableReference(
@@ -6971,7 +6972,6 @@ private fun AsmEditableSourcePane(
                                             pageStartLine = page.startLine,
                                         )
                                     })
-                                    addAll(asmVisualEditorContextMenuItems(visualEditorLinksAt(contextLine), onOpenVisualEditors))
                                     add(ContextMenuItem("Show Completions\t$ASM_MODIFIER_LABEL+Tab") {
                                         val offset = (contextMenuOffset ?: fieldValue.selection.end)
                                             .coerceIn(0, fieldValue.text.length)
