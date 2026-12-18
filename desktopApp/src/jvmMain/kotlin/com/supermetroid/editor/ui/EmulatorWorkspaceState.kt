@@ -60,6 +60,22 @@ private const val STRUCTURED_STEP_FRAME_LIMIT = 120
 private const val DEBUG_BUS_READ_BLOCKED =
     "Unavailable: this range includes I/O or unsupported hardware, so SMEDIT did not read it while paused."
 private val ACTION_LABELS = listOf("B", "Y", "Select", "Start", "Up", "Down", "Left", "Right", "A", "X", "L", "R")
+private val keyboardButtons = mapOf(
+    Key.Z to 0,
+    Key.A to 1,
+    Key.ShiftLeft to 2,
+    Key.ShiftRight to 2,
+    Key.Tab to 2,
+    Key.Enter to 3,
+    Key.DirectionUp to 4,
+    Key.DirectionDown to 5,
+    Key.DirectionLeft to 6,
+    Key.DirectionRight to 7,
+    Key.X to 8,
+    Key.S to 9,
+    Key.Q to 10,
+    Key.W to 11,
+)
 private val DEFAULT_SAVE_SLOTS = listOf(
     EmulatorSaveSlot("Checkpoint 1", "EditorCheckpoint01"),
     EmulatorSaveSlot("Checkpoint 2", "EditorCheckpoint02"),
@@ -1326,11 +1342,14 @@ class EmulatorWorkspaceState(
         b.audioVolume = audioVolume
     }
 
-    fun updateKey(key: Key, down: Boolean) {
-        when {
-            down -> pressedKeys.add(key)
-            else -> pressedKeys.remove(key)
-        }
+    fun updateKey(key: Key, down: Boolean): Boolean {
+        if (key !in keyboardButtons) return false
+        if (down) pressedKeys.add(key) else pressedKeys.remove(key)
+        return true
+    }
+
+    internal fun releaseKeyboardInput() {
+        pressedKeys.clear()
     }
 
     fun clearCheckpointModifierKeys() {
@@ -1340,22 +1359,7 @@ class EmulatorWorkspaceState(
 
     fun currentAction(): List<Int> {
         val action = MutableList(12) { 0 }
-        fun on(key: Key) = pressedKeys.contains(key)
-
-        // Keyboard input
-        if (on(Key.DirectionRight)) action[7] = 1
-        if (on(Key.DirectionLeft)) action[6] = 1
-        if (on(Key.DirectionUp)) action[4] = 1
-        if (on(Key.DirectionDown)) action[5] = 1
-
-        if (on(Key.Z)) action[0] = 1
-        if (on(Key.X)) action[8] = 1
-        if (on(Key.A)) action[1] = 1
-        if (on(Key.S)) action[9] = 1
-        if (on(Key.Q)) action[10] = 1
-        if (on(Key.W)) action[11] = 1
-        if (on(Key.Enter)) action[3] = 1
-        if (on(Key.ShiftLeft) || on(Key.ShiftRight) || on(Key.Tab)) action[2] = 1
+        for (key in pressedKeys) action[keyboardButtons.getValue(key)] = 1
 
         // Gamepad input (merged — either source can activate a button)
         val pad = gamepadManager.poll()

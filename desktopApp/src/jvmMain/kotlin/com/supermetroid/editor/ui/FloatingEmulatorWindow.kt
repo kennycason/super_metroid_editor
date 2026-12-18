@@ -60,18 +60,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.foundation.focusable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.res.loadImageBitmap
 import androidx.compose.ui.res.useResource
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.isShiftPressed
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontFamily
@@ -528,63 +521,7 @@ fun FloatingEmulatorWindow(
                             .weight(1f)
                             .background(EditorColors.emulatorPanelBg)
                             .focusRequester(focusRequester)
-                            .focusable()
-                            .onPreviewKeyEvent { event ->
-                                when (event.type) {
-                                    KeyEventType.KeyDown -> {
-                                        if (event.key == Key.Spacebar) {
-                                            workspaceState.setLoopRunning(!workspaceState.isRunning)
-                                            true
-                                        } else if (event.key == Key.F1) {
-                                            scope.launch {
-                                                if (event.isShiftPressed) {
-                                                    workspaceState.clearCheckpointModifierKeys()
-                                                    workspaceState.loadSlot(workspaceState.saveSlots[0])
-                                                } else workspaceState.saveSlot(0)
-                                            }
-                                            true
-                                        } else if (event.key == Key.F2) {
-                                            scope.launch {
-                                                if (event.isShiftPressed) {
-                                                    workspaceState.clearCheckpointModifierKeys()
-                                                    workspaceState.loadSlot(workspaceState.saveSlots[1])
-                                                } else workspaceState.saveSlot(1)
-                                            }
-                                            true
-                                        } else if (event.key == Key.F3) {
-                                            scope.launch {
-                                                if (event.isShiftPressed) {
-                                                    workspaceState.clearCheckpointModifierKeys()
-                                                    workspaceState.loadSlot(workspaceState.saveSlots[2])
-                                                } else workspaceState.saveSlot(2)
-                                            }
-                                            true
-                                        } else if (event.key == Key.F4) {
-                                            scope.launch {
-                                                if (event.isShiftPressed) {
-                                                    workspaceState.clearCheckpointModifierKeys()
-                                                    workspaceState.loadSlot(workspaceState.saveSlots[3])
-                                                } else workspaceState.saveSlot(3)
-                                            }
-                                            true
-                                        } else if (event.key == Key.F5) {
-                                            scope.launch { workspaceState.saveQuickState() }
-                                            true
-                                        } else if (event.key == Key.Grave) {
-                                            scope.launch { workspaceState.reloadLastCheckpoint() }
-                                            true
-                                        } else {
-                                            workspaceState.updateKey(event.key, down = true)
-                                            false
-                                        }
-                                    }
-                                    KeyEventType.KeyUp -> {
-                                        workspaceState.updateKey(event.key, down = false)
-                                        false
-                                    }
-                                    else -> false
-                                }
-                            },
+                            .emulatorViewportKeyboard(workspaceState),
                         contentAlignment = Alignment.Center,
                     ) {
                         val bitmap = workspaceState.frameBitmap
