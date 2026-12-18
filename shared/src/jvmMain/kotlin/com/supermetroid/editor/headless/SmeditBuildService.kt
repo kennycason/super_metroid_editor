@@ -1,6 +1,7 @@
 package com.supermetroid.editor.headless
 
 import com.supermetroid.editor.rom.BeamAmmoPatch
+import com.supermetroid.editor.rom.PatchPickups
 import com.supermetroid.editor.rom.BeamInventoryPatch
 import com.supermetroid.editor.rom.AutoChargePatch
 import com.supermetroid.editor.rom.SteadyShotPatch
@@ -394,6 +395,15 @@ class SmeditBuildService(
             val patch = entry.patch
             patch.enabled = patchRequest.enabled
             if (patchRequest.configType != null) patch.configType = patchRequest.configType
+            if (patchRequest.pickupAppearance.isNotEmpty()) {
+                patch.pickupAppearance += patchRequest.pickupAppearance.mapValues { (id, requested) ->
+                    val existing = patch.pickupAppearance[id]
+                    requested.copy(fanfareText = requested.fanfareText ?: existing?.fanfareText,
+                        inventoryName = requested.inventoryName ?: existing?.inventoryName,
+                        graphics = requested.graphics ?: existing?.graphics)
+                }
+                PatchPickups.validate(patch)
+            }
             if (patchRequest.longBeamNames.isNotEmpty()) {
                 require(patch.id == LongBeamPatch.PATCH_ID) { "Patch '$key' does not support longBeamNames." }
                 patch.longBeamNames += patchRequest.longBeamNames
@@ -471,6 +481,7 @@ class SmeditBuildService(
         LongBeamPatch.upgradeLegacyBundle(target, catalogPatch)
         AutoChargePatch.refreshBundleResources(target, catalogPatch)
         ChargeUpgradesPatch.refreshBundleMetadata(target, catalogPatch)
+        SteadyShotPatch.refreshBundleMetadata(target, catalogPatch)
         if (target.id == BeamAmmoPatch.PATCH_ID || target.id == BeamAmmoPatch.HUD_PATCH_ID) {
             target.name = catalogPatch.name
             target.description = catalogPatch.description
@@ -2222,15 +2233,7 @@ class SmeditBuildService(
     ): Int {
         if (patch.id == INFINITE_BLUE_SUIT_PATCH_ID) return 0
         var writes = 0
-        val effectiveWrites = when (patch.id) {
-            BeamAmmoPatch.PATCH_ID -> BeamAmmoPatch.writes(patch)
-            LongBeamPatch.PATCH_ID -> LongBeamPatch.writes(patch)
-            AutoChargePatch.PATCH_ID -> AutoChargePatch.writes(patch)
-            SteadyShotPatch.PATCH_ID -> SteadyShotPatch.writes(patch)
-            in ChargeUpgradesPatch.patchIds -> ChargeUpgradesPatch.writes(patch)
-            GtCodePatch.PATCH_ID -> GtCodePatch.writes(patch)
-            else -> patch.writes
-        }
+        val effectiveWrites = if (patch.id == GtCodePatch.PATCH_ID) GtCodePatch.writes(patch) else PatchPickups.writes(patch)
         for (write in effectiveWrites) {
             val offset = write.offset.toInt()
             if (writeBytes(
@@ -2695,4 +2698,5 @@ private fun SmPatch.deepCopy(): SmPatch =
         temperaturePresetOrder = temperaturePresetOrder.toList(),
         temperatureDefaultPreset = temperatureDefaultPreset,
         longBeamNames = longBeamNames.toMap(),
+        pickupAppearance = pickupAppearance.toMap(),
     )

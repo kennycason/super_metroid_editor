@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -36,28 +35,25 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInParent
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.supermetroid.editor.data.SmPatch
 import com.supermetroid.editor.data.TemperaturePresetSetting
@@ -529,7 +525,12 @@ fun EnvironmentalDamageEditor(
                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)),
             ) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                val regionWidth = 116.dp
+                val tableWidth = regionWidth + (COMPACT_NUMBER_FIELD_WIDTH + 8.dp) * EnvironmentalDamagePatch.FIELDS.size
+                Column(
+                    modifier = Modifier.padding(14.dp).fillMaxWidth().horizontalScroll(rememberScrollState()).width(tableWidth),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     if (temperatureMenu) {
                         Text(
                             "${EnvironmentalTemperatureMenuPatch.presetLabel(selectedTemperaturePreset, selectedSetting)} · actual energy/second",
@@ -537,8 +538,8 @@ fun EnvironmentalDamageEditor(
                             color = MaterialTheme.colorScheme.primary,
                         )
                     }
-                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text("Region", modifier = Modifier.width(116.dp), fontWeight = FontWeight.SemiBold)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Region", modifier = Modifier.width(regionWidth), fontWeight = FontWeight.SemiBold)
                         EnvironmentalDamagePatch.FIELDS.forEach { field ->
                             Text(
                                 field.label,
@@ -554,8 +555,9 @@ fun EnvironmentalDamageEditor(
                         Row(
                             modifier = Modifier.fillMaxWidth().testTag("environmental-area-${area.key}"),
                             verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Text(area.label, modifier = Modifier.width(116.dp), fontSize = LocalEditorTheme.current.fontSize.value.body)
+                            Text(area.label, modifier = Modifier.width(regionWidth), fontSize = LocalEditorTheme.current.fontSize.value.body)
                             EnvironmentalDamagePatch.FIELDS.forEach { field ->
                                 Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
                                     if (temperatureMenu) {
@@ -566,7 +568,6 @@ fun EnvironmentalDamageEditor(
                                             modifier = Modifier.testTag(
                                                 "environmental-preset-${selectedTemperaturePreset.name.lowercase()}-${area.key}-${field.key}",
                                             ),
-                                            fieldWidth = 82.dp,
                                         )
                                     } else {
                                         DamageRateInput(
@@ -574,7 +575,6 @@ fun EnvironmentalDamageEditor(
                                             enabled = true,
                                             onChange = { applyArea(area, field, it) },
                                             modifier = Modifier.testTag("environmental-area-${area.key}-${field.key}"),
-                                            fieldWidth = 82.dp,
                                         )
                                     }
                                 }
@@ -746,37 +746,11 @@ private fun DamageRateInput(
     enabled: Boolean,
     onChange: (Int) -> Unit,
     modifier: Modifier = Modifier,
-    fieldWidth: Dp = 96.dp,
 ) {
-    var text by remember(display, enabled) { mutableStateOf(display) }
-    BasicTextField(
-        value = text,
-        onValueChange = { candidate ->
-            val filtered = candidate.filter(Char::isDigit).take(4)
-            text = filtered
-            filtered.toIntOrNull()?.let { onChange(it) }
-        },
-        enabled = enabled,
-        singleLine = true,
-        textStyle = TextStyle(
-            fontSize = LocalEditorTheme.current.fontSize.value.heading,
-            color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else 0.45f),
-            textAlign = TextAlign.Center,
-        ),
-        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-        modifier = modifier.width(fieldWidth),
-        decorationBox = { inner ->
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(5.dp))
-                    .padding(horizontal = 6.dp, vertical = 6.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                inner()
-            }
-        },
-    )
+    EditableNumberField("Damage rate", display.toIntOrNull() ?: 0,
+        EnvironmentalDamagePatch.MIN_ENERGY_PER_SECOND..EnvironmentalDamagePatch.MAX_ENERGY_PER_SECOND,
+        modifier = Modifier.width(COMPACT_NUMBER_FIELD_WIDTH), inputModifier = modifier,
+        enabled = enabled, displayOverride = display.takeIf { !enabled }, onValueChange = onChange)
 }
 
 @Composable
@@ -932,43 +906,15 @@ private fun TemperatureDamageRateInput(
     enabled: Boolean,
     onChange: (Int) -> Unit,
     modifier: Modifier = Modifier,
-    fieldWidth: Dp = 96.dp,
 ) {
-    var text by remember(display, enabled) { mutableStateOf(display) }
-    BasicTextField(
-        value = text,
-        onValueChange = { candidate ->
-            val filtered = candidate.filter { it.isDigit() || it == '.' }
-            val parts = filtered.split('.', limit = 3)
-            if (parts.size > 2 || parts[0].length > 4 || parts.getOrNull(1).orEmpty().length > 2) {
-                return@BasicTextField
-            }
-            text = filtered
-            if (!filtered.endsWith('.')) {
-                parseEnvironmentalTemperatureRate(filtered)?.let(onChange)
-            }
-        },
-        enabled = enabled,
-        singleLine = true,
-        textStyle = TextStyle(
-            fontSize = LocalEditorTheme.current.fontSize.value.heading,
-            color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else 0.45f),
-            textAlign = TextAlign.Center,
-        ),
-        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-        modifier = modifier.width(fieldWidth),
-        decorationBox = { inner ->
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(5.dp))
-                    .padding(horizontal = 6.dp, vertical = 6.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                inner()
-            }
-        },
-    )
+    Column(Modifier.width(COMPACT_NUMBER_FIELD_WIDTH)) {
+        EditableNumberField("Temperature damage rate", parseEnvironmentalTemperatureRate(display) ?: 0,
+            0..EnvironmentalDamagePatch.MAX_SCALED_ENERGY_PER_SECOND,
+            inputModifier = modifier, enabled = enabled, decimalPlaces = 2,
+            displayOverride = display.takeIf { !enabled }, onValueChange = onChange)
+        Text("HEX/BIN: hundredths", fontSize = LocalEditorTheme.current.fontSize.value.statusBar,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
 }
 
 @Composable

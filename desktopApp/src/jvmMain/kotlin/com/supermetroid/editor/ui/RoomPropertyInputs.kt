@@ -117,8 +117,29 @@ internal fun parseFlexibleInt(text: String, radix: NumberRadix = NumberRadix.DEC
     return (sign + digits.drop(prefixLength)).toIntOrNull(inputRadix.base)
 }
 
-private fun formatNumber(value: Int, radix: NumberRadix, hexDigits: Int): String {
-    if (radix == NumberRadix.DEC) return value.toString()
+internal fun parseNumberInput(text: String, radix: NumberRadix, decimalPlaces: Int = 0): Int? {
+    val input = text.trim()
+    val unsigned = input.removePrefix("-").removePrefix("+")
+    if (decimalPlaces == 0 || radix != NumberRadix.DEC ||
+        unsigned.startsWith('$') || unsigned.startsWith('%') || unsigned.startsWith("0x", true) || unsigned.startsWith("0b", true)
+    ) return parseFlexibleInt(input, radix)
+    if (!input.matches(Regex("[+-]?(?:[0-9]+|[0-9]*\\.[0-9]{1,$decimalPlaces})"))) return null
+    val parts = unsigned.split('.')
+    val scale = (1..decimalPlaces).fold(1L) { n, _ -> n * 10 }
+    val whole = parts[0].ifEmpty { "0" }.toLongOrNull() ?: return null
+    if (whole > Int.MAX_VALUE.toLong() + 1) return null
+    val fraction = parts.getOrNull(1)?.padEnd(decimalPlaces, '0')?.toLongOrNull() ?: 0
+    val value = (whole * scale + fraction) * if (input.startsWith('-')) -1 else 1
+    return value.takeIf { it in Int.MIN_VALUE.toLong()..Int.MAX_VALUE.toLong() }?.toInt()
+}
+
+private fun formatNumber(value: Int, radix: NumberRadix, hexDigits: Int, decimalPlaces: Int = 0): String {
+    if (radix == NumberRadix.DEC) {
+        if (decimalPlaces == 0) return value.toString()
+        val magnitude = kotlin.math.abs(value.toLong()).toString().padStart(decimalPlaces + 1, '0')
+        return (if (value < 0) "-" else "") +
+            (magnitude.dropLast(decimalPlaces) + "." + magnitude.takeLast(decimalPlaces)).trimEnd('0').trimEnd('.')
+    }
     val sign = if (value < 0) "-" else ""
     val magnitude = kotlin.math.abs(value.toLong()).toString(radix.base)
     val digits = if (radix == NumberRadix.HEX) magnitude.uppercase().padStart(hexDigits, '0') else magnitude
@@ -128,6 +149,25 @@ private fun formatNumber(value: Int, radix: NumberRadix, hexDigits: Int): String
 private data class NumberDraft(val text: String, val modelValue: Int, val radix: NumberRadix)
 
 internal val LocalInvalidNumberInputs = compositionLocalOf<SnapshotStateMap<Any, Unit>?> { null }
+
+internal val COMPACT_NUMBER_FIELD_WIDTH = 196.dp
+
+/** Compact form of the shared input for numeric table cells and patch controls. */
+@Composable
+internal fun EditableNumberField(
+    label: String,
+    value: Int,
+    range: IntRange,
+    modifier: Modifier = Modifier,
+    inputModifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    initialRadix: NumberRadix = NumberRadix.DEC,
+    decimalPlaces: Int = 0,
+    displayOverride: String? = null,
+    onValueChange: (Int) -> Unit,
+) = EditableNumberRow(label, value, range, initialRadix = initialRadix, live = true,
+    modifier = modifier, inputModifier = inputModifier, enabled = enabled, compact = true,
+    decimalPlaces = decimalPlaces, displayOverride = displayOverride, onValueChange = onValueChange)
 
 @Composable
 internal fun EditableNumberRow(
@@ -140,8 +180,16 @@ internal fun EditableNumberRow(
     live: Boolean = false,
     valueMixed: Boolean = false,
     labelWidth: Dp = 100.dp,
+    modifier: Modifier = Modifier,
+    inputModifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    compact: Boolean = false,
+    decimalPlaces: Int = 0,
+    displayOverride: String? = null,
     onValueChange: (Int) -> Unit,
 ) {
+    require(decimalPlaces in 0..6)
+    fun format(number: Int, base: NumberRadix) = formatNumber(number, base, hexDigits, decimalPlaces)
     var radix by remember(label, initialRadix) { mutableStateOf(initialRadix) }
     var draft by remember(label) { mutableStateOf<NumberDraft?>(null) }
     var editing by remember(label) { mutableStateOf(false) }
@@ -151,10 +199,10 @@ internal fun EditableNumberRow(
     // Updates from other controls, such as the event picker, replace the draft.
     val activeDraft = draft?.takeIf { it.modelValue == value }
     if (draft != null && activeDraft == null) SideEffect { draft = null }
-    val text = activeDraft?.text ?: if (valueMixed) "" else formatNumber(value, radix, hexDigits)
-    val parsed = parseFlexibleInt(text, activeDraft?.radix ?: radix)
+    val text = displayOverride ?: activeDraft?.text ?: if (valueMixed) "" else format(value, radix)
+    val parsed = parseNumberInput(text, activeDraft?.radix ?: radix, decimalPlaces)
     val validValue = parsed?.takeIf { it in range }
-    val invalid = (live || editing) && validValue == null && (!valueMixed || activeDraft != null)
+    val invalid = enabled && (live || editing) && validValue == null && (!valueMixed || activeDraft != null)
     val errors = LocalInvalidNumberInputs.current
     val field = remember { Any() }
     if (invalid && errors != null) DisposableEffect(errors, field) {
@@ -171,9 +219,17 @@ internal fun EditableNumberRow(
         }
     }
 
-    Column(Modifier.fillMaxWidth().padding(vertical = 1.dp)) {
+    val changeRadix: (NumberRadix) -> Unit = { selected ->
+        if (radix != selected) {
+            radix = selected
+            if (activeDraft != null && parsed != null) {
+                draft = NumberDraft(format(parsed, selected), value, selected)
+            }
+        }
+    }
+    Column(modifier.fillMaxWidth().padding(vertical = 1.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
+            if (!compact) Text(
                 label,
                 fontSize = ROOM_INFO_BODY_FONT_SIZE,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -185,10 +241,11 @@ internal fun EditableNumberRow(
                 BasicTextField(
                     value = text,
                     onValueChange = { newText ->
-                        val number = parseFlexibleInt(newText, radix)?.takeIf { it in range }
+                        val number = parseNumberInput(newText, radix, decimalPlaces)?.takeIf { it in range }
                         draft = NumberDraft(newText, if (live && number != null) number else value, radix)
                         if (live && number != null && (number != value || valueMixed)) onValueChange(number)
                     },
+                    enabled = enabled,
                     singleLine = true,
                     textStyle = TextStyle(fontSize = ROOM_INFO_BODY_FONT_SIZE, color = textColor),
                     cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
@@ -199,7 +256,7 @@ internal fun EditableNumberRow(
                             inner()
                         }
                     },
-                    modifier = Modifier.weight(1f).focusRequester(focus).onFocusChanged { state ->
+                    modifier = Modifier.weight(1f).then(inputModifier).focusRequester(focus).onFocusChanged { state ->
                         if (focused && !state.isFocused && live && !invalid) draft = null
                         focused = state.isFocused
                     }.onPreviewKeyEvent { event ->
@@ -224,44 +281,39 @@ internal fun EditableNumberRow(
             } else {
                 Text(
                     if (valueMixed) "Mixed" else "$text$suffix", fontSize = ROOM_INFO_BODY_FONT_SIZE,
-                    modifier = Modifier.weight(1f).clickable { editing = true },
+                    modifier = Modifier.weight(1f).clickable(enabled = enabled) { editing = true },
                 )
             }
-            NumberRadixToggle(label, radix, Modifier.padding(start = 6.dp)) { selected ->
-                if (radix != selected) {
-                    radix = selected
-                    if (activeDraft != null && parsed != null) {
-                        draft = NumberDraft(formatNumber(parsed, selected, hexDigits), value, selected)
-                    }
-                }
-            }
+            NumberRadixToggle(label, radix, Modifier.padding(start = 6.dp), enabled = enabled, compact = compact, onSelect = changeRadix)
         }
         if (invalid) {
             Text(
-                "Enter a number from ${formatNumber(range.first, radix, hexDigits)} to ${formatNumber(range.last, radix, hexDigits)}.",
+                "Enter a number from ${format(range.first, radix)} to ${format(range.last, radix)}.",
                 color = MaterialTheme.colorScheme.error,
                 fontSize = ROOM_INFO_CAPTION_FONT_SIZE,
-                modifier = Modifier.padding(start = labelWidth),
+                modifier = Modifier.padding(start = if (compact) 0.dp else labelWidth),
             )
         }
     }
 }
 
 @Composable
-private fun NumberRadixToggle(label: String, radix: NumberRadix, modifier: Modifier, onSelect: (NumberRadix) -> Unit) {
+private fun NumberRadixToggle(label: String, radix: NumberRadix, modifier: Modifier = Modifier, enabled: Boolean = true,
+    compact: Boolean = false, onSelect: (NumberRadix) -> Unit) {
     Surface(modifier = modifier, shape = MaterialTheme.shapes.extraSmall, color = MaterialTheme.colorScheme.surfaceVariant) {
         Row(Modifier.selectableGroup()) {
             for (option in NumberRadix.entries) {
                 val selected = radix == option
                 Text(
                     option.name,
+                    softWrap = false,
                     fontSize = ROOM_INFO_COMPACT_FONT_SIZE,
                     color = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier
-                        .selectable(selected, role = Role.RadioButton, onClick = { onSelect(option) })
+                        .selectable(selected, enabled = enabled, role = Role.RadioButton, onClick = { onSelect(option) })
                         .semantics { contentDescription = "$label ${option.name}" }
                         .background(if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
-                        .padding(horizontal = 5.dp, vertical = 3.dp),
+                        .padding(horizontal = if (compact) 2.dp else 5.dp, vertical = 3.dp),
                 )
             }
         }

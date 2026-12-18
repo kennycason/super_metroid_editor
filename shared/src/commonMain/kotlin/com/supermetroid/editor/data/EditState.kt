@@ -785,6 +785,17 @@ data class CustomItemDef(
     @OptIn(ExperimentalSerializationApi::class)
     @EncodeDefault(EncodeDefault.Mode.NEVER)
     val longBeamOrbColor: Int? = null,
+    /** Effective room icon supplied by the owning patch. */
+    @kotlinx.serialization.Transient
+    val pickupGraphics: List<Int>? = null,
+)
+
+@Serializable
+data class PickupAppearance(
+    val fanfareText: String? = null,
+    val inventoryName: String? = null,
+    /** Two 16×16 frames in native, indexed 4bpp format. */
+    val graphics: List<Int>? = null,
 )
 
 /**
@@ -830,6 +841,9 @@ data class SmPatch(
     @OptIn(ExperimentalSerializationApi::class)
     @EncodeDefault(EncodeDefault.Mode.NEVER)
     var longBeamNames: Map<String, String> = emptyMap(),
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    var pickupAppearance: Map<String, PickupAppearance> = emptyMap(),
 )
 
 @Serializable

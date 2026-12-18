@@ -1,6 +1,7 @@
 package com.supermetroid.editor.emulator
 
 import com.supermetroid.editor.data.ItemStateScope
+import com.supermetroid.editor.data.PickupAppearance
 import com.supermetroid.editor.data.PatchRepository
 import com.supermetroid.editor.data.SmEditProject
 import com.supermetroid.editor.headless.SmeditBuildRequest
@@ -12,6 +13,8 @@ import com.supermetroid.editor.rom.AutoChargePatch
 import com.supermetroid.editor.rom.LongBeamOrb
 import com.supermetroid.editor.rom.LongBeamPatch
 import com.supermetroid.editor.rom.LongBeamPatch.Slot
+import com.supermetroid.editor.rom.PatchPickups
+import com.supermetroid.editor.rom.PickupSprite
 import com.supermetroid.editor.rom.RomParser
 import com.supermetroid.editor.rom.SteadyShotPatch
 import com.supermetroid.editor.ui.EditorState
@@ -29,6 +32,45 @@ import org.junit.jupiter.api.io.TempDir
 
 class LongBeamRuntimeTest {
     @TempDir lateinit var temporary: File
+
+    @Test
+    fun `edited Overcharge pickup graphics fanfare and inventory label reach the game`() {
+        val (base, corePath) = fixtures()
+        val project = SmEditProject(base.path, patches = PatchRepository.loadBundledPatches().filter {
+            it.id in setOf("bundled_overcharge", "bundled_skip_intro")
+        }.onEach { it.enabled = true }.toMutableList())
+        val parser = RomParser(base.readBytes())
+        val editor = EditorState().apply {
+            testMode = true
+            initForProject(File(temporary, "pickup.smedit"), project)
+            loadRoom(LANDING_SITE, parser, assertNotNull(parser.readRoomHeader(LANDING_SITE)))
+        }
+        val patch = editor.project.patches.single { it.id == "bundled_overcharge" }
+        val item = PatchPickups.forPatch(patch).single()
+        val source = PatchPickups.defaultGraphics(patch, item)
+        val pixels = PickupSprite.pixels(source).apply { this[0] = PickupSprite.palette[8]; this[31] = PickupSprite.palette[9] }
+        val art = PickupSprite.encode(source, pixels)
+        editor.setPickupAppearance(patch, item, PickupAppearance("Focus Beam", "FOCUS", art))
+        editor.setPatchConfigData(patch.id, "show_in_pause", 1)
+        editor.addPlm(0xFF00, 76, 76, 0, ItemStateScope.ALL_STATES)
+        val logs = mutableListOf<String>()
+        val build = assertNotNull(ProjectFileService.buildRom(editor.project, parser, logs::add, logs::add), logs.joinToString("\n"))
+        val rom = File(temporary, "pickup.sfc").apply { writeBytes(build.resultRom) }
+        withGame(rom, corePath) { core ->
+            assertTrue((0..3).any { core.readVram(0x7C00 + it * 256, 256).contentEquals(art.map(Int::toByte).toByteArray()) })
+            collectPickup(core, 76, "Focus Beam", 0x84FED0, 0x29)
+            openEquipment(core)
+            val row = word(core, 0x3FDE + (5 + 2) * 2)
+            assertTrue(row > 0)
+            val label = build.resultRom.copyOfRange(0x1DB14, 0x1DB1E)
+            assertContentEquals(label, core.readVram(0x6000 + row, 10))
+            for (column in 1..4) {
+                val tile = readWord(label, column * 2) and 0x3FF
+                val pc = 0x1B0000 + tile * 32
+                assertContentEquals(build.resultRom.copyOfRange(pc, pc + 32), core.readVram(tile * 32, 32))
+            }
+        }
+    }
 
     @Test
     fun `stacking pickups work out of order and survive a battery save reload`() {
@@ -623,6 +665,20 @@ class LongBeamRuntimeTest {
 
     @Test
     fun `steady shot stacks with charge upgrades only while stationary on the ground`() {
+        verifySteadyShot(125)
+    }
+
+    @Test
+    fun `configured steady shot multiplies normal charged and overcharged damage with saturation`() {
+        verifySteadyShot(237, highDamage = true)
+    }
+
+    @Test
+    fun `one hundred percent steady shot keeps normal charged and overcharged damage unchanged`() {
+        verifySteadyShot(100)
+    }
+
+    private fun verifySteadyShot(damagePercent: Int, highDamage: Boolean = false) {
         val (base, corePath) = fixtures()
         val enabled = setOf(
             SteadyShotPatch.PATCH_ID, "bundled_quick_charge", "bundled_overcharge", AutoChargePatch.PATCH_ID,
@@ -632,12 +688,16 @@ class LongBeamRuntimeTest {
         val project = SmEditProject(romPath = base.path, patches = PatchRepository.loadBundledPatches()
             .filter { it.id in enabled }.onEach { it.enabled = true }.toMutableList())
         val parser = RomParser(base.readBytes())
+        if (highDamage) project.patches += com.supermetroid.editor.data.SmPatch(
+            "config_beam_damage", "Projectile Damage", enabled = true, configType = "beam_damage",
+            configData = mutableMapOf("power" to 6000, "power_charged" to 20000))
         val editor = EditorState().apply {
             testMode = true
             initForProject(File(temporary, "steady-shot.smedit"), project)
             loadRoom(LANDING_SITE, parser, assertNotNull(parser.readRoomHeader(LANDING_SITE)))
             val item = enabledCustomItems().single { it.id == "steady_shot" }
             setPatchConfigData(SteadyShotPatch.PATCH_ID, "show_in_pause", 1)
+            setPatchConfigData(SteadyShotPatch.PATCH_ID, SteadyShotPatch.damagePercent.key, damagePercent)
             addPlm(assertNotNull(item.visiblePlmId), 76, 76, 0, ItemStateScope.ALL_STATES)
         }
         val logs = mutableListOf<String>()
@@ -664,11 +724,11 @@ class LongBeamRuntimeTest {
             assertEquals(STEADY_SHOT_TAG, word(core, STEADY_SHOT))
             prepareToShoot(core)
             val ready = core.serializeState()
-            assertEquals(normal + normal / 4, unchargedDamage())
+            assertEquals(minOf(32767, normal * damagePercent / 100), unchargedDamage())
 
             core.unserializeState(ready)
             frames(core, 8, DOWN)
-            assertEquals(normal + normal / 4, unchargedDamage(), "Stationary crouching receives the bonus")
+            assertEquals(minOf(32767, normal * damagePercent / 100), unchargedDamage(), "Stationary crouching receives the bonus")
             core.unserializeState(ready)
             frames(core, 8, RIGHT)
             assertEquals(normal, unchargedDamage(RIGHT), "Running receives base damage")
@@ -688,7 +748,7 @@ class LongBeamRuntimeTest {
                     return chargedShotDamage(core, automatic = true, afterSteadyShot = true)
                 }
                 val baseDamage = automaticDamage(STEADY_SHOT_TAG or 1)
-                assertEquals(baseDamage + baseDamage / 4, automaticDamage(STEADY_SHOT_TAG))
+                assertEquals(minOf(32767, baseDamage * damagePercent / 100), automaticDamage(STEADY_SHOT_TAG))
                 assertEquals(if (target == 100) 28 else 29, word(core, 0x09EC))
             }
 

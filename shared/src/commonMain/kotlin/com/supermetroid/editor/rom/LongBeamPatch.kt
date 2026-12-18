@@ -179,15 +179,16 @@ object LongBeamPatch {
             val bytes = when (write.offset) {
                 CONFIG_PC -> rangeTable(settings)
                 in messages -> pickupMessage(messages.getValue(write.offset).name)
-                in plms -> itemGraphicsPointer(write.bytes, plms.getValue(write.offset))
+                in plms -> itemGraphicsPointer(write.bytes, plms.getValue(write.offset), patch)
                 else -> write.bytes
             }
             write.copy(bytes = bytes, expectedBytes = expected)
         }
         val customGraphics = settings.upgrades.mapNotNull { upgrade ->
-            val color = upgrade.color ?: return@mapNotNull null
-            val bytes = LongBeamOrb.graphics(color)
-            val pc = GRAPHICS_BANK_PC + (graphicsAddress(upgrade) and 0x7FFF)
+            val pixels = patch.pickupAppearance[upgrade.slot.id]?.graphics
+            if (pixels == null && upgrade.color == null) return@mapNotNull null
+            val bytes = pixels ?: presetGraphics(patch, upgrade)
+            val pc = GRAPHICS_BANK_PC + (graphicsAddress(upgrade, patch) and 0x7FFF)
             PatchWrite(pc, bytes, expectedBytes = List(bytes.size) { 0xFF })
         }
         return writes + customGraphics
@@ -203,7 +204,7 @@ object LongBeamPatch {
         }
     }
 
-    private fun pickupMessage(name: String): List<Int> {
+    internal fun pickupMessage(name: String): List<Int> {
         val row = " ".repeat((MAX_NAME - name.length) / 2) + name.uppercase()
         return buildList {
             repeat(6) { add(0x0E); add(0) }
@@ -220,14 +221,18 @@ object LongBeamPatch {
         }
     }
 
-    private fun graphicsAddress(upgrade: Upgrade): Int = if (upgrade.color == null) {
+    internal fun presetGraphics(patch: SmPatch, upgrade: Upgrade): List<Int> = upgrade.color?.let(LongBeamOrb::graphics)
+        ?: patch.writes.single { it.offset == GRAPHICS_BANK_PC + (GRAPHICS_ADDRESS and 0x7FFF) + upgrade.palette.ordinal * 0x100 &&
+            it.bytes.size == 256 }.bytes
+
+    private fun graphicsAddress(upgrade: Upgrade, patch: SmPatch): Int = if (upgrade.color == null && patch.pickupAppearance[upgrade.slot.id]?.graphics == null) {
         GRAPHICS_ADDRESS + upgrade.palette.ordinal * 0x100
     } else {
         CUSTOM_GRAPHICS_ADDRESS + upgrade.slot.ordinal * 0x100
     }
 
-    private fun itemGraphicsPointer(bytes: List<Int>, upgrade: Upgrade): List<Int> = bytes.toMutableList().apply {
-        val graphics = graphicsAddress(upgrade)
+    private fun itemGraphicsPointer(bytes: List<Int>, upgrade: Upgrade, patch: SmPatch): List<Int> = bytes.toMutableList().apply {
+        val graphics = graphicsAddress(upgrade, patch)
         for (variant in 0..2) {
             val header = variant * 4 + 2
             val script = (this[header] or (this[header + 1] shl 8)) - upgrade.slot.plm

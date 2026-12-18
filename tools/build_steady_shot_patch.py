@@ -25,7 +25,7 @@ HOOKS = {
     0x90B8E8: bytes.fromhex("22 00 80 93"),
     0x90B9E6: bytes.fromhex("BD 18 0C 48"),
 }
-FREE_RANGES = ((0x93F800, 0x8C), (0x84F474, 0x0C))
+FREE_RANGES = ((0x93F800, 0x100), (0x93F900, 2), (0x84F474, 0x0C))
 PLMS = 0xF48A
 PICKUP = 0xF474
 GRAPHICS = 0xF500

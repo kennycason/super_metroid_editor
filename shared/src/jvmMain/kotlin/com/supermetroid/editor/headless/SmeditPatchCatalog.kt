@@ -853,11 +853,15 @@ object SmeditPatchCatalog {
             configType = SteadyShotPatch.CONFIG_TYPE,
             patchId = SteadyShotPatch.PATCH_ID,
             name = "Steady Shot",
-            description = "Adds a placeable upgrade that boosts beam damage by 25% while firing in place on the ground.",
+            description = "Multiplies normal, charged and overcharged beam damage while firing in place on the ground; defaults to 125%.",
             headlessSupported = true,
             supportsPatchOnly = true,
             requiresRom = false,
-            fields = listOf(showBeamInInventory()),
+            fields = listOf(showBeamInInventory(), intField(
+                SteadyShotPatch.damagePercent.key, "Damage Multiplier", SteadyShotPatch.damagePercent.range.first,
+                SteadyShotPatch.damagePercent.range.last, SteadyShotPatch.damagePercent.defaultValue,
+                description = "Percentage of the shot's damage, applied after Overcharge. 100% leaves damage unchanged.", unit = "%",
+            )),
         )
 
     private fun chargeUpgradeSchemas(): List<SmeditConfigSchema> = ChargeUpgradesPatch.Upgrade.entries.map { upgrade ->

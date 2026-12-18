@@ -8,6 +8,8 @@ import com.supermetroid.editor.data.loadResource
 object SteadyShotPatch {
     const val PATCH_ID = "bundled_steady_shot"
     const val CONFIG_TYPE = "steady_shot"
+    val damagePercent = ChargeUpgradesPatch.Setting("damage_percent", 100..1000, 125)
+    const val DAMAGE_PERCENT_PC = 0x09F900L
 
     private val vanillaHooks = mapOf(
         0x00B3B3L to listOf(0xA2, 0x00, 0x00, 0xA9, 0x00, 0x00),
@@ -30,10 +32,26 @@ object SteadyShotPatch {
     }
 
     fun writes(patch: SmPatch): List<PatchWrite> {
-        require(patch.configValue == null && patch.configData.orEmpty().keys.all { it == BeamInventoryPatch.SHOW_IN_PAUSE }) {
-            "Steady Shot accepts only the '${BeamInventoryPatch.SHOW_IN_PAUSE}' setting."
+        require(patch.configValue == null && patch.configData.orEmpty().keys.all {
+            it == BeamInventoryPatch.SHOW_IN_PAUSE || it == damagePercent.key
+        }) {
+            "Steady Shot accepts only '${damagePercent.key}' and '${BeamInventoryPatch.SHOW_IN_PAUSE}' as named settings."
         }
         BeamInventoryPatch.validateVisibility(patch)
-        return bundledWrites
+        val value = damagePercent.value(patch)
+        require(value in damagePercent.range) { "Steady Shot requires '${damagePercent.key}' in 100–1000." }
+        check(bundledWrites.any { it.offset == DAMAGE_PERCENT_PC && it.bytes.size == 2 }) {
+            "The bundled Steady Shot damage setting is missing."
+        }
+        return bundledWrites.map { write ->
+            if (write.offset == DAMAGE_PERCENT_PC) write.copy(bytes = listOf(value and 255, value ushr 8)) else write
+        }
+    }
+
+    fun refreshBundleMetadata(patch: SmPatch, bundle: SmPatch) {
+        if (patch.id != PATCH_ID) return
+        patch.configType = CONFIG_TYPE
+        patch.resources.removeAll { it.namespace == "rom_region" && it.start == 0x09F800 }
+        patch.resources.addAll(bundle.resources.filterNot(patch.resources::contains))
     }
 }

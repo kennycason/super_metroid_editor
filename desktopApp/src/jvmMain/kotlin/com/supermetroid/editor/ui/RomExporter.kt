@@ -33,6 +33,7 @@ import com.supermetroid.editor.rom.RomSegmentKind
 import com.supermetroid.editor.rom.RomSegmentAllocationRegistry
 import com.supermetroid.editor.rom.RomParser
 import com.supermetroid.editor.rom.BeamAmmoPatch
+import com.supermetroid.editor.rom.PatchPickups
 import com.supermetroid.editor.rom.BeamInventoryPatch
 import com.supermetroid.editor.rom.AutoChargePatch
 import com.supermetroid.editor.rom.SteadyShotPatch
@@ -985,6 +986,7 @@ internal class RomExporter(
             LongBeamPatch.upgradeLegacyBundle(target, source)
             AutoChargePatch.refreshBundleResources(target, source)
             ChargeUpgradesPatch.refreshBundleMetadata(target, source)
+            SteadyShotPatch.refreshBundleMetadata(target, source)
             SuitPatches.upgradeLegacyWrites(target, source)
             SaveLoadHeatProtectionPatch.upgradeLegacyWrites(target, source)
             if (target.compatibleRomHashes.isEmpty()) {
@@ -1098,20 +1100,10 @@ internal class RomExporter(
                             "supported hashes: ${patch.compatibleRomHashes.joinToString()}"
                     )
                 }
-                val writesToApply = if (patch.id == BeamAmmoPatch.PATCH_ID) {
-                    BeamAmmoPatch.writes(patch)
-                } else if (patch.id == LongBeamPatch.PATCH_ID) {
-                    LongBeamPatch.writes(patch)
-                } else if (patch.id == AutoChargePatch.PATCH_ID) {
-                    AutoChargePatch.writes(patch)
-                } else if (patch.id == SteadyShotPatch.PATCH_ID) {
-                    SteadyShotPatch.writes(patch)
-                } else if (chargeUpgrade != null) {
-                    ChargeUpgradesPatch.writes(patch)
-                } else if (patch.id == GtCodePatch.PATCH_ID) {
+                val writesToApply = if (patch.id == GtCodePatch.PATCH_ID) {
                     GtCodePatch.writes(patch)
                 } else if (communitySamusActive && patch.id.startsWith("bundled_spider_ball")) {
-                    patch.writes
+                    PatchPickups.writes(patch)
                         .filterNot { it.offset in SPIDER_BALL_COMMUNITY_OMITTED_WRITE_OFFSETS }
                         .plus(communitySpiderPoseCompatibilityWrites())
                         .also { compatibleWrites ->
@@ -1122,7 +1114,7 @@ internal class RomExporter(
                             )
                         }
                 } else {
-                    patch.writes
+                    PatchPickups.writes(patch)
                 }
                 val totalBytes = writesToApply.sumOf { it.bytes.size }
                 var compiledWrites = 0

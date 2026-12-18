@@ -52,6 +52,7 @@ import com.supermetroid.editor.rom.emptyDefaultFxEntry
 import com.supermetroid.editor.rom.CinematicMapAssets
 import com.supermetroid.editor.rom.CreditsData
 import com.supermetroid.editor.rom.EnvironmentalTemperatureMenuPatch
+import com.supermetroid.editor.data.PickupAppearance
 import com.supermetroid.editor.data.CustomItemDef
 import com.supermetroid.editor.data.CommunitySamusSpriteSource
 import com.supermetroid.editor.data.DoorChange
@@ -122,6 +123,8 @@ import com.supermetroid.editor.rom.PaletteEffects
 import com.supermetroid.editor.rom.RomConstants
 import com.supermetroid.editor.rom.RomParser
 import com.supermetroid.editor.rom.BeamAmmoPatch
+import com.supermetroid.editor.rom.PickupSprite
+import com.supermetroid.editor.rom.PatchPickups
 import com.supermetroid.editor.rom.LongBeamPatch
 import com.supermetroid.editor.rom.ShotGate
 import com.supermetroid.editor.rom.SCROLL_EXTENSION_DIRECTIONS
@@ -5314,10 +5317,11 @@ class EditorState(
             .asSequence()
             .filter { it.enabled }
             .flatMap { patch ->
-                if (patch.id == LongBeamPatch.PATCH_ID) {
-                    LongBeamPatch.settings(patch).upgrades.asSequence().filter { it.enabled }.map { it.item() }
-                } else {
-                    patch.customItems.asSequence().map { it.copy() }
+                val items = if (patch.id == LongBeamPatch.PATCH_ID)
+                    LongBeamPatch.settings(patch).upgrades.filter { it.enabled }.map { it.item() }
+                else patch.customItems
+                items.asSequence().map { item ->
+                    item.copy(pickupGraphics = patch.pickupAppearance[item.id]?.graphics?.takeIf(PickupSprite::isValid))
                 }
             }
             .toList()
@@ -5473,6 +5477,16 @@ class EditorState(
             }
         }
         setPatchConfigData(patch.id, slot.enabledKey, if (enabled) 1 else 0)
+    }
+
+    internal fun setPickupAppearance(patch: SmPatch, item: PatchPickups.Item, appearance: PickupAppearance) {
+        val next = if (appearance == PickupAppearance()) patch.pickupAppearance - item.id
+            else patch.pickupAppearance + (item.id to appearance)
+        if (next == patch.pickupAppearance) return
+        PatchPickups.validate(patch.copy(pickupAppearance = next))
+        patch.pickupAppearance = next
+        dirty = true
+        patchVersion++
     }
 
     internal fun setLongBeamUpgradeName(slot: LongBeamPatch.Slot, name: String) {

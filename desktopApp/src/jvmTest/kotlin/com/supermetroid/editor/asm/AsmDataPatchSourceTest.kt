@@ -517,7 +517,10 @@ class AsmDataPatchSourceTest {
                 }
                 assertTrue(
                     runCatching(condition).getOrDefault(false),
-                    "$message; status=${f.editor.statusMessage}; revision=${f.workspace.sourceBufferRevision}",
+                    "$message; status=${f.editor.statusMessage}; revision=${f.workspace.sourceBufferRevision}; " +
+                        "fields=${nodes().filter { it.config.contains(SemanticsProperties.EditableText) }.map {
+                            it.config.getOrNull(SemanticsProperties.TestTag) to it.config[SemanticsProperties.EditableText].text
+                        }}",
                 )
             }
             fun click(value: String) { assertTrue(tag(value).config[SemanticsActions.OnClick].action!!.invoke(), "Click rejected: $value; ${f.editor.statusMessage}") }
@@ -530,6 +533,7 @@ class AsmDataPatchSourceTest {
             assertEquals("bank_80.asm", f.workspace.selectedFileId)
             click("patch-header-toggle"); render(); click("patch-disable-cancel"); render(); assertTrue(timer.enabled)
             click("patch-header-toggle"); render(); click("patch-disable-confirm"); render(); assertFalse(timer.enabled)
+            assertEquals(60, f.bridge.value(timer, "seconds").value)
             renderUntil("Timer UI did not reflect the disabled vanilla value") {
                 tag("native-patch-seconds").config[SemanticsProperties.EditableText].text == "60"
             }

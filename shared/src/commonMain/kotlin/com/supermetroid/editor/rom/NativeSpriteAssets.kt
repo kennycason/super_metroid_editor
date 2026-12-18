@@ -29,6 +29,7 @@ object NativeSpriteAssets {
     fun paletteRows(parser: RomParser): Set<Int> = buildSet {
         for (asset in RomVisualAssets.ASSETS) for (row in 0 until asset.paletteColors / 16) add(asset.palette + row * 32)
         add(shipPalette(parser))
+        add(ProjectileSprites.FLASH_PALETTE)
         TourianStatueSprites.PARTS.forEach { add(it.palette) }
         for (mask in 0 until 12) add(0x900000 or parser.readUInt16At(parser.snesToPc(0x90C3C9 + mask * 2)))
         for (i in 0 until 40) {

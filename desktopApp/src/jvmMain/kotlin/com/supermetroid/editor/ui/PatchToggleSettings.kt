@@ -16,6 +16,7 @@ import com.supermetroid.editor.rom.ShortChargePatch
 
 /** Compare actual settings, not merely the presence of a config map. Unknown settings err on confirmation. */
 internal fun patchSettingsDifferFromBaseline(patch: SmPatch, parser: RomParser?): Boolean {
+    if (patch.pickupAppearance.isNotEmpty()) return true
     if (patch.configType in DATA_PATCH_TYPES) return runCatching {
         if (patch.configType == ShortChargePatch.CONFIG_TYPE) {
             val stages = ShortChargePatch.requestedStages(patch.configValue, patch.configData)
@@ -93,7 +94,9 @@ internal fun patchSettingsDifferFromBaseline(patch: SmPatch, parser: RomParser?)
         "phantoon" -> ALL_PHANTOON_FIELDS.associate { it.key to (readPhantoonFromRom(parser, it) ?: it.defaultValue) }
         KRAID_CONFIG_TYPE -> ALL_KRAID_FIELDS.associate { it.key to (readKraidFromRom(parser, it) ?: it.defaultValue) }
         "boss_defeated" -> data.keys.associateWith { 0 }
-        AutoChargePatch.CONFIG_TYPE, SteadyShotPatch.CONFIG_TYPE -> mapOf(BeamInventoryPatch.SHOW_IN_PAUSE to 0)
+        AutoChargePatch.CONFIG_TYPE -> mapOf(BeamInventoryPatch.SHOW_IN_PAUSE to 0)
+        SteadyShotPatch.CONFIG_TYPE -> mapOf(BeamInventoryPatch.SHOW_IN_PAUSE to 0,
+            SteadyShotPatch.damagePercent.key to SteadyShotPatch.damagePercent.defaultValue)
         RoomNamePauseMapPatch.CONFIG_TYPE -> mapOf(RoomNamePauseMapPatch.CONFIG_ALIGNMENT_KEY to RoomNamePauseMapPatch.RoomNameAlignment.CENTER.configValue)
         in ChargeUpgradesPatch.configTypes -> ChargeUpgradesPatch.forPatch(patch.id)?.let {
             it.settings.associate { setting -> setting.key to setting.defaultValue } + (BeamInventoryPatch.SHOW_IN_PAUSE to 0)

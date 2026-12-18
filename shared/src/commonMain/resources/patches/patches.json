@@ -1241,7 +1241,7 @@
   {
     "file": "steady_shot.ips",
     "name": "Steady Shot",
-    "description": "Adds a placeable beam upgrade. Normal and charged beam shots deal 25% more damage when Samus fires while stationary on the ground.",
+    "description": "Adds a placeable beam upgrade. Configurable damage for normal, charged and overcharged shots fired while stationary on the ground; defaults to 125%.",
     "configType": "steady_shot",
     "compatibleRomHashes": [
       "12b77c4bc9c1832cee8881244659065ee1d84c70c3d29e6eaf92e6798cc2ca72"
@@ -1298,8 +1298,14 @@
       {
         "namespace": "rom_region",
         "start": 653312,
-        "endInclusive": 653451,
+        "endInclusive": 653567,
         "label": "Steady Shot damage and pickup routines"
+      },
+      {
+        "namespace": "rom_region",
+        "start": 653568,
+        "endInclusive": 653569,
+        "label": "Steady Shot damage percentage"
       },
       {
         "namespace": "rom_region",
@@ -1399,7 +1405,7 @@
         "id": "steady_shot",
         "name": "Steady Shot",
         "shortLabel": "SS",
-        "description": "Adds 25% beam damage when firing while standing or crouching in place.",
+        "description": "Multiplies beam damage when firing while standing or crouching in place (125% by default).",
         "source": "patch",
         "inventoryTracked": false,
         "itemWordAddress": 0,

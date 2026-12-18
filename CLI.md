@@ -219,6 +219,12 @@ Enemy, beam, boss, generated hook, physics, and controller config keys match the
       }
     },
     "hyper_beam": { "enabled": true },
+    "overcharge": {
+      "config": { "damage_percent": 200, "show_in_pause": 1 },
+      "pickupAppearance": {
+        "overcharge": { "fanfareText": "Focus Beam", "inventoryName": "FOCUS" }
+      }
+    },
     "room_name_pause_map": {
       "config": {
         "alignment": 1
@@ -240,6 +246,8 @@ Enemy, beam, boss, generated hook, physics, and controller config keys match the
 ```
 
 Unknown request fields always fail decoding, including misspellings such as `patchess`. Within a patch configuration, unknown keys and out-of-range values fail by default. Set `strictConfigValidation` to `false` or use `--lenient-config` to receive warnings for those patch values.
+
+The Overcharge example displays **FOCUS BEAM** when collected and **FOCUS** in the pause menu. Pickup overrides use stable item IDs, including `longer_beam` for the second Long Beam tier. Omitted fields keep the project’s current settings. A new project uses the bundled art and names. In the desktop app, **Patches → Pickup & sprites → Edit pixels** edits both 16×16 pickup frames. A saved `graphics` override contains their 256 unsigned SNES 4bpp bytes.
 
 ## Build Outputs
 

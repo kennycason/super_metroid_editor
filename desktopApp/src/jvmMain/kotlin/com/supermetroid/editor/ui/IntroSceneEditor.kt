@@ -663,13 +663,11 @@ private fun NumericSetting(
     modifier: Modifier = Modifier.fillMaxWidth(),
     onChange: (Int) -> Unit,
 ) {
-    OutlinedTextField(
-        value = value.toString(),
-        onValueChange = { raw -> raw.filterIndexed { index, c -> c.isDigit() || c == '-' && index == 0 }.toIntOrNull()?.let { onChange(it.coerceIn(range)) } },
-        label = { Text(label) },
-        supportingText = supporting.takeIf(String::isNotBlank)?.let { { Text(it) } },
-        singleLine = true, modifier = modifier,
-    )
+    Column(modifier) {
+        Text(label, fontWeight = FontWeight.Medium)
+        EditableNumberField(label, value, range, onValueChange = onChange)
+        if (supporting.isNotBlank()) Text(supporting, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
 }
 
 @Composable

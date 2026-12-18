@@ -2,6 +2,7 @@ package com.supermetroid.editor.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -20,7 +21,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Divider
 import androidx.compose.material3.MaterialTheme
@@ -29,20 +29,17 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -185,10 +182,13 @@ fun BeamDamageEditor(
         if (editorState.openBeamDamageSource(key)) onNavigateToAsm?.invoke()
     }
 
+    val minGroupWidth = COMPACT_NUMBER_FIELD_WIDTH * 2 + 150.dp + if (sourceMode) BEAM_ASM_LINK_WIDTH else 0.dp
     Column(
         modifier = modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
+            .horizontalScroll(rememberScrollState())
+            .width(minGroupWidth + 40.dp)
             .padding(20.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -227,7 +227,7 @@ fun BeamDamageEditor(
             }
         }
         BoxWithConstraints {
-            if (maxWidth < 1000.dp) Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
+            if (maxWidth < minGroupWidth * 2.3f + 32.dp) Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
                 Group("Base Beams", BASE_BEAMS); Group("Combined Beams", BEAM_COMBOS)
             } else Row(horizontalArrangement = Arrangement.spacedBy(32.dp)) {
                 Group("Base Beams", BASE_BEAMS, Modifier.weight(1f))
@@ -310,10 +310,11 @@ private fun HeaderRow(sourceMode: Boolean) {
         if (sourceMode) Spacer(Modifier.width(BEAM_ASM_LINK_WIDTH))
         Text("Normal", fontSize = LocalEditorTheme.current.fontSize.value.detail, fontWeight = FontWeight.Medium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.width(72.dp), textAlign = TextAlign.Center)
+            modifier = Modifier.width(COMPACT_NUMBER_FIELD_WIDTH), textAlign = TextAlign.Center)
+        Spacer(Modifier.width(4.dp))
         Text("Charged", fontSize = LocalEditorTheme.current.fontSize.value.detail, fontWeight = FontWeight.Medium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.width(76.dp), textAlign = TextAlign.Center)
+            modifier = Modifier.width(COMPACT_NUMBER_FIELD_WIDTH), textAlign = TextAlign.Center)
     }
 }
 
@@ -358,10 +359,10 @@ private fun BeamRow(
                 modifier = Modifier.width(BEAM_ASM_LINK_WIDTH).testTag("beam-asm-${beam.key}"),
                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
             ) { Text("ASM", fontSize = LocalEditorTheme.current.fontSize.value.detail, maxLines = 1, softWrap = false) }
-            DamageInput(damage, { onDamageChange(false, it) }, Modifier.width(72.dp).testTag("beam-damage-${beam.key}")
+            DamageInput("${beam.name} normal", damage, { onDamageChange(false, it) }, Modifier.testTag("beam-damage-${beam.key}")
                 .onFocusChanged { if (it.isFocused) selectBeamDamage(beam.key) }, problems[beam.key] == null)
             Spacer(Modifier.width(4.dp))
-            DamageInput(charged, { onDamageChange(true, it) }, Modifier.width(72.dp).testTag("beam-damage-${beam.chargedKey}")
+            DamageInput("${beam.name} charged", charged, { onDamageChange(true, it) }, Modifier.testTag("beam-damage-${beam.chargedKey}")
                 .onFocusChanged { if (it.isFocused) selectBeamDamage(beam.chargedKey) }, problems[beam.chargedKey] == null)
         }
     }
@@ -399,9 +400,9 @@ private fun ProjectileDamageRow(
                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) {
                 Text("ASM", fontSize = LocalEditorTheme.current.fontSize.value.detail, maxLines = 1, softWrap = false)
             }
-            DamageInput(damage, onDamageChange, Modifier.width(72.dp).testTag("projectile-damage-${projectile.key}")
+            DamageInput(projectile.name, damage, onDamageChange, Modifier.testTag("projectile-damage-${projectile.key}")
                 .onFocusChanged { if (it.isFocused) selectBeamDamage(projectile.key) }, problem == null)
-            Spacer(Modifier.width(80.dp))
+            Spacer(Modifier.width(COMPACT_NUMBER_FIELD_WIDTH + 4.dp))
         }
     }
 }
@@ -450,39 +451,13 @@ private fun ComboPips(componentKeys: List<String>) {
 
 @Composable
 private fun DamageInput(
+    label: String,
     value: Int,
     onChange: (Int) -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-) {
-    var text by remember(value) { mutableStateOf(value.toString()) }
-
-    BasicTextField(
-        value = text,
-        onValueChange = { raw ->
-            val filtered = raw.filter { it.isDigit() }.take(5)
-            val number = filtered.toIntOrNull()
-            if (filtered.isEmpty() || number != null && number in 0..65535) {
-                text = filtered
-                number?.let(onChange)
-            }
-        },
-        enabled = enabled,
-        singleLine = true,
-        textStyle = TextStyle(
-            fontSize = LocalEditorTheme.current.fontSize.value.heading,
-            fontFamily = FontFamily.Monospace,
-            fontWeight = FontWeight.Medium,
-            color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else 0.45f),
-            textAlign = TextAlign.Center
-        ),
-        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-        modifier = modifier
-            .height(32.dp)
-            .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(4.dp))
-            .padding(horizontal = 6.dp, vertical = 4.dp)
-    )
-}
+) = EditableNumberField(label, value, 0..65535, modifier = Modifier.width(COMPACT_NUMBER_FIELD_WIDTH),
+    inputModifier = modifier, enabled = enabled, onValueChange = onChange)
 
 // ─── ROM access ─────────────────────────────────────────────────────────
 

@@ -141,6 +141,17 @@ def main():
         offset, data = checked_record(base, address, art, original)
         records[offset] = data
         expected[offset] = original
+    # Four independently editable graphic tiles for each of eight labels. The
+    # expected-only records are checked and claimed only when used by an edit.
+    optional = (0x298, 0x299, 0x2A4, 0x2A8, 0x2A9, 0x2AA, 0x2AD, 0x2AE, 0x2B0, 0x2B1, 0x2B2)
+    hyper = (0x2B7, 0x2BA, 0x2C0, 0x2C1)
+    validate_pause_label_tile_allocation(base, tuple(graphics) + optional + hyper)
+    assert not set(optional + hyper) & set(PAUSE_SPIDER_LABEL_TILE_IDS)
+    assert len(graphics) + len(optional) >= 8 * 4
+    expected[pc(0x82C008)] = read_bank(base, 0x82, 0xC008, 10)
+    for tile in optional + hyper:
+        address = 0xB68000 + tile * 32
+        expected[pc(address)] = read_bank(base, 0xB6, address & 0xFFFF, 32)
     for name, writes in (("beam_inventory", records), ("beam_inventory_expected", expected)):
         output = PATCH_DIR / f"{name}.ips"
         output.write_bytes(make_ips(sorted(writes.items())))

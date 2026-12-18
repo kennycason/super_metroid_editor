@@ -42,7 +42,7 @@ internal val VISUAL_SPRITE_WORKSPACES = listOf(
 
 internal fun visualSpriteNames(workspace: VisualSpriteWorkspace): List<String> = when (workspace.index) {
     -6 -> listOf(workspace.name) + TourianStatueSprites.PARTS.map { it.name } + TourianStatueSprites.BACKGROUND_PARTS.map { it.name }
-    -2 -> ProjectileSprites.WEAPONS.map { it.name }
+    -2 -> ProjectileSprites.WEAPONS.map { it.name } + ProjectileSprites.OVERCHARGE_FLARE
     -3 -> CinematicSprites.SEQUENCES.map { it.name } + RomVisualAssets.ASSETS.filter { it.group == workspace.group }.map { it.name }
     else -> RomVisualAssets.ASSETS.filter { it.group == workspace.group }.map { it.name }
 }
@@ -59,6 +59,7 @@ internal fun visualSpriteTargets(parser: RomParser, workspace: VisualSpriteWorks
         return listOf(NativeSpriteTarget(NativeSpriteAssets.key(TourianStatueSprites.TILES), TourianStatueSprites.PALETTE, 3, row))
     }
     if (workspace.index == -2) {
+        if (selected == ProjectileSprites.WEAPONS.size) return listOf(NativeSpriteTarget("9AD200", ProjectileSprites.FLASH_PALETTE, 1))
         val weapon = ProjectileSprites.WEAPONS.getOrNull(selected) ?: return emptyList()
         val beam = weapon.beam
         return buildList {
@@ -120,6 +121,7 @@ internal fun renderVisualSprite(
         } ?: return null
         return SpriteAnimation(frame.label, listOf(frame), loop = false)
     }
+    if (workspace.index == -2 && selected == ProjectileSprites.WEAPONS.size) return ProjectileSprites(parser).overchargeFlare()
     if (workspace.index == -2) return ProjectileSprites.WEAPONS.getOrNull(selected)?.let { ProjectileSprites(parser).render(it, direction) }
     if (workspace.index == -3 && selected in CinematicSprites.SEQUENCES.indices) return CinematicSprites(parser).render(CinematicSprites.SEQUENCES[selected])
     val offset = if (workspace.index == -3) CinematicSprites.SEQUENCES.size else 0
@@ -270,7 +272,7 @@ internal fun VisualSpriteViewer(
                     }
                 }
             }
-            if (workspace.index == -2) {
+            if (workspace.index == -2 && nativeSelected in ProjectileSprites.WEAPONS.indices) {
                 SpriteOptionSelector(ProjectileSprites.DIRECTIONS, direction, { direction = it }, Modifier.fillMaxWidth())
             }
             if (targets.size > 1) SpriteOptionSelector(targets.map { it.name }, selectedSource, { selectedSource = it }, Modifier.fillMaxWidth())

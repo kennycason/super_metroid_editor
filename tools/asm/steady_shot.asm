@@ -65,14 +65,44 @@ AddSteadyShotDamage:
     bne .done
     lda.w !damage,x
     bmi .done
-    lsr #2
-    clc
-    adc.w !damage,x
-    bpl .store
-    lda.w #$7FFF
-.store:
+    phy
+    lda.l SteadyShotDamagePercent
+    tay
+    lda.w !damage,x
+    jsl $8082D6                ; unsigned product at $05F1-$05F4
+    lda.w $05F3
+    cmp.w #$0032               ; saturate before division at 32768 * 100
+    bcs .saturate
+    lda.w $05F2
+    jsr DivideBy100
+    xba
+    pha
+    lda.w $4216                ; carry the high division's remainder into the low byte
+    xba
+    sep #$20
+    lda.w $05F1
+    rep #$20
+    jsr DivideBy100
+    ora.b $01,s
     sta.w !damage,x
+    pla
+    ply
+    rts
+.saturate:
+    lda.w #$7FFF
+    sta.w !damage,x
+    ply
 .done:
+    rts
+
+DivideBy100:
+    sta.w $4204
+    sep #$20
+    lda.b #100
+    sta.w $4206
+    rep #$20
+    nop #8
+    lda.w $4214
     rts
 
 SetMessageLength:
@@ -97,7 +127,11 @@ PlaySteadyShotPickup:
     jsl $858080
     rtl
 SteadyShotCodeEnd:
-assert SteadyShotCodeEnd == $93F88C, "Update the Steady Shot IPS code range to match."
+warnpc $93F900
+
+org $93F900
+SteadyShotDamagePercent:
+    dw 125
 
 org $84F474
 CollectSteadyShot:

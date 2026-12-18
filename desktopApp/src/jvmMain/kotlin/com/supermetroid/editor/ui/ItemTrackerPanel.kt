@@ -22,6 +22,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.res.loadImageBitmap
 import androidx.compose.ui.res.useResource
 import androidx.compose.ui.text.font.FontFamily
@@ -167,9 +168,10 @@ fun ItemTrackerPanel(
                 }
                 for (entry in customItemSprites) {
                     val obtained = items and entry.flag != 0
+                    val custom = remember(entry.item.pickupGraphics) { entry.item.pickupGraphics?.let { pickupFrameImage(it).toComposeImageBitmap() } }
                     SpriteCell(
-                        itemBitmap,
-                        entry.coord,
+                        custom ?: itemBitmap,
+                        if (custom == null) entry.coord else SpriteCoord(0, 0),
                         obtained = obtained,
                         modifier = if (onCustomItemToggled != null) {
                             Modifier.clickable { onCustomItemToggled(entry.item, !obtained) }

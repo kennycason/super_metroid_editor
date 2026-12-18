@@ -58,6 +58,7 @@ internal data class ItemLocation(
     val area: Int,
     val customItemId: String? = null,
     val iconColor: Int? = null,
+    val pickupGraphics: List<Int>? = null,
 ) {
     val areaName: String get() = itemAreaName(area)
     val navigationKey: String
@@ -70,6 +71,7 @@ private data class ItemLocationDef(
     val sprite: ItemSpriteCoord?,
     val customItemId: String? = null,
     val iconColor: Int? = null,
+    val pickupGraphics: List<Int>? = null,
 )
 
 private val ITEM_SPRITE_COORDS = mapOf(
@@ -429,6 +431,7 @@ internal fun collectItemLocations(
                 sprite = ItemSpriteCoord(item.iconX, item.iconY),
                 customItemId = item.id,
                 iconColor = item.longBeamOrbColor,
+                pickupGraphics = item.pickupGraphics,
             )
             item.chozoPlmId?.let { put(it, locationDef) }
             item.visiblePlmId?.let { put(it, locationDef) }
@@ -466,6 +469,7 @@ internal fun collectItemLocations(
                     area = roomHeader?.area ?: -1,
                     customItemId = def.customItemId,
                     iconColor = def.iconColor,
+                    pickupGraphics = def.pickupGraphics,
                 )
             )
         }
@@ -562,6 +566,7 @@ private fun CustomItemTile(
                 label = item.shortLabel,
                 sizeDp = 22,
                 iconColor = item.longBeamOrbColor,
+                pickupGraphics = item.pickupGraphics,
             )
             Spacer(Modifier.width(6.dp))
             Column {
@@ -635,6 +640,7 @@ private fun ItemLocationRow(
                 label = location.shortLabel,
                 sizeDp = 20,
                 iconColor = location.iconColor,
+                pickupGraphics = location.pickupGraphics,
             )
             Spacer(Modifier.width(8.dp))
             Column(modifier = Modifier.weight(1f)) {
@@ -673,8 +679,11 @@ private fun ItemGlyph(
     label: String,
     sizeDp: Int,
     iconColor: Int? = null,
+    pickupGraphics: List<Int>? = null,
 ) {
-    val orb = remember(iconColor) { iconColor?.let { longBeamOrbImage(it).toComposeImageBitmap() } }
+    val orb = remember(iconColor, pickupGraphics) {
+        (pickupGraphics?.let(::pickupFrameImage) ?: iconColor?.let(::longBeamOrbImage))?.toComposeImageBitmap()
+    }
     val image = orb ?: bitmap
     if (image != null && (sprite != null || orb != null)) {
         Canvas(modifier = Modifier.size(sizeDp.dp)) {

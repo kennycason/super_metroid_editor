@@ -1,5 +1,6 @@
 package com.supermetroid.editor.headless
 
+import com.supermetroid.editor.data.PickupAppearance
 import com.supermetroid.editor.data.PatchResourceClaim
 import com.supermetroid.editor.data.TemperaturePresetSetting
 import kotlinx.serialization.Serializable
@@ -27,6 +28,7 @@ data class SmeditPatchRequest(
     val temperaturePresetOrder: List<String>? = null,
     val temperatureDefaultPreset: String? = null,
     val longBeamNames: Map<String, String> = emptyMap(),
+    val pickupAppearance: Map<String, PickupAppearance> = emptyMap(),
 )
 
 @Serializable

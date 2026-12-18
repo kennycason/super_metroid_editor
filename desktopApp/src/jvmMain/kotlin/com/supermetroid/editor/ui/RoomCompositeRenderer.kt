@@ -183,6 +183,7 @@ internal data class ItemOverlayDef(
     val shortLabel: String,
     val sprite: RoomItemSpriteCoord?,
     val iconColor: Int? = null,
+    val pickupGraphics: List<Int>? = null,
 )
 
 internal fun longBeamOrbImage(color: Int): BufferedImage = BufferedImage(16, 16, BufferedImage.TYPE_INT_ARGB).apply {
@@ -230,6 +231,7 @@ internal fun buildItemOverlayDefs(customItems: List<CustomItemDef>): Map<Int, It
             shortLabel = item.shortLabel,
             sprite = RoomItemSpriteCoord(item.iconX, item.iconY),
             iconColor = item.longBeamOrbColor,
+            pickupGraphics = item.pickupGraphics,
         )
         item.chozoPlmId?.let { put(it, def) }
         item.visiblePlmId?.let { put(it, def) }
@@ -774,6 +776,7 @@ internal fun buildCompositeImage(
         val gateColor = java.awt.Color(0xCC, 0x66, 0xFF)       // purple
         val itemSpriteSheet = ItemSpriteSheetCache.get()
         val itemDefs = buildItemOverlayDefs(customItems)
+        val pickupImages = mutableMapOf<List<Int>, BufferedImage>()
         val orbImages = mutableMapOf<Int, BufferedImage>()
         val gateSwitches = data.plmEntries.filter { ShotGate.switchOffsetX(it) != null }
             .map { Triple(it.x, it.y, it.id) }.toSet()
@@ -812,7 +815,8 @@ internal fun buildCompositeImage(
             }
             if (isItem) {
                 val sprite = itemDef?.sprite
-                val orb = itemDef?.iconColor?.let { orbImages.getOrPut(it) { longBeamOrbImage(it) } }
+                val orb = itemDef?.pickupGraphics?.let { pickupImages.getOrPut(it) { pickupFrameImage(it) } }
+                    ?: itemDef?.iconColor?.let { orbImages.getOrPut(it) { longBeamOrbImage(it) } }
                 val sheet = orb ?: itemSpriteSheet
                 if (sheet != null && sprite != null) {
                     if (highlightItems) {

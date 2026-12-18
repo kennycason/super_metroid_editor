@@ -5,6 +5,8 @@ class ProjectileSprites(private val parser: RomParser) {
     data class Weapon(val name: String, val beam: Int? = null, val charged: Boolean = false, val nonBeam: Int? = null)
 
     companion object {
+        const val OVERCHARGE_FLARE = "Overcharge cannon flare"
+        const val FLASH_PALETTE = 0x9AFC00
         val DIRECTIONS = listOf("Up", "Up-right", "Right", "Down-right", "Down", "Down (left)", "Down-left", "Left", "Up-left", "Up (left)")
         val BEAMS = listOf(
             "Power", "Wave", "Ice", "Ice + Wave",
@@ -100,6 +102,24 @@ class ProjectileSprites(private val parser: RomParser) {
         if (rendered.none { (_, sprite) -> sprite.pixels.any { it ushr 24 != 0 } }) return null
         val animation = anchoredSpriteAnimation("${weapon.name} · ${DIRECTIONS[direction]}", rendered, loop)
         if (beam != null && beam >= 0xC) doubleLobed(animation, direction) else animation
+    }.getOrNull()
+
+    /** The charge patch recolors only the main held flare. $FE loops back in the
+     * native delay script. Samus has already passed its buildup when holding overcharge. */
+    fun overchargeFlare(): SpriteAnimation? = runCatching {
+        val delays = parser.snesToPc(0x900000 or word(0x90C481))
+        val loopEnd = (1..30).first { parser.readByteAt(delays + it) == 0xFE }
+        val loopStart = loopEnd - parser.readByteAt(delays + loopEnd + 1)
+        require(loopStart in 0 until loopEnd)
+        val tiles = RomVisualAssets.raw(parser, 0x9AD200, 0x2000)
+        val palette = RomVisualAssets.palette(parser, FLASH_PALETTE, 16)
+        val maps = EnemySpritemap(parser)
+        val frames = (loopStart until loopEnd).map { i ->
+            val map = requireNotNull(maps.parseSpritemap(0x930000 or word(0x93A1A1 + i * 2)))
+            val ticks = parser.readByteAt(delays + i) + 1
+            ticks to requireNotNull(maps.renderSpritemap(map, tiles, palette))
+        }
+        anchoredSpriteAnimation(OVERCHARGE_FLARE, frames, loop = true)
     }.getOrNull()
 
     /** Match the ROM patch's perpendicular offsets and four-tick separation phase. */

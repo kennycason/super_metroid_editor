@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -48,13 +47,15 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
@@ -84,6 +85,7 @@ import com.supermetroid.editor.rom.BeamInventoryPatch
 import com.supermetroid.editor.rom.ChargeUpgradesPatch
 import com.supermetroid.editor.rom.EnvironmentalDamagePatch
 import com.supermetroid.editor.rom.GtCodePatch
+import com.supermetroid.editor.rom.PatchPickups
 import com.supermetroid.editor.rom.LongBeamPatch
 import com.supermetroid.editor.rom.RomParser
 import com.supermetroid.editor.rom.RoomNamePauseMapPatch
@@ -457,6 +459,7 @@ private fun PatchListItem(
 
 // ─── Right canvas: patch editor view ────────────────────────────────────
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PatchEditorCanvas(
     editorState: EditorState,
@@ -484,43 +487,55 @@ fun PatchEditorCanvas(
         PatchToolbar(patch, editorState)
         Divider()
         // Config panel for GUI patches, hex editor for manual patches
-        if (editorState.asmNavigationEnabled && patch.id == com.supermetroid.editor.asm.AsmFastDoorsModule.PATCH_ID) {
-            FastDoorsSourcePanel(patch, editorState, Modifier.weight(1f).fillMaxWidth(), onNavigateToAsm)
-        } else
-        when (patch.configType) {
-            INTRO_SEQUENCE_CONFIG_TYPE -> IntroSceneEditor(patch, editorState, romParser, Modifier.weight(1f).fillMaxWidth())
-            "samus_physics" -> SamusPhysicsEditor(patch, editorState, romParser, Modifier.weight(1f).fillMaxWidth(), onNavigateToAsm)
-            in com.supermetroid.editor.asm.DATA_PATCH_TYPES -> NativeDataPatchEditor(patch, editorState, romParser, Modifier.weight(1f).fillMaxWidth(), onNavigateToAsm)
-            "beam_damage" -> BeamDamageEditor(patch, editorState, romParser, Modifier.weight(1f).fillMaxWidth(), onNavigateToAsm)
-            BeamAmmoPatch.CONFIG_TYPE -> BeamAmmoConfig(patch, editorState, Modifier.weight(1f).fillMaxWidth())
-            LongBeamPatch.CONFIG_TYPE -> LongBeamConfig(patch, editorState, Modifier.weight(1f).fillMaxWidth())
-            AutoChargePatch.CONFIG_TYPE -> AutoChargeConfig(patch, editorState, Modifier.weight(1f).fillMaxWidth())
-            SteadyShotPatch.CONFIG_TYPE -> SteadyShotConfig(patch, editorState, Modifier.weight(1f).fillMaxWidth())
-            in ChargeUpgradesPatch.configTypes -> ChargeUpgradeConfig(patch, editorState, Modifier.weight(1f).fillMaxWidth())
-            GtCodePatch.CONFIG_TYPE -> GtCodeConfig(patch, editorState, Modifier.weight(1f).fillMaxWidth())
-            "boss_stats" -> BossStatsEditor(patch, editorState, romParser, Modifier.weight(1f).fillMaxWidth(), onNavigateToAsm)
-            "phantoon" -> PhantoonEditor(patch, editorState, romParser, Modifier.weight(1f).fillMaxWidth())
-            KRAID_CONFIG_TYPE -> KraidEditor(patch, editorState, romParser, Modifier.weight(1f).fillMaxWidth())
-            RIDLEY_CONFIG_TYPE -> BossBehaviorEditor(RIDLEY_BEHAVIOR, patch, editorState, romParser, Modifier.weight(1f).fillMaxWidth())
-            DRAYGON_CONFIG_TYPE -> BossBehaviorEditor(DRAYGON_BEHAVIOR, patch, editorState, romParser, Modifier.weight(1f).fillMaxWidth())
-            SPORE_SPAWN_CONFIG_TYPE -> BossBehaviorEditor(SPORE_SPAWN_BEHAVIOR, patch, editorState, romParser, Modifier.weight(1f).fillMaxWidth())
-            CROCOMIRE_CONFIG_TYPE -> BossBehaviorEditor(CROCOMIRE_BEHAVIOR, patch, editorState, romParser, Modifier.weight(1f).fillMaxWidth())
-            BOTWOON_CONFIG_TYPE -> BossBehaviorEditor(BOTWOON_BEHAVIOR, patch, editorState, romParser, Modifier.weight(1f).fillMaxWidth())
-            TORIZO_CONFIG_TYPE -> BossBehaviorEditor(TORIZO_BEHAVIOR, patch, editorState, romParser, Modifier.weight(1f).fillMaxWidth())
-            MOTHER_BRAIN_CONFIG_TYPE -> BossBehaviorEditor(MOTHER_BRAIN_BEHAVIOR, patch, editorState, romParser, Modifier.weight(1f).fillMaxWidth())
-            "enemy_stats" -> EnemyStatsEditor(patch, editorState, romParser, Modifier.weight(1f).fillMaxWidth())
-            "enemy_drops" -> EnemyDropRateEditor(patch, editorState, romParser, Modifier.weight(1f).fillMaxWidth())
-            "enemy_vuln" -> EnemyVulnerabilityEditor(patch, editorState, romParser, Modifier.weight(1f).fillMaxWidth())
-            EnvironmentalDamagePatch.CONFIG_TYPE -> EnvironmentalDamageEditor(
-                patch,
-                editorState,
-                romParser,
-                Modifier.weight(1f).fillMaxWidth(),
-                onNavigateToAsm,
-            )
-            RoomNamePauseMapPatch.CONFIG_TYPE -> RoomNamePauseMapConfig(patch, editorState, Modifier.weight(1f).fillMaxWidth())
-            "boss_defeated" -> BossDefeatedEditor(patch, editorState, Modifier.weight(1f).fillMaxWidth())
-            else -> PatchHexEditor(patch, editorState, Modifier.weight(1f).fillMaxWidth())
+        key(System.identityHashCode(editorState.project), patch.id) {
+            val pickups = PatchPickups.forPatch(patch)
+            var showPickups by remember { mutableStateOf(false) }
+            if (pickups.isNotEmpty()) {
+                Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(!showPickups, { showPickups = false }, label = { Text("Patch settings") })
+                    FilterChip(showPickups, { showPickups = true }, label = { Text("Pickup & sprites") })
+                }
+            }
+            if (showPickups) {
+                PatchPickupEditor(patch, pickups, editorState, romParser, Modifier.weight(1f).fillMaxWidth())
+            } else if (editorState.asmNavigationEnabled && patch.id == com.supermetroid.editor.asm.AsmFastDoorsModule.PATCH_ID) {
+                FastDoorsSourcePanel(patch, editorState, Modifier.weight(1f).fillMaxWidth(), onNavigateToAsm)
+            } else
+            when (patch.configType) {
+                INTRO_SEQUENCE_CONFIG_TYPE -> IntroSceneEditor(patch, editorState, romParser, Modifier.weight(1f).fillMaxWidth())
+                "samus_physics" -> SamusPhysicsEditor(patch, editorState, romParser, Modifier.weight(1f).fillMaxWidth(), onNavigateToAsm)
+                in com.supermetroid.editor.asm.DATA_PATCH_TYPES -> NativeDataPatchEditor(patch, editorState, romParser, Modifier.weight(1f).fillMaxWidth(), onNavigateToAsm)
+                "beam_damage" -> BeamDamageEditor(patch, editorState, romParser, Modifier.weight(1f).fillMaxWidth(), onNavigateToAsm)
+                BeamAmmoPatch.CONFIG_TYPE -> BeamAmmoConfig(patch, editorState, Modifier.weight(1f).fillMaxWidth())
+                LongBeamPatch.CONFIG_TYPE -> LongBeamConfig(patch, editorState, Modifier.weight(1f).fillMaxWidth())
+                AutoChargePatch.CONFIG_TYPE -> AutoChargeConfig(patch, editorState, Modifier.weight(1f).fillMaxWidth())
+                SteadyShotPatch.CONFIG_TYPE -> SteadyShotConfig(patch, editorState, Modifier.weight(1f).fillMaxWidth())
+                in ChargeUpgradesPatch.configTypes -> ChargeUpgradeConfig(patch, editorState, Modifier.weight(1f).fillMaxWidth())
+                GtCodePatch.CONFIG_TYPE -> GtCodeConfig(patch, editorState, Modifier.weight(1f).fillMaxWidth())
+                "boss_stats" -> BossStatsEditor(patch, editorState, romParser, Modifier.weight(1f).fillMaxWidth(), onNavigateToAsm)
+                "phantoon" -> PhantoonEditor(patch, editorState, romParser, Modifier.weight(1f).fillMaxWidth())
+                KRAID_CONFIG_TYPE -> KraidEditor(patch, editorState, romParser, Modifier.weight(1f).fillMaxWidth())
+                RIDLEY_CONFIG_TYPE -> BossBehaviorEditor(RIDLEY_BEHAVIOR, patch, editorState, romParser, Modifier.weight(1f).fillMaxWidth())
+                DRAYGON_CONFIG_TYPE -> BossBehaviorEditor(DRAYGON_BEHAVIOR, patch, editorState, romParser, Modifier.weight(1f).fillMaxWidth())
+                SPORE_SPAWN_CONFIG_TYPE -> BossBehaviorEditor(SPORE_SPAWN_BEHAVIOR, patch, editorState, romParser, Modifier.weight(1f).fillMaxWidth())
+                CROCOMIRE_CONFIG_TYPE -> BossBehaviorEditor(CROCOMIRE_BEHAVIOR, patch, editorState, romParser, Modifier.weight(1f).fillMaxWidth())
+                BOTWOON_CONFIG_TYPE -> BossBehaviorEditor(BOTWOON_BEHAVIOR, patch, editorState, romParser, Modifier.weight(1f).fillMaxWidth())
+                TORIZO_CONFIG_TYPE -> BossBehaviorEditor(TORIZO_BEHAVIOR, patch, editorState, romParser, Modifier.weight(1f).fillMaxWidth())
+                MOTHER_BRAIN_CONFIG_TYPE -> BossBehaviorEditor(MOTHER_BRAIN_BEHAVIOR, patch, editorState, romParser, Modifier.weight(1f).fillMaxWidth())
+                "enemy_stats" -> EnemyStatsEditor(patch, editorState, romParser, Modifier.weight(1f).fillMaxWidth())
+                "enemy_drops" -> EnemyDropRateEditor(patch, editorState, romParser, Modifier.weight(1f).fillMaxWidth())
+                "enemy_vuln" -> EnemyVulnerabilityEditor(patch, editorState, romParser, Modifier.weight(1f).fillMaxWidth())
+                EnvironmentalDamagePatch.CONFIG_TYPE -> EnvironmentalDamageEditor(
+                    patch,
+                    editorState,
+                    romParser,
+                    Modifier.weight(1f).fillMaxWidth(),
+                    onNavigateToAsm,
+                )
+                RoomNamePauseMapPatch.CONFIG_TYPE -> RoomNamePauseMapConfig(patch, editorState, Modifier.weight(1f).fillMaxWidth())
+                "boss_defeated" -> BossDefeatedEditor(patch, editorState, Modifier.weight(1f).fillMaxWidth())
+                else -> PatchHexEditor(patch, editorState, Modifier.weight(1f).fillMaxWidth())
+            }
         }
     }
 }
@@ -531,24 +546,18 @@ private fun LongBeamConfig(patch: SmPatch, editor: EditorState, modifier: Modifi
     val settings = LongBeamPatch.settings(patch)
     val fs = LocalEditorTheme.current.fontSize.value
     Column(modifier.verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            PatchIntegerField(
-                "Start (px)", settings.startingPixels, LongBeamPatch.MIN_RANGE, LongBeamPatch.MAX_RANGE,
-                modifier = Modifier.width(104.dp).align(Alignment.CenterVertically), showLimits = false,
-            ) { editor.setPatchConfigData(patch.id, LongBeamPatch.RANGE_PIXELS, it) }
-            Row(Modifier.align(Alignment.CenterVertically), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                for (mode in LongBeamPatch.Mode.entries) {
-                    FilterChip(
-                        selected = settings.mode == mode,
-                        onClick = { editor.setPatchConfigData(patch.id, LongBeamPatch.MODE_KEY, mode.ordinal) },
-                        label = { Text(if (mode == LongBeamPatch.Mode.FIXED) "Fixed range" else "Stacking bonuses") },
-                    )
-                }
+        PatchIntegerField(
+            "Start (px)", settings.startingPixels, LongBeamPatch.MIN_RANGE, LongBeamPatch.MAX_RANGE,
+            inputWidth = COMPACT_NUMBER_FIELD_WIDTH, showLimits = false,
+        ) { editor.setPatchConfigData(patch.id, LongBeamPatch.RANGE_PIXELS, it) }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            for (mode in LongBeamPatch.Mode.entries) {
+                FilterChip(
+                    selected = settings.mode == mode,
+                    onClick = { editor.setPatchConfigData(patch.id, LongBeamPatch.MODE_KEY, mode.ordinal) },
+                    label = { Text(if (mode == LongBeamPatch.Mode.FIXED) "Fixed range" else "Stacking bonuses") },
+                )
             }
-            ShowBeamInInventory(patch, editor, Modifier.align(Alignment.CenterVertically))
         }
         Text(
             if (settings.mode == LongBeamPatch.Mode.FIXED) "Highest unlocked range wins. The last enabled tier defaults to vanilla."
@@ -556,47 +565,32 @@ private fun LongBeamConfig(patch: SmPatch, editor: EditorState, modifier: Modifi
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             fontSize = fs.detail,
         )
+        ShowBeamInInventory(patch, editor)
         for (upgrade in settings.upgrades) {
             val slot = upgrade.slot
             Divider()
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                PatchSettingCheckbox(
-                    slot.title,
-                    upgrade.enabled,
-                    onChange = { editor.setLongBeamUpgradeEnabled(slot, it) },
-                    modifier = Modifier.width(145.dp).align(Alignment.CenterVertically),
+            PatchSettingCheckbox(slot.title, upgrade.enabled, onChange = { editor.setLongBeamUpgradeEnabled(slot, it) })
+            if (upgrade.enabled) {
+                AppOutlinedTextField(
+                    value = patch.longBeamNames[slot.id] ?: slot.title,
+                    onValueChange = { if (LongBeamPatch.validName(it)) editor.setLongBeamUpgradeName(slot, it) },
+                    label = "Item name",
+                    singleLine = true,
+                    modifier = Modifier.width(182.dp),
                 )
-                if (upgrade.enabled) {
-                    Row(
-                        Modifier.align(Alignment.CenterVertically),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        AppOutlinedTextField(
-                            value = patch.longBeamNames[slot.id] ?: slot.title,
-                            onValueChange = { if (LongBeamPatch.validName(it)) editor.setLongBeamUpgradeName(slot, it) },
-                            label = "Item name",
-                            singleLine = true,
-                            modifier = Modifier.width(182.dp),
-                        )
-                        LongBeamPalettePicker(upgrade) { palette, color -> editor.setLongBeamOrbColor(slot, palette, color) }
-                    }
-                    Row(
-                        Modifier.align(Alignment.CenterVertically),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        PatchSettingCheckbox("Vanilla range", upgrade.vanilla, onChange = {
-                            editor.setPatchConfigData(patch.id, slot.vanillaKey, if (it) 1 else 0)
-                        })
-                        if (!upgrade.vanilla) {
-                            PatchIntegerField(
-                                if (settings.mode == LongBeamPatch.Mode.FIXED) "Range (px)" else "Bonus (+px)",
-                                upgrade.pixels, LongBeamPatch.MIN_RANGE, LongBeamPatch.MAX_RANGE,
-                                modifier = Modifier.width(104.dp), showLimits = false,
-                            ) { editor.setPatchConfigData(patch.id, slot.pixelsKey, it) }
-                        }
-                    }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Orb color", fontSize = fs.body)
+                    LongBeamPalettePicker(upgrade) { palette, color -> editor.setLongBeamOrbColor(slot, palette, color) }
+                }
+                PatchSettingCheckbox("Vanilla range", upgrade.vanilla, onChange = {
+                    editor.setPatchConfigData(patch.id, slot.vanillaKey, if (it) 1 else 0)
+                })
+                if (!upgrade.vanilla) {
+                    PatchIntegerField(
+                        if (settings.mode == LongBeamPatch.Mode.FIXED) "Range (px)" else "Bonus (+px)",
+                        upgrade.pixels, LongBeamPatch.MIN_RANGE, LongBeamPatch.MAX_RANGE,
+                        inputWidth = COMPACT_NUMBER_FIELD_WIDTH, showLimits = false,
+                    ) { editor.setPatchConfigData(patch.id, slot.pixelsKey, it) }
                 }
             }
         }
@@ -604,9 +598,9 @@ private fun LongBeamConfig(patch: SmPatch, editor: EditorState, modifier: Modifi
 }
 
 @Composable
-private fun PatchSettingCheckbox(label: String, checked: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = Modifier) {
+private fun PatchSettingCheckbox(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(
-        modifier.heightIn(min = 36.dp).toggleable(checked, role = Role.Checkbox, onValueChange = onChange),
+        Modifier.heightIn(min = 36.dp).toggleable(checked, role = Role.Checkbox, onValueChange = onChange),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -616,12 +610,11 @@ private fun PatchSettingCheckbox(label: String, checked: Boolean, onChange: (Boo
 }
 
 @Composable
-private fun ShowBeamInInventory(patch: SmPatch, editor: EditorState, modifier: Modifier = Modifier) {
+internal fun ShowBeamInInventory(patch: SmPatch, editor: EditorState) {
     PatchSettingCheckbox(
         "Show in inventory",
         BeamInventoryPatch.showsInPause(patch),
         onChange = { editor.setPatchConfigData(patch.id, BeamInventoryPatch.SHOW_IN_PAUSE, if (it) 1 else 0) },
-        modifier = modifier,
     )
 }
 
@@ -635,24 +628,34 @@ private fun AutoChargeConfig(patch: SmPatch, editor: EditorState, modifier: Modi
 
 @Composable
 private fun SteadyShotConfig(patch: SmPatch, editor: EditorState, modifier: Modifier) {
+    val setting = SteadyShotPatch.damagePercent
+    val preview = remember(patch.id, editor.patchVersion) { runCatching { PatchPickups.writes(patch) } }
     Column(modifier) {
-        ShowBeamInInventory(patch, editor, Modifier.padding(horizontal = 12.dp))
+        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            PatchIntegerField("Damage multiplier (%)", setting.value(patch), setting.range.first, setting.range.last) {
+                editor.setPatchConfigData(patch.id, setting.key, it)
+            }
+            ShowBeamInInventory(patch, editor)
+            Text("125% = 1.25× damage; 100% leaves damage unchanged. Applies to normal, charged and overcharged shots " +
+                "while standing or crouching in place, after Overcharge. Damage rounds down and caps at 32767.",
+                fontSize = LocalEditorTheme.current.fontSize.value.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         Divider()
-        PatchHexEditor(patch, editor, Modifier.weight(1f).fillMaxWidth(), previewWrites = patch.writes)
+        val writes = preview.getOrNull()
+        if (writes != null) PatchHexEditor(patch, editor, Modifier.weight(1f).fillMaxWidth(), previewWrites = writes)
+        else Text(preview.exceptionOrNull()?.message.orEmpty(), Modifier.padding(12.dp), color = MaterialTheme.colorScheme.error)
     }
 }
 
 @Composable
-@OptIn(ExperimentalLayoutApi::class)
 private fun ChargeUpgradeConfig(patch: SmPatch, editor: EditorState, modifier: Modifier) {
     val upgrade = requireNotNull(ChargeUpgradesPatch.forPatch(patch.id))
     val quickCharge = upgrade == ChargeUpgradesPatch.Upgrade.QUICK_CHARGE
     val primary = upgrade.primarySetting
-    val preview = remember(patch.id, editor.patchVersion) { runCatching { ChargeUpgradesPatch.writes(patch) } }
+    val preview = remember(patch.id, editor.patchVersion) { runCatching { PatchPickups.writes(patch) } }
     Column(modifier) {
-        FlowRow(
+        Column(
             Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             PatchIntegerField(
@@ -665,11 +668,10 @@ private fun ChargeUpgradeConfig(patch: SmPatch, editor: EditorState, modifier: M
                     editor.setPatchConfigData(patch.id, cost.key, it)
                 }
             }
-            ShowBeamInInventory(patch, editor, Modifier.align(Alignment.CenterVertically))
+            ShowBeamInInventory(patch, editor)
             Text(
                 if (quickCharge) "Default 40 frames. Vanilla takes 60 frames. At 600 frames, full charge takes about 10 seconds."
                 else "Defaults to 150% damage and 2 rounds with Beam Ammo. If you have fewer rounds, the shot fires at regular charge.",
-                modifier = Modifier.align(Alignment.CenterVertically),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontSize = LocalEditorTheme.current.fontSize.value.detail,
             )
@@ -826,26 +828,15 @@ private fun PatchIntegerField(
     value: Int,
     minimum: Int,
     maximum: Int,
-    modifier: Modifier = Modifier.width(224.dp),
+    inputWidth: Dp = 224.dp,
     showLimits: Boolean = true,
     onChange: (Int) -> Unit,
 ) {
-    var text by remember(value) { mutableStateOf(value.toString()) }
-    AppOutlinedTextField(
-        value = text,
-        onValueChange = { input ->
-            val amount = input.toIntOrNull()
-            if (input.isEmpty() || input.all { it in '0'..'9' } && amount != null && amount <= maximum) {
-                text = input
-                if (amount != null && amount >= minimum) onChange(amount)
-            }
-        },
-        label = if (showLimits) "$label ($minimum–$maximum)" else label,
-        modifier = modifier.onFocusChanged {
-            if (!it.hasFocus && (text.toIntOrNull() ?: -1) !in minimum..maximum) text = value.toString()
-        },
-        singleLine = true,
-    )
+    Column {
+        Text(if (showLimits) "$label ($minimum–$maximum)" else label,
+            fontSize = LocalEditorTheme.current.fontSize.value.body, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        EditableNumberField(label, value, minimum..maximum, modifier = Modifier.width(inputWidth), onValueChange = onChange)
+    }
 }
 
 @Composable
@@ -1057,7 +1048,8 @@ private fun RoomNamePauseMapConfig(
         .mapNotNull { editorState.normalizedRoomNameOverrideKey(it) }
         .distinct()
         .size
-    var customRoomId by remember { mutableStateOf("") }
+    var customRoomId by remember { mutableStateOf(0x8000) }
+    val invalidRoomId = remember { mutableStateMapOf<Any, Unit>() }
     var customRoomName by remember { mutableStateOf("") }
     var customError by remember { mutableStateOf<String?>(null) }
 
@@ -1158,46 +1150,42 @@ private fun RoomNamePauseMapConfig(
             color = MaterialTheme.colorScheme.onSurface
         )
         Spacer(Modifier.height(6.dp))
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            RoomNameSmallField(
-                value = customRoomId,
-                onValueChange = {
-                    customRoomId = it.take(6)
-                    customError = null
-                },
-                widthDp = 76,
-                monospace = true,
-            )
-            RoomNameTextField(
-                value = customRoomName,
-                onValueChange = {
-                    customRoomName = it
-                    customError = null
-                },
-                modifier = Modifier.weight(1f),
-            )
-            Button(
-                onClick = {
-                    val validKey = editorState.normalizedRoomNameOverrideKey(customRoomId)
-                    when {
-                        validKey == null -> customError = "Invalid room ID"
-                        customRoomName.isBlank() -> customError = "Name required"
-                        else -> {
-                            editorState.setRoomNameOverride(validKey, customRoomName)
-                            customRoomId = ""
-                            customRoomName = ""
-                            customError = null
-                        }
-                    }
-                },
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                modifier = Modifier.height(30.dp)
+        CompositionLocalProvider(LocalInvalidNumberInputs provides invalidRoomId) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Text("Add", fontSize = LocalEditorTheme.current.fontSize.value.body)
+                EditableNumberField("Room ID", customRoomId, 0x8000..0xFFFF, modifier = Modifier.width(COMPACT_NUMBER_FIELD_WIDTH),
+                    initialRadix = NumberRadix.HEX) { customRoomId = it; customError = null }
+                RoomNameTextField(
+                    value = customRoomName,
+                    onValueChange = {
+                        customRoomName = it
+                        customError = null
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+                Button(
+                    onClick = {
+                        val validKey = editorState.normalizedRoomNameOverrideKey(customRoomId.toString(16))
+                        when {
+                            validKey == null -> customError = "Invalid room ID"
+                            customRoomName.isBlank() -> customError = "Name required"
+                            else -> {
+                                editorState.setRoomNameOverride(validKey, customRoomName)
+                                customRoomId = 0x8000
+                                customRoomName = ""
+                                customError = null
+                            }
+                        }
+                    },
+                    enabled = invalidRoomId.isEmpty(),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                    modifier = Modifier.height(30.dp)
+                ) {
+                    Text("Add", fontSize = LocalEditorTheme.current.fontSize.value.body)
+                }
             }
         }
         customError?.let {
@@ -1283,46 +1271,6 @@ private fun RoomNameTextField(
             .padding(horizontal = 6.dp, vertical = 5.dp),
     )
 }
-
-@Composable
-private fun RoomNameSmallField(
-    value: String,
-    onValueChange: (String) -> Unit,
-    widthDp: Int,
-    monospace: Boolean = false,
-) {
-    BasicTextField(
-        value = value,
-        onValueChange = onValueChange,
-        singleLine = true,
-        textStyle = TextStyle(
-            fontSize = LocalEditorTheme.current.fontSize.value.body,
-            color = MaterialTheme.colorScheme.onSurface,
-            fontFamily = if (monospace) FontFamily.Monospace else FontFamily.Default,
-        ),
-        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-        modifier = Modifier
-            .width(widthDp.dp)
-            .height(26.dp)
-            .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(4.dp))
-            .padding(horizontal = 6.dp, vertical = 5.dp),
-    )
-}
-
-private fun parsePatchInt(text: String): Int? {
-    val trimmed = text.trim()
-    if (trimmed.isEmpty()) return null
-    val cleaned = when {
-        trimmed.startsWith("0x", ignoreCase = true) -> trimmed.drop(2)
-        trimmed.startsWith('$') -> trimmed.drop(1)
-        else -> trimmed
-    }
-    val radix = if (cleaned.any { it in 'A'..'F' || it in 'a'..'f' } || trimmed.startsWith("0x", true) || trimmed.startsWith('$')) 16 else 10
-    return cleaned.toIntOrNull(radix)
-}
-
-
-
 
 private enum class PatchWriteViewMode {
     HEX,

@@ -1,23 +1,17 @@
 package com.supermetroid.editor.ui
 
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.supermetroid.editor.asm.*
 import com.supermetroid.editor.data.SmPatch
@@ -139,16 +133,11 @@ internal fun NativeDataPatchEditor(patch: SmPatch, editor: EditorState, parser: 
                         } else {
                             OutlinedButton(onClick = { apply(definition.key, requireNotNull(state.value) - 1) }, enabled = editable && state.value!! > definition.range.first,
                                 contentPadding = PaddingValues(0.dp), modifier = Modifier.size(30.dp)) { Text("−") }
-                            var text by remember(definition.id, state.value) { mutableStateOf(state.value?.toString() ?: "—") }
-                            BasicTextField(text, onValueChange = { input ->
-                                text = input
-                                input.toIntOrNull()?.takeIf { it in definition.range }?.let { apply(definition.key, it) }
-                            }, enabled = editable, singleLine = true, textStyle = TextStyle(color = MaterialTheme.colorScheme.onSurface,
-                                fontSize = LocalEditorTheme.current.fontSize.value.body, textAlign = TextAlign.Center),
-                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                                modifier = Modifier.width(90.dp).background(MaterialTheme.colorScheme.surface, MaterialTheme.shapes.small).padding(8.dp)
-                                    .onFocusChanged { if (!it.isFocused) text = state.value?.toString() ?: "—" }
-                                    .testTag("native-patch-${definition.key}"))
+                            EditableNumberField(definition.label, state.value ?: 0, definition.range,
+                                modifier = Modifier.width(COMPACT_NUMBER_FIELD_WIDTH), inputModifier = Modifier.testTag("native-patch-${definition.key}"),
+                                enabled = editable, displayOverride = if (state.value == null) "—" else null) {
+                                apply(definition.key, it)
+                            }
                             OutlinedButton(onClick = { apply(definition.key, requireNotNull(state.value) + 1) }, enabled = editable && state.value!! < definition.range.last,
                                 contentPadding = PaddingValues(0.dp), modifier = Modifier.size(30.dp)) { Text("+") }
                             if (type == PHYSICS_CONFIG_TYPE) Text(state.value?.let { "\$" + it.toString(16).uppercase().padStart(2, '0') } ?: "—",

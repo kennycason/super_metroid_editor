@@ -62,6 +62,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.focusable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.res.loadImageBitmap
 import androidx.compose.ui.res.useResource
@@ -985,7 +986,7 @@ private val MINI_MISSILE_SPRITE = MiniSpriteCoord(0, 16)
 private val MINI_SUPER_SPRITE = MiniSpriteCoord(32, 16)
 private val MINI_PB_SPRITE = MiniSpriteCoord(64, 16)
 
-private data class MiniItemEntry(val sprite: MiniSpriteCoord, val bit: Int, val isBeam: Boolean = false)
+private data class MiniItemEntry(val sprite: MiniSpriteCoord, val bit: Int, val isBeam: Boolean = false, val pickup: ImageBitmap? = null)
 
 private val MINI_ITEM_SPRITES = listOf(
     MiniItemEntry(MiniSpriteCoord(0, 80), ITEM_VARIA_SUIT),       // Varia
@@ -1021,7 +1022,10 @@ private fun SaveSlotRow(
     val customItemSprites = remember(customItems) {
         customItems
             .filter { it.inventoryTracked && it.itemWordAddress == 0x09A4 && it.bitMask != 0 }
-            .map { item -> MiniItemEntry(MiniSpriteCoord(item.iconX, item.iconY), item.bitMask) }
+            .map { item ->
+                val art = item.pickupGraphics?.let { pickupFrameImage(it).toComposeImageBitmap() }
+                MiniItemEntry(if (art == null) MiniSpriteCoord(item.iconX, item.iconY) else MiniSpriteCoord(0, 0), item.bitMask, pickup = art)
+            }
     }
 
     Row(
@@ -1077,7 +1081,7 @@ private fun SaveSlotRow(
             for (entry in MINI_ITEM_SPRITES + customItemSprites) {
                 val bits = if (entry.isBeam) beams else items
                 if (bits and entry.bit != 0) {
-                    MiniSpriteIcon(itemBitmap, entry.sprite)
+                    MiniSpriteIcon(entry.pickup ?: itemBitmap, entry.sprite)
                 }
             }
         }

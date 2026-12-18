@@ -49,7 +49,7 @@ Updated 2026-12-16
 
 ### Beam Patches
 
-- **Steady Shot** — A placeable, saved upgrade that boosts normal, charged, and overcharged beam damage by 25% when Samus fires while standing or crouching in place. The optional Weapons entry lets players toggle the bonus.
+- **Steady Shot** — A placeable, saved upgrade that multiplies normal, charged, and overcharged beam damage when Samus fires while standing or crouching in place. Damage is configurable from 100–1000% (125% by default), applies after Overcharge, rounds down and saturates at 32767. The optional Weapons entry lets players toggle the bonus.
 
 ### Infrastructure
 - Enemy-AI enrichment — Frozen, explicitly upgradable baselines include block/line explanations for Zoomer/shared crawlers and Waver movement/animation. Complete-scope guards, compiled tables, source-reference identities and full-ROM parity protect the documentation pass; authored names and existing comments remain intact.
@@ -151,7 +151,11 @@ compact layouts instead of duplicating its parsing and editing logic.
 - The tile-properties popup now uses the shared control for raw BTS, advanced
   door words, save-spawn coordinates and enemy numeric fields. Mixed BTS values
   stay mixed until explicitly edited; save/enemy drafts retain Apply/Save boundaries.
-  Continue with related Tiles and pattern controls as they are updated.
+  The Patches tab also uses the shared control for beam upgrades, projectile
+  damage, native tuning, environmental rates, intro scene numbers and custom room
+  IDs. `EditableNumberField` supports compact cells; fractional temperature rates
+  use decimal energy/sec and raw hundredths in HEX/BIN. Continue with related
+  Tiles and pattern controls as they are updated.
 - Continue through room-creation fields and legacy controls such as
   `StatNumberInput`, `CompactNumberField`, and other bespoke numeric text fields
   as their screens are updated.
