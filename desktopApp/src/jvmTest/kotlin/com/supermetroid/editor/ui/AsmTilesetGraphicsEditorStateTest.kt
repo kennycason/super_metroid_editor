@@ -135,6 +135,10 @@ class AsmTilesetGraphicsEditorStateTest {
 
         val oversized = ByteArray(originalTiles.size) { index -> ((index * 73 + index / 5) and 0xFF).toByte() }
         assertTrue(LZ5Compressor.compress(oversized).size > assets.first().length)
+        val preflightBridge = AsmTilesetGraphicsBridge(repository)
+        val preflightAccess = assertIs<AsmTilesetGraphicsAccess.Editable>(preflightBridge.access(projectFile.path, AsmTilesetGraphicsKind.AREA_TILES, 0))
+        assertFailsWith<com.supermetroid.editor.asm.AsmAssetRelocationRequiredException> { preflightBridge.validateWrite(preflightAccess, oversized) }
+        assertTrue(repository.assetOverridePaths(projectFile.path).isEmpty(), "Compound-edit preflight must not write an asset")
         assertFalse(state.saveTilesetGraphicsOverride(AsmTilesetGraphicsKind.AREA_TILES, oversized, 0))
         val firstProposal = assertIs<TilesetAssetRelocationProposal.Graphics>(state.pendingTilesetAssetRelocation)
         assertEquals(assets.first().length, firstProposal.inPlaceCapacity)

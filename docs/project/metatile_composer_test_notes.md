@@ -2,6 +2,39 @@
 
 Use these checks after opening a known-good Super Metroid ROM and a normal `.smedit` project.
 
+The Tilesets viewport uses the room canvas navigation controls: middle-button drag pans both axes,
+the wheel/trackpad scrolls, Shift+wheel pans horizontally, and Ctrl/Cmd+wheel zooms around the pointer.
+Left-click selects a tile and right-click opens its copy/paste menu.
+
+## Tile copy and independent artwork
+
+1. Select a 16×16 tile and use **Ctrl/Cmd+C**, or right-click it and choose **Copy tile**.
+2. Select an area tile and use **Ctrl/Cmd+V**, or right-click the destination and choose **Paste tile**.
+3. Confirm the destination preserves all four quadrants' palettes, flips and priority, plus the source's effective block type and BTS painting defaults.
+4. Open Pixels on the copy and paint. Confirm the original tile remains unchanged.
+5. Use Ctrl/Cmd+Z and Shift+Ctrl/Cmd+Z on the grid, or **Undo paste / Redo paste** in its context menu. A later graphics edit blocks a stale paste undo.
+6. Save and reopen, then export and inspect the resulting tileset graphics and metatile table.
+
+Independent paste gives each quadrant its own 8×8 slot in the standard tileset's reserved `$240..27F` area.
+Only unreferenced, blank slots or slots exclusively owned by the destination can be reused. A full reserve,
+a shared CRE destination, or a tileset without that standard reserve produces a specific message and keeps
+the destination intact. Palette *assignments* travel with a tile; the tileset's color values remain shared.
+ASM-owned graphics and table assets are both preflighted for shape, sharing conflicts and compressed capacity
+before either is saved. Assets that need relocation must first be moved to checked project space.
+
+## Floating pixel editor
+
+1. Select a tile and open **Pixels**. Confirm the tileset remains visible and its selection has only a border.
+2. Drag the editor's title bar. Scroll or zoom the tileset beneath it to see the selected artwork in context.
+3. Paint, erase, fill, undo and redo; confirm the tileset previews those draft pixels live.
+4. Open **?** for shortcuts. The color editor stays closed until a palette swatch is clicked.
+5. Edit a swatch using HSV or RGB. **Apply** in the color popup stages that color; **Cancel** restores it.
+6. **Save tile edits** (the save icon) commits the draft to the project. Escape or the title-bar **X** restores any pixels and colors changed since the last save of tile edits.
+7. Confirm the pixel-editor stroke history survives opening the color picker and remounting the left sidebar.
+8. Change the available window size and confirm the floating editor remains within the page.
+9. Save a pixel-only change on a copied tile, then return to Rooms without changing the selected room. Confirm both the room canvas and its tileset picker show the saved artwork immediately; the original tile retains its pixels.
+10. Use **P/B** (or **D**) for pencil, **E** for eraser, **F/G** for fill and **I** for eyedropper. Confirm these work after using the toolbar, dismissing **?**, applying/canceling a color, and dragging the window after interacting with another panel. Ctrl/Cmd combinations should not switch tools.
+
 ## Basic Composer Flow
 
 1. Open the Tilesets view.

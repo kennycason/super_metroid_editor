@@ -245,6 +245,13 @@ internal class AsmTilesetGraphicsBridge(
         return access(projectFilePath, kind, tilesetId).editableOrThrow()
     }
 
+    /** Preflight every resource of a compound visual edit before the first asset is written. */
+    fun validateWrite(access: AsmTilesetGraphicsAccess.Editable, rawData: ByteArray) {
+        require(rawData.size == access.rawData.size) { "${access.assetPath} must keep its ${access.rawData.size}-byte decompressed shape" }
+        validateRaw(access.key, rawData)
+        encode(access, rawData)
+    }
+
     private fun encode(access: AsmTilesetGraphicsAccess.Editable, rawData: ByteArray): ByteArray {
         val compressed = encodeUnbounded(access.assetPath, access.key, rawData)
         if (access.managedAssetId != null) return compressed

@@ -3938,6 +3938,15 @@ class EditorState(
 
     // ─── Tileset graphics export / import ────────────────────────────
 
+    /** Both room rendering and the tileset picker must see committed pixel/composition edits. */
+    private fun refreshSavedTilesetGraphics(affectedTilesets: Collection<Int>) {
+        // Tileset thumbnail caches also use this redraw key for graphics changes.
+        paletteVersion++
+        val parser = currentRomParser
+        if (parser != null && currentTilesetId in affectedTilesets) reloadCurrentRoomTileGraphics(parser)
+        else editVersion++
+    }
+
     /** Persist one visual tileset resource into ASM data, or project JSON outside ASM source mode. */
     internal fun saveTilesetGraphicsOverride(
         kind: AsmTilesetGraphicsKind,
@@ -3957,6 +3966,7 @@ class EditorState(
                 AsmTilesetGraphicsKind.COMMON_METATILES -> project.customGfx.creTileTable = encoded
             }
             dirty = true
+            refreshSavedTilesetGraphics(if (targetId == null) listOf(currentTilesetId, editorTilesetId) else listOf(tilesetId))
             return true
         }
         if (access is AsmTilesetGraphicsAccess.AsmOnly) {
@@ -4004,9 +4014,7 @@ class EditorState(
                     else -> "Updated shared ASM data asset ${saved.assetPath} (tilesets ${saved.affectedTilesetIds.joinToString()})"
                 },
             )
-            if (currentTilesetId in saved.affectedTilesetIds) {
-                currentRomParser?.let(::reloadCurrentRoomTileGraphics)
-            }
+            refreshSavedTilesetGraphics(saved.affectedTilesetIds)
             true
         } catch (relocation: AsmAssetRelocationRequiredException) {
             pendingTilesetAssetRelocation = TilesetAssetRelocationProposal.Graphics(
@@ -4300,6 +4308,59 @@ class EditorState(
         if (saveCurrentMetatileTableOverride()) return true
         tg.setMetatileWords(selected, before)
         return false
+    }
+
+    internal fun metatilePasteMatches(paste: MetatilePaste, undo: Boolean): Boolean {
+        val graphics = editorTileGraphics ?: return false
+        if (editorTilesetId != paste.tileset) return false
+        val expected = if (undo) paste.after else paste.before
+        return graphics.getRawVarGfx()?.contentEquals(expected.graphics) == true &&
+            graphics.getRawVarTileTable()?.contentEquals(expected.table) == true &&
+            project.getTileDefault(paste.tileset, paste.index) == expected.properties
+    }
+
+    /** Graphics, composition and painting defaults are validated together; a failed write keeps the old tile. */
+    internal fun applyMetatilePaste(paste: MetatilePaste, undo: Boolean = false): Boolean {
+        if (!metatilePasteMatches(paste, undo)) { postStatus("The tileset changed. Copy and paste the tile again."); return false }
+        val graphics = requireNotNull(editorTileGraphics)
+        val expected = if (undo) paste.after else paste.before
+        val replacement = if (undo) paste.before else paste.after
+        val resources = mapOf(AsmTilesetGraphicsKind.AREA_TILES to replacement.graphics,
+            AsmTilesetGraphicsKind.AREA_METATILES to replacement.table)
+        try {
+            for ((kind, bytes) in resources) {
+                when (val access = asmTilesetGraphicsAccess(kind, paste.tileset)) {
+                    null -> Unit
+                    is AsmTilesetGraphicsAccess.AsmOnly -> error(access.reason)
+                    is AsmTilesetGraphicsAccess.Editable -> {
+                        val conflicts = access.affectedTilesetIds.filter { alias -> alias != paste.tileset &&
+                            (if (kind == AsmTilesetGraphicsKind.AREA_TILES) project.customGfx.varGfx else project.customGfx.tileTables).containsKey(alias.toString()) }
+                        require(conflicts.isEmpty()) { "The shared asset has conflicting tileset overrides: ${conflicts.joinToString()}." }
+                        asmTilesetGraphicsBridge.validateWrite(access, bytes)
+                    }
+                }
+            }
+        } catch (problem: Exception) { postStatus("Paste blocked: ${problem.message}"); return false }
+        val oldGfx = project.customGfx.varGfx[paste.tileset.toString()]
+        val oldTable = project.customGfx.tileTables[paste.tileset.toString()]
+        val wasDirty = dirty
+        if (!saveTilesetGraphicsOverride(AsmTilesetGraphicsKind.AREA_TILES, replacement.graphics, paste.tileset)) return false
+        if (!saveTilesetGraphicsOverride(AsmTilesetGraphicsKind.AREA_METATILES, replacement.table, paste.tileset)) {
+            saveTilesetGraphicsOverride(AsmTilesetGraphicsKind.AREA_TILES, expected.graphics, paste.tileset)
+            val key = paste.tileset.toString()
+            if (oldGfx == null) project.customGfx.varGfx.remove(key) else project.customGfx.varGfx[key] = oldGfx
+            if (oldTable == null) project.customGfx.tileTables.remove(key) else project.customGfx.tileTables[key] = oldTable
+            dirty = wasDirty
+            return false
+        }
+        graphics.applyCustomVarGfx(replacement.graphics)
+        graphics.applyCustomVarTileTable(replacement.table)
+        replacement.properties?.let { setTileDefault(paste.tileset, paste.index, it.blockType, it.bts) }
+            ?: clearTileDefault(paste.tileset, paste.index)
+        paletteVersion++
+        editVersion++
+        currentRomParser?.let(::reloadCurrentRoomTileGraphics)
+        return true
     }
 
     // ── Enemy / Boss sprite graphics ──────────────────────────────────────────

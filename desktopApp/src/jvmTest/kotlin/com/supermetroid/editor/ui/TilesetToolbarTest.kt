@@ -9,7 +9,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.pointer.PointerButton
+import androidx.compose.ui.input.pointer.PointerButtons
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerKeyboardModifiers
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -21,6 +23,7 @@ import kotlinx.coroutines.runBlocking
 import java.awt.Canvas
 import java.awt.event.KeyEvent as AwtKeyEvent
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -28,6 +31,57 @@ import kotlin.test.assertTrue
 
 @OptIn(ExperimentalComposeUiApi::class)
 class TilesetToolbarTest {
+    @Test
+    fun `tileset viewport pans with middle drag and both wheel axes while clicks keep the scrolled tile coordinates`() = runBlocking<Unit> {
+        val parser = TestRomHelper.requireRomParser()
+        val editor = EditorState().apply { testMode = true; assertTrue(loadEditorTileset(13, parser)); selectEditorMetatile(0) }
+        val tileset = TilesetEditorState().apply { refreshGrid(editor.editorTileGraphics) }
+        withHeadlessComposeScene(Constraints.fixed(500, 420), content = {
+            MaterialTheme { TilesetCanvas(parser, editor, tileset, Modifier.fillMaxSize()) }
+        }) { scene, render ->
+            val grid = nodes(scene).single { "Tileset grid" in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() }.boundsInRoot
+            val start = Offset(grid.left + 160f, grid.top + 96f)
+            fun horizontal() = nodes(scene).firstNotNullOf { it.config.getOrNull(SemanticsProperties.HorizontalScrollAxisRange) }.value()
+            fun vertical() = nodes(scene).firstNotNullOf { it.config.getOrNull(SemanticsProperties.VerticalScrollAxisRange) }.value()
+            val middle = PointerButtons(isTertiaryPressed = true)
+            suspend fun drag(to: Offset) {
+                // Establish the pointer's hover target before pressing, as on the desktop.
+                scene.sendPointerEvent(PointerEventType.Move, start)
+                scene.sendPointerEvent(PointerEventType.Press, start, buttons = middle, button = PointerButton.Tertiary)
+                scene.sendPointerEvent(PointerEventType.Move, to, buttons = middle)
+                scene.sendPointerEvent(PointerEventType.Release, to, button = PointerButton.Tertiary)
+                render()
+            }
+            drag(start - Offset(100f, 80f))
+            assertEquals(100f, horizontal())
+            assertEquals(80f, vertical())
+            assertEquals(0, editor.editorSelectedMetatile, "Panning changed the selected tile")
+            assertFalse(editor.dirty)
+            scene.sendPointerEvent(PointerEventType.Press, start, button = PointerButton.Primary)
+            scene.sendPointerEvent(PointerEventType.Release, start, button = PointerButton.Primary)
+            render()
+            assertEquals(5 * 32 + 8, editor.editorSelectedMetatile)
+            drag(start + Offset(150f, 100f))
+            assertEquals(0f, horizontal())
+            assertEquals(0f, vertical())
+            scene.sendPointerEvent(PointerEventType.Scroll, start, scrollDelta = Offset(90f, 70f)); render()
+            assertEquals(90f, horizontal())
+            assertEquals(70f, vertical())
+            scene.sendPointerEvent(PointerEventType.Scroll, start, scrollDelta = Offset(0f, 20f),
+                keyboardModifiers = PointerKeyboardModifiers(isShiftPressed = true)); render()
+            assertEquals(110f, horizontal())
+            assertEquals(70f, vertical())
+            scene.sendPointerEvent(PointerEventType.Scroll, start, scrollDelta = Offset(0f, -1f),
+                keyboardModifiers = PointerKeyboardModifiers(isMetaPressed = true))
+            val expectedX = ((110f + start.x - grid.left) * EditorColors.ZOOM_FACTOR - (start.x - grid.left)).roundToInt().toFloat()
+            val expectedY = ((70f + start.y - grid.top) * EditorColors.ZOOM_FACTOR - (start.y - grid.top)).roundToInt().toFloat()
+            awaitComposeValue(render, "Zoom did not preserve the tileset point beneath the cursor") {
+                Unit.takeIf { horizontal() == expectedX && vertical() == expectedY }
+            }
+            assertFalse(editor.dirty)
+        }
+    }
+
     @Test
     fun `narrow tileset toolbar wraps complete controls and keeps metadata legible`() = runBlocking<Unit> {
         val parser = TestRomHelper.requireRomParser()

@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,8 +27,11 @@ import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Colorize
 import androidx.compose.material.icons.filled.FormatColorFill
 import androidx.compose.material.icons.filled.Redo
+import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Undo
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -35,6 +39,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -51,11 +56,14 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toComposeImageBitmap
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
 import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.onPointerEvent
@@ -74,6 +82,10 @@ import java.awt.image.BufferedImage
 import java.util.LinkedList
 
 private data class PixelEdit(val tileNum: Int, val x: Int, val y: Int, val oldIdx: Int, val newIdx: Int)
+private class AppliedTilePixels(graphics: TileGraphics) {
+    var area = graphics.getRawVarGfx()
+    var common = graphics.getRawCreGfx()
+}
 
 @OptIn(ExperimentalComposeUiApi::class, ExperimentalMaterial3Api::class)
 @Composable
@@ -96,10 +108,12 @@ fun TilePixelEditor(
     var activeTool by remember { mutableStateOf(PixelTool.PENCIL) }
     var selectedPalRow by remember(defaultPalRow) { mutableStateOf(defaultPalRow) }
     var selectedColorIdx by remember { mutableStateOf(1) }
-    var zoomLevel by remember { mutableStateOf(24) } // pixels per SNES pixel
+    var zoomLevel by remember { mutableStateOf(20) } // pixels per SNES pixel
     var editVersion by remember { mutableStateOf(0) }
     var showGrid by remember { mutableStateOf(true) }
-    var showHsvPicker by remember { mutableStateOf(true) }
+    var colorEditorOpen by remember { mutableStateOf(false) }
+    var colorBeforePicker by remember { mutableStateOf(0) }
+    var showShortcuts by remember { mutableStateOf(false) }
 
     // Undo/redo stacks
     val undoStack = remember { mutableStateListOf<List<PixelEdit>>() }
@@ -108,6 +122,16 @@ fun TilePixelEditor(
     var isDrawing by remember { mutableStateOf(false) }
 
     val paletteDraft = remember(tileGraphics) { TilesetPaletteDraft(tileGraphics) }
+    tilesetEditorState.previewPalette(paletteDraft)
+    val appliedPixels = remember(tileGraphics) { AppliedTilePixels(tileGraphics) }
+    DisposableEffect(tileGraphics) {
+        onDispose {
+            appliedPixels.area?.let(tileGraphics::applyCustomVarGfx)
+            appliedPixels.common?.let(tileGraphics::applyCustomCreGfx)
+            if (editorState.editorTileGraphics === tileGraphics) tilesetEditorState.refreshGrid(tileGraphics)
+        }
+    }
+    LaunchedEffect(tileGraphics, editVersion) { tilesetEditorState.refreshGrid(tileGraphics) }
     val palettes = paletteDraft.previewPalettes(editorState.paletteVersion)
     val paletteStatus = editorState.tilesetPaletteEditingStatus(tilesetId)
     val editedKinds = metaWords?.map { word ->
@@ -153,8 +177,9 @@ fun TilePixelEditor(
         return wasDrawing
     }
 
-    LaunchedEffect(Unit) {
-        focusRequester.requestFocus()
+    LaunchedEffect(colorEditorOpen, showShortcuts) {
+        // Restore focus after the popup has been removed; its disposal can clear an earlier request.
+        if (!colorEditorOpen && !showShortcuts) focusRequester.requestFocus()
     }
 
     fun undo() {
@@ -250,28 +275,31 @@ fun TilePixelEditor(
     fun applyEdits() {
         if (graphicsEditable && !persistPixelEdits()) return
         if (!paletteDraft.apply(editorState)) return
+        appliedPixels.area = tileGraphics.getRawVarGfx()
+        appliedPixels.common = tileGraphics.getRawCreGfx()
         tilesetEditorState.refreshGrid(tileGraphics)
     }
 
     Column(modifier = modifier.fillMaxSize().background(Color(0xFF1A1A2E))
         .focusRequester(focusRequester)
-        .onKeyEvent { event ->
-            if (event.type == androidx.compose.ui.input.key.KeyEventType.KeyDown) {
+        .onPreviewKeyEvent { event ->
+            if (event.type == KeyEventType.KeyDown && !event.isAltPressed) {
                 val ctrl = event.isCtrlPressed || event.isMetaPressed
                 when (event.key) {
-                    androidx.compose.ui.input.key.Key.D -> { activeTool = PixelTool.PENCIL; true }
-                    androidx.compose.ui.input.key.Key.E -> { activeTool = PixelTool.ERASER; true }
-                    androidx.compose.ui.input.key.Key.F, androidx.compose.ui.input.key.Key.G -> {
+                    Key.P, Key.B, Key.D -> if (!ctrl) { activeTool = PixelTool.PENCIL; true } else false
+                    Key.E -> if (!ctrl) { activeTool = PixelTool.ERASER; true } else false
+                    Key.F, Key.G -> {
                         if (!ctrl) { activeTool = PixelTool.FILL; true } else false
                     }
-                    androidx.compose.ui.input.key.Key.I -> { activeTool = PixelTool.EYEDROPPER; true }
-                    androidx.compose.ui.input.key.Key.Z -> if (ctrl) {
+                    Key.I -> if (!ctrl) { activeTool = PixelTool.EYEDROPPER; true } else false
+                    Key.Z -> if (ctrl) {
                         if (event.isShiftPressed) redo() else undo()
                         true
                     } else false
-                    androidx.compose.ui.input.key.Key.Y -> if (ctrl) { redo(); true } else false
-                    androidx.compose.ui.input.key.Key.Equals -> { zoomLevel = (zoomLevel + 4).coerceAtMost(48); true }
-                    androidx.compose.ui.input.key.Key.Minus -> { zoomLevel = (zoomLevel - 4).coerceAtLeast(8); true }
+                    Key.Y -> if (ctrl) { redo(); true } else false
+                    Key.Escape -> { onClose(); true }
+                    Key.Equals -> { zoomLevel = (zoomLevel + 4).coerceAtMost(48); true }
+                    Key.Minus -> { zoomLevel = (zoomLevel - 4).coerceAtLeast(8); true }
                     else -> false
                 }
             } else false
@@ -292,14 +320,14 @@ fun TilePixelEditor(
                     selected = activeTool == PixelTool.PENCIL,
                     onClick = { activeTool = PixelTool.PENCIL },
                     enabled = graphicsEditable,
-                    label = { Icon(Icons.Default.Brush, null, Modifier.size(14.dp)) },
+                    label = { Icon(Icons.Default.Brush, "Pencil (P)", Modifier.size(14.dp)) },
                     modifier = Modifier.height(28.dp)
                 )
                 FilterChip(
                     selected = activeTool == PixelTool.ERASER,
                     onClick = { activeTool = PixelTool.ERASER },
                     enabled = graphicsEditable,
-                    label = { Icon(Icons.Default.Clear, null, Modifier.size(14.dp)) },
+                    label = { Icon(Icons.Default.Clear, "Eraser (E)", Modifier.size(14.dp)) },
                     modifier = Modifier.height(28.dp)
                 )
                 FilterChip(
@@ -364,26 +392,23 @@ fun TilePixelEditor(
 
                 Spacer(Modifier.weight(1f))
 
-                Surface(
-                    modifier = Modifier.height(28.dp).clickable(enabled = canApply, onClick = ::applyEdits),
-                    shape = MaterialTheme.shapes.small,
-                    color = if (canApply) MaterialTheme.colorScheme.primary
-                        else MaterialTheme.colorScheme.surfaceVariant
-                ) {
-                    Text(
-                        "Apply",
-                        fontSize = 9.sp,
-                        color = if (canApply) MaterialTheme.colorScheme.onPrimary
-                            else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 0.dp),
-                    )
+                Box {
+                    IconButton(onClick = { showShortcuts = true }, modifier = Modifier.size(28.dp).semantics { contentDescription = "Pixel editor shortcuts" }) {
+                        Text("?", fontSize = 12.sp)
+                    }
+                    DropdownMenu(expanded = showShortcuts, onDismissRequest = { showShortcuts = false }) {
+                        for ((keys, action) in listOf("P / B / D" to "Pencil", "E" to "Eraser", "F / G" to "Fill", "I" to "Eyedropper",
+                            "Ctrl/⌘+Z" to "Undo", "Ctrl/⌘+Y" to "Redo", "Shift+Ctrl/⌘+Z" to "Redo", "+/−" to "Zoom")) {
+                            DropdownMenuItem(text = { Text("$keys   $action") }, onClick = { showShortcuts = false })
+                        }
+                    }
                 }
-                Surface(
-                    modifier = Modifier.height(28.dp).clickable { onClose() },
-                    shape = MaterialTheme.shapes.small,
-                    color = MaterialTheme.colorScheme.surfaceVariant
-                ) {
-                    Text("Close", fontSize = 9.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 8.dp, vertical = 0.dp))
+
+                ProjectActionTooltip("Save tile edits") {
+                    IconButton(onClick = ::applyEdits, enabled = canApply, modifier = Modifier.size(28.dp)) {
+                        Icon(Icons.Default.Save, contentDescription = "Save tile edits", modifier = Modifier.size(18.dp),
+                            tint = if (canApply) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f))
+                    }
                 }
             }
         }
@@ -392,7 +417,8 @@ fun TilePixelEditor(
         Row(modifier = Modifier.fillMaxSize()) {
             // Left: Canvas area
             Column(
-                modifier = Modifier.weight(1f).fillMaxHeight().padding(8.dp),
+                modifier = Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState())
+                    .horizontalScroll(rememberScrollState()).padding(8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 // Tile info bar
@@ -523,7 +549,8 @@ fun TilePixelEditor(
                             drawRect(
                                 Color.White.copy(alpha = 0.3f),
                                 Offset(hp.first * cellW, hp.second * cellH),
-                                Size(cellW, cellH)
+                                Size(cellW, cellH),
+                                style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx())
                             )
                         }
                     }
@@ -549,7 +576,7 @@ fun TilePixelEditor(
             Box(Modifier.width(1.dp).fillMaxHeight().background(Color(0xFF2A2D45)))
 
             Column(
-                modifier = Modifier.width(280.dp).fillMaxHeight()
+                modifier = Modifier.width(232.dp).fillMaxHeight()
                     .verticalScroll(rememberScrollState())
                     .padding(10.dp)
             ) {
@@ -587,8 +614,7 @@ fun TilePixelEditor(
                                 fontSize = 9.sp, color = Color(0xFFB0B8D1)
                             )
                             Text(
-                                "SNES: \$${snVal.toString(16).uppercase().padStart(4, '0')}  " +
-                                        "RGB: ($ar, $ag, $ab)",
+                                "SNES: \$${snVal.toString(16).uppercase().padStart(4, '0')}",
                                 fontSize = 8.sp, color = Color(0xFF7880A0),
                                 fontFamily = FontFamily.Monospace
                             )
@@ -639,10 +665,15 @@ fun TilePixelEditor(
                                             if (colIdx == 0) Color(0xFF303040) else Color(r / 255f, g / 255f, b / 255f),
                                             RoundedCornerShape(2.dp)
                                         )
+                                        .semantics { contentDescription = "Pixel palette $palRow color $colIdx" }
                                         .clickable {
                                             focusRequester.requestFocus()
                                             selectedPalRow = palRow
                                             selectedColorIdx = colIdx
+                                            if (colIdx != 0 && paletteStatus.editable) {
+                                                colorBeforePicker = paletteDraft.colorAt(palRow, colIdx)
+                                                colorEditorOpen = true
+                                            }
                                         }
                                 ) {
                                     if (colIdx == 0 && isSelected) {
@@ -655,72 +686,24 @@ fun TilePixelEditor(
                     }
                 }
 
-                Spacer(Modifier.height(16.dp))
-
-                // SNES Colour Picker
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("SNES Colour Editor", fontSize = 10.sp, color = Color(0xFFB0B8D1),
-                        fontWeight = FontWeight.SemiBold)
-                    if (selectedColorIdx != 0 && paletteStatus.editable) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("HSV", fontSize = 9.sp,
-                                fontWeight = if (showHsvPicker) FontWeight.Bold else FontWeight.Normal,
-                                color = if (showHsvPicker) Color(0xFF64B5F6) else Color(0xFF6A6F88),
-                                modifier = Modifier.clickable { showHsvPicker = true })
-                            Text("RGB", fontSize = 9.sp,
-                                fontWeight = if (!showHsvPicker) FontWeight.Bold else FontWeight.Normal,
-                                color = if (!showHsvPicker) Color(0xFF64B5F6) else Color(0xFF6A6F88),
-                                modifier = Modifier.clickable { showHsvPicker = false })
-                        }
-                    }
-                }
-                Spacer(Modifier.height(4.dp))
                 if (!paletteStatus.editable) {
-                    AsmOnlyReasonBadge(
-                        paletteStatus.message ?: "This palette uses a custom ASM source shape.",
-                        "palette",
+                    Spacer(Modifier.height(8.dp))
+                    AsmOnlyReasonBadge(paletteStatus.message ?: "This palette uses a custom ASM source shape.", "palette")
+                }
+                if (colorEditorOpen && selectedColorIdx != 0 && paletteStatus.editable) {
+                    TilesetColorPopup(
+                        title = "Palette $selectedPalRow · Color $selectedColorIdx",
+                        color = paletteDraft.colorAt(selectedPalRow, selectedColorIdx),
+                        onColorChange = ::stagePaletteColor,
+                        onDismiss = {
+                            paletteDraft.setColor(selectedPalRow, selectedColorIdx, colorBeforePicker)
+                            colorEditorOpen = false
+                        },
+                        onApply = { colorEditorOpen = false },
+                        canApply = true,
                     )
-                } else if (selectedColorIdx == 0) {
-                    Text("Index 0 is transparent (cannot edit)", fontSize = 9.sp, color = Color(0xFF6A6F88))
-                } else if (palettes != null) {
-                    val bgr555 = paletteDraft.colorAt(selectedPalRow, selectedColorIdx)
-                    if (bgr555 >= 0) {
-                        if (showHsvPicker) {
-                            HsvColorPicker(bgr555, onColorChanged = ::stagePaletteColor)
-                        } else {
-                            SnesBgr555Editor(bgr555, onColorChanged = ::stagePaletteColor)
-                        }
-                    }
                 }
 
-                Spacer(Modifier.height(16.dp))
-
-                // Keyboard shortcut reference
-                Text("Shortcuts", fontSize = 10.sp, color = Color(0xFFB0B8D1),
-                    fontWeight = FontWeight.SemiBold)
-                Spacer(Modifier.height(4.dp))
-                val shortcuts = listOf(
-                    "D" to "Pencil", "E" to "Eraser", "F" to "Fill",
-                    "I" to "Eyedropper",
-                    "Ctrl/⌘+Z" to "Undo", "Ctrl/⌘+Y" to "Redo",
-                    "Shift+Ctrl/⌘+Z" to "Redo",
-                    "+/-" to "Zoom"
-                )
-                for ((key, desc) in shortcuts) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 1.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(key, fontSize = 8.sp, color = Color(0xFFFFD54F),
-                            fontFamily = FontFamily.Monospace, modifier = Modifier.width(80.dp),
-                            textAlign = TextAlign.End)
-                        Text(desc, fontSize = 8.sp, color = Color(0xFF8890A8))
-                    }
-                }
             }
         }
     }

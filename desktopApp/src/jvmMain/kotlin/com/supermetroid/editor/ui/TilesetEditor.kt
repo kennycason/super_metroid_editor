@@ -9,6 +9,7 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.requiredHeight
 import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.size
@@ -51,6 +53,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -82,6 +85,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
@@ -117,6 +121,42 @@ class TilesetEditorState {
     var highlightPalette by mutableStateOf(-1)
     internal var paletteDraft by mutableStateOf<TilesetPaletteDraft?>(null)
     internal var loadedFor: Pair<RomParser, Int>? = null
+    internal var copiedTile by mutableStateOf<MetatileClipboard?>(null)
+        private set
+    internal val pasteUndo = mutableStateListOf<MetatilePaste>()
+    internal val pasteRedo = mutableStateListOf<MetatilePaste>()
+
+    internal fun copyTile(editor: EditorState): Boolean {
+        val graphics = editor.editorTileGraphics ?: return false
+        copiedTile = captureMetatile(graphics, editor.editorSelectedMetatile,
+            editor.getEffectiveTileDefault(editor.editorTilesetId, editor.editorSelectedMetatile)) ?: return false
+        editor.postStatus("Copied tile #${editor.editorSelectedMetatile} with its painting defaults")
+        return true
+    }
+
+    internal fun pasteTile(editor: EditorState): Boolean {
+        val graphics = editor.editorTileGraphics ?: return false
+        val copied = copiedTile ?: return false
+        val paste = try { planMetatilePaste(graphics, editor.editorSelectedMetatile, copied,
+            editor.project.getTileDefault(editor.editorTilesetId, editor.editorSelectedMetatile)) }
+        catch (problem: Exception) { editor.postStatus("Paste blocked: ${problem.message}"); return false }
+        if (!editor.applyMetatilePaste(paste)) return false
+        pasteUndo += paste
+        pasteRedo.clear()
+        refreshGrid(graphics)
+        editor.postStatus("Pasted an independent copy into tile #${paste.index}")
+        return true
+    }
+
+    internal fun undoPaste(editor: EditorState, redo: Boolean = false): Boolean {
+        val from = if (redo) pasteRedo else pasteUndo
+        val paste = from.lastOrNull() ?: return false
+        if (!editor.applyMetatilePaste(paste, undo = !redo)) return false
+        from.removeLast()
+        (if (redo) pasteUndo else pasteRedo) += paste
+        refreshGrid(editor.editorTileGraphics)
+        return true
+    }
 
     /** Re-render the tileset grid and palette swatches from current TileGraphics state. */
     fun refreshGrid(tileGraphics: TileGraphics?) {
@@ -133,6 +173,9 @@ class TilesetEditorState {
         highlightPalette = -1
         paletteDraft = null
         loadedFor = null
+        copiedTile = null
+        pasteUndo.clear()
+        pasteRedo.clear()
     }
 }
 
@@ -330,6 +373,7 @@ fun TilesetCanvas(
     }
     val coroutineScope = rememberCoroutineScope()
     var showPixelEditor by remember { mutableStateOf(false) }
+    val pixelEditorFocus = remember { FocusRequester() }
     var showComposer by remember { mutableStateOf(false) }
 
     fun reloadCurrentTileset() {
@@ -358,17 +402,7 @@ fun TilesetCanvas(
         }
     }
 
-    // If pixel editor is open, show it instead of the grid
-    if (showPixelEditor && editorState.editorTileGraphics != null && selectedMeta >= 0) {
-        TilePixelEditor(
-            tileGraphics = editorState.editorTileGraphics!!,
-            editorState = editorState,
-            tilesetEditorState = tilesetEditorState,
-            onClose = { showPixelEditor = false },
-            modifier = modifier
-        )
-        return
-    }
+    LaunchedEffect(graphics, tilesetId) { showPixelEditor = false }
 
     if (showComposer && editorState.editorTileGraphics != null && selectedMeta >= 0) {
         MetatileComposer(
@@ -469,11 +503,12 @@ fun TilesetCanvas(
                         FilterChip(
                             selected = false,
                             onClick = { showComposer = true },
+                            enabled = !showPixelEditor,
                             label = { Text("Compose", fontSize = fs.body, softWrap = false) },
                             modifier = Modifier.height(28.dp)
                         )
                         FilterChip(
-                            selected = false,
+                            selected = showPixelEditor,
                             onClick = { showPixelEditor = true },
                             label = {
                                 Row(
@@ -559,7 +594,7 @@ fun TilesetCanvas(
                     var importMenuExpanded by remember { mutableStateOf(false) }
                     Box {
                         Surface(
-                            modifier = Modifier.heightIn(min = 28.dp).clickable { importMenuExpanded = true },
+                            modifier = Modifier.heightIn(min = 28.dp).clickable(enabled = !showPixelEditor) { importMenuExpanded = true },
                             shape = MaterialTheme.shapes.small,
                             color = MaterialTheme.colorScheme.surfaceVariant
                         ) {
@@ -647,7 +682,7 @@ fun TilesetCanvas(
                         Surface(
                             modifier = Modifier
                                 .heightIn(min = 28.dp)
-                                .clickable(enabled = hasRevertOptions) { revertMenuExpanded = true },
+                                .clickable(enabled = hasRevertOptions && !showPixelEditor) { revertMenuExpanded = true },
                             shape = MaterialTheme.shapes.small,
                             color = if (hasRevertOptions) {
                                 MaterialTheme.colorScheme.surfaceVariant
@@ -789,7 +824,7 @@ fun TilesetCanvas(
             )
 
             // ── Main grid area ──
-            Box(
+            BoxWithConstraints(
                 modifier = Modifier.fillMaxSize().background(EditorColors.romBackground)
             ) {
                 when {
@@ -814,6 +849,8 @@ fun TilesetCanvas(
                         val tilePx = 16f * zoomLevel * LocalDensity.current.density
                         val gridFocus = remember { FocusRequester() }
                         val revealSelection = remember { BringIntoViewRequester() }
+                        var contextAt by remember { mutableStateOf<DpOffset?>(null) }
+                        val density = LocalDensity.current
 
                         LaunchedEffect(gridFocus) {
                             if (editorState.editorSelectedMetatile >= 0) gridFocus.requestFocus()
@@ -831,6 +868,17 @@ fun TilesetCanvas(
                                 .semantics { contentDescription = "Tileset grid" }
                                 .focusRequester(gridFocus)
                                 .onKeyEvent { event ->
+                                    if (showPixelEditor) return@onKeyEvent false
+                                    if (event.type == KeyEventType.KeyDown && !showPixelEditor && !event.isAltPressed &&
+                                        (event.isCtrlPressed || event.isMetaPressed)) {
+                                        when (event.key) {
+                                            Key.C -> { tilesetEditorState.copyTile(editorState); return@onKeyEvent true }
+                                            Key.V -> { tilesetEditorState.pasteTile(editorState); return@onKeyEvent true }
+                                            Key.Z -> { tilesetEditorState.undoPaste(editorState, redo = event.isShiftPressed); return@onKeyEvent true }
+                                            Key.Y -> { tilesetEditorState.undoPaste(editorState, redo = true); return@onKeyEvent true }
+                                            else -> Unit
+                                        }
+                                    }
                                     if (event.type != KeyEventType.KeyDown || event.isCtrlPressed || event.isMetaPressed ||
                                         event.isAltPressed || event.isShiftPressed
                                     ) return@onKeyEvent false
@@ -852,31 +900,20 @@ fun TilesetCanvas(
                                     true
                                 }
                                 .focusable()
-                                .onPointerEvent(PointerEventType.Scroll) { event ->
-                                    val ne = event.nativeEvent as? MouseEvent
-                                    val sd = event.changes.first().scrollDelta
-                                    val zoom = ne?.let { it.isControlDown || it.isMetaDown } ?: false
-                                    if (zoom) {
-                                        zoomState.value = (zoomLevel * if (sd.y < 0) EditorColors.ZOOM_FACTOR else 1f / EditorColors.ZOOM_FACTOR).coerceIn(0.5f, 8f)
-                                    } else if (ne?.isShiftDown == true) {
-                                        val delta = if (sd.x != 0f) sd.x else sd.y
-                                        coroutineScope.launch {
-                                            hScroll.scrollTo((hScroll.value + (delta * 40).toInt()).coerceIn(0, hScroll.maxValue))
-                                        }
-                                    } else {
-                                        coroutineScope.launch {
-                                            vScroll.scrollTo((vScroll.value + (sd.y * 40).toInt()).coerceIn(0, vScroll.maxValue))
-                                        }
-                                    }
-                                }
+                                .roomCanvasNavigation(zoomState, hScroll, vScroll, minZoom = 0.5f, maxZoom = 8f)
                                 .onPointerEvent(PointerEventType.Press) { event ->
-                                    if (event.button != PointerButton.Primary) return@onPointerEvent
+                                    if (event.changes.any { it.isConsumed }) return@onPointerEvent
+                                    if (event.button != PointerButton.Primary && event.button != PointerButton.Secondary) return@onPointerEvent
+                                    if (showPixelEditor) return@onPointerEvent
                                     val pos = event.changes.first().position
                                     val col = ((pos.x + hScroll.value) / tilePx).toInt()
                                     val row = ((pos.y + vScroll.value) / tilePx).toInt()
                                     if (col in 0 until data.gridCols && row in 0 until data.gridRows) {
                                         editorState.selectEditorMetatile(row * data.gridCols + col)
                                         gridFocus.requestFocus()
+                                        if (event.button == PointerButton.Secondary) {
+                                            contextAt = with(density) { DpOffset(pos.x.toDp(), pos.y.toDp()) }
+                                        }
                                     }
                                 }
                                 .horizontalScroll(hScroll)
@@ -893,6 +930,27 @@ fun TilesetCanvas(
                                 contentScale = ContentScale.FillBounds
                             )
                         }
+                        Box(Modifier.offset(contextAt?.x ?: 0.dp, contextAt?.y ?: 0.dp)) {
+                        DropdownMenu(expanded = contextAt != null, onDismissRequest = { contextAt = null }) {
+                            DropdownMenuItem(text = { Text("Copy tile") }, trailingIcon = { Text("Ctrl/⌘ C", fontSize = fs.detail) },
+                                onClick = { tilesetEditorState.copyTile(editorState); contextAt = null; gridFocus.requestFocus() })
+                            DropdownMenuItem(text = { Text("Paste tile") }, trailingIcon = { Text("Ctrl/⌘ V", fontSize = fs.detail) },
+                                enabled = tilesetEditorState.copiedTile != null,
+                                onClick = { tilesetEditorState.pasteTile(editorState); contextAt = null; gridFocus.requestFocus() })
+                            Divider()
+                            DropdownMenuItem(text = { Text("Undo paste") }, enabled = tilesetEditorState.pasteUndo.lastOrNull()?.let { editorState.metatilePasteMatches(it, undo = true) } == true,
+                                onClick = { tilesetEditorState.undoPaste(editorState); contextAt = null; gridFocus.requestFocus() })
+                            DropdownMenuItem(text = { Text("Redo paste") }, enabled = tilesetEditorState.pasteRedo.lastOrNull()?.let { editorState.metatilePasteMatches(it, undo = false) } == true,
+                                onClick = { tilesetEditorState.undoPaste(editorState, redo = true); contextAt = null; gridFocus.requestFocus() })
+                        }
+                        }
+                    }
+                }
+                if (showPixelEditor && graphics != null && selectedMeta >= 0) {
+                    FloatingTilePixelEditor(maxWidth, maxHeight, selectedMeta,
+                        onActivate = { pixelEditorFocus.requestFocus() }, onClose = { showPixelEditor = false }) {
+                        TilePixelEditor(graphics, editorState, tilesetEditorState, onClose = { showPixelEditor = false },
+                            modifier = Modifier.focusRequester(pixelEditorFocus))
                     }
                 }
             }
@@ -1625,8 +1683,9 @@ private fun PaletteBar(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun TilesetColorPopup(
+internal fun TilesetColorPopup(
     title: String,
     color: Int,
     onColorChange: (Int) -> Unit,
@@ -1634,6 +1693,7 @@ private fun TilesetColorPopup(
     onApply: () -> Unit,
     canApply: Boolean,
 ) {
+    var hsv by remember { mutableStateOf(true) }
     Popup(
         alignment = Alignment.BottomStart,
         onDismissRequest = onDismiss,
@@ -1647,10 +1707,15 @@ private fun TilesetColorPopup(
         ) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(title, style = MaterialTheme.typography.titleSmall)
-                HsvColorPicker(color, onColorChanged = onColorChange)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = hsv, onClick = { hsv = true }, label = { Text("HSV") })
+                    FilterChip(selected = !hsv, onClick = { hsv = false }, label = { Text("RGB") })
+                }
+                if (hsv) HsvColorPicker(color, onColorChanged = onColorChange)
+                else SnesBgr555Editor(color, onColorChanged = onColorChange)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                     TextButton(onClick = onDismiss) { Text("Cancel") }
-                    TextButton(onClick = onApply, enabled = canApply) { Text("Apply") }
+                    TextButton(onClick = onApply, enabled = canApply, modifier = Modifier.semantics { contentDescription = "Apply palette color" }) { Text("Apply") }
                 }
             }
         }
@@ -1686,8 +1751,6 @@ private fun tilesetEditorGrid(
         val col = selectedMeta % data.gridCols
         val row = selectedMeta / data.gridCols
         val px = col * 16; val py = row * 16
-        g.color = java.awt.Color(255, 255, 255, 60)
-        g.fillRect(px, py, 16, 16)
         g.color = java.awt.Color(255, 200, 0, 220)
         g.stroke = java.awt.BasicStroke(2f)
         g.drawRect(px, py, 15, 15)

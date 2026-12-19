@@ -130,7 +130,7 @@ internal fun ProjectRunControls(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ProjectActionTooltip(text: String, content: @Composable () -> Unit) {
+internal fun ProjectActionTooltip(text: String, content: @Composable () -> Unit) {
     TooltipArea(tooltip = {
         Surface(shape = RoundedCornerShape(4.dp), shadowElevation = 4.dp) {
             Text(text, modifier = Modifier.padding(8.dp), fontSize = LocalEditorTheme.current.fontSize.value.body)
