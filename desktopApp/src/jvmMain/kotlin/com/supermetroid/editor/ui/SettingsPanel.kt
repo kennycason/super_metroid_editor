@@ -19,6 +19,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -85,16 +89,16 @@ fun SettingsPopup(
             Column(
                 modifier = Modifier
                     .heightIn(max = 560.dp)
-                    .verticalScroll(rememberScrollState())
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text(
-                    "Settings",
-                    fontSize = currentFontSize.heading,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Settings", modifier = Modifier.weight(1f), fontSize = currentFontSize.heading,
+                        fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) {
+                        Icon(Icons.Default.Close, contentDescription = "Close settings", modifier = Modifier.size(18.dp))
+                    }
+                }
 
                 // ── Tab bar ──
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -118,34 +122,36 @@ fun SettingsPopup(
                     }
                 }
 
-                when (selectedTab) {
-                    0 -> GeneralSettingsTab(currentTheme, currentFontSize,
-                        onThemeChange = { theme ->
-                            currentTheme = theme
-                            AppConfig.update { copy(theme = theme.name) }
-                        },
-                        onFontSizeChange = { size ->
-                            currentFontSize = size
-                            AppConfig.update { copy(fontSize = size.name) }
-                        },
-                        onWindowSizeRequest = onWindowSizeRequest,
-                        editorState = editorState,
-                        showRoomItemNames = showRoomItemNames,
-                        showRoomMetaNames = showRoomMetaNames,
-                        highlightRoomItems = highlightRoomItems,
-                        showRoomEnemyNames = showRoomEnemyNames,
-                        showRoomFlatSlopeSurfaces = showRoomFlatSlopeSurfaces,
-                        onShowRoomItemNamesChange = onShowRoomItemNamesChange,
-                        onShowRoomMetaNamesChange = onShowRoomMetaNamesChange,
-                        onHighlightRoomItemsChange = onHighlightRoomItemsChange,
-                        onShowRoomEnemyNamesChange = onShowRoomEnemyNamesChange,
-                        onShowRoomFlatSlopeSurfacesChange = onShowRoomFlatSlopeSurfacesChange,
-                        experimentalEnabled = experimentalEnabled,
-                        onExperimentalEnabledChange = onExperimentalEnabledChange,
-                    )
-                    1 -> EmulatorSettingsTab(emulatorWorkspaceState, currentFontSize)
-                    2 -> AiSettingsTab(aiWorkspaceState, currentFontSize)
-                    3 -> CreditsSettingsTab(currentFontSize)
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    when (selectedTab) {
+                        0 -> GeneralSettingsTab(currentTheme, currentFontSize,
+                            onThemeChange = { theme ->
+                                currentTheme = theme
+                                AppConfig.update { copy(theme = theme.name) }
+                            },
+                            onFontSizeChange = { size ->
+                                currentFontSize = size
+                                AppConfig.update { copy(fontSize = size.name) }
+                            },
+                            onWindowSizeRequest = onWindowSizeRequest,
+                            editorState = editorState,
+                            showRoomItemNames = showRoomItemNames,
+                            showRoomMetaNames = showRoomMetaNames,
+                            highlightRoomItems = highlightRoomItems,
+                            showRoomEnemyNames = showRoomEnemyNames,
+                            showRoomFlatSlopeSurfaces = showRoomFlatSlopeSurfaces,
+                            onShowRoomItemNamesChange = onShowRoomItemNamesChange,
+                            onShowRoomMetaNamesChange = onShowRoomMetaNamesChange,
+                            onHighlightRoomItemsChange = onHighlightRoomItemsChange,
+                            onShowRoomEnemyNamesChange = onShowRoomEnemyNamesChange,
+                            onShowRoomFlatSlopeSurfacesChange = onShowRoomFlatSlopeSurfacesChange,
+                            experimentalEnabled = experimentalEnabled,
+                            onExperimentalEnabledChange = onExperimentalEnabledChange,
+                        )
+                        1 -> EmulatorSettingsTab(emulatorWorkspaceState, currentFontSize)
+                        2 -> AiSettingsTab(aiWorkspaceState, currentFontSize)
+                        3 -> CreditsSettingsTab(currentFontSize)
+                    }
                 }
             }
         }

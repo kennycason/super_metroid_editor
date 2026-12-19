@@ -5,6 +5,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.setValue
 import com.supermetroid.editor.asm.AsmPlmSourceBridge
+import com.supermetroid.editor.asm.AsmPlmAuthority
 import com.supermetroid.editor.asm.AsmPlmStamp
 import com.supermetroid.editor.asm.AsmSourceTextChange
 import com.supermetroid.editor.asm.AsmCreditsVisualEdit
@@ -122,6 +123,9 @@ import com.supermetroid.editor.rom.MapStationData
 import com.supermetroid.editor.rom.PaletteEffects
 import com.supermetroid.editor.rom.RomConstants
 import com.supermetroid.editor.rom.RomParser
+import com.supermetroid.editor.rom.EnemyGraphicsSlots
+import com.supermetroid.editor.rom.applyEnemyChanges
+import com.supermetroid.editor.rom.enemyGraphicsSizeWord
 import com.supermetroid.editor.rom.BeamAmmoPatch
 import com.supermetroid.editor.rom.PickupSprite
 import com.supermetroid.editor.rom.PatchPickups
@@ -2204,10 +2208,22 @@ class EditorState(
             project.newRoomForPreviewId(roomId)?.let { room ->
                 val seed = room.initialState.plms.map { RomParser.PlmEntry(it.id, it.x, it.y, it.param, it.greyDoorUnlock) }
                 val common = applyPlmChanges(seed, edits?.plmChanges.orEmpty())
-                val states = edits?.states.orEmpty()
+                val states = edits?.effectiveStates.orEmpty()
                 return if (states.isEmpty()) common else states.flatMap { applyPlmChanges(common, it.plmChanges) }.distinct()
             }
-            return if (edits == null) romParser.getAllPlmEntriesForRoom(roomId) else effectiveRoomPlms(roomId, romParser)
+            if (!usesRoomAsmAuthoring) return if (edits == null) romParser.getAllPlmEntriesForRoom(roomId) else effectiveRoomPlms(roomId, romParser)
+            fun readPopulation(pointer: Int): List<RomParser.PlmEntry> {
+                val source = asmPlmSourceBridge?.authority(pointer)
+                require(source?.authority != AsmPlmAuthority.CONFLICT) { source?.explanation.orEmpty() }
+                if (source?.authority == AsmPlmAuthority.SOURCE) return requireNotNull(source.document).entries
+                check(source != null || project.asmWorkspace.plmSourceBindings.none { it.pointer == pointer }) {
+                    "Wait for the linked object source."
+                }
+                return romParser.parsePlmSet(pointer)
+            }
+            if (edits == null) return romParser.parseRoomStatesWithData(roomId).map { it.plmSetPtr }.distinct()
+                .flatMap(::readPopulation).distinct()
+            return effectiveRoomPlms(roomId, romParser, ::readPopulation)
         }
         if (roomId == currentRoomId && workingLevelData != null) {
             return _workingPlms.toList()
@@ -10301,72 +10317,100 @@ class EditorState(
     fun getEnemiesNear(pixelX: Int, pixelY: Int, radius: Int = 16): List<RomParser.EnemyEntry> =
         _workingEnemies.filter { kotlin.math.abs(it.x - pixelX) < radius && kotlin.math.abs(it.y - pixelY) < radius }
 
-    fun addEnemy(enemyId: Int, pixelX: Int, pixelY: Int, initParam: Int = 0, properties: Int = 0x2800) {
-        val entry = RomParser.EnemyEntry(enemyId, pixelX, pixelY, initParam, properties)
+    /** Inspect the selected state's native transfers plus the pending population, without adopting source. */
+    internal fun enemyGraphicsSlots(): EnemyGraphicsSlots? {
+        val parser = currentRomParser ?: return null
+        if (enemyPreviewProblem != null) return null
+        val state = parser.parseRoomStatesWithData(currentRoomId).getOrNull(currentStateIndex) ?: return null
+        val original = parser.parseEnemyPopulation(state.enemySetPtr)
+        val nativeGraphics = parser.parseEnemyGfxSet(state.enemyGfxPtr).map { it.speciesId }
+        val implicit = original.map { it.id }.toSet() - nativeGraphics.toSet()
+        val customSizes = if (usesRoomAsmAuthoring) {
+            runCatching { asmSourceWorkspace?.enabledCustomEnemyGfxSizeWords().orEmpty() }.getOrNull() ?: return null
+        } else emptyMap()
+        fun hasTransfer(id: Int): Boolean = ((customSizes[id] ?: parser.enemyGraphicsSizeWord(id) ?: 0) and 0x7FFF) != 0
+
+        val edits = project.rooms[project.roomKey(currentRoomId)]
+        if (usesRoomAsmAuthoring || edits == null || edits.enemyChanges.isEmpty()) {
+            val retained = if (hasManagedEnemies()) workingEnemyGraphics.map { it.speciesId } else nativeGraphics
+            return EnemyGraphicsSlots(retained, implicit, workingEnemies.map { it.id }, ::hasTransfer)
+        }
+
+        // The ROM build applies legacy common edits to the room header's population and graphics
+        // pointers first. Other states may share either pointer independently.
+        val header = parser.readRoomHeader(currentRoomId) ?: return null
+        val commonBase = parser.parseEnemyPopulation(header.enemySetPtr)
+        val commonPopulation = runCatching { applyEnemyChanges(commonBase, edits.enemyChanges) }.getOrNull() ?: return null
+        val retained = if (header.enemyGfxPtr == state.enemyGfxPtr) {
+            nativeGraphics + EnemyGraphicsSlots(nativeGraphics, commonBase.map { it.id }.toSet(),
+                commonPopulation.map { it.id }, ::hasTransfer).additions
+        } else nativeGraphics
+        val selectedBase = if (header.enemySetPtr == state.enemySetPtr) commonPopulation else original
+        val scoped = selectedStateEdits(edits)?.enemyChanges.orEmpty()
+        val selectedPopulation = runCatching { applyEnemyChanges(selectedBase, scoped) }.getOrNull() ?: return null
+        return EnemyGraphicsSlots(retained, selectedBase.map { it.id }.toSet(), selectedPopulation.map { it.id }, ::hasTransfer)
+    }
+
+    fun addEnemy(enemyId: Int, pixelX: Int, pixelY: Int, initParam: Int? = null, properties: Int? = null) {
+        val slots = enemyGraphicsSlots()
+        if (slots != null && slots.blocks(enemyId)) {
+            postStatus(slots.fullMessage(enemyId, ::enemyDisplayName))
+            return
+        }
+        val entry = if (initParam == null && properties == null) {
+            newEnemyPlacement(enemyId, pixelX, pixelY, workingBlocksWide * 16)
+        } else RomParser.EnemyEntry(enemyId, pixelX, pixelY, initParam ?: 0, properties ?: 0x2800)
         if (usesRoomAsmAuthoring || hasManagedEnemies()) { editSourceEnemies("Add ${enemyDisplayName(enemyId)}", { it + entry }); return }
         _workingEnemies.add(entry)
-        val ec = EnemyChange("add", enemyId, pixelX, pixelY, initParam, properties)
+        val ec = EnemyChange("add", enemyId, pixelX, pixelY, entry.initParam, entry.properties, entry.extra1, entry.extra2, entry.extra3,
+            origIndex = _workingEnemies.lastIndex)
         currentEnemyChanges().add(ec)
 
         val name = enemyDisplayName(enemyId)
         val op = EditOperation("Add $name", enemyAdds = listOf(ec))
-        undoStack.add(op)
-        redoStack.clear()
-        undoVersion++
-        dirty = true
-        editVersion++
+        pushEditOperation(op)
     }
 
     fun removeEnemy(enemy: RomParser.EnemyEntry) {
+        val index = _workingEnemies.indexOfFirst { it === enemy }.takeIf { it >= 0 } ?: _workingEnemies.indexOf(enemy)
+        if (index < 0) { postStatus("This actor changed; select its current placement again."); return }
         if (usesRoomAsmAuthoring || hasManagedEnemies()) {
-            val index = _workingEnemies.indexOfFirst { it === enemy }.takeIf { it >= 0 } ?: _workingEnemies.indexOf(enemy)
-            if (index < 0) { postStatus("This actor changed; select its current placement again."); return }
             editSourceEnemies("Remove ${enemyDisplayName(enemy.id)}") { entries ->
-                require(index >= 0 && entries.getOrNull(index) == enemy) { "This actor changed; select its current placement again." }
+                require(entries.getOrNull(index) == enemy) { "This actor changed; select its current placement again." }
                 entries.toMutableList().also { it.removeAt(index) }
             }
             return
         }
-        _workingEnemies.removeAll { it.id == enemy.id && it.x == enemy.x && it.y == enemy.y }
+        _workingEnemies.removeAt(index)
         val ec = EnemyChange("remove", enemy.id, enemy.x, enemy.y, enemy.initParam, enemy.properties,
-            enemy.extra1, enemy.extra2, enemy.extra3, origX = enemy.x, origY = enemy.y)
+            enemy.extra1, enemy.extra2, enemy.extra3, origX = enemy.x, origY = enemy.y, origIndex = index)
         currentEnemyChanges().add(ec)
 
         val name = enemyDisplayName(enemy.id)
         val op = EditOperation("Remove $name", enemyRemoves = listOf(ec))
-        undoStack.add(op)
-        redoStack.clear()
-        undoVersion++
-        dirty = true
-        editVersion++
+        pushEditOperation(op)
     }
 
     fun updateEnemy(old: RomParser.EnemyEntry, new: RomParser.EnemyEntry) {
+        val index = _workingEnemies.indexOfFirst { it === old }.takeIf { it >= 0 } ?: _workingEnemies.indexOf(old)
+        if (index < 0) { postStatus("This actor changed; select its current placement again."); return }
         if (usesRoomAsmAuthoring || hasManagedEnemies()) {
-            val index = _workingEnemies.indexOfFirst { it === old }.takeIf { it >= 0 } ?: _workingEnemies.indexOf(old)
-            if (index < 0) { postStatus("This actor changed; select its current placement again."); return }
             editSourceEnemies("Update ${enemyDisplayName(new.id)}") { entries ->
-                require(index >= 0 && entries.getOrNull(index) == old) { "This actor changed; select its current placement again." }
+                require(entries.getOrNull(index) == old) { "This actor changed; select its current placement again." }
                 entries.toMutableList().also { it[index] = new }
             }
             return
         }
-        val idx = _workingEnemies.indexOfFirst { it.id == old.id && it.x == old.x && it.y == old.y }
-        if (idx < 0) return
-        _workingEnemies[idx] = new
+        _workingEnemies[index] = new
         val newEc = EnemyChange("update", new.id, new.x, new.y, new.initParam, new.properties,
-            new.extra1, new.extra2, new.extra3, origX = old.x, origY = old.y)
+            new.extra1, new.extra2, new.extra3, origX = old.x, origY = old.y, origIndex = index)
         currentEnemyChanges().add(newEc)
 
         val oldEc = EnemyChange("update", old.id, old.x, old.y, old.initParam, old.properties,
-            old.extra1, old.extra2, old.extra3, origX = old.x, origY = old.y)
+            old.extra1, old.extra2, old.extra3, origX = old.x, origY = old.y, origIndex = index)
         val name = enemyDisplayName(new.id)
         val op = EditOperation("Update $name", enemyUpdates = listOf(EnemyUpdate(oldEc, newEc)))
-        undoStack.add(op)
-        redoStack.clear()
-        undoVersion++
-        dirty = true
-        editVersion++
+        pushEditOperation(op)
     }
 
     // ─── Door editing ──────────────────────────────────────────
@@ -11064,21 +11108,24 @@ class EditorState(
      * for every incoming and outgoing door. Standard save-station AreaSave
      * entries are migrated into an unused preallocated destination slot.
      */
-    private fun effectiveRoomPlms(roomId: Int, romParser: RomParser): List<RomParser.PlmEntry> {
+    private fun effectiveRoomPlms(
+        roomId: Int, romParser: RomParser,
+        readPopulation: (Int) -> List<RomParser.PlmEntry> = { romParser.parsePlmSet(it) },
+    ): List<RomParser.PlmEntry> {
         val room = project.rooms[project.roomKey(roomId)]
         if ((room?.asmPlmSourceVersion ?: 0) != 0) {
             val bridge = requireNotNull(asmPlmSourceBridge) { "Wait for the authored object source." }
-            return room!!.states.flatMap { state ->
+            return room!!.effectiveStates.flatMap { state ->
                 val view = bridge.managedView(roomId, state.id)
                 require(view.problem == null) { "Room ${roomId.toString(16)} objects: ${view.problem}" }
                 requireNotNull(view.document).entries
             }.distinct()
         }
-        val states = room?.states?.takeIf { it.isNotEmpty() } ?: RoomEdits(roomId).ensureStateManifest(romParser)
+        val states = room?.effectiveStates?.takeIf { it.isNotEmpty() } ?: RoomEdits(roomId).ensureStateManifest(romParser)
         val commonChanges = room?.plmChanges.orEmpty()
         val runtime = romParser.parseRoomStatesWithData(roomId)
         return states.flatMap { state ->
-            val source = romParser.parsePlmSet(runtime[requireNotNull(state.baseSourceStateIndex())].plmSetPtr)
+            val source = readPopulation(runtime[requireNotNull(state.baseSourceStateIndex())].plmSetPtr)
             applyPlmChanges(source, commonChanges + state.plmChanges)
         }.distinct()
     }
@@ -13537,6 +13584,47 @@ class EditorState(
         }
     }
 
+    /** Indexed inspector edits can retract their original delta and restore a removed actor in its exact slot. */
+    private fun restoreIndexedEnemyEdit(op: EditOperation, undo: Boolean): Boolean? {
+        val update = op.enemyUpdates.singleOrNull()
+        val before = update?.old ?: op.enemyRemoves.singleOrNull()
+        val after = update?.new ?: op.enemyAdds.singleOrNull()
+        val change = after ?: before ?: return null
+        val index = change.origIndex ?: return null
+        // Older combined operations still replay all their components through the general history path.
+        if (op.edits.isNotEmpty() || op.enemyAdds.size + op.enemyRemoves.size + op.enemyUpdates.size != 1 ||
+            op.copy(enemyAdds = emptyList(), enemyRemoves = emptyList(), enemyUpdates = emptyList()).hasNonLayoutChanges()) return null
+
+        fun EnemyChange.entry() = RomParser.EnemyEntry(enemyId, x, y, initParam, properties, extra1, extra2, extra3)
+        val expected = (if (undo) after else before)?.entry()
+        val replacement = (if (undo) before else after)?.entry()
+        val changes = currentEnemyChanges()
+        if ((undo && changes.lastOrNull() != change) || index !in 0.._workingEnemies.size ||
+            (expected != null && _workingEnemies.getOrNull(index) != expected) ||
+            (!undo && before == null && index != _workingEnemies.size)) {
+            postStatus("This room's enemy list has changed. Reopen the placement to edit it.")
+            return false
+        }
+        when {
+            replacement == null -> _workingEnemies.removeAt(index)
+            expected == null -> _workingEnemies.add(index, replacement)
+            else -> _workingEnemies[index] = replacement
+        }
+        if (undo) {
+            changes.removeAt(changes.lastIndex)
+            removeRecordedOperationForCurrentScope(op)
+            redoStack.add(undoStack.removeAt(undoStack.lastIndex))
+        } else {
+            changes.add(change)
+            recordOperationForCurrentScope(op)
+            undoStack.add(redoStack.removeAt(redoStack.lastIndex))
+        }
+        dirty = true
+        undoVersion++
+        editVersion++
+        return true
+    }
+
     fun undo(): Boolean {
         if (undoStack.isEmpty()) return false
         val pending = undoStack.last()
@@ -13558,6 +13646,7 @@ class EditorState(
         if (hasManagedEnemies() && (pending.enemyAdds.isNotEmpty() || pending.enemyRemoves.isNotEmpty() || pending.enemyUpdates.isNotEmpty())) {
             postStatus("Enemy edit blocked: undo the source adoption in ASM before undoing older ROM enemy edits."); return false
         }
+        restoreIndexedEnemyEdit(pending, undo = true)?.let { return it }
         managedPlmUndo[pending]?.let { (fileId, _, after, change) ->
             return runCatching {
                 requireNotNull(asmPlmSourceBridge).undoSource(after, fileId, change)
@@ -13661,6 +13750,7 @@ class EditorState(
         if (hasManagedEnemies() && (pending.enemyAdds.isNotEmpty() || pending.enemyRemoves.isNotEmpty() || pending.enemyUpdates.isNotEmpty())) {
             postStatus("Enemy edit blocked: older ROM enemy edits cannot overwrite authored population source."); return false
         }
+        restoreIndexedEnemyEdit(pending, undo = false)?.let { return it }
         managedPlmUndo[pending]?.let { (fileId, before, _, change) ->
             return runCatching {
                 requireNotNull(asmPlmSourceBridge).redoSource(before, fileId, change)

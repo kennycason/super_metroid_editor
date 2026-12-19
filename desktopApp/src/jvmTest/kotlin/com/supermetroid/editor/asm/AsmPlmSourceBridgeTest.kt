@@ -10,6 +10,7 @@ import com.supermetroid.editor.rom.RomParser
 import com.supermetroid.editor.rom.LZ5Compressor
 import com.supermetroid.editor.rom.ensureStateManifest
 import com.supermetroid.editor.ui.EditorState
+import com.supermetroid.editor.ui.collectItemLocations
 import com.supermetroid.editor.ui.TileBrush
 import com.supermetroid.editor.ui.LayoutEditScope
 import com.supermetroid.editor.data.ItemStateScope
@@ -1342,6 +1343,25 @@ class AsmPlmSourceBridgeTest {
         assertEquals(7, bridge.view(0x8000).document?.entries?.first()?.x)
         assertFailsWith<IllegalArgumentException> { bridge.update(0x8000, first, 0, first.entries[0].copy(x = 9)) }
         assertEquals(7, bridge.view(0x8000).document?.entries?.first()?.x)
+    }
+
+    @Test fun `room pickup lookup follows native ASM edits before a room opens and skips a conflicting draft`() = runBlocking<Unit> {
+        val (workspace, bridge, project) = fixture()
+        val editor = EditorState().apply {
+            testMode = true
+            initForProject(File(directory, "Test.smedit"), project)
+            asmPlmSourceBridge = bridge
+        }
+        val room = RoomInfo("0x91F8", "landingSite", "Landing Site")
+        fun pickups() = collectItemLocations(listOf(room), bridge.catalog.parser, editor, emptyList())
+            .map { it.itemName }.toSet()
+        assertEquals(setOf("Missile"), pickups())
+        workspace.updateSourceEditText(PLM_SOURCE_FILE, source.replace("EEDB", "EFCF"))
+        assertEquals(setOf("Reserve Tank"), pickups())
+        workspace.updateSourceEditText(PLM_SOURCE_FILE, source.replace("EEDB", "invalid_pickup_id"))
+        assertTrue(pickups().isEmpty())
+        assertTrue(workspace.undoSourceEdit(PLM_SOURCE_FILE))
+        assertEquals(setOf("Reserve Tank"), pickups())
     }
 
     @Test fun `ASM edits acquire authority automatically and undo releases it without linking`() = runBlocking {

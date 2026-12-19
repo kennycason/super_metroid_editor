@@ -1,7 +1,5 @@
 package com.supermetroid.editor.ui
 
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -12,7 +10,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -21,9 +18,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.supermetroid.editor.data.RoomInfo
@@ -78,7 +73,7 @@ internal fun DoorDestinationPicker(
             info.name.contains(query, true) || info.id.contains(query, true) || areaName.contains(query, true)
         }
 
-        DoorPickerField("Room:", destinationName, "door-room-picker", enabled, { roomExpanded = true }) {
+        TilePickerField("Room:", destinationName, "door-room-picker", enabled, { roomExpanded = true }) {
             DropdownMenu(expanded = roomExpanded, onDismissRequest = { roomExpanded = false; search = "" },
                 modifier = Modifier.width(420.dp).heightIn(max = 420.dp)) {
                 AppTextInput(value = search, onValueChange = { search = it }, placeholder = "Search room or area…",
@@ -105,7 +100,7 @@ internal fun DoorDestinationPicker(
                     fontSize = LocalEditorTheme.current.fontSize.value.detail, color = MaterialTheme.colorScheme.outline)
             }
         }
-        DoorPickerField("Destination:", doorLabel, "door-destination-picker", enabled && openings.isNotEmpty(), { doorExpanded = true }) {
+        TilePickerField("Destination:", doorLabel, "door-destination-picker", enabled && openings.isNotEmpty(), { doorExpanded = true }) {
             DropdownMenu(expanded = doorExpanded, onDismissRequest = { doorExpanded = false },
                 modifier = Modifier.width(420.dp).heightIn(max = 420.dp)) {
                 Text(destinationName, fontSize = LocalEditorTheme.current.fontSize.value.body, fontWeight = FontWeight.Bold,
@@ -158,23 +153,3 @@ internal fun DoorDestinationPicker(
 
 internal fun doorDestinationLabel(direction: Int, screenX: Int, screenY: Int): String =
     "${incomingDoorEdgeName(direction).replaceFirstChar { it.uppercase() }} edge · screen ${oneBasedRoomCoordinate(screenX, screenY)}"
-
-@Composable
-private fun DoorPickerField(label: String, value: String, tag: String, enabled: Boolean, onClick: () -> Unit,
-    popup: @Composable () -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, fontSize = LocalEditorTheme.current.fontSize.value.detail,
-            color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(tilePropertiesLabelWidth()))
-        Box(Modifier.weight(1f)) {
-            Surface(Modifier.fillMaxWidth().heightIn(min = 28.dp).testTag(tag).clickable(enabled = enabled, onClick = onClick),
-                shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.surfaceVariant) {
-                Row(Modifier.padding(horizontal = 6.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(value, fontSize = LocalEditorTheme.current.fontSize.value.detail, modifier = Modifier.weight(1f),
-                        color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (enabled) Text("▾", fontSize = LocalEditorTheme.current.fontSize.value.detail)
-                }
-            }
-            popup()
-        }
-    }
-}

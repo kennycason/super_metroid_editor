@@ -63,7 +63,7 @@ KNOWN_ENEMIES = {
     0xD2BF: "Squeept",
     0xD2FF: "Geruta",
     0xD33F: "Holtz",
-    0xD37F: "Oum (baby)",
+    0xD37F: "Oum",
     0xD3BF: "Choot",
     # ── Rippers ──
     0xD3FF: "Ripper II",
@@ -83,7 +83,7 @@ KNOWN_ENEMIES = {
     0xD6FF: "Skultera",
     0xD73F: "Elevator",
     0xD77F: "Sciser",
-    0xD7BF: "Oum",
+    0xD7BF: "Zero",
     0xD7FF: "Tripper",
     0xD83F: "Skree (variant)",
     0xD87F: "Sbug (roach)",

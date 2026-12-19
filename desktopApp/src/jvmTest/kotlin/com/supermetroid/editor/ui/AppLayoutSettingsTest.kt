@@ -1,6 +1,20 @@
 package com.supermetroid.editor.ui
 
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.input.pointer.PointerButton
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.unit.Constraints
+import com.supermetroid.editor.ai.AiConversationStore
+import com.supermetroid.editor.ai.AiCredentialStore
 import com.supermetroid.editor.data.AppSettings
+import kotlinx.coroutines.runBlocking
+import org.junit.jupiter.api.io.TempDir
+import java.io.File
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -36,6 +50,25 @@ class AppLayoutSettingsTest {
         assertEquals(412f, restored.mainSidebarWidthDp)
         assertEquals(368f, restored.sidebarBottomPaneHeightDp)
         assertEquals(246f, restored.asmProblemsPaneHeightDp)
+    }
+
+    @OptIn(ExperimentalComposeUiApi::class)
+    @Test
+    fun `Settings close icon dismisses the popup`(@TempDir temporary: File) = runBlocking<Unit> {
+        val visible = mutableStateOf(true)
+        val emulator = EmulatorWorkspaceState()
+        val ai = AiWorkspaceState(AiCredentialStore(temporary) { null }, AiConversationStore(temporary), emptyList())
+        withHeadlessComposeScene(Constraints.fixed(600, 400), content = {
+            MaterialTheme { if (visible.value) SettingsPopup({ visible.value = false }, emulator, ai) }
+        }) { scene, render ->
+            fun walk(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::walk)
+            val close = scene.roots.flatMap { walk(it.semanticsOwner.unmergedRootSemanticsNode) }.single {
+                "Close settings" in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
+            }.boundsInWindow.center
+            scene.sendPointerEvent(PointerEventType.Press, close, button = PointerButton.Primary)
+            scene.sendPointerEvent(PointerEventType.Release, close, button = PointerButton.Primary); render()
+            assertFalse(visible.value)
+        }
     }
 
     @Test

@@ -1085,6 +1085,7 @@ class SmeditBuildServiceTest {
                         "zoomer_hp" to 456,
                         "zoomer_dmg" to 78,
                         "zoomer_touchAi" to 0x8023,
+                        "oum_hp" to 57, // Existing projects use this key for Zero.
                     )
                 ),
             )
@@ -1107,6 +1108,8 @@ class SmeditBuildServiceTest {
         assertEquals(456, reconstructed.readWord(zoomerHeaderPc + 0x04))
         assertEquals(78, reconstructed.readWord(zoomerHeaderPc + 0x06))
         assertEquals(0x8023, reconstructed.readWord(zoomerHeaderPc + 0x30))
+        assertEquals(57, reconstructed.readWord(parser.snesToPc(0xA0D7BF) + 4))
+        assertEquals(0, reconstructed.readWord(parser.snesToPc(0xA0D37F) + 4))
         assertTrue(result.report.applied.any { it.configType == BEAM_DAMAGE_CONFIG_TYPE })
         assertTrue(result.report.applied.any { it.configType == ENEMY_STATS_CONFIG_TYPE })
     }

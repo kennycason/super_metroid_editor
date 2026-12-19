@@ -32,6 +32,9 @@ class SpritePalettesTest {
         assertNotNull(SpritePalettes.findRegion("boss_draygon_health"))
         assertNotNull(SpritePalettes.findRegion("enemy_space_pirate_gold"))
         assertNotNull(SpritePalettes.findRegion("enemy_escape_etecoon"))
+        val zero = requireNotNull(SpritePalettes.findRegion("enemy_oum"))
+        assertEquals("Zero", zero.name)
+        assertEquals(0x11980B, zero.offset)
         assertEquals(null, SpritePalettes.findRegion("nonexistent"))
     }
 

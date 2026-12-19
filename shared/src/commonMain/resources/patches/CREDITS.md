@@ -29,6 +29,7 @@ in the table below.
 | Missile Refill All | (community)                                                  |
 | Skip Intro (Start at Ceres) | Based on ultra_low_qol_new_game (MapRandomizer)              |
 | Ceres Enable | (community)                                                  |
+| Fix Stoke Patrol | SMEdit |
 | Fix Choot Null Jump | (community)                                                  |
 | Fix Dust Torizo | (community)                                                  |
 | Fix Water FX Bug | (community)                                                  |

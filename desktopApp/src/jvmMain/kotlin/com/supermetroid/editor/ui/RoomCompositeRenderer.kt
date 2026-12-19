@@ -1,5 +1,8 @@
 package com.supermetroid.editor.ui
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import com.supermetroid.editor.data.CustomItemDef
 import com.supermetroid.editor.rom.BossPoseScanner
 import com.supermetroid.editor.rom.EnemySpriteGraphics
@@ -30,13 +33,13 @@ internal data class AnchoredEnemySprite(val image: BufferedImage, val originX: I
 internal object EnemySpriteCache {
     /** Cache key: "speciesHex" for default, "speciesHex:initParam" for directional variants. */
     private val cache = mutableMapOf<String, AnchoredEnemySprite?>()
-    private var romParser: RomParser? = null
+    private var previewParser by mutableStateOf<RomParser?>(null)
 
     /** Set (or clear) the ROM parser. Clears the cache so sprites are re-assembled. */
     fun setRomParser(rp: RomParser?) {
-        if (rp !== romParser) {
-            romParser = rp
+        if (rp !== previewParser) {
             cache.clear()
+            previewParser = rp
         }
     }
 
@@ -60,35 +63,39 @@ internal object EnemySpriteCache {
     }
 
     fun getPreview(enemy: RomParser.EnemyEntry): AnchoredEnemySprite? {
+        if (previewParser == null) return null
         val hexId = enemy.id.toString(16).uppercase().padStart(4, '0')
         if (enemy.id == TourianStatueSprites.SPECIES) {
             return cache.getOrPut("g4:objects") {
-                romParser?.let { TourianStatueSprites(it).renderObjects() }?.let(::assembledSpriteToImage)
+                previewParser?.let { TourianStatueSprites(it).renderObjects() }?.let(::assembledSpriteToImage)
             }
         }
         if (enemy.id == ShipSpritemap.TOP_SPECIES || enemy.id == ShipSpritemap.BOTTOM_SPECIES) {
             val pad = enemy.id == ShipSpritemap.BOTTOM_SPECIES && enemy.extra3 != 0
             return cache.getOrPut("ship:$hexId:$pad") {
-                romParser?.let { ShipSpritemap(it).renderPart(enemy.id, entrancePad = pad) }
+                previewParser?.let { ShipSpritemap(it).renderPart(enemy.id, entrancePad = pad) }
                     ?.let(::assembledSpriteToImage)
             }
         }
         if (PirateSpritemap.supports(enemy.id)) {
             return cache.getOrPut("pirate:$hexId:${enemy.extra2 and 1}") {
-                romParser?.let { PirateSpritemap(it).renderInitial(enemy.id, enemy.extra2) }
+                previewParser?.let { PirateSpritemap(it).renderInitial(enemy.id, enemy.extra2) }
                     ?.let(::assembledSpriteToImage)
             }
         }
         if (enemy.id in CrawlerSpritemap.SPECIES) {
             return cache.getOrPut("crawler:$hexId:${enemy.initParam and 3}") {
-                romParser?.let { CrawlerSpritemap(it).renderInitial(enemy.id, enemy.initParam) }?.let(::assembledSpriteToImage)
+                previewParser?.let { CrawlerSpritemap(it).renderInitial(enemy.id, enemy.initParam) }?.let(::assembledSpriteToImage)
             }
         }
-        return preview(hexId, enemy.initParam)
+        val record = enemyPlacementProfile(enemy.id)?.initialPoseRecord(enemy) ?: return preview(hexId, enemy.initParam)
+        return cache.getOrPut("placement:$hexId:$record") {
+            previewParser?.let { EnemySpritemap(it).renderInitialOamRecord(enemy.id, record) }?.let(::assembledSpriteToImage)
+        }
     }
 
     private fun assembleFromRom(speciesId: Int, initParam: Int): AnchoredEnemySprite? {
-        val rp = romParser ?: return null
+        val rp = previewParser ?: return null
         if (speciesId in RoomBossPreview.SPECIES) return RoomBossPreview(rp).render(speciesId)?.let(::assembledSpriteToImage)
 
         // Load tile data and palette from ROM
@@ -275,116 +282,9 @@ internal fun roomEnemyDisplayPosition(enemy: RomParser.EnemyEntry, width: Int, h
     }
 }
 
-/**
- * Determine whether an enemy sprite should be horizontally flipped based on its
- * population data fields. Returns true if the sprite should be drawn mirrored.
- *
- * Most enemies determine facing at runtime (AI reacts to Samus position, walls, etc.)
- * so we can only resolve facing for species whose population data encodes it:
- *
- * - **Namihe / Fune**: `extra2` bit 4 (0x0010) = wall side. Set = left wall (flip sprite).
- * - **Ripper variants**: `initParam` non-zero = moving left (flip sprite).
- *
- * This function is intentionally conservative — returning false for unknown species
- * means we show the default ROM spritemap direction.
- */
-internal fun shouldFlipEnemySprite(enemy: RomParser.EnemyEntry): Boolean {
-    // Their source-selected initial poses already contain the correct OAM facing.
-    if (PirateSpritemap.supports(enemy.id)) return false
-    return when (enemy.id) {
-        // Namihe / Fune: extra2 bit 4 indicates left-wall mounting
-        0xE73F, 0xE6FF -> (enemy.extra2 and 0x0010) != 0
-        // Ripper / Ripper 2 / Ripper (gold): initParam non-zero = leftward
-        0xD3FF, 0xD43F, 0xD47F -> enemy.initParam != 0
-        // Geruta: initParam non-zero = facing left
-        0xD2FF -> enemy.initParam != 0
-        // Waver: initParam non-zero = facing left
-        0xD63F -> enemy.initParam != 0
-        // Holtz: initParam non-zero = facing left
-        0xD33F -> enemy.initParam != 0
-        else -> false
-    }
-}
-
-/**
- * Describes how facing direction is encoded for a specific enemy species,
- * allowing the UI to display a simple Left/Right toggle and read/write
- * the correct underlying field and bit.
- */
-internal data class EnemyFacingInfo(
-    val fieldName: String,
-    /** Read the current facing from the hex field values. True = facing right. */
-    val isFacingRight: (initParamHex: String, extra2Hex: String) -> Boolean,
-    /** Apply a facing and return the updated (initParamHex, extra2Hex). */
-    val applyFacing: (initParamHex: String, extra2Hex: String, facingRight: Boolean) -> Pair<String, String>,
-)
-
-/**
- * Return facing-field info for species that encode direction in population data,
- * or null if the species determines facing at runtime (no user control).
- */
-internal fun enemyFacingFieldInfo(speciesId: Int): EnemyFacingInfo? {
-    return when (speciesId) {
-        // Namihe / Fune: extra2 bit 4 (0x0010). Clear = right wall, Set = left wall.
-        0xE73F, 0xE6FF -> EnemyFacingInfo(
-            fieldName = "Speed (extra2) bit 4",
-            isFacingRight = { _, extra2Hex ->
-                val v = extra2Hex.removePrefix("0x").removePrefix("0X").toIntOrNull(16) ?: 0
-                (v and 0x0010) == 0
-            },
-            applyFacing = { initP, extra2Hex, facingRight ->
-                val v = extra2Hex.removePrefix("0x").removePrefix("0X").toIntOrNull(16) ?: 0
-                val updated = if (facingRight) v and 0x0010.inv() else v or 0x0010
-                initP to updated.toString(16).uppercase().padStart(4, '0')
-            },
-        )
-        // Wall pirates: clear = left wall, facing right; set = right wall, facing left.
-        // $B2:EF9F chooses MovingDownLeftWall / MovingDownRightWall, not left/right-facing.
-        0xF353, 0xF393, 0xF3D3, 0xF413, 0xF453, 0xF493 -> EnemyFacingInfo(
-            fieldName = "Speed (extra2) bit 0",
-            isFacingRight = { _, extra2Hex ->
-                val v = extra2Hex.removePrefix("0x").removePrefix("0X").toIntOrNull(16) ?: 0
-                (v and 0x0001) == 0
-            },
-            applyFacing = { initP, extra2Hex, facingRight ->
-                val v = extra2Hex.removePrefix("0x").removePrefix("0X").toIntOrNull(16) ?: 0
-                val updated = if (facingRight) v and 0x0001.inv() else v or 0x0001
-                initP to updated.toString(16).uppercase().padStart(4, '0')
-            },
-        )
-        // Ninja and walking pirates: clear = facing left; set = facing right.
-        0xF4D3, 0xF513, 0xF553, 0xF593, 0xF5D3, 0xF613,
-        0xF653, 0xF693, 0xF6D3, 0xF713,
-        0xF753, 0xF793,
-        -> EnemyFacingInfo(
-            fieldName = "Speed (extra2) bit 0",
-            isFacingRight = { _, extra2Hex ->
-                val v = extra2Hex.removePrefix("0x").removePrefix("0X").toIntOrNull(16) ?: 0
-                (v and 0x0001) != 0
-            },
-            applyFacing = { initP, extra2Hex, facingRight ->
-                val v = extra2Hex.removePrefix("0x").removePrefix("0X").toIntOrNull(16) ?: 0
-                val updated = if (facingRight) v or 0x0001 else v and 0x0001.inv()
-                initP to updated.toString(16).uppercase().padStart(4, '0')
-            },
-        )
-        // Ripper / Ripper 2 / Ripper (gold), Geruta, Waver, Holtz:
-        // initParam 0 = right, non-zero = left
-        0xD3FF, 0xD43F, 0xD47F, 0xD2FF, 0xD63F, 0xD33F -> EnemyFacingInfo(
-            fieldName = "Tilemaps (initParam)",
-            isFacingRight = { initParamHex, _ ->
-                val v = initParamHex.removePrefix("0x").removePrefix("0X").toIntOrNull(16) ?: 0
-                v == 0
-            },
-            applyFacing = { _, extra2, facingRight ->
-                val ip = if (facingRight) "0000" else "0001"
-                ip to extra2
-            },
-        )
-        else -> null
-    }
-}
-
+/** Pirates and movement-profile sprites already contain their placed orientation in the OAM. */
+internal fun shouldFlipEnemySprite(enemy: RomParser.EnemyEntry): Boolean =
+    !PirateSpritemap.supports(enemy.id) && enemyFacingFieldInfo(enemy.id)?.isFacingRight(enemy) == false
 
 internal fun drawSpeedBoosterOverlay(g2: java.awt.Graphics2D, x: Int, y: Int, size: Int, color: java.awt.Color) {
     // Background
@@ -538,6 +438,7 @@ internal fun buildCompositeImage(
     showFlatSlopeSurfaces: Boolean = true,
     roomId: Int? = null,
     showLayer1: Boolean = true,
+    overflowEnemySpecies: Set<Int> = emptySet(),
 ): BufferedImage {
     val img = BufferedImage(data.width, data.height, BufferedImage.TYPE_INT_ARGB)
 
@@ -1004,6 +905,31 @@ internal fun buildCompositeImage(
                 g2.drawRoundRect(bx, by, badgeW, badgeH, 4, 4)
                 g2.color = java.awt.Color.WHITE
                 g2.drawString(name, bx + 3, by + fm.ascent + 1)
+            }
+        }
+        if (overflowEnemySpecies.isNotEmpty()) {
+            for (enemy in data.enemyEntries) {
+                if (enemy.id !in overflowEnemySpecies) continue
+                val preview = EnemySpriteCache.getPreview(enemy)
+                val (ex, ey) = roomEnemyDisplayPosition(enemy, data.width, data.height, preview)
+                val width = preview?.image?.width ?: 14
+                val height = preview?.image?.height ?: 14
+                val originX = preview?.originX ?: 7
+                val left = ex - (if (shouldFlipEnemySprite(enemy)) width - originX else originX) - 1
+                val top = ey - (preview?.originY ?: 7) - 1
+                val right = left + width + 1
+                val bottom = top + height + 1
+                fun cross() {
+                    g2.drawRect(left, top, right - left, bottom - top)
+                    g2.drawLine(left, top, right, bottom)
+                    g2.drawLine(left, bottom, right, top)
+                }
+                g2.color = java.awt.Color.BLACK
+                g2.stroke = java.awt.BasicStroke(3f)
+                cross()
+                g2.color = java.awt.Color(0xFF, 0x54, 0x54)
+                g2.stroke = java.awt.BasicStroke(1f)
+                cross()
             }
         }
         g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_OFF)

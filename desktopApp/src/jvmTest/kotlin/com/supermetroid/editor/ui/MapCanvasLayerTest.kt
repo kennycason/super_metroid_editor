@@ -66,7 +66,7 @@ class MapCanvasLayerTest {
     }
 
     @Test
-    fun `toolbar opens library painting and switches to embedded Layer 2 after navigating rooms`() = runBlocking {
+    fun `toolbar opens library painting and switches to embedded Layer 2 after navigating rooms`() = runBlocking<Unit> {
         val parser = TestRomHelper.requireRomParser()
         val editor = EditorState().apply { testMode = true }
         var room by mutableStateOf(RoomInfo("0x92B3", "gauntletEntrance", "Gauntlet Entrance"))
@@ -108,9 +108,15 @@ class MapCanvasLayerTest {
             val canvas = requireNotNull(scene.image("Library background tilemap"))
             val roomWidth = requireNotNull(parser.readRoomHeader(0x92B3)).width * 256
             val tilePixels = 8f * canvas.size.width / roomWidth
-            val secondCopy = canvas.positionInRoot + Offset((background.tilemap.widthTiles + 0.5f) * tilePixels, tilePixels / 2)
-            assertTrue(canvas.boundsInRoot.contains(secondCopy))
+            val origin = canvas.positionInRoot
+            val pan = Offset((background.tilemap.widthTiles - 1) * tilePixels, 0f)
+            scene.sendPointerEvent(PointerEventType.Scroll, canvas.boundsInRoot.center, scrollDelta = pan)
+            val pannedCanvas = awaitComposeValue(render, "Expected to pan to the background repeat boundary") {
+                scene.image("Library background tilemap")?.takeIf { it.positionInRoot.x < origin.x }
+            }
+            val secondCopy = pannedCanvas.positionInRoot + Offset((background.tilemap.widthTiles + 0.5f) * tilePixels, tilePixels / 2)
             val firstCopyEdge = secondCopy - Offset(tilePixels, 0f)
+            assertTrue(pannedCanvas.boundsInRoot.contains(firstCopyEdge) && pannedCanvas.boundsInRoot.contains(secondCopy))
             scene.sendPointerEvent(PointerEventType.Press, firstCopyEdge, button = PointerButton.Primary)
             scene.sendPointerEvent(PointerEventType.Move, secondCopy, buttons = PointerButtons(isPrimaryPressed = true))
             scene.sendPointerEvent(PointerEventType.Release, secondCopy, button = PointerButton.Primary)
@@ -124,7 +130,10 @@ class MapCanvasLayerTest {
             assertTrue(background.tilemap.words.contentEquals(editor.libraryBackgroundContext(background)?.tilemap?.words))
             assertTrue(editor.redo())
 
-            render()
+            scene.sendPointerEvent(PointerEventType.Scroll, pannedCanvas.boundsInRoot.center, scrollDelta = -pan)
+            awaitComposeValue(render, "Expected to pan back to the first background tile") {
+                scene.image("Library background tilemap")?.takeIf { it.positionInRoot == origin }
+            }
             assertTrue(scene.pressKey(AwtKeyEvent.VK_Q))
             render()
             val beforePlacement = requireNotNull(editor.libraryBackgroundContext(background)).tilemap.words.copyOf()
@@ -181,7 +190,7 @@ class MapCanvasLayerTest {
     }
 
     @Test
-    fun `library Layer 2 uses the Rooms tileset and preserves the room viewport`() = runBlocking {
+    fun `library Layer 2 uses the Rooms tileset and preserves the room viewport`() = runBlocking<Unit> {
         val parser = TestRomHelper.requireRomParser()
         val room = RoomInfo("0xDC65", "dustTorizo", "Dust Torizo Room")
         val header = requireNotNull(parser.readRoomHeader(room.getRoomIdAsInt()))
@@ -194,10 +203,11 @@ class MapCanvasLayerTest {
         val sidebarWidth = 224
         var currentSidebarWidth by mutableStateOf(sidebarWidth)
         val windowWidth = 1000
+        val tallHeight = 720
         val viewportWidth = windowWidth - sidebarWidth
         val tilemapLabel = "Library background tilemap"
 
-        withHeadlessComposeScene(Constraints.fixed(windowWidth, 720), content = {
+        withHeadlessComposeScene(Constraints.fixed(windowWidth, tallHeight), content = {
             MaterialTheme {
                 Row {
                     RoomsTabSidebar(
@@ -217,9 +227,13 @@ class MapCanvasLayerTest {
             val tilesetWidth = awaitComposeValue(render, "Expected the room metatile sheet") {
                 scene.image("Tileset grid")?.size?.width
             }
-            val initialPosition = awaitComposeValue(render, "Expected the room to fit the viewport") {
-                scene.image(room.name)?.takeIf { it.size.width == viewportWidth }?.positionInRoot
+            val initialRoom = awaitComposeValue(render, "Expected the room to fill the height and overflow horizontally") {
+                scene.image(room.name)?.takeIf {
+                    it.positionInRoot.y + it.size.height == tallHeight.toFloat() && it.size.width > viewportWidth
+                }
             }
+            val initialSize = initialRoom.size
+            val initialPosition = initialRoom.positionInRoot
             val l1Position = requireNotNull(scene.chip("L1 (Terrain)")).boundsInRoot.topLeft
             val l2Position = layer2.boundsInRoot.topLeft
             val zoomPosition = scene.nodes().first { it.config.contains(SemanticsActions.SetProgress) }.boundsInRoot.topLeft
@@ -227,22 +241,22 @@ class MapCanvasLayerTest {
             assertEquals(l1Position.y, l2Position.y)
             sidebar.select(RoomSidebarTab.ROOM_INFO)
             assertTrue(layer2.config[SemanticsActions.OnClick].action!!.invoke())
-            val firstFit = awaitComposeValue(render, "Expected the tilemap to fill the canvas width") {
-                scene.image(tilemapLabel)?.takeIf { it.size.width == viewportWidth }
+            val firstFit = awaitComposeValue(render, "Expected the tilemap to use the room's zoom") {
+                scene.image(tilemapLabel)?.takeIf { it.size == initialSize }
             }
-            assertEquals(viewportWidth / 2, firstFit.size.height)
             assertEquals(initialPosition, firstFit.positionInRoot)
             assertEquals(l1Position, scene.chip("L1 (Terrain)")?.boundsInRoot?.topLeft)
             assertEquals(l2Position, scene.chip("L2 (Library BG)")?.boundsInRoot?.topLeft)
 
             val shortHeight = 400
             scene.constraints = Constraints.fixed(windowWidth, shortHeight)
-            awaitComposeValue(render, "Expected the tilemap to fill the canvas height after resizing") {
+            awaitComposeValue(render, "Expected the tilemap to fill the width and overflow vertically after resizing") {
                 scene.image(tilemapLabel)?.takeIf {
-                    it.size.width < viewportWidth && it.boundsInRoot.bottom == shortHeight.toFloat()
+                    it.size.width == viewportWidth && it.positionInRoot.y + it.size.height > shortHeight &&
+                        it.boundsInRoot.bottom == shortHeight.toFloat()
                 }
             }
-            scene.constraints = Constraints.fixed(windowWidth, 720)
+            scene.constraints = Constraints.fixed(windowWidth, tallHeight)
             val wideSidebarWidth = 480
             currentSidebarWidth = wideSidebarWidth
             val widePicker = awaitComposeValue(render, "Expected the 8×8 tilesheet to fill the widened sidebar") {
@@ -251,8 +265,8 @@ class MapCanvasLayerTest {
             assertEquals(widePicker.size.width * 4, widePicker.size.height)
 
             currentSidebarWidth = sidebarWidth
-            val fitted = awaitComposeValue(render, "Expected the tilemap to fit the restored viewport") {
-                scene.image(tilemapLabel)?.takeIf { it.size.width == viewportWidth }
+            val fitted = awaitComposeValue(render, "Expected the restored viewport to restore the room zoom") {
+                scene.image(tilemapLabel)?.takeIf { it.size == initialSize && it.positionInRoot == initialPosition }
             }
             val picker = awaitComposeValue(render, "Expected the 8×8 tilesheet to fit the restored sidebar") {
                 scene.image("Background tiles")?.takeIf { it.size.width == sidebarWidth - 16 }
@@ -279,7 +293,7 @@ class MapCanvasLayerTest {
             val zoomedPickerWidth = awaitComposeValue(render, "Expected independent zoom on the tilesheet") {
                 scene.image("Background tiles")?.size?.width?.takeIf { it > sidebarWidth - 16 }
             }
-            assertEquals(viewportWidth, scene.image(tilemapLabel)?.size?.width)
+            assertEquals(initialSize, scene.image(tilemapLabel)?.size)
 
             assertTrue(requireNotNull(scene.chip("L1 (Terrain)")).config[SemanticsActions.OnClick].action!!.invoke())
             awaitComposeValue(render, "Expected the left pane to restore the metatile sheet and its zoom") {

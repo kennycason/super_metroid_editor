@@ -117,6 +117,32 @@ private val MAJOR_ITEM_ORDER = listOf(
     "Plasma Beam",
 )
 
+private val PICKUP_SECTION_TITLES = mapOf(
+    "Energy Tank" to "Energy Tanks",
+    "Reserve Tank" to "Reserve Tanks",
+    "Missile" to "Missiles",
+    "Super Missile" to "Super Missiles",
+    "Power Bomb" to "Power Bombs",
+)
+
+private data class ItemLocationSection(val key: String, val title: String, val locations: List<ItemLocation>)
+
+private fun otherItemSections(
+    nativeLocations: Map<String, List<ItemLocation>>,
+    customLocations: Map<String, List<ItemLocation>>,
+): List<ItemLocationSection> = buildList {
+    for ((name, placements) in nativeLocations) {
+        if (name !in PICKUP_SECTION_TITLES && (placements.size > 1 || name !in MAJOR_ITEM_ORDER)) {
+            add(ItemLocationSection("native:$name", name, placements))
+        }
+    }
+    for ((id, placements) in customLocations) {
+        if (placements.size > 1) add(ItemLocationSection("patch:$id", placements.first().itemName, placements))
+    }
+}.sortedWith(compareBy({ it.title.lowercase() }, { it.key }))
+
+private fun ItemLocation.selectionKey(inGrid: Boolean) = if (inGrid) "grid:$navigationKey" else navigationKey
+
 private val LOCATION_ITEM_SORT = compareBy<ItemLocation>(
     { if (it.area < 0) Int.MAX_VALUE else it.area },
     { it.room.getRoomIdAsInt() },
@@ -151,54 +177,35 @@ fun ItemLocationPanel(
     val customItems = remember(patchVersion, editorState.project.patches) {
         editorState.enabledCustomItems()
     }
-    val itemLocations = remember(rooms, romParser, editVersion, romVersion, customItems, editorState.project) {
+    val itemLocations = remember(rooms, romParser, editVersion, romVersion, customItems, editorState.project,
+        editorState.asmNavigationEnabled, editorState.asmPlmSourceBridge, editorState.asmVisualSourceRevision) {
         if (romParser == null) emptyList()
         else collectItemLocations(rooms, romParser, editorState, customItems)
     }
 
-    val majorLocations = remember(itemLocations) {
-        MAJOR_ITEM_ORDER.mapNotNull { name -> itemLocations.firstOrNull { it.customItemId == null && it.itemName == name } }
+    val nativeLocations = remember(itemLocations) {
+        itemLocations.filter { it.customItemId == null }.groupBy { it.itemName }
     }
-    val energyTanks = remember(itemLocations) { itemLocations.ofType("Energy Tank") }
-    val reserveTanks = remember(itemLocations) { itemLocations.ofType("Reserve Tank") }
-    val missiles = remember(itemLocations) { itemLocations.ofType("Missile") }
-    val superMissiles = remember(itemLocations) { itemLocations.ofType("Super Missile") }
-    val powerBombs = remember(itemLocations) { itemLocations.ofType("Power Bomb") }
-    val knownGroupedNames = remember {
-        (MAJOR_ITEM_ORDER + listOf("Energy Tank", "Reserve Tank", "Missile", "Super Missile", "Power Bomb")).toSet()
+    val customLocations = remember(itemLocations) { customItemLocationsById(itemLocations) }
+    val majorLocations = remember(nativeLocations) { MAJOR_ITEM_ORDER.mapNotNull { nativeLocations[it]?.first() } }
+    val pickupSections = remember(nativeLocations) {
+        PICKUP_SECTION_TITLES.map { (name, title) -> ItemLocationSection("native:$name", title, nativeLocations[name].orEmpty()) }
     }
-    val customLocations = remember(itemLocations) { primaryCustomItemLocations(itemLocations) }
-    val otherItems = remember(itemLocations, knownGroupedNames, customLocations) {
-        itemLocations.filter { location ->
-            val customId = location.customItemId
-            if (customId == null) location.itemName !in knownGroupedNames else location != customLocations[customId]
-        }
+    val otherSections = remember(nativeLocations, customLocations) {
+        otherItemSections(nativeLocations, customLocations)
     }
-    val navigableLocations = remember(
-        majorLocations,
-        customItems,
-        customLocations,
-        energyTanks,
-        reserveTanks,
-        missiles,
-        superMissiles,
-        powerBombs,
-        otherItems,
-    ) {
-        buildList {
-            addAll(majorLocations)
-            addAll(customItems.mapNotNull { customLocations[it.id] })
-            addAll(energyTanks)
-            addAll(reserveTanks)
-            addAll(missiles)
-            addAll(superMissiles)
-            addAll(powerBombs)
-            addAll(otherItems)
-        }
+    val gridLocations = remember(majorLocations, customItems, customLocations) {
+        majorLocations + customItems.mapNotNull { customLocations[it.id]?.first() }
+    }
+    val navigableLocations = remember(gridLocations, pickupSections, otherSections) {
+        gridLocations + pickupSections.flatMap { it.locations } + otherSections.flatMap { it.locations }
+    }
+    val navigationKeys = remember(navigableLocations, gridLocations.size) {
+        navigableLocations.mapIndexed { index, location -> location.selectionKey(inGrid = index < gridLocations.size) }
     }
     var selectedLocationKey by remember { mutableStateOf<String?>(null) }
     val selectedRoomHandle = selectedRoom?.handle
-    val selectedLocationIndexByKey = navigableLocations.indexOfFirst { it.navigationKey == selectedLocationKey }
+    val selectedLocationIndexByKey = navigationKeys.indexOf(selectedLocationKey)
     val selectedLocationIndex = if (selectedLocationIndexByKey >= 0) {
         selectedLocationIndexByKey
     } else {
@@ -209,40 +216,37 @@ fun ItemLocationPanel(
         requestFocusKey = romParser
     )
 
-    fun selectLocation(location: ItemLocation) {
+    fun selectLocation(location: ItemLocation, inGrid: Boolean = false) {
         requestVerticalSelectionFocus(navigationFocusRequester)
-        selectedLocationKey = location.navigationKey
+        selectedLocationKey = location.selectionKey(inGrid)
         editorState.scrollTargetBlockX = location.plm.x
         editorState.scrollTargetBlockY = location.plm.y
         onRoomSelected(location.room)
     }
 
-    fun isSelectedLocation(location: ItemLocation): Boolean {
+    fun selectIndex(index: Int) = selectLocation(navigableLocations[index], inGrid = index < gridLocations.size)
+
+    fun isSelectedLocation(location: ItemLocation, inGrid: Boolean = false): Boolean {
         val selectedKey = selectedLocationKey
         return if (selectedKey != null) {
-            location.navigationKey == selectedKey
+            location.selectionKey(inGrid) == selectedKey
         } else {
             selectedRoomHandle == location.room.handle
         }
     }
 
-    LaunchedEffect(navigableLocations, selectedRoomHandle) {
+    LaunchedEffect(navigableLocations, navigationKeys, selectedRoomHandle) {
         if (selectedRoomHandle == null) {
             selectedLocationKey = null
             return@LaunchedEffect
         }
 
-        val keyStillVisible = navigableLocations.any {
-            it.navigationKey == selectedLocationKey && it.room.handle == selectedRoomHandle
-        }
-        if (!keyStillVisible) {
-            selectedLocationKey = navigableLocations.firstOrNull {
-                it.room.handle == selectedRoomHandle
-            }?.navigationKey
+        if (navigableLocations.getOrNull(selectedLocationIndexByKey)?.room?.handle != selectedRoomHandle) {
+            selectedLocationKey = navigationKeys.getOrNull(navigableLocations.indexOfFirst { it.room.handle == selectedRoomHandle })
         }
     }
 
-    DisposableEffect(navigableLocations, selectedLocationIndex) {
+    DisposableEffect(navigableLocations, gridLocations.size, selectedLocationIndex) {
         val navigator: (Int) -> Boolean = { delta ->
             if (navigableLocations.isEmpty()) {
                 false
@@ -255,7 +259,7 @@ fun ItemLocationPanel(
                 } else {
                     0
                 }
-                selectLocation(navigableLocations[nextIndex])
+                selectIndex(nextIndex)
                 true
             }
         }
@@ -269,7 +273,7 @@ fun ItemLocationPanel(
             itemCount = navigableLocations.size,
             selectedIndex = selectedLocationIndex,
             enabled = navigableLocations.isNotEmpty(),
-            onSelectIndex = { index -> selectLocation(navigableLocations[index]) }
+            onSelectIndex = ::selectIndex
         ),
         color = MaterialTheme.colorScheme.surface,
     ) {
@@ -324,8 +328,8 @@ fun ItemLocationPanel(
                                 MajorItemButton(
                                     bitmap = itemBitmap,
                                     location = location,
-                                    isSelected = isSelectedLocation(location),
-                                    onClick = { selectLocation(location) },
+                                    isSelected = isSelectedLocation(location, inGrid = true),
+                                    onClick = { selectLocation(location, inGrid = true) },
                                 )
                             }
                         }
@@ -344,74 +348,40 @@ fun ItemLocationPanel(
                         ) {
                             for (item in customItems) {
                                 key(item.id) {
-                                    val location = customLocations[item.id]
-                                    CustomItemTile(itemBitmap, item, location, location?.let(::isSelectedLocation) == true, ::selectLocation)
+                                    val placements = customLocations[item.id].orEmpty()
+                                    val first = placements.firstOrNull()
+                                    CustomItemTile(itemBitmap, item, placements, first != null && isSelectedLocation(first, inGrid = true)) {
+                                        selectLocation(it, inGrid = true)
+                                    }
                                 }
                             }
                         }
                     }
                 }
 
-                itemRows(
-                    title = "Energy Tanks",
-                    locations = energyTanks,
-                    bitmap = itemBitmap,
-                    isSelectedLocation = ::isSelectedLocation,
-                    onLocationSelected = ::selectLocation,
-                )
-                itemRows(
-                    title = "Reserve Tanks",
-                    locations = reserveTanks,
-                    bitmap = itemBitmap,
-                    isSelectedLocation = ::isSelectedLocation,
-                    onLocationSelected = ::selectLocation,
-                )
-                itemRows(
-                    title = "Missiles",
-                    locations = missiles,
-                    bitmap = itemBitmap,
-                    isSelectedLocation = ::isSelectedLocation,
-                    onLocationSelected = ::selectLocation,
-                )
-                itemRows(
-                    title = "Super Missiles",
-                    locations = superMissiles,
-                    bitmap = itemBitmap,
-                    isSelectedLocation = ::isSelectedLocation,
-                    onLocationSelected = ::selectLocation,
-                )
-                itemRows(
-                    title = "Power Bombs",
-                    locations = powerBombs,
-                    bitmap = itemBitmap,
-                    isSelectedLocation = ::isSelectedLocation,
-                    onLocationSelected = ::selectLocation,
-                )
-                itemRows(
-                    title = "Other Items",
-                    locations = otherItems,
-                    bitmap = itemBitmap,
-                    isSelectedLocation = ::isSelectedLocation,
-                    onLocationSelected = ::selectLocation,
-                    skipWhenEmpty = true,
-                )
+                for (section in pickupSections) {
+                    itemRows(section, itemBitmap, ::isSelectedLocation, ::selectLocation)
+                }
+                if (otherSections.isNotEmpty()) {
+                    item("other_header") { ItemSectionHeader("Other Items") }
+                    for (section in otherSections) {
+                        itemRows(section, itemBitmap, ::isSelectedLocation, ::selectLocation, subheading = true)
+                    }
+                }
             }
         }
     }
 }
 
-internal fun primaryCustomItemLocations(locations: List<ItemLocation>): Map<String, ItemLocation> = buildMap {
-    for (location in locations) {
-        val itemId = location.customItemId ?: continue
-        if (itemId !in this) put(itemId, location)
-    }
-}
+internal fun customItemLocationsById(locations: List<ItemLocation>): Map<String, List<ItemLocation>> =
+    locations.filter { it.customItemId != null }.groupBy { requireNotNull(it.customItemId) }
 
 internal fun collectItemLocations(
     rooms: List<RoomInfo>,
     romParser: RomParser,
-    editorState: EditorState,
+    editorState: EditorState?,
     customItems: List<CustomItemDef>,
+    roomAreas: Map<String, Int> = collectRoomAreas(rooms, romParser, editorState),
 ): List<ItemLocation> {
     val itemDefByPlmId = buildMap {
         for (def in RomParser.ITEM_DEFS) {
@@ -446,13 +416,9 @@ internal fun collectItemLocations(
         } catch (_: Exception) {
             continue
         }
-        val roomHeader = try {
-            romParser.readRoomHeader(roomId)?.let(editorState::applyHeaderChanges)
-        } catch (_: Exception) {
-            null
-        }
         val plms = try {
-            editorState.effectivePlmsForRoom(roomId, romParser, allStates = true)
+            editorState?.effectivePlmsForRoom(roomId, romParser, allStates = true)
+                ?: romParser.getAllPlmEntriesForRoom(roomId)
         } catch (_: Exception) {
             emptyList()
         }
@@ -466,7 +432,7 @@ internal fun collectItemLocations(
                     sprite = def.sprite,
                     plm = plm,
                     room = roomInfo,
-                    area = roomHeader?.area ?: -1,
+                    area = roomAreas[roomInfo.handle] ?: -1,
                     customItemId = def.customItemId,
                     iconColor = def.iconColor,
                     pickupGraphics = def.pickupGraphics,
@@ -478,16 +444,16 @@ internal fun collectItemLocations(
     return result.sortedWith(LOCATION_ITEM_SORT)
 }
 
-private fun List<ItemLocation>.ofType(itemName: String): List<ItemLocation> =
+internal fun List<ItemLocation>.vanillaItemsNamed(itemName: String): List<ItemLocation> =
     filter { it.customItemId == null && it.itemName == itemName }
 
 @Composable
-private fun ItemSectionHeader(title: String) {
+private fun ItemSectionHeader(title: String, subheading: Boolean = false) {
     val fs = LocalEditorTheme.current.fontSize.value
     Text(
         text = title,
-        fontSize = fs.body,
-        fontWeight = FontWeight.Bold,
+        fontSize = if (subheading) fs.detail else fs.body,
+        fontWeight = if (subheading) FontWeight.SemiBold else FontWeight.Bold,
         color = MaterialTheme.colorScheme.onSurface,
         modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 4.dp),
     )
@@ -505,20 +471,18 @@ private fun EmptyItemSection(text: String) {
 }
 
 private fun androidx.compose.foundation.lazy.LazyListScope.itemRows(
-    title: String,
-    locations: List<ItemLocation>,
+    section: ItemLocationSection,
     bitmap: ImageBitmap?,
     isSelectedLocation: (ItemLocation) -> Boolean,
     onLocationSelected: (ItemLocation) -> Unit,
-    skipWhenEmpty: Boolean = false,
+    subheading: Boolean = false,
 ) {
-    if (skipWhenEmpty && locations.isEmpty()) return
-
-    item(key = "${title}_header") {
-        ItemSectionHeader(title)
+    val (key, title, locations) = section
+    item(key = "${key}_header") {
+        ItemSectionHeader("$title (${locations.size})", subheading)
     }
     if (locations.isEmpty()) {
-        item(key = "${title}_empty") {
+        item(key = "${key}_empty") {
             EmptyItemSection("No ${title.lowercase()} found")
         }
         return
@@ -527,7 +491,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.itemRows(
     itemsIndexed(
         items = locations,
         key = { index, location ->
-            "${title}_${location.room.handle}_${location.plm.id}_${location.plm.x}_${location.plm.y}_${location.plm.param}_$index"
+            "${key}_${location.navigationKey}_$index"
         },
     ) { index, location ->
         ItemLocationRow(
@@ -544,11 +508,12 @@ private fun androidx.compose.foundation.lazy.LazyListScope.itemRows(
 private fun CustomItemTile(
     bitmap: ImageBitmap?,
     item: CustomItemDef,
-    location: ItemLocation?,
+    placements: List<ItemLocation>,
     isSelected: Boolean,
     onSelect: (ItemLocation) -> Unit,
 ) {
     val fs = LocalEditorTheme.current.fontSize.value
+    val location = placements.firstOrNull()
     Surface(
         modifier = Modifier
             .alpha(if (location == null) 0.50f else 1f)
@@ -571,7 +536,7 @@ private fun CustomItemTile(
             Spacer(Modifier.width(6.dp))
             Column {
                 Text(
-                    text = item.name,
+                    text = if (placements.size > 1) "${item.name} (${placements.size})" else item.name,
                     fontSize = fs.detail,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface,
@@ -645,7 +610,7 @@ private fun ItemLocationRow(
             Spacer(Modifier.width(8.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = if (location.customItemId == null) "#$index ${location.areaName}" else location.itemName,
+                    text = "#$index ${location.areaName}",
                     fontSize = fs.body,
                     fontWeight = FontWeight.Medium,
                     color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer

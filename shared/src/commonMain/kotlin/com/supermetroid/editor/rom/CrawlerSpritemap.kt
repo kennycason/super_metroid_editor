@@ -1,19 +1,20 @@
 package com.supermetroid.editor.rom
 
-/** Zeela, Zoomer, stone Zoomer and Sova normalize the population orientation as (value & 3) * 2. */
+/** These bank-A3 crawlers index their initial instruction list with the low two init bits. */
 class CrawlerSpritemap(private val parser: RomParser) {
-    companion object { val SPECIES = setOf(0xDC7F, 0xDCBF, 0xDCFF, 0xDD3F) }
+    companion object {
+        private val poseTables = mapOf(
+            0xD77F to 0xA396DB, 0xD7BF to 0xA3992B, 0xDC3F to 0xA3E03B,
+            0xDC7F to 0xA3E2CC, 0xDCBF to 0xA3E2CC, 0xDCFF to 0xA3E2CC, 0xDD3F to 0xA3E2CC,
+        )
+        val SPECIES = poseTables.keys
+    }
 
     fun renderInitial(speciesId: Int, orientation: Int): EnemySpritemap.AssembledSprite? {
-        if (speciesId !in SPECIES) return null
-        val table = parser.snesToPc(0xA3E2CC + (orientation and 3) * 2)
+        val pointers = poseTables[speciesId] ?: return null
+        val table = parser.snesToPc(pointers + (orientation and 3) * 2)
         val list = 0xA30000 or parser.readUInt16At(table)
         // The four-byte FunctionInY record is followed by the first timed pose.
-        val pointer = 0xA30000 or parser.readUInt16At(parser.snesToPc(list + 6))
-        val maps = EnemySpritemap(parser)
-        val map = maps.parseSpritemap(pointer) ?: return null
-        val tiles = EnemySpriteGraphics.loadStandardOamRenderTileData(parser, speciesId) ?: return null
-        val palette = EnemySpriteGraphics.loadEnemyPreviewPaletteSource(parser, speciesId)?.colors ?: return null
-        return maps.renderSpritemap(map, tiles, palette)
+        return EnemySpritemap(parser).renderInitialOamRecord(speciesId, list + 4)
     }
 }

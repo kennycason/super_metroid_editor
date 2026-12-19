@@ -15,7 +15,7 @@ data class SourceEnemyPopulation(val identity: String, val entries: List<RomPars
 
 data class SourceEnemyGraphics(val identity: String, val entries: List<RomParser.EnemyGfxEntry>) {
     init {
-        require(entries.size <= 4) { "$identity: the engine supports only four enemy GFX entries." }
+        require(entries.size <= EnemyGraphicsSlots.LIMIT) { "$identity: the engine supports only four enemy GFX entries." }
         entries.forEach { require(it.speciesId in 0x8000..0xFFC0 && it.paletteIndex in 0..0xFFFF && (it.paletteIndex and 255) <= 7) {
             "$identity: GFX requires a species word and a VRAM destination with palette offset 0..7."
         } }
@@ -74,7 +74,7 @@ fun readSourceEnemyGraphics(parser: RomParser, pointer: Int, identity: String): 
     val entries = mutableListOf<RomParser.EnemyGfxEntry>()
     while (pc + 2 <= end) {
         if (parser.readUInt16At(pc) == 0xFFFF) return SourceEnemyGraphics(identity, entries.toList())
-        require(entries.size < 4 && pc + 4 <= end) { "$identity: truncated GFX or more than four entries." }
+        require(entries.size < EnemyGraphicsSlots.LIMIT && pc + 4 <= end) { "$identity: truncated GFX or more than four entries." }
         entries += RomParser.EnemyGfxEntry(parser.readUInt16At(pc), parser.readUInt16At(pc + 2))
         pc += 4
     }
@@ -110,22 +110,20 @@ fun completeEnemyGraphics(parser: RomParser, population: List<RomParser.EnemyEnt
                           graphics: SourceEnemyGraphics, originalGraphics: SourceEnemyGraphics,
                           customGfxSizeWords: Map<Int, Int> = emptyMap()): SourceEnemyGraphics {
     val entries = graphics.entries.toMutableList()
-    val originalSpecies = originalPopulation.map { it.id }.toSet()
-    for (species in population.map { it.id }.distinct()) {
-        if (entries.any { it.speciesId == species }) continue
-        if (species in originalSpecies && originalGraphics.entries.none { it.speciesId == species }) continue
-        val customSizeWord = customGfxSizeWords[species]
-        val sizeWord = if (customSizeWord != null) {
-            requireValidEnemyGfxSizeWord(customSizeWord, "Declared custom enemy ${species.toString(16).uppercase()}")
-            customSizeWord
-        } else {
-            val pc = parser.snesToPc(0xA00000 or species)
-            require(pc >= 0 && pc + 64 <= parser.getRomData().size && parser.readByteAt(pc + 12) in 0xA0..0xB3) { "Invalid enemy species header." }
-            parser.readUInt16At(pc)
+    val implicit = originalPopulation.map { it.id }.toSet() - originalGraphics.entries.map { it.speciesId }.toSet()
+    val slots = EnemyGraphicsSlots(entries.map { it.speciesId }, implicit, population.map { it.id }) { species ->
+        val declared = customGfxSizeWords[species]
+        val size = if (declared != null) {
+            requireValidEnemyGfxSizeWord(declared, "Declared custom enemy ${species.toString(16).uppercase()}")
+            declared
+        } else requireNotNull(parser.enemyGraphicsSizeWord(species)) { "Invalid enemy species header." }
+        (size and 0x7FFF) != 0
+    }
+    for (species in slots.additions) {
+        require(species !in slots.overflow) {
+            val first = population.first { it.id == species }
+            "${graphics.identity}, actor at (${first.x}, ${first.y}): ${slots.fullMessage(species)}"
         }
-        if ((sizeWord and 0x7FFF) == 0) continue
-        // The engine matches species IDs, not GRAPHADR aliases. Equal pixels alone cannot authorize sharing.
-        require(entries.size < 4) { "Adding this actor requires a fifth GFX entry; the engine only supports four." }
         val destination = requireNotNull(selectEnemyGfxVramDestination(entries, emptyList())) { "No safe enemy palette slot." }
         require(entries.none { (it.paletteIndex and 255) == (destination and 255) }) { "No unused enemy palette slot." }
         entries += RomParser.EnemyGfxEntry(species, destination)

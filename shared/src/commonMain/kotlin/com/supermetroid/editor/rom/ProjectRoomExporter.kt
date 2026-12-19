@@ -435,13 +435,12 @@ class ProjectRoomExporter(
                 if (room.enemySetPtr == 0 || room.enemySetPtr == 0xFFFF) {
                     failExport("Room 0x$roomKey has enemy edits but no writable enemy-population pointer")
                 }
-                if (applyEnemyPopulationChanges(roomKey, roomId, room, roomEdits)) {
-                    roomsPatched.add(roomKey)
-                }
                 if (room.enemyGfxPtr == 0 || room.enemyGfxPtr == 0xFFFF) {
                     failExport("Room 0x$roomKey has enemy edits but no writable enemy-GFX pointer")
                 }
-                applyEnemyGfxChanges(roomKey, roomId, room, roomEdits)
+                if (applyEnemyPopulationChanges(roomKey, roomId, room, roomEdits)) {
+                    roomsPatched.add(roomKey)
+                }
             }
 
             if (roomEdits.asmInitialScrollSourceVersion == 0 && (roomEdits.scrollChanges.isNotEmpty() || isResized)) {
@@ -1530,6 +1529,8 @@ class ProjectRoomExporter(
         roomEdits: RoomEdits,
         targetStateOffsets: List<Int>? = null,
         targetEnemySetPtr: Int? = null,
+        targetEnemyGfxPtr: Int? = null,
+        stateId: String? = null,
     ): Boolean {
         val enemySetPtr = targetEnemySetPtr ?: room.enemySetPtr
         val originalEnemies = romParser.parseEnemyPopulation(enemySetPtr)
@@ -1670,45 +1671,24 @@ class ProjectRoomExporter(
                 offset++
             }
         }
+        // Both writes use the same resolved slots, even when the population was edited in place.
+        applyEnemyGfxChanges(roomKey, roomId, targetEnemyGfxPtr ?: room.enemyGfxPtr,
+            selectedStateOffsets, originalSpeciesIds, modified, stateId)
         return true
     }
 
     private fun applyEnemyGfxChanges(
         roomKey: String,
         roomId: Int,
-        room: Room,
-        roomEdits: RoomEdits,
-        targetStateOffsets: List<Int>? = null,
-        targetEnemySetPtr: Int? = null,
-        targetEnemyGfxPtr: Int? = null,
-    ): Boolean {
-        val enemySetPtr = targetEnemySetPtr ?: room.enemySetPtr
-        val enemyGfxPtr = targetEnemyGfxPtr ?: room.enemyGfxPtr
+        enemyGfxPtr: Int,
+        selectedStateOffsets: List<Int>,
+        vanillaSpecies: Set<Int>,
+        population: List<RomParser.EnemyEntry>,
+        stateId: String?,
+    ) {
+        val finalSpecies = population.map { it.id }.toSet()
         val gfxEntries = romParser.parseEnemyGfxSet(enemyGfxPtr)
         val existingSpecies = gfxEntries.map { it.speciesId }.toSet()
-        val vanillaPopulation = romParser.parseEnemyPopulation(enemySetPtr)
-        val vanillaSpecies = vanillaPopulation.map { it.id }.toSet()
-
-        val finalPopulation = vanillaPopulation.toMutableList()
-        for (change in roomEdits.enemyChanges) {
-            when (change.action) {
-                "add" -> finalPopulation.add(RomParser.EnemyEntry(change.enemyId, change.x, change.y, change.initParam, change.properties))
-                "remove" -> if (change.origIndex != null) {
-                    val index = finalPopulation.indexOfEnemyChangeOriginal(change)
-                    if (index < 0) failExport(
-                        "Room 0x$roomKey exact enemy removal no longer matches its inspected state-local slot"
-                    )
-                    finalPopulation.removeAt(index)
-                } else {
-                    finalPopulation.removeAll {
-                        it.id == change.enemyId && it.x == change.origX && it.y == change.origY
-                    }
-                }
-            }
-        }
-
-        val finalSpecies = finalPopulation.map { it.id }.toSet()
-        val neededSpecies = (finalSpecies - vanillaSpecies).filter { it !in existingSpecies }
         val skippedVanilla = (finalSpecies intersect vanillaSpecies) - existingSpecies
         if (skippedVanilla.isNotEmpty()) {
             onLog(
@@ -1716,10 +1696,7 @@ class ProjectRoomExporter(
                     "(${skippedVanilla.joinToString { "0x${it.toString(16)}" }})"
             )
         }
-        if (neededSpecies.isEmpty()) return false
-
-        val newEntries = gfxEntries.toMutableList()
-        for (speciesId in neededSpecies) {
+        val slots = EnemyGraphicsSlots(gfxEntries.map { it.speciesId }, vanillaSpecies, finalSpecies) { speciesId ->
             val speciesPc = romParser.snesToPc(RomConstants.BANK_ENEMY_AI or speciesId)
             val speciesHp = if (speciesPc + 6 < romData.size) readU16(romData, speciesPc + 4) else 0
             if (speciesHp == 0) {
@@ -1728,12 +1705,14 @@ class ProjectRoomExporter(
                         "species header and cannot be added safely"
                 )
             }
-            if ((readU16(romData, speciesPc) and 0x7FFF) == 0) continue
-            if (newEntries.size >= 4) {
-                failExport(
-                    "Room 0x$roomKey needs enemy species 0x${speciesId.toString(16)} in its GFX set, " +
-                        "but the SNES hardware limit is four species entries"
-                )
+            (readU16(romData, speciesPc) and 0x7FFF) != 0
+        }
+        val newEntries = gfxEntries.toMutableList()
+        for (speciesId in slots.additions) {
+            if (speciesId in slots.overflow) {
+                val first = population.first { it.id == speciesId }
+                val state = stateId?.let { " $it" }.orEmpty()
+                failExport("Room 0x$roomKey$state, actor at (${first.x}, ${first.y}): ${slots.fullMessage(speciesId)}")
             }
             val vramDestination = selectEnemyGfxVramDestination(
                 existingEntries = newEntries,
@@ -1748,7 +1727,7 @@ class ProjectRoomExporter(
             newEntries.add(RomParser.EnemyGfxEntry(speciesId, vramDestination))
             onLog("Room 0x$roomKey: added species 0x${speciesId.toString(16)} to GFX set (vramDst=0x${vramDestination.toString(16)})")
         }
-        if (newEntries.size == gfxEntries.size) return false
+        if (newEntries.size == gfxEntries.size) return
 
         try {
             validateEnemyGraphicsTransfers(romParser, SourceEnemyGraphics("Room 0x$roomKey enemy GFX", newEntries))
@@ -1765,7 +1744,6 @@ class ProjectRoomExporter(
             value = enemyGfxPtr,
         )
         val roomStateOffsets = romParser.findAllStateDataOffsets(roomId)
-        val selectedStateOffsets = targetStateOffsets ?: roomStateOffsets
         val sharedWithUntargetedState = roomStateOffsets.any { stateOffset ->
             stateOffset !in selectedStateOffsets && readU16(romData, stateOffset + 10) == enemyGfxPtr
         }
@@ -1803,7 +1781,6 @@ class ProjectRoomExporter(
             offset += 4
         }
         writeU16(romData, offset, 0xFFFF)
-        return true
     }
 
     private fun applyScrollChanges(
@@ -2760,15 +2737,8 @@ class ProjectRoomExporter(
                     scopedRoomEdits,
                     targetOffsets,
                     enemySetPtr,
-                )
-                applyEnemyGfxChanges(
-                    roomKey,
-                    roomId,
-                    room,
-                    scopedRoomEdits,
-                    targetOffsets,
-                    enemySetPtr,
                     enemyGfxPtr,
+                    stateEdits.id,
                 )
             }
             if (stateEdits.scrollChanges.isNotEmpty()) {

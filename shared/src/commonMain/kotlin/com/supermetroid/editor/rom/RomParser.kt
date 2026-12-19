@@ -2145,11 +2145,11 @@ class RomParser(
             0xD2BF to "Squeept",
             0xD2FF to "Geruta",
             0xD33F to "Holtz",
-            0xD37F to "Oum (baby)",
+            0xD37F to "Oum",
             0xD3BF to "Choot",
             // ── Rippers ──
-            0xD3FF to "Ripper II",
-            0xD43F to "Ripper II (variant)",
+            0xD3FF to "Gripper (Grapple Ripper)",
+            0xD43F to "Ripper II",
             0xD47F to "Ripper",
             // ── Dragons / Shutters ──
             0xD4BF to "Dragon",
@@ -2165,7 +2165,7 @@ class RomParser(
             0xD6FF to "Skultera",
             0xD73F to "Elevator",
             0xD77F to "Sciser",
-            0xD7BF to "Oum",
+            0xD7BF to "Zero",
             0xD7FF to "Tripper",
             0xD83F to "Suspensor Platform",
             0xD87F to "Sbug (roach)",
@@ -2184,11 +2184,11 @@ class RomParser(
             0xDBBF to "Yard",
             0xDBFF to "Reflec",
             // ── Wall-crawlers ──
-            0xDC3F to "Geemer (horizontal)",
+            0xDC3F to "Geemer (Wrecked Ship)",
             0xDC7F to "Zeela",
             0xDCBF to "Sova",
             0xDCFF to "Zoomer",
-            0xDD3F to "Sova (grey)",
+            0xDD3F to "Stone Zoomer",
             0xDD7F to "Metroid",
             // ── Bosses ──
             0xDDBF to "Crocomire",

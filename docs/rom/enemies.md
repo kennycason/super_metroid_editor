@@ -52,9 +52,9 @@ Each room state references an enemy population set. Each entry is 16 bytes:
 | +4 | 2 | $0F7E,x | Y position | Pixel Y coordinate in room |
 | +6 | 2 | $0F92,x | Init parameter | Stored to instruction list pointer; meaning varies by species |
 | +8 | 2 | $0F86,x | Properties | Per-instance behaviour flags (see below) |
-| +10 | 2 | $0FAE,x | GfxExtra (extra1) | Species-specific graphics parameter |
-| +12 | 2 | $0FB4,x | Speed (extra2) | Species-specific; often encodes facing direction |
-| +14 | 2 | $0FB6,x | Speed2 (extra3) | Species-specific additional parameter |
+| +10 | 2 | $0F88,x | Extra properties (extra1) | Includes extended spritemap bit $0004 |
+| +12 | 2 | $0FB4,x | Parameter 1 (extra2) | Species-specific movement or setup value |
+| +14 | 2 | $0FB6,x | Parameter 2 (extra3) | Species-specific movement or setup value |
 
 Terminated by species ID `0xFFFF`.
 
@@ -78,12 +78,91 @@ invented transfer entries. See [enemy source authoring](../asm/reference_workspa
 
 | Bit | Mask | Name |
 |-----|------|------|
-| 0 | 0x0001 | Invisible (don't draw) |
-| 9 | 0x0200 | Persist off-screen |
-| 10 | 0x0400 | Platform (walkable) |
-| 11 | 0x0800 | Non-responsive (no damage) |
-| 12 | 0x1000 | Extended spritemap |
-| 13 | 0x2000 | Solid to beams |
+| 8 | 0x0100 | Invisible |
+| 9 | 0x0200 | Delete |
+| 10 | 0x0400 | Intangible |
+| 11 | 0x0800 | Process off-screen |
+| 12 | 0x1000 | Block plasma |
+| 13 | 0x2000 | Process instructions |
+| 14 | 0x4000 | Respawn |
+| 15 | 0x8000 | Hitbox solid to Samus |
+
+### Editing enemy movement in a room
+
+In **Rooms → Edit Tile Metadata → Runtime Objects**, search by name, alias or header ID.
+**Add Runtime Object** shows each enemy's room sprite. Actors without available graphics use the room placement marker.
+Click the pencil to edit one placement. **Advanced** exposes the original population words.
+Both views edit one draft, and **Save** records one edit in the current room state.
+Each pencil edits its own population slot, including when two enemies share a tile and coordinates.
+
+A room state has **four enemy graphics slots**. More copies of a loaded species share its slot.
+Gripper and regular Ripper use separate slots. When all four are in use, the picker lists their
+owners and crosses out choices that need another slot. Actors that use shared or zero-byte graphics
+can still be placed. If a saved room exceeds the limit, the **Enemies** overlay draws a red box
+and X on each affected placement. Select its tile to see which species already have slots.
+In a ROM project, removing the last placement of a species you added can free its slot.
+The game can also load graphics without a corresponding placement, so native and explicitly
+authored transfers keep their slots. In an ASM project, release an unused transfer by editing
+the state's Graphics macro.
+
+| Species | Placement controls | Vanilla behavior |
+|---------|--------------------|------------------|
+| Geemer (Wrecked Ship) `$DC3F` | Starting surface, initial travel, crawl speed | Crawls toward Samus along the surface. The Pre-Bowling placement starts on the floor at 0.5 px/frame. |
+| Zoomer `$DCFF`, Stone Zoomer `$DD3F`, Zeela `$DC7F`, Sova `$DCBF` | Starting surface, initial travel, crawl speed | Follow surfaces around corners. New placements set parameter 2 to the native turn-script offset (0, 0, 2 and 4 respectively). |
+| Sciser `$D77F`, Zero `$D7BF` | Starting surface, initial travel, crawl speed | Start on the floor moving right at 0.75 and 0.25 px/frame respectively. Each has its own sprite for each surface. |
+| Viola `$DABF` | Starting path, crawl speed | Choose a wall to crawl down, or a floor or ceiling to crawl right along. New Violas start against a right wall at 0.75 px/frame. |
+| Ripper `$D47F`, Ripper II `$D43F` | Initial travel and flight speed | Reverse on horizontal collision. Parameter 1 selects the speed. Parameter 2 is zero for left and nonzero for right. |
+| Gripper (Grapple Ripper) `$D3FF` | Flight speed, patrol distance or custom limits | Starts right at native moving speeds and reverses at limits or walls. Speed uses the low init byte. Parameters 1 and 2 are absolute room X coordinates. |
+| Stoke (Mini-Crocomire) `$CEFF` | Initial travel, walk speed, place on floor | Place its center 8 px above a solid floor. It walks back and forth between walls and ledges and occasionally pauses to spit. Stationary Stokes can still spit. |
+| Sidehopper `$D93F`, Dessgeega `$D97F`, large Sidehopper `$D9BF`, Tourian Sidehopper `$D9FF`, large Dessgeega `$DA3F` | Starting surface | Place the enemy just above a floor or just below a ceiling. It hops away from that surface toward Samus. |
+| Puyo `$CFBF` | Hop pause (frames), long hop range (px) | A new Puyo waits 32 frames on the ground. When Samus is fewer than 22 pixels away horizontally, its random hop choices include long hops. A range of zero leaves the ordinary hops available. |
+| Boyon `$CEBF` | Bounce, trigger range (px) | Choose Low, Medium or High, each with a quick variation. A new Boyon uses Low and starts bouncing when Samus is fewer than 32 pixels away horizontally. Zero range keeps it idle. |
+| Waver `$D63F` | Initial travel | Flies left or right in a wave and reverses at walls. The game sets its flight speed. |
+| Skultera `$D6FF` | Initial travel, swim speed, swim path | Sets horizontal speed in pixels per frame. Choose Level, Gentle wave, Rolling wave or Deep wave for the vertical motion. A new fish starts right at 1 px/frame with a rolling wave. |
+
+Place a floor crawler in the air tile immediately above a solid floor. For crawlers with a **Starting surface** picker,
+the low two init bits select the pose. The low two property bits set velocity signs. Zero negates X, two negates Y, and one or three keep both positive.
+The surface picker pairs the selected pose with signs that press into the surface. Imported combinations remain editable in Advanced.
+Viola uses those same property bits for both pose and direction at `$A3:B66F`. **Starting path** edits them together.
+
+New Grippers travel **3 tiles each way** at 1 px/frame. **6 tiles each way** sets a longer patrol.
+Both presets follow edits to the starting X and stop at the room edges. **Wall to wall** spans the room.
+Choose **Custom limits** to enter exact room X coordinates. The map shows the limits while the pencil is open.
+Native Gripper tests the speed word at `$A2:E1E6`, so every ordinary moving speed starts right.
+
+New Stokes start left at 1 px/frame. When adding one on a flat floor tile, the editor places
+its feet on the surface. For a floating or embedded Stoke, open its pencil and use **Place on floor** to choose
+the suggested coordinates, then **Save**. The action preserves its direction and speed. Choose a nonzero
+**Walk speed** to make a stationary Stoke walk. If there is no nearby landing, move it to the air tile above
+a flat solid block. The native two-pixel ledge probe ignores slopes, and Stoke never falls onto the surface below it.
+
+The original debug placement at `$B4:E9D5` walks left at 0.0625 px/frame. Init at `$A2:89AD` reads parameter 1
+as direction (zero for left, nonzero for right) and parameter 2 as the walking speed index. The native AI can
+choose to spit on the same frame it steps past a ledge, discarding its turn. For persistent patrols on open
+platforms, enable **Patches → Fix Stoke Patrol**. This project-wide patch lets Stoke finish its turn before
+choosing another attack. A grounded stationary Stoke can still spit.
+
+The hopper init at `$A3:AB09` reads parameter 1 as a whole word. Zero selects the floor. Native ceiling
+placements use `$0001` for small hoppers and `$8000` for large hoppers. The editor recognizes every nonzero
+value as Ceiling and retains the original word when the selection stays the same.
+
+Skultera init at `$A3:90B5` takes horizontal speed from the low byte of parameter 1 and direction from
+the high byte. Parameter 2 combines vertical radius (low byte) and phase advance (high byte).
+Rolling wave uses the common vanilla `$0210` path. Gentle and Deep use the same rhythm with radii of
+8 and 32 pixels. Level uses the vanilla `$1001` path, whose one-unit radius produces zero whole-pixel
+displacement. Imported wave patterns remain editable in **Advanced**.
+
+Puyo reloads its pause from parameter 1 after each grounded countdown (`$A2:9B65`). Boyon uses that
+word for its jump-height and speed-multiplier indices (`$A2:871C`). Its six presets are the combinations
+found in vanilla room populations. In the NTSC game, Low, Medium and High rise 46, 67 and 97 pixels.
+Their quick variations rise 52, 70 and 100 pixels respectively. Editing the trigger range on a custom
+bounce preserves the original pair.
+
+To add another species, trace its exact bank-A0 header to the initialization and movement routines, then
+compare the decoded values against actual bank-A1 placements. Register its defaults and first visible animation
+records in `EnemyPlacementProfile.kt`. The picker, inspector, summary and room preview share that profile.
+Reuse a movement family when the field encodings match. For a new encoding, define which bits each control
+reads and writes, then exercise both orientations, imported values, Save/Cancel/Undo and an exported room.
 
 ### Facing Direction Encoding
 
@@ -97,9 +176,10 @@ walls, etc.). The following species encode static facing in the population data:
 | Ninja and walking Space Pirates ($F4D3..$F793) | Speed (extra2) | bit 0 (0x0001) | Left-facing | Right-facing |
 | Namihe ($E73F) | Speed (extra2) | bit 4 (0x0010) | Right wall | Left wall |
 | Fune ($E6FF) | Speed (extra2) | bit 4 (0x0010) | Right wall | Left wall |
-| Ripper ($D3FF/$D43F/$D47F) | Init parameter | non-zero | Right | Left |
+| Ripper ($D43F/$D47F) | Parameter 2 (extra3) | non-zero | Left | Right |
 | Geruta ($D2FF) | Init parameter | non-zero | Right | Left |
-| Waver ($D63F) | Init parameter | non-zero | Right | Left |
+| Waver ($D63F) | Parameter 1 (extra2) | bit 0 | Left | Right |
+| Skultera ($D6FF) | Parameter 1 (extra2) | high byte nonzero | Right | Left |
 | Holtz ($D33F) | Init parameter | non-zero | Right | Left |
 
 **Space Pirate facing:** All 18 variants test `$0FB4,x` (`Enemy.init0`,
@@ -194,7 +274,7 @@ Key corrections from vanilla SM analysis (April 2026):
 | $DA3F | DESGEEGA | Dessgeega | Large variant |
 | $DABF | — | Viola | Blue/turquoise sphere |
 | $DCBF | NOVA | Sova | Orange Norfair wall crawler |
-| $DD3F | MZOOMER | Sova (grey) | Grey invincible wall crawler |
+| $DD3F | MZOOMER | Stone Zoomer | Armored wall crawler |
 | $DFBF | — | Boulder | Rolling stone in Blue Brinstar |
 | $E03F | — | Kzan bottom | Invisible collision follower; `$DFFF` owns the visible spike platform |
 | $E5FF | — | Dachora | Ostrich-like friendly creature |

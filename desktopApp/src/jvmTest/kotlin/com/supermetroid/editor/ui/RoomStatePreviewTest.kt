@@ -2,10 +2,13 @@ package com.supermetroid.editor.ui
 
 import com.supermetroid.editor.data.ProjectRoomStateConditionKind
 import com.supermetroid.editor.data.EditOperation
+import com.supermetroid.editor.data.EnemyChange
 import com.supermetroid.editor.data.PlmChange
 import com.supermetroid.editor.data.RoomRepository
 import com.supermetroid.editor.data.TileEdit
 import com.supermetroid.editor.rom.TestRomHelper
+import com.supermetroid.editor.rom.ProjectRoomExporter
+import com.supermetroid.editor.rom.RomParser
 import com.supermetroid.editor.rom.ensureStateManifest
 import com.supermetroid.editor.rom.projectRoomStateCondition
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -15,6 +18,31 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class RoomStatePreviewTest {
+    @Test
+    fun `graphics slot warnings follow the selected state's population and graphics pointers across legacy room edits`() {
+        val parser = TestRomHelper.requireRomParser()
+        val room = requireNotNull(parser.readRoomHeader(0x92FD))
+        val editor = EditorState().apply { testMode = true }
+        val edits = editor.project.getOrCreateRoom(room.roomId)
+        edits.enemyChanges += EnemyChange("add", 0xD3FF, 48, 64)
+        edits.ensureStateManifest(parser)
+        editor.loadRoom(room.roomId, parser, room)
+        val commonSlots = requireNotNull(editor.enemyGraphicsSlots())
+        assertEquals(listOf(0xD87F, 0xD3FF), commonSlots.occupied)
+        editor.switchRoomState(1, parser)
+        editor.addEnemy(0xCEFF, 48, 64)
+        val scopedSlots = requireNotNull(editor.enemyGraphicsSlots())
+        assertEquals(listOf(0xDCFF, 0xDB7F, 0xD47F, 0xCEFF), scopedSlots.occupied)
+        assertTrue(scopedSlots.blocks(0xD3FF))
+
+        val bytes = parser.getRomData().copyOf()
+        val built = RomParser(bytes)
+        ProjectRoomExporter(editor.project, built, bytes).exportRooms()
+        val states = built.parseRoomStatesWithData(room.roomId)
+        assertEquals(commonSlots.occupied, built.parseEnemyGfxSet(states.last().enemyGfxPtr).map { it.speciesId })
+        assertEquals(scopedSlots.occupied, built.parseEnemyGfxSet(states[1].enemyGfxPtr).map { it.speciesId })
+    }
+
     @Test
     fun `first edit can explicitly fork a complete unique layout`() {
         val parser = TestRomHelper.loadRomParser() ?: return

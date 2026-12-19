@@ -32,8 +32,13 @@ class RoomEnemyPreviewTest {
         val maps = EnemySpritemap(parser)
         EnemySpriteCache.setRomParser(parser)
         try {
-            val records = listOf(0xA3E260, 0xA3E27C, 0xA3E298, 0xA3E2B4)
             for (id in CrawlerSpritemap.SPECIES) for (orientation in 0..3) {
+                val records = when (id) {
+                    0xD77F -> listOf(0xA3967F, 0xA39697, 0xA396AF, 0xA396C7)
+                    0xD7BF -> listOf(0xA3984F, 0xA3988F, 0xA398AF, 0xA3990F)
+                    0xDC3F -> listOf(0xA3DFCF, 0xA3DFEB, 0xA3E007, 0xA3E023)
+                    else -> listOf(0xA3E260, 0xA3E27C, 0xA3E298, 0xA3E2B4)
+                }
                 val pointer = 0xA30000 or parser.readUInt16At(parser.snesToPc(records[orientation] + 2))
                 val map = requireNotNull(maps.parseSpritemap(pointer))
                 val tiles = requireNotNull(EnemySpriteGraphics.loadStandardOamRenderTileData(parser, id))

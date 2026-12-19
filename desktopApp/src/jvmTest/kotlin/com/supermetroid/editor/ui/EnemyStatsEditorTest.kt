@@ -38,6 +38,11 @@ class EnemyStatsEditorTest {
         assertEquals(Triple(0xE83F, 20, 40), ENEMY_DEFS.single { it.key == "magdollite" }.let {
             Triple(it.speciesId, it.defaultHp, it.defaultDamage)
         })
+        assertEquals(0xD7BF, ENEMY_DEFS.single { it.key == "oum" }.speciesId)
+        for (key in listOf("sidehopper_large", "dessgeega", "oum")) {
+            val definition = ENEMY_DEFS.single { it.key == key }
+            assertEquals(RomParser.enemyName(definition.speciesId), definition.name)
+        }
         assertEquals(ENEMY_DEFS.size, ENEMY_DEFS.map { it.key }.distinct().size)
     }
 

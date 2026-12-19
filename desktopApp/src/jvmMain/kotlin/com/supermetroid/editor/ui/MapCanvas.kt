@@ -111,6 +111,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -309,25 +310,25 @@ private fun mapCanvasLogLine(message: Any? = "") {
     }
 }
 
-internal fun fitRoomZoomForViewport(
+internal fun defaultRoomZoomForViewport(
     viewportWidthPx: Int,
     viewportHeightPx: Int,
     density: Float,
-    contentWidthPx: Int,
-    contentHeightPx: Int,
+    roomWidthPx: Int,
+    roomHeightPx: Int,
     minZoom: Float = ROOM_MIN_ZOOM,
     maxZoom: Float = ROOM_MAX_ZOOM,
 ): Float? {
     if (viewportWidthPx <= 0 || viewportHeightPx <= 0 || density <= 0f ||
-        contentWidthPx <= 0 || contentHeightPx <= 0
+        roomWidthPx <= 0 || roomHeightPx <= 0
     ) {
         return null
     }
     val viewportWidthDp = viewportWidthPx / density
     val viewportHeightDp = viewportHeightPx / density
-    val fitWidth = viewportWidthDp / contentWidthPx
-    val fitHeight = viewportHeightDp / contentHeightPx
-    return minOf(fitWidth, fitHeight).coerceIn(minZoom, maxZoom)
+    val fitWidth = viewportWidthDp / roomWidthPx
+    val fitHeight = viewportHeightDp / roomHeightPx
+    return maxOf(fitWidth, fitHeight).coerceIn(minZoom, maxZoom)
 }
 
 internal fun shouldSaveRoomZoom(
@@ -797,13 +798,13 @@ internal fun MapCanvas(
                         maxOf(data.height, (libraryMap?.heightTiles ?: 0) * 8),
                     )
                 }
-                if (contentSize != null) {
-                    val fitZoom = fitRoomZoomForViewport(
+                renderData?.let { data ->
+                    val fitZoom = defaultRoomZoomForViewport(
                         viewportWidthPx = canvasViewport.width,
                         viewportHeightPx = canvasViewport.height,
                         density = LocalDensity.current.density,
-                        contentWidthPx = contentSize.width,
-                        contentHeightPx = contentSize.height,
+                        roomWidthPx = data.width,
+                        roomHeightPx = data.height,
                     )
                     if (fitZoom != null) SideEffect { zoomState.fitZoom = fitZoom }
                 }
@@ -1543,6 +1544,7 @@ internal fun MapCanvas(
                             var propsBts by remember { mutableStateOf(0) }
                             var propsBtsMixed by remember { mutableStateOf(false) }
                             var propsMetatile by remember { mutableStateOf(0) }
+                            var patrolPreview by remember(currentRoomId) { mutableStateOf<RomParser.EnemyEntry?>(null) }
                             var propsPanelOnLeft by remember { mutableStateOf(false) }
                             var propsPanelDragOffset by remember {
                                 mutableStateOf(androidx.compose.ui.geometry.Offset.Zero)
@@ -1607,7 +1609,9 @@ internal fun MapCanvas(
                                 return true
                             }
 
-                            val compositeForEdit = remember(effectiveRenderData, activeOverlays, showLayer1, showGrid, scrollDataForOverlay?.contentHashCode(), scrollVer, displayedLayer2Data, liquidBg2ShimmerPhase, customItems, customEnemyNames, showItemNames, showMetaNames, highlightItems, showEnemyNames, showFlatSlopeSurfaces, editingLibraryLayer2) {
+                            val overflowSpecies = if (TileOverlay.ENEMIES in activeOverlays)
+                                rememberEnemyGraphicsSlots(editorState, currentRoomId)?.overflow.orEmpty() else emptySet()
+                            val compositeForEdit = remember(effectiveRenderData, overflowSpecies, activeOverlays, showLayer1, showGrid, scrollDataForOverlay?.contentHashCode(), scrollVer, displayedLayer2Data, liquidBg2ShimmerPhase, customItems, customEnemyNames, showItemNames, showMetaNames, highlightItems, showEnemyNames, showFlatSlopeSurfaces, editingLibraryLayer2) {
                                 if (editingLibraryLayer2) return@remember null
                                 buildCompositeImage(
                                     effectiveRenderData.value,
@@ -1625,6 +1629,7 @@ internal fun MapCanvas(
                                     showEnemyNames = showEnemyNames,
                                     showFlatSlopeSurfaces = showFlatSlopeSurfaces,
                                     roomId = room?.getRoomIdAsInt(),
+                                    overflowEnemySpecies = overflowSpecies,
                                     showLayer1 = showLayer1,
                                 )
                             }
@@ -2123,6 +2128,20 @@ internal fun MapCanvas(
                                             }
                                         }
                                     }
+                                    patrolPreview?.let { patrol ->
+                                        Canvas(Modifier.requiredWidth((data.width * zoomLevel).dp)
+                                            .requiredHeight((data.height * zoomLevel).dp).clipToBounds()) {
+                                            val scale = size.width / data.width
+                                            val left = patrol.extra2 * scale
+                                            val right = patrol.extra3 * scale
+                                            val y = patrol.y * size.height / data.height
+                                            val color = if (left < right) Color.Cyan else Color.Red
+                                            drawLine(color, Offset(left, y), Offset(right, y), 2.dp.toPx())
+                                            for (x in listOf(left, right)) {
+                                                drawLine(color, Offset(x, y - 5.dp.toPx()), Offset(x, y + 5.dp.toPx()), 2.dp.toPx())
+                                            }
+                                        }
+                                    }
                                     // Select mode cursor: crosshair outline
                                     if (editorState != null && editorState.hoverBlockX >= 0 && editorState.activeTool == EditorTool.SELECT
                                         && editorState.mapSelStart == null && editorState.floatingSelection == null) {
@@ -2393,22 +2412,12 @@ internal fun MapCanvas(
 
                             // ─── Right-click tile properties panel (floating, non-modal) ──────
                             if (propsExpanded && editorState != null) {
-                                val panelAlignment = if (propsPanelOnLeft) Alignment.TopStart else Alignment.TopEnd
-                                fun dragPropertiesPanel(dragAmount: androidx.compose.ui.geometry.Offset) {
-                                    val panelWidth = propsPanelSize.width.toFloat()
-                                    val panelHeight = propsPanelSize.height.toFloat()
-                                    val maxX = (canvasViewW - panelWidth).coerceAtLeast(0f)
-                                    val maxY = (canvasViewH - panelHeight).coerceAtLeast(0f)
-                                    val baseX = if (propsPanelOnLeft) 0f else maxX
-                                    val absoluteX = (baseX + propsPanelDragOffset.x + dragAmount.x)
-                                        .coerceIn(0f, maxX)
-                                    val absoluteY = (propsPanelDragOffset.y + dragAmount.y)
-                                        .coerceIn(0f, maxY)
-                                    propsPanelDragOffset = androidx.compose.ui.geometry.Offset(
-                                        absoluteX - baseX,
-                                        absoluteY,
-                                    )
-                                }
+                                val maxX = (canvasViewW - propsPanelSize.width).coerceAtLeast(0).toFloat()
+                                val baseX = if (propsPanelOnLeft) 0f else maxX
+                                // Keep a usable scroll area below the pinned header on shorter windows.
+                                val maxY = (canvasViewH - 152f * density).coerceAtLeast(0f)
+                                val panelX = (baseX + propsPanelDragOffset.x).coerceIn(0f, maxX)
+                                val panelY = propsPanelDragOffset.y.coerceIn(0f, maxY)
                                 TilePropertiesPanel(
                                     blockX = propsBlockX,
                                     blockY = propsBlockY,
@@ -2435,15 +2444,17 @@ internal fun MapCanvas(
                                     onNavigateToSaveSpawn = onNavigateToSaveSpawn,
                                     onNavigateToEnemyPlacement = onNavigateToEnemyPlacement,
                                     onDismiss = { propsExpanded = false; mapFocusReq.requestFocus() },
-                                    onDrag = ::dragPropertiesPanel,
+                                    onPatrolPreview = { patrolPreview = it },
+                                    onDrag = { delta ->
+                                        val x = (baseX + propsPanelDragOffset.x).coerceIn(0f, maxX)
+                                        val y = propsPanelDragOffset.y.coerceIn(0f, maxY)
+                                        propsPanelDragOffset = Offset((x + delta.x).coerceIn(0f, maxX) - baseX,
+                                            (y + delta.y).coerceIn(0f, maxY))
+                                    },
                                     modifier = Modifier
-                                        .align(panelAlignment)
-                                        .offset {
-                                            androidx.compose.ui.unit.IntOffset(
-                                                propsPanelDragOffset.x.toInt(),
-                                                propsPanelDragOffset.y.toInt(),
-                                            )
-                                        }
+                                        .align(if (propsPanelOnLeft) Alignment.TopStart else Alignment.TopEnd)
+                                        .offset { IntOffset((panelX - baseX).roundToInt(), panelY.roundToInt()) }
+                                        .heightIn(max = ((canvasViewH - panelY) / density).dp)
                                         .onSizeChanged { propsPanelSize = it },
                                 )
                             }

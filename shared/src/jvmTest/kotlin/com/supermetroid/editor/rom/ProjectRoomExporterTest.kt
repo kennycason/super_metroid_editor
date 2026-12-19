@@ -245,6 +245,49 @@ class ProjectRoomExporterTest {
     }
 
     @Test
+    fun `population and graphics export resolve overlapping placements before the in-place write`() {
+        val rom = TestRomHelper.requireRomBytes().copyOf()
+        val parser = RomParser(rom)
+        val project = SmEditProject(romPath = "base.smc")
+        val room = project.getOrCreateRoom(0x968F)
+        val header = requireNotNull(parser.readRoomHeader(room.roomId))
+        val native = parser.parseEnemyPopulation(header.enemySetPtr).single()
+        // Replace the original actor with a Waver at the same coordinates and remove its moved twin.
+        val placed = EnemyChange("add", 0xD63F, native.x, native.y, properties = 0x2800)
+        room.enemyChanges += placed
+        room.enemyChanges += placed
+        room.enemyChanges += placed.copy(action = "update", x = 144, origX = native.x, origY = native.y, origIndex = 2)
+        room.enemyChanges += placed.copy(action = "remove", x = 144, origX = 144, origY = native.y, origIndex = 2)
+        room.enemyChanges += EnemyChange("remove", native.id, native.x, native.y, origX = native.x, origY = native.y, origIndex = 0)
+
+        ProjectRoomExporter(project, parser, rom).exportRooms()
+        val built = requireNotNull(parser.readRoomHeader(room.roomId))
+        assertEquals(header.enemySetPtr, built.enemySetPtr)
+        assertEquals(listOf(RomParser.EnemyEntry(placed.enemyId, placed.x, placed.y, 0, 0x2800)),
+            parser.parseEnemyPopulation(built.enemySetPtr))
+        assertTrue(parser.parseEnemyGfxSet(built.enemyGfxPtr).any { it.speciesId == placed.enemyId })
+    }
+
+    @Test
+    fun `state graphics overflow names the offending placement and the four occupied slots`() {
+        val bytes = TestRomHelper.requireRomBytes()
+        val parser = RomParser(bytes)
+        val project = SmEditProject(romPath = "base.smc")
+        val room = project.getOrCreateRoom(0xDE23)
+        room.ensureStateManifest(parser)
+        val state = room.states.last()
+        for (id in listOf(0xDC3F, 0xD93F, 0xCEFF, 0xD47F, 0xD47F, 0xD3FF)) {
+            state.enemyChanges += EnemyChange("add", id, 48, 64)
+        }
+        val error = assertFailsWith<ProjectRoomExportException> {
+            ProjectRoomExporter(project, parser, bytes).exportRooms()
+        }.message.orEmpty()
+        assertTrue(error.contains("0xDE23 ${state.id}, actor at (48, 64)"), error)
+        for (id in listOf(0xDC3F, 0xD93F, 0xCEFF, 0xD47F, 0xD3FF)) assertTrue(error.contains(RomParser.enemyName(id)), error)
+        assertTrue(error.contains("All four slots"), error)
+    }
+
+    @Test
     fun `enemy graphics export rejects the fixed roach variant before a Metroid transfer`() {
         val base = TestRomHelper.requireRomBytes()
         val project = SmEditProject(romPath = "base.smc")

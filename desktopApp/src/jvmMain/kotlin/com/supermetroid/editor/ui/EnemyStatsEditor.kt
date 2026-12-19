@@ -55,14 +55,14 @@ data class EnemyDef(
 
 // Defaults are fallbacks; actual values are always read from ROM at runtime.
 // Species IDs must be on the 0x40-byte grid (address ≡ 0x3F or 0x13 mod 0x40).
-// "Zoomer grey" is not a separate species — grey Zoomers are palette variants of 0xDCFF.
 val ENEMY_DEFS = listOf(
     // ── Crawlers & Hoppers ──
     EnemyDef("zoomer", "Zoomer", 0xDCFF, 15, 5, "Crawler"),
-    EnemyDef("geemer_horiz", "Geemer (horizontal)", 0xDC3F, 15, 5, "Crawler"),
+    EnemyDef("geemer_horiz", "Geemer (Wrecked Ship)", 0xDC3F, 15, 5, "Crawler"),
     EnemyDef("sidehopper", "Sidehopper", 0xD93F, 60, 20, "Hopper"),
-    EnemyDef("sidehopper_large", "Sidehopper (large)", 0xD97F, 120, 80, "Hopper"),
-    EnemyDef("dessgeega", "Dessgeega", 0xD9BF, 320, 80, "Hopper"),
+    // Existing projects address these two headers by their historical config keys.
+    EnemyDef("sidehopper_large", "Dessgeega", 0xD97F, 120, 80, "Hopper"),
+    EnemyDef("dessgeega", "Sidehopper (big)", 0xD9BF, 320, 80, "Hopper"),
 
     // ── Flyers ──
     EnemyDef("tripper", "Tripper", 0xD7FF, 20, 40, "Flyer"),
@@ -71,14 +71,16 @@ val ENEMY_DEFS = listOf(
     EnemyDef("sbug", "Sbug (roach)", 0xD87F, 20, 40, "Flyer"),
     EnemyDef("waver", "Waver", 0xD63F, 100, 16, "Flyer"),
     EnemyDef("ripper", "Ripper", 0xD47F, 200, 5, "Flyer"),
-    EnemyDef("ripper2", "Ripper II", 0xD3FF, 400, 20, "Flyer"),
+    EnemyDef("ripper2", "Gripper (Grapple Ripper)", 0xD3FF, 200, 10, "Flyer"),
     EnemyDef("kihunter", "Kihunter", 0xDFBF, 20, 40, "Flyer"),
     EnemyDef("kihunter_green", "Kihunter (green)", 0xEABF, 60, 20, "Flyer"),
 
     // ── Wall & Ceiling ──
     EnemyDef("sciser", "Sciser", 0xD77F, 100, 12, "Crawler"),
+    // Existing patches use the historical "oum" key for Zero's header.
+    EnemyDef("oum", "Zero", 0xD7BF, 50, 40, "Crawler"),
     EnemyDef("zeela", "Zeela", 0xDC7F, 100, 16, "Crawler"),
-    EnemyDef("sova", "Sova", 0xDD3F, 100, 16, "Crawler"),
+    EnemyDef("sova", "Stone Zoomer", 0xDD3F, 15, 5, "Crawler"),
     EnemyDef("beetom", "Beetom", 0xE87F, 60, 10, "Crawler"),
 
     // ── Spawners & Pipes ──
@@ -88,7 +90,6 @@ val ENEMY_DEFS = listOf(
     EnemyDef("gamet", "Gamet", 0xF213, 20, 12, "Spawner"),
 
     // ── Aquatic (Maridia) ──
-    EnemyDef("oum", "Oum", 0xD7BF, 200, 20, "Aquatic"),
     EnemyDef("skultera", "Skultera", 0xD6FF, 100, 12, "Aquatic"),
     EnemyDef("yard", "Yard", 0xDBBF, 100, 16, "Aquatic"),
 

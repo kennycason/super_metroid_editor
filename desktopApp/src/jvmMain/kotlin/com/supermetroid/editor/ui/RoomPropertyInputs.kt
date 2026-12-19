@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectable
@@ -40,6 +41,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -316,6 +318,26 @@ private fun NumberRadixToggle(label: String, radix: NumberRadix, modifier: Modif
                         .padding(horizontal = if (compact) 2.dp else 5.dp, vertical = 3.dp),
                 )
             }
+        }
+    }
+}
+
+@Composable
+internal fun TilePickerField(label: String, value: String, tag: String, enabled: Boolean, onClick: () -> Unit,
+    popup: @Composable () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, fontSize = LocalEditorTheme.current.fontSize.value.detail,
+            color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(tilePropertiesLabelWidth()))
+        Box(Modifier.weight(1f)) {
+            Surface(Modifier.fillMaxWidth().heightIn(min = 28.dp).testTag(tag).clickable(enabled = enabled, onClick = onClick),
+                shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.surfaceVariant) {
+                Row(Modifier.padding(horizontal = 6.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(value, fontSize = LocalEditorTheme.current.fontSize.value.detail, modifier = Modifier.weight(1f),
+                        color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (enabled) Text("▾", fontSize = LocalEditorTheme.current.fontSize.value.detail)
+                }
+            }
+            popup()
         }
     }
 }

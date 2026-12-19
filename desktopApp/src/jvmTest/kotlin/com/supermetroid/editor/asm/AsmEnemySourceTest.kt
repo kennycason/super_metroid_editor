@@ -42,7 +42,7 @@ class AsmEnemySourceTest {
         }
         SourceEnemyPopulation("original", listOf(actor, actor.copy(x = 80)), 7).bytes().copyInto(rom, 0x108800)
         SourceEnemyGraphics("original", listOf(RomParser.EnemyGfxEntry(actor.id, 1))).bytes().copyInto(rom, 0x1A0800)
-        for (id in listOf(actor.id, 0xD17F, 0xD1BF, 0xD1FF, 0xD23F, 0xD73F)) {
+        for (id in listOf(actor.id, 0xD17F, 0xD1BF, 0xD1FF, 0xD23F, 0xD73F, 0xD47F, 0xD6FF)) {
             val pc = 0x100000 + (id and 0x7FFF)
             word(pc, if (id == 0xD73F) 0 else 32); word(pc + 4, 100)
             rom[pc + 12] = 0xA2.toByte(); word(pc + 54, id); rom[pc + 56] = 0xAD.toByte()
@@ -105,15 +105,18 @@ class AsmEnemySourceTest {
         assertEquals(68, bridge.enemies.view(room.roomId, state).resource!!.population.entries.first().x)
     }
 
-    @Test fun `add pairs GFX atomically remove preserves transfer owners and fifth GFX fails without source mutation`() = runBlocking {
+    @Test fun `add pairs GFX atomically remove preserves transfer owners and fifth GFX fails without source mutation`() = runBlocking<Unit> {
         val f = fixture(); val editor = f.editor()
         for (id in listOf(0xD17F, 0xD1BF, 0xD1FF)) editor.addEnemy(id, 120, 140)
         assertNull(editor.enemyPreviewProblem)
         assertEquals(4, editor.workingEnemyGraphics.size)
         val before = f.bridge.enemies.sourceText()
+        val slots = assertNotNull(editor.enemyGraphicsSlots())
+        assertTrue(slots.blocks(0xD23F))
+        assertFalse(slots.blocks(0xD73F))
         editor.addEnemy(0xD23F, 150, 140)
         assertEquals(before, f.bridge.enemies.sourceText())
-        assertContains(editor.statusMessage, "fifth GFX")
+        assertContains(editor.statusMessage, "All four slots are used by")
         val count = editor.workingEnemies.size
         editor.addEnemy(0xD73F, 160, 140)
         assertEquals(count + 1, editor.workingEnemies.size, "Zero-transfer shared actors need no fifth GFX entry")
@@ -122,7 +125,7 @@ class AsmEnemySourceTest {
         assertEquals(4, editor.workingEnemyGraphics.size, "Do not prune transfer-only or shared owners")
     }
 
-    @Test fun `invalid draft retains last valid preview stays saveable and blocks stale GUI overwrite`() = runBlocking {
+    @Test fun `invalid draft retains last valid preview stays saveable and blocks stale GUI overwrite`() = runBlocking<Unit> {
         val f = fixture(); val editor = f.editor()
         assertTrue(editor.ensureEnemySource("Test"))
         val before = f.bridge.enemies.sourceText()
@@ -130,15 +133,24 @@ class AsmEnemySourceTest {
         f.workspace.replaceProjectSource(ENEMY_SOURCE_FILE, before, invalid)
         editor.refreshLinkedPlms()
         assertNotNull(editor.enemyPreviewProblem); assertEquals(actor, editor.workingEnemies.first())
+        assertNull(editor.enemyGraphicsSlots(), "Last-valid source cannot establish placement capacity")
         editor.updateEnemy(actor, actor.copy(x = 60))
         assertEquals(invalid, f.bridge.enemies.sourceText())
         assertTrue(f.workspace.saveAllSources()); assertEquals(invalid, f.bridge.enemies.sourceText())
     }
 
-    @Test fun `typed placement emits both banks complete pointers and protects native data edits`() = runBlocking {
-        val f = fixture(); val editor = f.editor(); editor.addEnemy(0xD17F, 64, 72)
+    @Test fun `typed placement emits both banks complete pointers and protects native data edits`() = runBlocking<Unit> {
+        val f = fixture(); val editor = f.editor()
+        editor.addEnemy(0xD47F, 64, 72)
+        editor.addEnemy(0xD6FF, 112, 80)
         val room = f.project.rooms.getValue("91F8")
         val inputs = mapOf(room.roomId to AsmEnemySource(f.bridge.enemies.sourceText()).resources(room))
+        val stateId = requireNotNull(editor.currentPlmStateId())
+        val expected = listOf(
+            RomParser.EnemyEntry(0xD47F, 64, 72, 0, 0x2000, extra2 = 16),
+            RomParser.EnemyEntry(0xD6FF, 112, 80, 0, 0x2000, extra2 = 16, extra3 = 0x0210),
+        )
+        assertEquals(expected, inputs.getValue(room.roomId).getValue(stateId).population.entries.takeLast(2))
         val parser = f.bridge.catalog.parser
         val planned = requireNotNull(RomExporter(f.project, parser, {}, {}, sourceEnemies = inputs).build())
         val materialized = AsmSourceRoomMaterializer().materialize(f.project, planned.writeReport, planned.resultRom, sourceEnemies = inputs)

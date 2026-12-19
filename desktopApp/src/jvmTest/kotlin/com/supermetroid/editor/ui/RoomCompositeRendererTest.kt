@@ -253,6 +253,25 @@ class RoomCompositeRendererTest {
         )
     }
 
+    @Test
+    fun `graphics conflict crosses cover each overflowing placement only on the enemy layer`() {
+        EnemySpriteCache.setRomParser(null)
+        val data = roomRenderData(enemyEntries = listOf(
+            newEnemyPlacement(0xD47F, 40, 40, 256),
+            newEnemyPlacement(0xD3FF, 80, 80, 256),
+            newEnemyPlacement(0xD3FF, 120, 100, 256),
+        ))
+        fun render(overlays: Set<TileOverlay>, overflow: Set<Int>) = buildCompositeImage(data, overlays, false,
+            showEnemyNames = false, overflowEnemySpecies = overflow)
+        val layer = setOf(TileOverlay.ENEMIES)
+        val normal = render(layer, emptySet())
+        val marked = render(layer, setOf(0xD3FF))
+        for (entry in data.enemyEntries) {
+            assertEquals(entry.id == 0xD3FF, marked.getRGB(entry.x, entry.y) != normal.getRGB(entry.x, entry.y))
+        }
+        assertTrue(render(emptySet(), setOf(0xD3FF)).pixels().contentEquals(render(emptySet(), emptySet()).pixels()))
+    }
+
     private fun roomRenderData(
         itemBlocks: Set<Int> = emptySet(),
         plmEntries: List<RomParser.PlmEntry> = emptyList(),

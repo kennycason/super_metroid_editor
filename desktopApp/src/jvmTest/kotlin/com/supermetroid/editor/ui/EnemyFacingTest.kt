@@ -37,20 +37,81 @@ class EnemyFacingTest {
     }
 
     @Test
+    fun `Ripper previews use the native initial frame for the placed variant and travel direction`() {
+        val parser = TestRomHelper.requireRomParser()
+        EnemySpriteCache.setRomParser(parser)
+        try {
+            val maps = EnemySpritemap(parser)
+            val poses = mapOf(0xD47F to (0xA2E527 to 0xA2E54B),
+                0xD43F to (0xA2E3C5 to 0xA2E402), 0xD3FF to (0xA2E402 to 0xA2E402))
+            for ((id, pair) in poses) for (right in listOf(false, true)) {
+                val entry = RomParser.EnemyEntry(id, 128, 40, 16, 0x2800, extra2 = 16, extra3 = if (right) 32 else 0)
+                val preview = requireNotNull(EnemySpriteCache.getPreview(entry))
+                val tiles = requireNotNull(EnemySpriteGraphics.loadStandardOamRenderTileData(parser, id))
+                val palette = requireNotNull(EnemySpriteGraphics.loadEnemyPreviewPaletteSource(parser, id)).colors
+                val expected = requireNotNull(maps.renderSpritemap(requireNotNull(maps.parseSpritemap(if (right) pair.second else pair.first)), tiles, palette))
+                assertArrayEquals(expected.pixels, preview.image.getRGB(0, 0, preview.image.width, preview.image.height, null, 0, preview.image.width))
+                assertFalse(shouldFlipEnemySprite(entry))
+            }
+        } finally { EnemySpriteCache.setRomParser(null) }
+    }
+
+    @Test
+    fun `placement previews follow the first visible native spritemap in each orientation`() {
+        val parser = TestRomHelper.requireRomParser()
+        val maps = EnemySpritemap(parser)
+        // Source OAM addresses independent of the inspector's timed instruction record addresses.
+        val poses = mapOf(
+            0xD93F to (0xA3AEE3 to 0xA3AF34), 0xD97F to (0xA3AFE3 to 0xA3B034),
+            0xD9BF to (0xA3B111 to 0xA3B194), 0xD9FF to (0xA3B111 to 0xA3B194),
+            0xDA3F to (0xA3B273 to 0xA3B30A), 0xD63F to (0xA3884A to 0xA388B3),
+            0xD6FF to (0xA3939A to 0xA3928A),
+            0xDABF to (0xA3B689 to 0xA3B689), 0xCFBF to (0xA29DF6 to 0xA29DF6),
+            0xCEBF to (0xA288DA to 0xA288DA),
+            0xCEFF to (0xA28ACA to 0xA28B15),
+        )
+        EnemySpriteCache.setRomParser(parser)
+        try {
+            for ((id, pair) in poses) for (alternate in listOf(false, true)) {
+                val parameter = when (id) {
+                    0xD63F -> if (alternate) 0x8041 else 0x8040
+                    0xD6FF -> if (alternate) 0xFE10 else 0x0010
+                    else -> if (alternate) 0x8000 else 0
+                }
+                val entry = RomParser.EnemyEntry(id, 128, 128, 0x1234, if (alternate) 0x2003 else 0x2000, extra2 = parameter)
+                val preview = requireNotNull(EnemySpriteCache.getPreview(entry))
+                val tiles = requireNotNull(EnemySpriteGraphics.loadStandardOamRenderTileData(parser, id))
+                val palette = requireNotNull(EnemySpriteGraphics.loadEnemyPreviewPaletteSource(parser, id)).colors
+                val expectedMap = requireNotNull(maps.parseSpritemap(if (alternate) pair.second else pair.first))
+                val expected = requireNotNull(maps.renderSpritemap(expectedMap, tiles, palette))
+                val image = preview.image
+                assertTrue(expected.pixels.any { it ushr 24 != 0 })
+                assertEquals(expected.originX to expected.originY, preview.originX to preview.originY)
+                assertArrayEquals(expected.pixels, image.getRGB(0, 0, image.width, image.height, null, 0, image.width), id.toString(16))
+                assertFalse(shouldFlipEnemySprite(entry))
+            }
+        } finally { EnemySpriteCache.setRomParser(null) }
+    }
+
+    @Test
     fun `wall pirate facing is opposite to ninja and walking pirate encoding`() {
         for (id in listOf(0xF353, 0xF393, 0xF3D3, 0xF413, 0xF453, 0xF493)) {
             val info = requireNotNull(enemyFacingFieldInfo(id))
-            assertTrue(info.isFacingRight("0000", "8000"), id.toString(16))
-            assertFalse(info.isFacingRight("0000", "8001"), id.toString(16))
-            assertEquals("2468" to "8001", info.applyFacing("2468", "8000", false))
-            assertEquals("2468" to "8000", info.applyFacing("2468", "8001", true))
+            val right = RomParser.EnemyEntry(id, 10, 20, 0x2468, 0, extra2 = 0x8000)
+            val left = right.copy(extra2 = 0x8001)
+            assertTrue(info.isFacingRight(right), id.toString(16))
+            assertFalse(info.isFacingRight(left), id.toString(16))
+            assertEquals(left, info.applyFacing(right, false))
+            assertEquals(right, info.applyFacing(left, true))
         }
         for (id in listOf(0xF4D3, 0xF513, 0xF553, 0xF593, 0xF5D3, 0xF613, 0xF653, 0xF693, 0xF6D3, 0xF713, 0xF753, 0xF793)) {
             val info = requireNotNull(enemyFacingFieldInfo(id))
-            assertFalse(info.isFacingRight("0000", "8000"), id.toString(16))
-            assertTrue(info.isFacingRight("0000", "8001"), id.toString(16))
-            assertEquals("2468" to "8000", info.applyFacing("2468", "8001", false))
-            assertEquals("2468" to "8001", info.applyFacing("2468", "8000", true))
+            val left = RomParser.EnemyEntry(id, 10, 20, 0x2468, 0, extra2 = 0x8000)
+            val right = left.copy(extra2 = 0x8001)
+            assertFalse(info.isFacingRight(left), id.toString(16))
+            assertTrue(info.isFacingRight(right), id.toString(16))
+            assertEquals(left, info.applyFacing(right, false))
+            assertEquals(right, info.applyFacing(left, true))
         }
     }
 
@@ -58,12 +119,14 @@ class EnemyFacingTest {
     fun `Fune and Namihe facing encoding remains unchanged`() {
         for (id in listOf(0xE6FF, 0xE73F)) {
             val info = requireNotNull(enemyFacingFieldInfo(id))
-            assertTrue(info.isFacingRight("0000", "8003"))
-            assertFalse(info.isFacingRight("0000", "8013"))
-            assertEquals("2468" to "8013", info.applyFacing("2468", "8003", false))
-            assertEquals("2468" to "8003", info.applyFacing("2468", "8013", true))
-            assertFalse(shouldFlipEnemySprite(RomParser.EnemyEntry(id, 128, 128, 0, 0, extra2 = 0x8003)))
-            assertTrue(shouldFlipEnemySprite(RomParser.EnemyEntry(id, 128, 128, 0, 0, extra2 = 0x8013)))
+            val right = RomParser.EnemyEntry(id, 128, 128, 0x2468, 0, extra2 = 0x8003)
+            val left = right.copy(extra2 = 0x8013)
+            assertTrue(info.isFacingRight(right))
+            assertFalse(info.isFacingRight(left))
+            assertEquals(left, info.applyFacing(right, false))
+            assertEquals(right, info.applyFacing(left, true))
+            assertFalse(shouldFlipEnemySprite(right))
+            assertTrue(shouldFlipEnemySprite(left))
         }
     }
 

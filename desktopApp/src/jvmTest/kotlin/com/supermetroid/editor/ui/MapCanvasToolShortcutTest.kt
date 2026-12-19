@@ -154,6 +154,40 @@ class MapCanvasToolShortcutTest {
         }
     }
 
+    @Test
+    fun `tile popup opens opposite the selection and drags in both axes on a short canvas`() = runBlocking<Unit> {
+        val parser = TestRomHelper.requireRomParser()
+        val editor = EditorState().apply { testMode = true }
+        val room = RoomInfo("0x92B3", "gauntletEntrance", "Gauntlet Entrance")
+        withHeadlessComposeScene(Constraints.fixed(900, 580), content = {
+            MaterialTheme { MapCanvas(room, parser, editorState = editor) }
+        }) { scene, render ->
+            val canvas = awaitComposeValue(render, "Expected room canvas") { scene.described(room.name) }
+            fun open(at: Offset) {
+                scene.sendPointerEvent(PointerEventType.Press, at, button = PointerButton.Secondary,
+                    nativeEvent = MouseEvent(Canvas(), MouseEvent.MOUSE_PRESSED, 0L, 0, 0, 0, 1, false, MouseEvent.BUTTON3))
+                scene.sendPointerEvent(PointerEventType.Release, at, button = PointerButton.Secondary)
+            }
+            fun header() = scene.nodes().first { node ->
+                node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == "⠿" }
+            }.boundsInRoot.center
+            val at = canvas.boundsInRoot.topLeft + Offset(24f, 24f)
+            open(at); render()
+            val original = header()
+            assertTrue(original.x > 450)
+            val to = original + Offset(-170f, 110f)
+            scene.sendPointerEvent(PointerEventType.Move, original)
+            scene.sendPointerEvent(PointerEventType.Press, original, button = PointerButton.Primary)
+            scene.sendPointerEvent(PointerEventType.Move, original + Offset(-15f, 15f)); render()
+            scene.sendPointerEvent(PointerEventType.Move, to); render()
+            scene.sendPointerEvent(PointerEventType.Release, to, button = PointerButton.Primary); render()
+            assertTrue(header().x < original.x - 140 && header().y > original.y + 80)
+            assertTrue(editor.undoStack.isEmpty())
+            open(at + Offset(16f, 0f)); render()
+            assertEquals(original, header())
+        }
+    }
+
     private fun ComposeScene.nodes(): Sequence<SemanticsNode> {
         fun walk(node: SemanticsNode): Sequence<SemanticsNode> =
             sequenceOf(node) + node.children.asSequence().flatMap(::walk)

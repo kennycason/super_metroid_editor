@@ -33,8 +33,8 @@ object EnemyDropCatalog {
         0xEE3F, 0xEE7F, 0xEEBF, 0xEFFF, 0xF03F, 0xF07F, 0xF0BF, 0xF0FF, 0xF2D3, 0xF313,
     )
     private val names = mapOf(
-        0xCF3F to "Mama Turtle", 0xCF7F to "Baby Turtle", 0xD1FF to "Lava Rocks", 0xD37F to "Oum",
-        0xD7BF to "Zero", 0xD9BF to "Sidehopper (large)", 0xDAFF to "Respawn Helper", 0xDD3F to "Zoomer (moving)",
+        0xCF3F to "Mama Turtle", 0xCF7F to "Baby Turtle", 0xD1FF to "Lava Rocks",
+        0xD9BF to "Sidehopper (large)", 0xDAFF to "Respawn Helper",
         0xDDFF to "Crocomire Tongue", 0xDF7F to "Spore Spawn Stalk", 0xE77F to "Coven", 0xE8BF to "Powamp",
         0xE97F to "Bull", 0xEB3F to "Kihunter (yellow)", 0xEB7F to "Kihunter (yellow, wings)",
         0xEBBF to "Kihunter (red)", 0xEBFF to "Kihunter (red, wings)",

@@ -186,6 +186,15 @@ class EnemySpritemap(private val romParser: RomParser) {
         val usesExtendedTilemapData: Boolean
     )
 
+    fun renderInitialOamRecord(speciesId: Int, record: Int): AssembledSprite? {
+        val pc = romParser.snesToPc(record)
+        if (pc + 4 > romParser.getRomData().size || romParser.readUInt16At(pc) !in 1..0x7FFF) return null
+        val sprite = parseSpritemap((record and 0xFF0000) or romParser.readUInt16At(pc + 2)) ?: return null
+        val tiles = EnemySpriteGraphics.loadStandardOamRenderTileData(romParser, speciesId) ?: return null
+        val palette = EnemySpriteGraphics.loadEnemyPreviewPaletteSource(romParser, speciesId)?.colors ?: return null
+        return renderSpritemap(sprite, tiles, palette)
+    }
+
     /**
      * Parse a spritemap at the given SNES address.
      * @return parsed Spritemap or null if the data doesn't look valid

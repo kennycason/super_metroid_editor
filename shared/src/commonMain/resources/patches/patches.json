@@ -1601,6 +1601,11 @@
     "description": "Enables Ceres station as a playable area. Use with Skip Intro (Start at Ceres) to start at Ceres instead of Zebes."
   },
   {
+    "file": "fix_stoke_patrol.ips",
+    "name": "Fix Stoke Patrol",
+    "description": "Let Stoke finish turning at a ledge or wall before it chooses to spit. Place it on solid ground to patrol."
+  },
+  {
     "file": "fix_choot.ips",
     "name": "Fix Choot Null Jump",
     "description": "Fixes a bug in Thread the Needle room where jump calculation during door transition can be interrupted by IRQ."

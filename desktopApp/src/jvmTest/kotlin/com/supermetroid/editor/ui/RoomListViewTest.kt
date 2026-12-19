@@ -14,6 +14,8 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.unit.Constraints
 import com.supermetroid.editor.data.RoomInfo
+import com.supermetroid.editor.data.ItemStateScope
+import com.supermetroid.editor.rom.TestRomHelper
 import kotlinx.coroutines.runBlocking
 import java.awt.Canvas
 import java.awt.event.KeyEvent as AwtKeyEvent
@@ -23,7 +25,7 @@ import kotlin.test.assertTrue
 
 @OptIn(ExperimentalComposeUiApi::class)
 class RoomListViewTest {
-    @Test fun `search keeps focus after backspacing matching and unmatched queries to empty`() = runBlocking {
+    @Test fun `search keeps focus after backspacing matching and unmatched queries to empty`() = runBlocking<Unit> {
         val availableRooms = listOf(
             RoomInfo("0x91F8", "landingSite", "Landing Site"),
             RoomInfo("0x92B3", "gauntletEntrance", "Gauntlet Entrance"),
@@ -65,6 +67,83 @@ class RoomListViewTest {
                 render()
                 assertEquals("g", search().config[SemanticsProperties.EditableText].text, "Typing should continue without clicking the field again")
             }
+        }
+    }
+
+    @Test fun `rooms search matches room names and placed pickups across states and edits`() = runBlocking<Unit> {
+        val parser = TestRomHelper.requireRomParser()
+        val names = setOf(
+            "Bowling Alley", "Big Pink", "Main Street", "Wasteland", "Landing Site", "Spore Spawn Super Room",
+            "Crateria Power Bomb Room", "Bomb Torizo Room", "Green Brinstar Missile Station",
+        )
+        val rooms = parser.roomCatalog.rooms.filter { it.name in names } +
+            RoomInfo("0x92B3", "gauntletEntrance", "Reserve Depot")
+        val landing = rooms.single { it.name == "Landing Site" }
+        val editor = EditorState().apply {
+            testMode = true
+            loadRoom(landing.getRoomIdAsInt(), parser, requireNotNull(parser.readRoomHeader(landing.getRoomIdAsInt())))
+        }
+        var activeEditor by mutableStateOf<EditorState?>(null)
+        withHeadlessComposeScene(Constraints.fixed(420, 800), content = {
+            MaterialTheme { RoomListView(rooms, null, parser, activeEditor, onRoomSelected = {}) }
+        }) { scene, render ->
+            fun SemanticsNode.tree(): List<SemanticsNode> = listOf(this) + children.flatMap { it.tree() }
+            fun nodes() = scene.roots.flatMap { it.semanticsOwner.unmergedRootSemanticsNode.tree() }
+            suspend fun search(query: String) {
+                val field = nodes().single { it.config.contains(SemanticsActions.SetText) }
+                assertTrue(field.config[SemanticsActions.SetText].action!!.invoke(AnnotatedString(query)))
+                render()
+            }
+            fun texts() = nodes().filter { it.layoutInfo.isPlaced }
+                .flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty() }.map { it.text }
+            fun expectRooms(vararg expected: String) {
+                val visible = texts()
+                assertEquals(expected.toSet(), visible.intersect(rooms.map { it.name }.toSet()), visible.toString())
+            }
+
+            search("  ReSeRvE  ")
+            expectRooms("Bowling Alley", "Reserve Depot")
+            assertTrue("0xc98e · Reserve Tank" in texts())
+            for (query in listOf("missile", "missiles")) {
+                search(query)
+                expectRooms("Big Pink", "Bowling Alley", "Main Street")
+                assertTrue("0xcfc9 · Missile" in texts())
+            }
+            for (query in listOf("super", "supers", "super missile", "  Super   Missiles  ")) {
+                search(query)
+                expectRooms("Main Street", "Spore Spawn Super Room")
+                assertTrue("0xcfc9 · Super Missile" in texts())
+            }
+            for (query in listOf("power", "power bomb", "power bombs", "powerbomb", "PowerBombs")) {
+                search(query)
+                expectRooms("Wasteland", "Crateria Power Bomb Room")
+            }
+            for (query in listOf("bomb", "bombs")) {
+                search(query)
+                expectRooms("Bomb Torizo Room")
+            }
+            search("missile station")
+            expectRooms("Green Brinstar Missile Station")
+            search("0x91f8")
+            expectRooms("Landing Site")
+            search("gauntletEntrance")
+            expectRooms("Reserve Depot")
+            search("Crateria")
+            expectRooms("Landing Site", "Reserve Depot", "Bomb Torizo Room", "Crateria Power Bomb Room")
+
+            activeEditor = editor
+            search("reserve")
+            editor.addPlm(0xEFCF, 5, 6, 123, ItemStateScope.THIS_STATE)
+            render()
+            expectRooms("Bowling Alley", "Reserve Depot", "Landing Site")
+            assertTrue(editor.undo())
+            render()
+            expectRooms("Bowling Alley", "Reserve Depot")
+            assertTrue(editor.redo())
+            editor.switchRoomState((editor.currentStateIndex + 1) % parser.parseRoomStates(landing.getRoomIdAsInt()).size, parser)
+            assertTrue(editor.workingPlms.none { it.id == 0xEFCF })
+            render()
+            expectRooms("Bowling Alley", "Reserve Depot", "Landing Site")
         }
     }
 }

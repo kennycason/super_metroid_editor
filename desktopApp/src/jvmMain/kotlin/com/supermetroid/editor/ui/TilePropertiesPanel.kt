@@ -21,6 +21,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSizeIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -41,28 +43,50 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.referentialEqualityPolicy
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
+import androidx.compose.ui.window.PopupProperties
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import com.supermetroid.editor.data.Room
 import com.supermetroid.editor.data.RoomInfo
 import com.supermetroid.editor.data.ItemStateScope
+import com.supermetroid.editor.rom.EnemyGraphicsSlots
 import com.supermetroid.editor.rom.RomConstants
 import com.supermetroid.editor.rom.RomParser
 import com.supermetroid.editor.rom.SmEditGreyDoors
@@ -104,6 +128,7 @@ internal fun TilePropertiesPanel(
     onNavigateToEnemyPlacement: ((RomParser.EnemyEntry) -> Unit)? = null,
     onDismiss: () -> Unit,
     onDrag: (Offset) -> Unit = {},
+    onPatrolPreview: (RomParser.EnemyEntry?) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val asmLink = editorState.projectAsmNavigation(onNavigateToAsm)
@@ -228,58 +253,60 @@ internal fun TilePropertiesPanel(
             .heightIn(max = 720.dp),
         elevation = CardDefaults.cardElevation(defaultElevation = 8.dp)
     ) {
+        val currentDrag by rememberUpdatedState(onDrag)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 12.dp, end = 12.dp, top = 6.dp)
+                .pointerHoverIcon(PointerIcon(java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.MOVE_CURSOR)))
+                .pointerInput(blockX, blockY, selectionEndX, selectionEndY) {
+                    detectDragGestures { change, dragAmount ->
+                        change.consume()
+                        currentDrag(dragAmount)
+                    }
+                },
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                "⠿",
+                fontSize = LocalEditorTheme.current.fontSize.value.body,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(end = 6.dp),
+            )
+            Text(
+                if (selectionTileCount > 1) {
+                    "$selectionTileCount tiles · ${oneBasedRoomCoordinate(blockX, blockY)}–" +
+                        oneBasedRoomCoordinate(selectionEndX, selectionEndY)
+                } else {
+                    "Tile ${oneBasedRoomCoordinate(blockX, blockY)} · " +
+                        "Screen ${roomScreenCoordinateForBlock(blockX, blockY)} · " +
+                        "#$metatile" + (selectedBlockType?.let {
+                            " 0x${it.toString(16).uppercase()} $propsTypeName"
+                        } ?: "")
+                },
+                fontSize = LocalEditorTheme.current.fontSize.value.body,
+                fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                modifier = Modifier.weight(1f),
+            )
+            IconButton(
+                onClick = onDismiss,
+                modifier = Modifier.size(28.dp),
+            ) {
+                Icon(
+                    Icons.Default.Close,
+                    contentDescription = "Close tile properties",
+                    modifier = Modifier.size(18.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+
         Column(
             modifier = Modifier
-                .padding(12.dp)
+                .padding(start = 12.dp, end = 12.dp, bottom = 12.dp)
                 .verticalScroll(rememberScrollState())
         ) {
-            // Header
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .pointerInput(blockX, blockY, selectionEndX, selectionEndY) {
-                        detectDragGestures { change, dragAmount ->
-                            change.consume()
-                            onDrag(dragAmount)
-                        }
-                    },
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    "⠿",
-                    fontSize = LocalEditorTheme.current.fontSize.value.body,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(end = 6.dp),
-                )
-                Text(
-                    if (selectionTileCount > 1) {
-                        "$selectionTileCount tiles · ${oneBasedRoomCoordinate(blockX, blockY)}–" +
-                            oneBasedRoomCoordinate(selectionEndX, selectionEndY)
-                    } else {
-                        "Tile ${oneBasedRoomCoordinate(blockX, blockY)} · " +
-                            "Screen ${roomScreenCoordinateForBlock(blockX, blockY)} · " +
-                            "#$metatile" + (selectedBlockType?.let {
-                                " 0x${it.toString(16).uppercase()} $propsTypeName"
-                            } ?: "")
-                    },
-                    fontSize = LocalEditorTheme.current.fontSize.value.body,
-                    fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
-                    modifier = Modifier.weight(1f),
-                )
-                IconButton(
-                    onClick = onDismiss,
-                    modifier = Modifier.size(28.dp),
-                ) {
-                    Icon(
-                        Icons.Default.Close,
-                        contentDescription = "Close tile properties",
-                        modifier = Modifier.size(18.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-
             Spacer(modifier = Modifier.height(8.dp))
 
             // ── Block Type selector ──
@@ -1725,6 +1752,7 @@ internal fun TilePropertiesPanel(
             Divider()
             Spacer(modifier = Modifier.height(4.dp))
             Text("Runtime Objects", fontSize = LocalEditorTheme.current.fontSize.value.body, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            val graphicsSlots = rememberEnemyGraphicsSlots(editorState, roomId)
             editorState.enemyPreviewProblem?.let { Text(it, fontSize = uiFont.detail, color = MaterialTheme.colorScheme.error) }
             Text(
                 "Enemy-engine actors near this tile · this state",
@@ -1735,14 +1763,24 @@ internal fun TilePropertiesPanel(
             val tileCenterX = blockX * 16 + 8
             val tileCenterY = blockY * 16 + 8
             val enemiesHere = editorState.getEnemiesNear(tileCenterX, tileCenterY, radius = 16)
-
+            if (graphicsSlots != null && graphicsSlots.overflow.isNotEmpty()) {
+                for (species in graphicsSlots.overflow) {
+                    // A retained transfer can overflow even when no visible actor owns it.
+                    if (enemiesHere.any { it.id == species } || editorState.workingEnemies.none { it.id == species }) {
+                        Text(graphicsSlots.fullMessage(species, editorState::enemyDisplayName),
+                            fontSize = uiFont.detail, color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            }
             if (enemiesHere.isEmpty()) {
                 Text("None", fontSize = LocalEditorTheme.current.fontSize.value.detail, color = MaterialTheme.colorScheme.outline)
             }
+            var editingEnemy by remember(roomId, editorState.currentStateId, blockX, blockY) {
+                mutableStateOf<RomParser.EnemyEntry?>(null, referentialEqualityPolicy())
+            }
             for (enemy in enemiesHere) {
                 val eName = editorState.enemyDisplayName(enemy.id)
-                var editing by remember { mutableStateOf(false) }
-                if (!editing) {
+                if (editingEnemy !== enemy) {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(vertical = 1.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -1770,16 +1808,22 @@ internal fun TilePropertiesPanel(
                                     )
                                 }
                             }
+                            val summary = enemyMovementSummary(enemy, romParser)
                             Text(
-                                "pos: (${enemy.x}, ${enemy.y})  prop: 0x${enemy.properties.toString(16).uppercase().padStart(4, '0')}",
+                                if (summary != null) "(${enemy.x}, ${enemy.y}) · $summary"
+                                else "pos: (${enemy.x}, ${enemy.y})  prop: 0x${enemy.properties.toString(16).uppercase().padStart(4, '0')}",
                                 fontSize = LocalEditorTheme.current.fontSize.value.statusBar,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            if (enemyPlacementProfile(enemy.id)?.movement == EnemyMovement.GROUND_PATROL &&
+                                editorState.stokeNeedsFloor(enemy.x, enemy.y)) {
+                                Text("Needs solid floor", fontSize = uiFont.detail, color = MaterialTheme.colorScheme.error)
+                            }
                         }
                         Text(
                             "✎",
                             modifier = Modifier
-                                .clickable { editing = true }
+                                .clickable { editingEnemy = enemy }
                                 .padding(horizontal = 4.dp),
                             fontSize = LocalEditorTheme.current.fontSize.value.heading,
                             color = MaterialTheme.colorScheme.primary
@@ -1793,142 +1837,11 @@ internal fun TilePropertiesPanel(
                             color = MaterialTheme.colorScheme.error
                         )
                     }
-                } else {
-                    var editX by remember { mutableStateOf(enemy.x.toString()) }
-                    var editY by remember { mutableStateOf(enemy.y.toString()) }
-                    var editProps by remember { mutableStateOf(enemy.properties) }
-                    var editInitParam by remember { mutableStateOf(enemy.initParam.toString(16).uppercase().padStart(4, '0')) }
-                    var editExtra1 by remember { mutableStateOf(enemy.extra1.toString(16).uppercase().padStart(4, '0')) }
-                    var editExtra2 by remember { mutableStateOf(enemy.extra2.toString(16).uppercase().padStart(4, '0')) }
-                    var editExtra3 by remember { mutableStateOf(enemy.extra3.toString(16).uppercase().padStart(4, '0')) }
-                    val invalidEnemyNumbers = remember(enemy) { mutableStateMapOf<Any, Unit>() }
-                    CompositionLocalProvider(LocalInvalidNumberInputs provides invalidEnemyNumbers) {
-                        Column(modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
-                            Text(eName, fontSize = LocalEditorTheme.current.fontSize.value.body, fontWeight = FontWeight.Bold)
-                            Text("ID: 0x${enemy.id.toString(16).uppercase().padStart(4, '0')}",
-                                fontSize = LocalEditorTheme.current.fontSize.value.statusBar, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Spacer(modifier = Modifier.height(4.dp))
-
-                            EditableNumberRow("X:", parseFlexibleInt(editX) ?: enemy.x, 0..65535,
-                                live = true, labelWidth = tilePropertiesLabelWidth()) { editX = it.toString() }
-                            EditableNumberRow("Y:", parseFlexibleInt(editY) ?: enemy.y, 0..65535,
-                                live = true, labelWidth = tilePropertiesLabelWidth()) { editY = it.toString() }
-                            Spacer(modifier = Modifier.height(4.dp))
-
-                            // Property flag checkboxes (from SMILE enemy editor)
-                            Text("Enemy Data Flags", fontSize = LocalEditorTheme.current.fontSize.value.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            // Per-room enemy population properties field (16-bit).
-                            // These are PER-INSTANCE flags, not species-wide.
-                            // From SM disassembly: stored in $7E:0F86,x at runtime.
-                            val flagDefs = listOf(
-                                0x0400 to "Platform (walkable)",
-                                0x0001 to "Invisible (don't draw)",
-                                0x0200 to "Persist Off-Screen",
-                                0x0800 to "Non-Responsive (no dmg)",
-                                0x2000 to "Solid to Beams",
-                                0x1000 to "Extended Spritemap",
-                            )
-                            for ((bit, label) in flagDefs) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.fillMaxWidth().height(22.dp)
-                                ) {
-                                    Checkbox(
-                                        checked = (editProps and bit) != 0,
-                                        onCheckedChange = { checked ->
-                                            editProps = if (checked) editProps or bit else editProps and bit.inv()
-                                        },
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Text(label, fontSize = LocalEditorTheme.current.fontSize.value.body, modifier = Modifier.padding(start = 4.dp))
-                                }
-                            }
-                            Spacer(modifier = Modifier.height(4.dp))
-
-                            // Facing direction (species-specific, user-friendly toggle)
-                            val facingInfo = enemyFacingFieldInfo(enemy.id)
-                            if (facingInfo != null) {
-                                val currentFacingRight = facingInfo.isFacingRight(editInitParam, editExtra2)
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) {
-                                    Text("Facing:", fontSize = LocalEditorTheme.current.fontSize.value.body,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.width(80.dp))
-                                    Surface(
-                                        modifier = Modifier.height(24.dp).clickable {
-                                            val toggled = !currentFacingRight
-                                            val result = facingInfo.applyFacing(editInitParam, editExtra2, toggled)
-                                            editInitParam = result.first
-                                            editExtra2 = result.second
-                                        },
-                                        shape = MaterialTheme.shapes.small,
-                                        color = MaterialTheme.colorScheme.surfaceVariant,
-                                    ) {
-                                        Text(
-                                            if (currentFacingRight) "\u25B6 Right" else "\u25C0 Left",
-                                            fontSize = LocalEditorTheme.current.fontSize.value.body,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                        )
-                                    }
-                                }
-                                Spacer(modifier = Modifier.height(2.dp))
-                            }
-
-                            // Extended fields
-                            @Composable
-                            fun HexField(label: String, value: String, onValueChange: (String) -> Unit) {
-                                EditableNumberRow(label, parseFlexibleInt(value, NumberRadix.HEX) ?: 0, 0..0xFFFF,
-                                    initialRadix = NumberRadix.HEX, hexDigits = 4, live = true,
-                                    labelWidth = tilePropertiesLabelWidth()) { number ->
-                                    onValueChange(number.toString(16).uppercase().padStart(4, '0'))
-                                }
-                            }
-                            HexField("Tilemaps:", editInitParam) { editInitParam = it }
-                            HexField("Graphics:", editExtra1) { editExtra1 = it }
-                            HexField("Speed:", editExtra2) { editExtra2 = it }
-                            HexField("Speed 2:", editExtra3) { editExtra3 = it }
-
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Surface(
-                                    modifier = Modifier.height(24.dp).clickable(enabled = invalidEnemyNumbers.isEmpty()) {
-                                        val nx = editX.toIntOrNull() ?: enemy.x
-                                        val ny = editY.toIntOrNull() ?: enemy.y
-                                        val nInit = editInitParam.removePrefix("0x").removePrefix("0X")
-                                            .toIntOrNull(16) ?: enemy.initParam
-                                        val nE1 = editExtra1.removePrefix("0x").removePrefix("0X")
-                                            .toIntOrNull(16) ?: enemy.extra1
-                                        val nE2 = editExtra2.removePrefix("0x").removePrefix("0X")
-                                            .toIntOrNull(16) ?: enemy.extra2
-                                        val nE3 = editExtra3.removePrefix("0x").removePrefix("0X")
-                                            .toIntOrNull(16) ?: enemy.extra3
-                                        editorState.updateEnemy(
-                                            enemy,
-                                            RomParser.EnemyEntry(enemy.id, nx, ny, nInit, editProps, nE1, nE2, nE3)
-                                        )
-                                        editing = false
-                                    },
-                                    shape = MaterialTheme.shapes.small,
-                                    color = MaterialTheme.colorScheme.primaryContainer
-                                ) {
-                                    Text("Save", fontSize = LocalEditorTheme.current.fontSize.value.detail,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer)
-                                }
-                                Surface(
-                                    modifier = Modifier.height(24.dp).clickable { editing = false },
-                                    shape = MaterialTheme.shapes.small,
-                                    color = MaterialTheme.colorScheme.surfaceVariant
-                                ) {
-                                    Text("Cancel", fontSize = LocalEditorTheme.current.fontSize.value.detail,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
-                                }
-                            }
-                        }
-                    }
+                } else key(enemy) {
+                    EnemyPlacementEditor(enemy, eName, romParser, editorState, onSave = { updated ->
+                        if (updated != enemy) editorState.updateEnemy(enemy, updated)
+                        editingEnemy = null
+                    }, onCancel = { editingEnemy = null }, onPatrolPreview = onPatrolPreview)
                 }
             }
 
@@ -1951,55 +1864,20 @@ internal fun TilePropertiesPanel(
                             color = MaterialTheme.colorScheme.onTertiaryContainer)
                     }
                 }
-                DropdownMenu(
-                    expanded = addEnemyExpanded,
-                    onDismissRequest = { addEnemyExpanded = false },
-                    modifier = Modifier.requiredSizeIn(maxHeight = 400.dp, maxWidth = 250.dp)
-                ) {
-                    AppTextInput(
-                        value = enemySearch,
-                        onValueChange = { enemySearch = it },
-                        placeholder = "Search enemies…",
-                        fontSize = LocalEditorTheme.current.fontSize.value.body,
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
-                    val customEnemyRevision = editorState.asmVisualSourceRevision
-                    val filtered = remember(enemySearch, customEnemyRevision) {
-                        val q = enemySearch.trim().lowercase()
-                        val catalog = editorState.enemyPlacementCatalog()
-                        if (q.isEmpty()) catalog
-                        else catalog.filter { (id, name) ->
-                            name.lowercase().contains(q) ||
-                                id.toString(16).contains(q, ignoreCase = true)
-                        }
-                    }
-                    for ((enemyId, enemyName) in filtered) {
-                        DropdownMenuItem(
-                            text = {
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        enemyId.toString(16).uppercase().padStart(4, '0'),
-                                        fontSize = LocalEditorTheme.current.fontSize.value.statusBar,
-                                        color = MaterialTheme.colorScheme.tertiary,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Text(enemyName, fontSize = LocalEditorTheme.current.fontSize.value.body)
-                                }
-                            },
-                            onClick = {
-                                addEnemyExpanded = false
-                                val pixelX = blockX * 16
-                                val pixelY = blockY * 16
-                                editorState.addEnemy(enemyId, pixelX, pixelY)
-                            },
-                            modifier = Modifier.height(28.dp)
-                        )
-                    }
-                    if (filtered.isEmpty()) {
-                        Text("No matches", fontSize = LocalEditorTheme.current.fontSize.value.body,
-                            modifier = Modifier.padding(8.dp),
-                            color = MaterialTheme.colorScheme.outline)
+                EnemyPlacementMenu(editorState, graphicsSlots, addEnemyExpanded, enemySearch, { enemySearch = it },
+                    onDismiss = { addEnemyExpanded = false }) { id ->
+                    addEnemyExpanded = false
+                    val profile = enemyPlacementProfile(id)
+                    val center = if (profile == null) 0 else 8
+                    val x = blockX * 16 + center
+                    val y = blockY * 16 + center
+                    val needsFloor = profile?.movement == EnemyMovement.GROUND_PATROL && editorState.stokeNeedsFloor(x, y)
+                    val floor = if (needsFloor) editorState.nearbyStokeFloor(x, y)?.takeIf { it.x == x && kotlin.math.abs(it.y - y) <= 16 } else null
+                    val count = editorState.workingEnemies.size
+                    editorState.addEnemy(id, floor?.x ?: x, floor?.y ?: y)
+                    if (needsFloor && editorState.workingEnemies.size > count) {
+                        if (floor == null) editingEnemy = editorState.workingEnemies.last()
+                        else editorState.postStatus("Placed Stoke on the floor at (${floor.x}, ${floor.y}).")
                     }
                 }
             }
@@ -2031,6 +1909,74 @@ internal fun TilePropertiesPanel(
 
 }
 
+
+/** Keep the catalog against its button, flipping above it when the room below is too short. */
+private object EnemyMenuPosition : PopupPositionProvider {
+    override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection, popupContentSize: IntSize): IntOffset {
+        val x = if (layoutDirection == LayoutDirection.Ltr) anchorBounds.left else anchorBounds.right - popupContentSize.width
+        val y = if (anchorBounds.bottom + popupContentSize.height <= windowSize.height) anchorBounds.bottom
+            else anchorBounds.top - popupContentSize.height
+        return IntOffset(x.coerceIn(0, (windowSize.width - popupContentSize.width).coerceAtLeast(0)),
+            y.coerceIn(0, (windowSize.height - popupContentSize.height).coerceAtLeast(0)))
+    }
+}
+
+@Composable
+private fun EnemyPlacementMenu(
+    editor: EditorState, slots: EnemyGraphicsSlots?, expanded: Boolean, search: String, changeSearch: (String) -> Unit,
+    onDismiss: () -> Unit, select: (Int) -> Unit,
+) {
+    if (!expanded) return
+    val font = LocalEditorTheme.current.fontSize.value
+    val catalog = remember(editor, editor.asmVisualSourceRevision) { editor.enemyPlacementCatalog() }
+    val rows = remember(catalog, search) { catalog.filter { (id, name) -> matchesEnemyPlacement(id, name, search) } }
+    Popup(EnemyMenuPosition, onDismissRequest = onDismiss, properties = PopupProperties(focusable = true)) {
+        Surface(modifier = Modifier.width(440.dp), shape = MaterialTheme.shapes.small, tonalElevation = 3.dp, shadowElevation = 3.dp) {
+            val focusManager = LocalFocusManager.current
+            Column(Modifier.padding(vertical = 4.dp).onPreviewKeyEvent { event ->
+                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                when (event.key) {
+                    Key.DirectionDown -> focusManager.moveFocus(FocusDirection.Next)
+                    Key.DirectionUp -> focusManager.moveFocus(FocusDirection.Previous)
+                    else -> false
+                }
+            }) {
+                val focus = remember { FocusRequester() }
+                AppTextInput(value = search, onValueChange = changeSearch, placeholder = "Search enemies…",
+                    fontSize = font.body, modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp).focusRequester(focus))
+                LaunchedEffect(Unit) { focus.requestFocus() }
+                if (slots != null && slots.occupied.size == EnemyGraphicsSlots.LIMIT) {
+                    val owners = remember(slots.occupied, catalog) { slots.occupied.joinToString(", ", transform = editor::enemyDisplayName) }
+                    Text("4/4 graphics slots · $owners",
+                        fontSize = font.detail, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+                }
+                if (rows.isEmpty()) {
+                    Text("No matches", fontSize = font.body, modifier = Modifier.padding(8.dp), color = MaterialTheme.colorScheme.outline)
+                } else key(search) {
+                    LazyColumn(Modifier.fillMaxWidth().heightIn(max = 360.dp)) {
+                        items(rows, key = { it.first }) { (id, name) ->
+                            val blocked = slots?.blocks(id) == true
+                            val description = if (blocked) "Needs another graphics slot" else enemyPlacementProfile(id)?.description
+                            val hex = id.toString(16).uppercase().padStart(4, '0')
+                            DropdownMenuItem(onClick = { select(id) }, enabled = !blocked, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                                text = {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        EnemyPlacementThumbnail(newEnemyPlacement(id, 0, 0, 256), name, blocked)
+                                        Column(Modifier.weight(1f).padding(vertical = 4.dp)) {
+                                            Text(name, fontSize = font.body)
+                                            Text(if (description == null) hex else "$hex · $description", fontSize = font.statusBar,
+                                                color = if (blocked) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                    }
+                                })
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
 
 @Composable
 private fun PlmScopeActions(editor: EditorState, plm: RomParser.PlmEntry, canRemove: Boolean = true) {

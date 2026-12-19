@@ -8,51 +8,64 @@ import kotlin.test.assertTrue
 
 class MapCanvasZoomTest {
     @Test
-    fun `fit zoom uses the limiting viewport dimension`() {
-        val zoom = fitRoomZoomForViewport(
+    fun `a wide room fills the viewport height at display density`() {
+        val zoom = defaultRoomZoomForViewport(
             viewportWidthPx = 1600,
             viewportHeightPx = 900,
             density = 2f,
-            contentWidthPx = 1600,
-            contentHeightPx = 600,
+            roomWidthPx = 1600,
+            roomHeightPx = 600,
         )
 
-        assertEquals(0.5f, zoom)
+        assertEquals(0.75f, zoom)
     }
 
     @Test
-    fun `fit zoom clamps to supported range`() {
+    fun `a tall room fills the viewport width`() {
+        val zoom = defaultRoomZoomForViewport(
+            viewportWidthPx = 800,
+            viewportHeightPx = 450,
+            density = 1f,
+            roomWidthPx = 400,
+            roomHeightPx = 1200,
+        )
+
+        assertEquals(2f, zoom)
+    }
+
+    @Test
+    fun `default room zoom clamps to supported range`() {
         assertEquals(
             4f,
-            fitRoomZoomForViewport(
-                viewportWidthPx = 5000,
-                viewportHeightPx = 5000,
+            defaultRoomZoomForViewport(
+                viewportWidthPx = 1280,
+                viewportHeightPx = 720,
                 density = 1f,
-                contentWidthPx = 64,
-                contentHeightPx = 64,
+                roomWidthPx = 256,
+                roomHeightPx = 256,
             ),
         )
         assertEquals(
             0.25f,
-            fitRoomZoomForViewport(
+            defaultRoomZoomForViewport(
                 viewportWidthPx = 640,
                 viewportHeightPx = 360,
                 density = 1f,
-                contentWidthPx = 8192,
-                contentHeightPx = 4096,
+                roomWidthPx = 8192,
+                roomHeightPx = 4096,
             ),
         )
     }
 
     @Test
-    fun `fit zoom is unavailable until viewport and content sizes are known`() {
+    fun `default room zoom is unavailable until viewport and room sizes are known`() {
         assertNull(
-            fitRoomZoomForViewport(
+            defaultRoomZoomForViewport(
                 viewportWidthPx = 0,
                 viewportHeightPx = 720,
                 density = 1f,
-                contentWidthPx = 1024,
-                contentHeightPx = 512,
+                roomWidthPx = 1024,
+                roomHeightPx = 512,
             )
         )
     }

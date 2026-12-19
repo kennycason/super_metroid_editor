@@ -57,6 +57,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -86,6 +88,21 @@ enum class RoomSortMode(val label: String) {
     NAME_ZA("Name Z-A"),
 }
 
+private fun exactPickupForRoomSearch(query: String): String? = when (query.lowercase().filterNot(Char::isWhitespace)) {
+    "missile", "missiles" -> "Missile"
+    "super", "supers", "supermissile", "supermissiles" -> "Super Missile"
+    "power", "powerbomb", "powerbombs" -> "Power Bomb"
+    "bomb", "bombs" -> "Bomb"
+    else -> null
+}
+
+internal fun collectRoomAreas(rooms: List<RoomInfo>, parser: RomParser, editor: EditorState?): Map<String, Int> =
+    rooms.associate { room ->
+        val header = try { parser.readRoomHeader(room.getRoomIdAsInt()) } catch (_: Exception) { null }
+        val effective = header?.let { editor?.applyHeaderChanges(it) ?: it }
+        room.handle to (effective?.area ?: -1)
+    }
+
 @Composable
 fun RoomListView(
     rooms: List<RoomInfo>,
@@ -106,27 +123,37 @@ fun RoomListView(
     val listState = rememberLazyListState()
     val editVersion = editorState?.editVersion ?: 0
 
-    val roomAreas = remember(romParser, rooms, editVersion) {
-        if (romParser == null) return@remember emptyMap<String, Int>()
-        rooms.associate { room ->
-            val header = try { romParser.readRoomHeader(room.getRoomIdAsInt()) } catch (_: Exception) { null }
-            val effective = header?.let { editorState?.applyHeaderChanges(it) ?: it }
-            room.handle to (effective?.area ?: -1)
+    val roomAreas = remember(romParser, rooms, editorState, editVersion, editorState?.romVersion) {
+        if (romParser == null) emptyMap() else collectRoomAreas(rooms, romParser, editorState)
+    }
+    val query = searchQuery.trim()
+    val exactPickup = exactPickupForRoomSearch(query)
+    val matchingItems = if (query.isEmpty() || romParser == null) emptyMap() else {
+        val locations = remember(rooms, romParser, editorState, editVersion, editorState?.romVersion,
+            editorState?.patchVersion, editorState?.asmNavigationEnabled, editorState?.asmPlmSourceBridge, editorState?.asmVisualSourceRevision) {
+            collectItemLocations(rooms, romParser, editorState, editorState?.enabledCustomItems().orEmpty(), roomAreas)
+        }
+        remember(locations, query) {
+            val matches = if (exactPickup != null) locations.vanillaItemsNamed(exactPickup)
+                else locations.filter { it.itemName.contains(query, ignoreCase = true) }
+            matches.groupBy({ it.room.handle }, { it.itemName })
+                .mapValues { (_, names) -> names.distinct() }
         }
     }
 
     val editOrder = editorState?.roomEditOrder ?: emptyMap()
     val editedRoomIds = remember(editOrder, editVersion) { editOrder.keys }
 
-    val filteredSortedRooms = remember(rooms, roomAreas, searchQuery, sortMode, editOrder, editVersion) {
-        val filtered = if (searchQuery.isBlank()) rooms
-        else {
-            val q = searchQuery.trim().lowercase()
-            rooms.filter { room ->
-                room.name.lowercase().contains(q) ||
-                    room.id.lowercase().contains(q) ||
-                    room.handle.lowercase().contains(q) ||
-                    (areaInfo[roomAreas[room.handle]]?.first?.lowercase()?.contains(q) == true)
+    val filteredSortedRooms = remember(rooms, roomAreas, query, matchingItems, sortMode, editOrder, editVersion) {
+        val filtered = when {
+            query.isEmpty() -> rooms
+            exactPickup != null -> rooms.filter { it.handle in matchingItems }
+            else -> rooms.filter { room ->
+                room.name.contains(query, ignoreCase = true) ||
+                    room.id.contains(query, ignoreCase = true) ||
+                    room.handle.contains(query, ignoreCase = true) ||
+                    areaInfo[roomAreas[room.handle]]?.first?.contains(query, ignoreCase = true) == true ||
+                    room.handle in matchingItems
             }
         }
 
@@ -349,8 +376,18 @@ fun RoomListView(
                         color = MaterialTheme.colorScheme.onSurface
                     ),
                     cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    decorationBox = { field ->
+                        Box(contentAlignment = Alignment.CenterStart) {
+                            if (searchQuery.isEmpty()) {
+                                Text("Rooms or items", fontSize = fs.body, maxLines = 1,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            field()
+                        }
+                    },
                     modifier = Modifier
                         .weight(1f)
+                        .semantics { contentDescription = "Search rooms or items" }
                         .padding(horizontal = 8.dp, vertical = 4.dp)
                 )
                 if (searchQuery.isNotEmpty()) {
@@ -403,6 +440,7 @@ fun RoomListView(
                             area = roomAreas[room.handle] ?: -1,
                             isSelected = selectedRoomId == room.getRoomIdAsInt(),
                             isEdited = room.getRoomIdAsInt() in editedRoomIds,
+                            matchingItems = matchingItems[room.handle].orEmpty(),
                             onClick = { onRoomSelected(room) }
                         )
                     }
@@ -768,7 +806,8 @@ fun RoomListItem(
     isSelected: Boolean,
     isEdited: Boolean = false,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    matchingItems: List<String> = emptyList(),
 ) {
     val fs = LocalEditorTheme.current.fontSize.value
     val (_, areaColor) = areaInfo[area] ?: ("" to Color.Gray)
@@ -801,7 +840,7 @@ fun RoomListItem(
                     fontSize = fs.body,
                 )
                 Text(
-                    text = "0x${room.getRoomIdAsInt().toString(16).lowercase().padStart(4, '0')}",
+                    text = (listOf("0x${room.getRoomIdAsInt().toString(16).lowercase().padStart(4, '0')}") + matchingItems).joinToString(" · "),
                     fontSize = fs.detail,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
