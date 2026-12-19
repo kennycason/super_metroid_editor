@@ -3,11 +3,56 @@ package com.supermetroid.editor.ui
 import com.supermetroid.editor.rom.EnemySpriteGraphics
 import com.supermetroid.editor.rom.EnemySpritemap
 import com.supermetroid.editor.rom.RomParser
+import com.supermetroid.editor.rom.SpritePalettes
 import com.supermetroid.editor.rom.TestRomHelper
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 
 class EnemyFacingTest {
+    @Test
+    fun `Kihunter thumbnails compose native wings behind each body and omit wings for wingless or individual records`() {
+        val parser = TestRomHelper.requireRomParser()
+        val maps = EnemySpritemap(parser)
+        EnemySpriteCache.setRomParser(parser)
+        try {
+            for (id in KihunterPlacement.bodies) {
+                val entry = newEnemyPlacement(id, 128, 80, 512)
+                val color = when (id) { 0xEABF -> "green"; 0xEB3F -> "gold"; else -> "red" }
+                assertEquals("Kihunter ($color)", RomParser.enemyName(id))
+                val paletteAddress = 0xA80000 or parser.readUInt16At(parser.snesToPc(0xA00000 or id) + 2)
+                assertEquals(parser.snesToPc(paletteAddress), requireNotNull(SpritePalettes.findRegion("enemy_kihunter_$color")).offset)
+                val body = requireNotNull(maps.renderInitialOamRecord(id, 0xA8E9FA))
+                val wings = requireNotNull(maps.renderInitialOamRecord(id, 0xA8EA4E))
+                val expectedLeft = minOf(-body.originX, -wings.originX)
+                val expectedTop = minOf(-body.originY, -wings.originY)
+                val expectedRight = maxOf(body.width - body.originX, wings.width - wings.originX)
+                val expectedBottom = maxOf(body.height - body.originY, wings.height - wings.originY)
+                val preview = requireNotNull(EnemySpriteCache.getPreview(entry))
+                assertEquals(expectedRight - expectedLeft, preview.image.width)
+                assertEquals(expectedBottom - expectedTop, preview.image.height)
+                assertEquals(-expectedLeft to -expectedTop, preview.originX to preview.originY)
+                for (y in expectedTop until expectedBottom) for (x in expectedLeft until expectedRight) {
+                    fun pixel(sprite: EnemySpritemap.AssembledSprite): Int {
+                        val sx = x + sprite.originX
+                        val sy = y + sprite.originY
+                        return if (sx in 0 until sprite.width && sy in 0 until sprite.height) sprite.pixels[sy * sprite.width + sx] else 0
+                    }
+                    val front = pixel(body)
+                    val expected = if (front ushr 24 != 0) front else pixel(wings)
+                    assertEquals(expected, preview.image.getRGB(x - expectedLeft, y - expectedTop))
+                }
+                for (actual in listOf(
+                    requireNotNull(EnemySpriteCache.getPreview(entry.copy(extra2 = 0xFFFF))),
+                    requireNotNull(EnemySpriteCache.getPreview(entry, individualKihunterPart = true)),
+                )) {
+                    assertEquals(body.originX to body.originY, actual.originX to actual.originY)
+                    assertArrayEquals(body.pixels, actual.image.getRGB(0, 0, actual.image.width, actual.image.height, null, 0, actual.image.width))
+                }
+                assertFalse(shouldFlipEnemySprite(entry))
+            }
+        } finally { EnemySpriteCache.setRomParser(null) }
+    }
+
     @Test
     fun `displayed pirate facing matches the exact initial runtime pose`() {
         val parser = TestRomHelper.requireRomParser()
@@ -68,27 +113,91 @@ class EnemyFacingTest {
             0xD6FF to (0xA3939A to 0xA3928A),
             0xDABF to (0xA3B689 to 0xA3B689), 0xCFBF to (0xA29DF6 to 0xA29DF6),
             0xCEBF to (0xA288DA to 0xA288DA),
-            0xCEFF to (0xA28ACA to 0xA28B15),
+            0xCEFF to (0xA28ACA to 0xA28B15), 0xE7BF to (0xA8A9F6 to 0xA8A8EE),
+            0xF193 to (0xB389B7 to 0xB38A82), 0xF1D3 to (0xB389B7 to 0xB38A82),
+            0xF253 to (0xB392D7 to 0xB392AD),
+            0xF213 to (0xB38E96 to 0xB38E96),
+            0xCFFF to (0xA2A223 to 0xA2A0BB), 0xD3BF to (0xA2E146 to 0xA2E146),
+            0xD23F to (0xA2BA38 to 0xA2BA38), 0xE87F to (0xA8BED3 to 0xA8BED3),
+            0xE97F to (0xA8DB76 to 0xA8DB76), 0xD03F to (0xA2A589 to 0xA2A597),
+            0xD1BF to (0xA2B4AA to 0xA2B4AA),
+            0xDFBF to (0xA68A59 to 0xA68A59),
+            0xD27F to (0xA2BD6C to 0xA2BD6C), 0xDB7F to (0xA3C842 to 0xA3C842),
+            0xDA7F to (0xA3B57B to 0xA3B57B), 0xD2FF to (0xA2C442 to 0xA2C493),
+            0xD8FF to (0xA3A9B0 to 0xA3A9B0), 0xE8FF to (0xA8D22F to 0xA8D22F),
+            0xD67F to (0xA38B65 to 0xA38B65), 0xD7FF to (0xA39F8F to 0xA39FCC),
+            0xD83F to (0xA3A021 to 0xA3A021),
+            0xE7FF to (0xA8ABDA to 0xA8ABDA), 0xE07F to (0xA69082 to 0xA69082),
+            0xEA7F to (0xA8E92C to 0xA8E92C),
         )
         EnemySpriteCache.setRomParser(parser)
         try {
-            for ((id, pair) in poses) for (alternate in listOf(false, true)) {
-                val parameter = when (id) {
-                    0xD63F -> if (alternate) 0x8041 else 0x8040
-                    0xD6FF -> if (alternate) 0xFE10 else 0x0010
-                    else -> if (alternate) 0x8000 else 0
-                }
-                val entry = RomParser.EnemyEntry(id, 128, 128, 0x1234, if (alternate) 0x2003 else 0x2000, extra2 = parameter)
-                val preview = requireNotNull(EnemySpriteCache.getPreview(entry))
-                val tiles = requireNotNull(EnemySpriteGraphics.loadStandardOamRenderTileData(parser, id))
-                val palette = requireNotNull(EnemySpriteGraphics.loadEnemyPreviewPaletteSource(parser, id)).colors
-                val expectedMap = requireNotNull(maps.parseSpritemap(if (alternate) pair.second else pair.first))
+            fun check(entry: RomParser.EnemyEntry, spritemap: Int, individualDragonPart: Boolean = false) {
+                val preview = requireNotNull(EnemySpriteCache.getPreview(entry, individualDragonPart))
+                val tiles = requireNotNull(EnemySpriteGraphics.loadStandardOamRenderTileData(parser, entry.id))
+                val palette = requireNotNull(EnemySpriteGraphics.loadEnemyPreviewPaletteSource(parser, entry.id)).colors
+                val expectedMap = requireNotNull(maps.parseSpritemap(spritemap))
                 val expected = requireNotNull(maps.renderSpritemap(expectedMap, tiles, palette))
                 val image = preview.image
                 assertTrue(expected.pixels.any { it ushr 24 != 0 })
                 assertEquals(expected.originX to expected.originY, preview.originX to preview.originY)
-                assertArrayEquals(expected.pixels, image.getRGB(0, 0, image.width, image.height, null, 0, image.width), id.toString(16))
+                assertArrayEquals(expected.pixels, image.getRGB(0, 0, image.width, image.height, null, 0, image.width), entry.toString())
                 assertFalse(shouldFlipEnemySprite(entry))
+            }
+            val dragon = newEnemyPlacement(0xD4BF, 128, 152, 256)
+            val flea = newEnemyPlacement(0xD6BF, 128, 120, 256)
+            val fleaBody = requireNotNull(maps.renderInitialOamRecord(0xD6BF, 0xA38C2F))
+            for (phase in FirefleaFlight.startingPoints.keys) {
+                val entry = flea.copy(extra2 = (phase shl 8) or 2)
+                val offset = requireNotNull(FirefleaFlight.offset(entry, parser))
+                val preview = requireNotNull(EnemySpriteCache.getPreview(entry))
+                assertEquals(fleaBody.originX - offset.x to fleaBody.originY - offset.y, preview.originX to preview.originY)
+                assertArrayEquals(fleaBody.pixels, preview.image.getRGB(0, 0, preview.image.width, preview.image.height, null, 0, preview.image.width))
+            }
+            val verticalFlea = requireNotNull(EnemySpriteCache.getPreview(flea.copy(extra2 = 0)))
+            assertEquals(fleaBody.originX to fleaBody.originY, verticalFlea.originX to verticalFlea.originY)
+            check(dragon, 0xA2E80C, individualDragonPart = true)
+            check(dragon.copy(extra2 = 0xFE01), 0xA2E8B4, individualDragonPart = true)
+            val yardMaps = listOf(0xD684, 0xD760, 0xD7F0, 0xD5F4, 0xD7A8, 0xD63C, 0xD5AC, 0xD718)
+            for ((path, map) in yardMaps.withIndex()) {
+                check(newEnemyPlacement(0xDBBF, 128, 128, 256).copy(initParam = path), 0xA30000 or map)
+            }
+            for ((spin, map) in listOf(0xA8E489, 0xA8E508, 0xA8E4F2, 0xA8E571).withIndex()) {
+                check(newEnemyPlacement(0xE9FF, 128, 112, 256).copy(extra2 = spin), map)
+            }
+            for ((pose, map) in listOf(0xA8D7E1, 0xA8D7C1, 0xA8D801).withIndex()) {
+                check(newEnemyPlacement(0xE93F, 128, 160, 256).copy(extra2 = pose), map)
+            }
+            check(newEnemyPlacement(0xE93F, 128, 160, 256).copy(extra2 = 0xABCD), 0xA8D7E1)
+            val metroid = com.supermetroid.editor.rom.MetroidSpritemap(parser)
+            assertTrue(metroid.load(EnemySpriteGraphics.loadEnemyTileData(parser, 0xDD7F)))
+            val full = requireNotNull(metroid.renderComposition(com.supermetroid.editor.rom.MetroidSpritemap.COMPOSITIONS.first()))
+            val metroidPreview = requireNotNull(EnemySpriteCache.getPreview(newEnemyPlacement(0xDD7F, 128, 80, 256)))
+            assertArrayEquals(full.pixels, metroidPreview.image.getRGB(0, 0, metroidPreview.image.width, metroidPreview.image.height,
+                null, 0, metroidPreview.image.width))
+            assertEquals(full.originX to full.originY, metroidPreview.originX to metroidPreview.originY)
+            for ((id, pair) in poses) for (alternate in listOf(false, true)) {
+                val parameter = when (id) {
+                    0xD63F -> if (alternate) 0x8041 else 0x8040
+                    0xD6FF -> if (alternate) 0xFE10 else 0x0010
+                    0xD03F -> if (alternate) 0x0101 else 0x0100
+                    0xD7FF, 0xD83F -> if (alternate) 1 else 0
+                    else -> if (alternate) 0x8000 else 0
+                }
+                val entry = RomParser.EnemyEntry(id, 128, 128, 0x1234, if (alternate) 0x2003 else 0x2000,
+                    extra2 = parameter, extra3 = if (id == 0xE7BF && alternate) 0x4020 else 0)
+                check(entry, if (alternate) pair.second else pair.first)
+            }
+            val roachPoses = mapOf(0x40 to 0xA3A67D, 0x60 to 0xA3A692, 0x80 to 0xA3A6A7, 0xA0 to 0xA3A6BC,
+                0xC0 to 0xA3A6D1, 0xE0 to 0xA3A6E6, 0x00 to 0xA3A6FB, 0x20 to 0xA3A710)
+            for (id in listOf(0xD87F, 0xD8BF)) for ((heading, pose) in roachPoses) {
+                for (angle in listOf(heading - 16, heading, heading + 15)) {
+                    check(newEnemyPlacement(id, 128, 128, 256).copy(extra2 = ((angle and 255) shl 8) or 2), pose)
+                }
+            }
+            for (mode in 0..2) {
+                check(newEnemyPlacement(0xEA3F, 128, 128, 256).copy(extra2 = 0xFFFC or mode),
+                    if (mode == 2) 0xA8E74F else 0xA8E71F)
             }
         } finally { EnemySpriteCache.setRomParser(null) }
     }
@@ -116,17 +225,15 @@ class EnemyFacingTest {
     }
 
     @Test
-    fun `Fune and Namihe facing encoding remains unchanged`() {
+    fun `wall spitters preserve equivalent imported mount and attack encodings`() {
         for (id in listOf(0xE6FF, 0xE73F)) {
-            val info = requireNotNull(enemyFacingFieldInfo(id))
-            val right = RomParser.EnemyEntry(id, 128, 128, 0x2468, 0, extra2 = 0x8003)
-            val left = right.copy(extra2 = 0x8013)
-            assertTrue(info.isFacingRight(right))
-            assertFalse(info.isFacingRight(left))
-            assertEquals(left, info.applyFacing(right, false))
-            assertEquals(right, info.applyFacing(left, true))
-            assertFalse(shouldFlipEnemySprite(right))
-            assertTrue(shouldFlipEnemySprite(left))
+            val mount = requireNotNull(enemyPlacementProfile(id)?.movement?.orientation)
+            val imported = RomParser.EnemyEntry(id, 128, 128, 0x2468, 0, extra2 = 0xB0A3)
+            assertEquals("Left wall", mount.choices[mount.indexOf(imported)])
+            assertEquals(imported, mount.apply(imported, 1))
+            assertEquals(imported, WallSpitter.withStyle(imported, 1))
+            assertEquals(imported.copy(extra2 = 0xB003), mount.apply(imported, 0))
+            assertEquals(imported.copy(extra2 = 0xB0A0), WallSpitter.withStyle(imported, 0))
         }
     }
 

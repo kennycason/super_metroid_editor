@@ -42,10 +42,16 @@ class AsmEnemySourceTest {
         }
         SourceEnemyPopulation("original", listOf(actor, actor.copy(x = 80)), 7).bytes().copyInto(rom, 0x108800)
         SourceEnemyGraphics("original", listOf(RomParser.EnemyGfxEntry(actor.id, 1))).bytes().copyInto(rom, 0x1A0800)
-        for (id in listOf(actor.id, 0xD17F, 0xD1BF, 0xD1FF, 0xD23F, 0xD73F, 0xD47F, 0xD6FF)) {
+        for (id in listOf(actor.id, 0xD17F, 0xD1BF, 0xD1FF, 0xD23F, 0xD73F, 0xD47F, 0xD6FF, 0xF213, 0xD4BF, 0xD2FF, 0xE07F)) {
             val pc = 0x100000 + (id and 0x7FFF)
             word(pc, if (id == 0xD73F) 0 else 32); word(pc + 4, 100)
             rom[pc + 12] = 0xA2.toByte(); word(pc + 54, id); rom[pc + 56] = 0xAD.toByte()
+        }
+        for (id in listOf(0xEABF, 0xEB3F, 0xEBBF)) for (part in 0..1) {
+            val pc = 0x100000 + ((id + part * 0x40) and 0x7FFF)
+            word(pc, if (part == 0) 32 else 16); word(pc + 4, 60)
+            rom[pc + 12] = 0xA8.toByte(); word(pc + 0x12, if (part == 0) 0xF188 else 0xF214)
+            word(pc + 54, id); rom[pc + 56] = 0xAD.toByte()
         }
         val parser = RomParser(rom)
         val project = SmEditProject(File(directory, "base.sfc").apply { writeBytes(rom) }.path)
@@ -125,6 +131,99 @@ class AsmEnemySourceTest {
         assertEquals(4, editor.workingEnemyGraphics.size, "Do not prune transfer-only or shared owners")
     }
 
+    @Test fun `source-owned Dragon edits keep both records together and use one graphics entry`() = runBlocking<Unit> {
+        val f = fixture()
+        val editor = f.editor()
+        editor.addEnemy(0xD4BF, 128, 144)
+        val placed = f.bridge.enemies.sourceText()
+        val pair = editor.enemyPlacementsNear(128, 144).single()
+        editor.editEnemyPlacement(pair, pair.enemy.copy(y = 152))
+        val moved = f.bridge.enemies.sourceText()
+        val room = f.project.rooms.getValue("91F8")
+        val states = AsmEnemySource(moved).resources(room)
+        val stateId = assertNotNull(editor.currentPlmStateId())
+        val state = states.getValue(stateId)
+        assertEquals(listOf(RomParser.EnemyEntry(0xD4BF, 128, 152, 0, 0x2000),
+            RomParser.EnemyEntry(0xD4BF, 128, 152, 2, 0x2400, extra2 = 1)), state.population.entries.takeLast(2))
+        assertEquals(1, state.graphics.entries.count { it.speciesId == 0xD4BF })
+        assertTrue(states.filterKeys { it != stateId }.values.all { s -> s.population.entries.none { it.id == 0xD4BF } })
+        editor.editEnemyPlacement(editor.enemyPlacementsNear(128, 152).single(), null)
+        assertTrue(editor.workingEnemies.none { it.id == 0xD4BF })
+        assertTrue(editor.undo()); assertEquals(moved, f.bridge.enemies.sourceText())
+        assertTrue(editor.undo()); assertEquals(placed, f.bridge.enemies.sourceText())
+    }
+
+    @Test fun `source-owned Geruta edits synchronize flames and undo the whole pair`() = runBlocking<Unit> {
+        val f = fixture()
+        val editor = f.editor()
+        editor.addEnemy(0xD2FF, 128, 64)
+        val placed = f.bridge.enemies.sourceText()
+        val pair = editor.enemyPlacementsNear(128, 64).single()
+        editor.editEnemyPlacement(pair, pair.enemy.copy(y = 80, properties = 0x2800))
+        val moved = f.bridge.enemies.sourceText()
+        val room = f.project.rooms.getValue("91F8")
+        val states = AsmEnemySource(moved).resources(room)
+        val stateId = assertNotNull(editor.currentPlmStateId())
+        val state = states.getValue(stateId)
+        assertEquals(listOf(RomParser.EnemyEntry(0xD2FF, 128, 80, 0, 0x2800),
+            RomParser.EnemyEntry(0xD2FF, 128, 80, 5, 0x2C00, extra2 = 0x8000)), state.population.entries.takeLast(2))
+        assertEquals(1, state.graphics.entries.count { it.speciesId == 0xD2FF })
+        assertTrue(states.filterKeys { it != stateId }.values.all { s -> s.population.entries.none { it.id == 0xD2FF } })
+        editor.editEnemyPlacement(editor.enemyPlacementsNear(128, 80).single(), null)
+        assertTrue(editor.workingEnemies.none { it.id == 0xD2FF })
+        assertTrue(editor.undo()); assertEquals(moved, f.bridge.enemies.sourceText())
+        assertTrue(editor.undo()); assertEquals(placed, f.bridge.enemies.sourceText())
+    }
+
+    @Test fun `source-owned Hibashi edits synchronize the damage hitbox and preserve one graphics entry`() = runBlocking<Unit> {
+        val f = fixture()
+        val editor = f.editor()
+        editor.addEnemy(0xE07F, 128, 176)
+        val placed = f.bridge.enemies.sourceText()
+        val pair = editor.enemyPlacementsNear(128, 176).single()
+        editor.editEnemyPlacement(pair, pair.enemy.copy(y = 192, extra2 = 32))
+        val moved = f.bridge.enemies.sourceText()
+        val room = f.project.rooms.getValue("91F8")
+        val stateId = assertNotNull(editor.currentPlmStateId())
+        val states = AsmEnemySource(moved).resources(room)
+        val state = states.getValue(stateId)
+        assertEquals(listOf(RomParser.EnemyEntry(0xE07F, 128, 192, 0, 0x2500, extra2 = 32),
+            RomParser.EnemyEntry(0xE07F, 128, 192, 0, 0x2100, extra3 = 1)), state.population.entries.takeLast(2))
+        assertEquals(1, state.graphics.entries.count { it.speciesId == 0xE07F })
+        assertTrue(states.filterKeys { it != stateId }.values.all { s -> s.population.entries.none { it.id == 0xE07F } })
+        editor.editEnemyPlacement(editor.enemyPlacementsNear(128, 192).single(), null)
+        assertTrue(editor.workingEnemies.none { it.id == 0xE07F })
+        assertTrue(editor.undo()); assertEquals(moved, f.bridge.enemies.sourceText())
+        assertTrue(editor.undo()); assertEquals(placed, f.bridge.enemies.sourceText())
+    }
+
+    @Test fun `source-owned Kihunter edits keep the matching wing species and one graphics transfer per color`() = runBlocking<Unit> {
+        val f = fixture()
+        val editor = f.editor()
+        for ((color, id) in listOf(0xEABF, 0xEB3F, 0xEBBF).withIndex()) {
+            val x = 128 + color * 64
+            editor.addEnemy(id, x, 80)
+            val placed = f.bridge.enemies.sourceText()
+            assertTrue(editor.workingEnemies.any { it.id == id }, editor.statusMessage)
+            val pair = editor.enemyPlacementsNear(x, 80).single()
+            editor.editEnemyPlacement(pair, pair.enemy.copy(y = 96, extra2 = 0xFFFF))
+            val moved = f.bridge.enemies.sourceText()
+            val room = f.project.rooms.getValue("91F8")
+            val stateId = assertNotNull(editor.currentPlmStateId())
+            val states = AsmEnemySource(moved).resources(room)
+            val state = states.getValue(stateId)
+            assertEquals(listOf(RomParser.EnemyEntry(id, x, 96, 0, 0x2800, extra2 = 0xFFFF),
+                RomParser.EnemyEntry(id + 0x40, x, 96, 0, 0x2C00, extra2 = 0x20)), state.population.entries.takeLast(2))
+            assertEquals(1, state.graphics.entries.count { it.speciesId == id })
+            assertTrue(state.graphics.entries.none { it.speciesId == id + 0x40 })
+            assertTrue(states.filterKeys { it != stateId }.values.all { s -> s.population.entries.none { it.id == id } })
+            editor.editEnemyPlacement(editor.enemyPlacementsNear(x, 96).single(), null)
+            assertTrue(editor.workingEnemies.none { it.id == id || it.id == id + 0x40 })
+            assertTrue(editor.undo()); assertEquals(moved, f.bridge.enemies.sourceText())
+            assertTrue(editor.undo()); assertEquals(placed, f.bridge.enemies.sourceText())
+        }
+    }
+
     @Test fun `invalid draft retains last valid preview stays saveable and blocks stale GUI overwrite`() = runBlocking<Unit> {
         val f = fixture(); val editor = f.editor()
         assertTrue(editor.ensureEnemySource("Test"))
@@ -143,14 +242,28 @@ class AsmEnemySourceTest {
         val f = fixture(); val editor = f.editor()
         editor.addEnemy(0xD47F, 64, 72)
         editor.addEnemy(0xD6FF, 112, 80)
+        val beforeSwarm = f.bridge.enemies.sourceText()
+        editor.addEnemy(0xF213, 200, 120)
+        val originalSwarm = f.bridge.enemies.sourceText()
+        assertTrue(editor.undo()); assertEquals(beforeSwarm, f.bridge.enemies.sourceText())
+        assertTrue(editor.redo()); assertEquals(originalSwarm, f.bridge.enemies.sourceText())
+        val swarm = editor.enemyPlacementsNear(200, 120).single()
+        editor.editEnemyPlacement(swarm, swarm.enemy.copy(x = 184, extra3 = 0x2020))
+        val movedSwarm = f.bridge.enemies.sourceText()
+        editor.editEnemyPlacement(editor.enemyPlacementsNear(184, 120).single(), null)
+        assertEquals(4, editor.workingEnemies.size)
+        assertTrue(editor.undo()); assertEquals(movedSwarm, f.bridge.enemies.sourceText())
         val room = f.project.rooms.getValue("91F8")
         val inputs = mapOf(room.roomId to AsmEnemySource(f.bridge.enemies.sourceText()).resources(room))
         val stateId = requireNotNull(editor.currentPlmStateId())
         val expected = listOf(
             RomParser.EnemyEntry(0xD47F, 64, 72, 0, 0x2000, extra2 = 16),
             RomParser.EnemyEntry(0xD6FF, 112, 80, 0, 0x2000, extra2 = 16, extra3 = 0x0210),
-        )
-        assertEquals(expected, inputs.getValue(room.roomId).getValue(stateId).population.entries.takeLast(2))
+        ) + List(5) { i -> RomParser.EnemyEntry(0xF213, 184, 120, 0, 0x6800, extra3 = if (i == 0) 0x2020 else 0x2000) }
+        val selected = inputs.getValue(room.roomId).getValue(stateId)
+        assertEquals(expected, selected.population.entries.drop(2))
+        assertEquals(1, selected.graphics.entries.count { it.speciesId == 0xF213 })
+        assertTrue(inputs.getValue(room.roomId).filterKeys { it != stateId }.values.all { it.population.entries.none { e -> e.id == 0xF213 } })
         val parser = f.bridge.catalog.parser
         val planned = requireNotNull(RomExporter(f.project, parser, {}, {}, sourceEnemies = inputs).build())
         val materialized = AsmSourceRoomMaterializer().materialize(f.project, planned.writeReport, planned.resultRom, sourceEnemies = inputs)

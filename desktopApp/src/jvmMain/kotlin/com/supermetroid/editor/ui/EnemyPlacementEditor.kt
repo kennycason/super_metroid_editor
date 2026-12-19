@@ -43,48 +43,92 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.supermetroid.editor.rom.EnemyGraphicsSlots
+import com.supermetroid.editor.rom.MotherBrainSpritemap
 import com.supermetroid.editor.rom.RomParser
 import com.supermetroid.editor.rom.RomParser.EnemyEntry
 
 @Composable
 internal fun EnemyPlacementEditor(
-    enemy: EnemyEntry, name: String, parser: RomParser, editor: EditorState, onSave: (EnemyEntry) -> Unit, onCancel: () -> Unit,
-    onPatrolPreview: (EnemyEntry?) -> Unit,
+    placement: EnemyPlacementRow, name: String, parser: RomParser, editor: EditorState, onSave: (EnemyEntry) -> Unit, onCancel: () -> Unit,
+    onPlacementGuide: (EnemyPlacementGuide?) -> Unit,
 ) {
+    val enemy = placement.enemy
     var draft by remember(enemy) { mutableStateOf(enemy) }
-    val profile = enemyPlacementProfile(enemy.id)
+    val individualGamet = enemy.id == EnemyFormation.GAMET.id && placement.formation == null
+    val profile = enemyPlacementProfile(enemy.id).takeUnless {
+        individualGamet || placement.individualDragonPart || placement.individualGerutaPart || placement.individualHibashiPart || placement.individualKihunterPart
+    }
     val roomWidth = editor.workingBlocksWide * 16
+    val roomHeight = editor.workingBlocksTall * 16
     var patrol by remember(enemy, roomWidth) {
         mutableStateOf(if (profile?.movement == EnemyMovement.BOUNDED_PATROL) GripperPatrol.of(enemy, roomWidth) else null)
     }
     var advanced by remember(enemy) { mutableStateOf(profile == null) }
     val invalid = remember(enemy) { mutableStateMapOf<Any, Unit>() }
     val font = LocalEditorTheme.current.fontSize.value
-    if (profile?.movement == EnemyMovement.BOUNDED_PATROL) {
-        val publish by rememberUpdatedState(onPatrolPreview)
-        DisposableEffect(draft) {
-            publish(draft)
+    val preview = remember(profile, draft, parser, roomHeight) { profile?.placementGuide(draft, parser, roomHeight) }
+    if (preview != null) {
+        val publish by rememberUpdatedState(onPlacementGuide)
+        DisposableEffect(preview) {
+            publish(preview)
             onDispose { publish(null) }
         }
     }
     CompositionLocalProvider(LocalInvalidNumberInputs provides invalid) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                EnemyPlacementThumbnail(draft, name)
+                EnemyPlacementThumbnail(draft, name, individualDragonPart = placement.individualDragonPart,
+                    individualKihunterPart = placement.individualKihunterPart)
                 Column {
                     Text(name, fontSize = font.body, fontWeight = FontWeight.Bold)
                     Text("ID " + hexWord(enemy.id), fontSize = font.statusBar, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            EditableNumberRow("X:", draft.x, 0..65535, live = true, labelWidth = tilePropertiesLabelWidth()) { x ->
+            val xLabel = if (profile?.movement == EnemyMovement.FIREFLEA && FirefleaFlight.movement(draft) == 1) "Center X" else "X:"
+            EditableNumberRow(xLabel, draft.x, 0..65535, live = true, labelWidth = tilePropertiesLabelWidth()) { x ->
                 val moved = draft.copy(x = x)
                 draft = patrol?.apply(moved, roomWidth) ?: moved
             }
-            EditableNumberRow("Y:", draft.y, 0..65535, live = true, labelWidth = tilePropertiesLabelWidth()) { draft = draft.copy(y = it) }
+            val yLabel = when {
+                profile?.movement == EnemyMovement.FIREFLEA -> "Center Y"
+                placement.formation == EnemyFormation.DRAGON || profile?.movement == EnemyMovement.RIDEABLE_PLATFORM -> "Resting Y"
+                profile?.movement == EnemyMovement.BOULDER && BoulderMotion.of(draft) != BoulderMotion.ROLL -> "Bounce Y"
+                profile?.movement == EnemyMovement.HIBASHI -> "Base Y"
+                else -> "Y:"
+            }
+            EditableNumberRow(yLabel, draft.y, 0..65535,
+                live = true, labelWidth = tilePropertiesLabelWidth()) { draft = draft.copy(y = it) }
 
+            if (individualGamet) {
+                Text("Individual Gamet record. The swarm preset places a leader and four matching followers.",
+                    fontSize = font.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (placement.individualDragonPart) {
+                val role = if (draft.extra2 == 0) "body" else "wings"
+                Text("Individual Dragon $role record. The body moves the next enemy slot as its wings. The picker places both together.",
+                    fontSize = font.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (placement.individualGerutaPart) {
+                val role = if (EnemyFormation.GERUTA.validLeader(draft)) "body" else "flame"
+                Text("Individual Geruta $role record. Flames follow the preceding enemy slot. The picker places both together.",
+                    fontSize = font.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (placement.individualHibashiPart) {
+                val role = if (draft.extra3 == 0) "flame" else "hitbox"
+                Text("Individual Hibashi $role record. The flame moves the next enemy slot as its damage hitbox. The picker places both together.",
+                    fontSize = font.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (placement.individualKihunterPart) {
+                Text("Individual Kihunter record. Wings follow the preceding enemy. The picker places a matching body and wings together.",
+                    fontSize = font.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             if (profile != null) {
                 Text(profile.description, fontSize = font.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 EnemyMovementFields(profile, draft, parser) { draft = it }
+                if (preview is RinkaLaunchSites) {
+                    val arena = editor.workingEnemies.firstOrNull()?.id == MotherBrainSpritemap.BODY_SPECIES_ID
+                    RinkaFields(draft, enemy.extra2, preview, arena, roomWidth, roomHeight) { draft = it }
+                }
                 if (profile.movement == EnemyMovement.BOUNDED_PATROL) {
                     GripperPatrolFields(draft, patrol, select = { choice ->
                         patrol = choice
@@ -126,7 +170,8 @@ internal fun EnemyPlacementEditor(
                 RawWord("Parameter 2", draft.extra3) { patrol = null; draft = draft.copy(extra3 = it) }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                Surface(onClick = { onSave(draft) }, enabled = invalid.isEmpty(), shape = MaterialTheme.shapes.small,
+                Surface(onClick = { onSave(draft) }, enabled = invalid.isEmpty() && placement.formation?.validLeader(draft) != false,
+                    shape = MaterialTheme.shapes.small,
                     color = MaterialTheme.colorScheme.primaryContainer) {
                     Text("Save", fontSize = font.detail, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
                 }
@@ -146,8 +191,9 @@ internal fun rememberEnemyGraphicsSlots(editor: EditorState?, roomId: Int): Enem
     }
 
 @Composable
-internal fun EnemyPlacementThumbnail(entry: EnemyEntry, name: String, blocked: Boolean = false) {
-    val image = EnemySpriteCache.getPreview(entry)?.image
+internal fun EnemyPlacementThumbnail(entry: EnemyEntry, name: String, blocked: Boolean = false, individualDragonPart: Boolean = false,
+    individualKihunterPart: Boolean = false) {
+    val image = EnemySpriteCache.getPreview(entry, individualDragonPart, individualKihunterPart)?.image
     val error = MaterialTheme.colorScheme.error
     val frame = if (blocked) Modifier.drawWithContent {
         drawContent()
@@ -171,6 +217,126 @@ internal fun EnemyPlacementThumbnail(entry: EnemyEntry, name: String, blocked: B
 
 @Composable
 private fun EnemyMovementFields(profile: EnemyPlacementProfile, entry: EnemyEntry, parser: RomParser, update: (EnemyEntry) -> Unit) {
+    if (profile.movement == EnemyMovement.FIREFLEA) {
+        PlacementChoice("Movement", FirefleaFlight.movement(entry), FirefleaFlight.movements) { update(FirefleaFlight.withMovement(entry, it)) }
+        val circular = FirefleaFlight.movement(entry) == 1
+        PlacementChoice(if (circular) "Orbit direction" else "Initial travel", FirefleaFlight.direction(entry), FirefleaFlight.directions(entry)) {
+            update(FirefleaFlight.withDirection(entry, it))
+        }
+        val radii = remember(parser) { FirefleaFlight.radii(parser).mapValues { "${it.value} px" } }
+        PlacementChoice("Travel radius", entry.extra3 ushr 8, radii, customPlacementValue(entry.extra3 ushr 8)) {
+            update(entry.copy(extra3 = (it shl 8) or (entry.extra3 and 0xFF)))
+        }
+        val speeds = remember(parser, entry.extra2) { FirefleaFlight.speedPresets.associateWith { FirefleaFlight.speedLabel(entry, parser, it) } }
+        PlacementChoice(if (circular) "Orbit pace" else "Vertical speed", entry.extra3 and 0xFF, speeds,
+            FirefleaFlight.speedLabel(entry, parser, entry.extra3 and 0xFF)) {
+            update(entry.copy(extra3 = (entry.extra3 and 0xFF00) or it))
+        }
+        if (circular) PlacementChoice("Starting point", entry.extra2 ushr 8, FirefleaFlight.startingPoints, customPlacementValue(entry.extra2 ushr 8)) {
+            update(entry.copy(extra2 = (it shl 8) or (entry.extra2 and 0xFF)))
+        }
+        Text(if (circular) "X and Y set the orbit center. The path and arrow show its flight and starting direction."
+            else "Y sets the middle of its vertical path. It can move a little past each end before turning.",
+            fontSize = LocalEditorTheme.current.fontSize.value.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    if (profile.movement == EnemyMovement.FACE_BLOCK) {
+        if (entry.extra2 in 0..0x7FFF) {
+            EditableNumberRow("Trigger range", entry.extra2, 0..0x7FFF, suffix = "px", live = true, labelWidth = tilePropertiesLabelWidth()) {
+                update(entry.copy(extra2 = it))
+            }
+        } else PlacementChoice("Trigger range", entry.extra2, mapOf(0 to "Decorative", 64 to "64 px"), customPlacementValue(entry.extra2)) {
+            update(entry.copy(extra2 = it))
+        }
+        PlacementChoice("Activation side", FaceBlockTrigger.side(entry), FaceBlockTrigger.sides) { update(FaceBlockTrigger.withSide(entry, it)) }
+        Text("0 keeps the face forward. Otherwise it turns once when Samus enters the shaded area, after collecting Morph Ball.",
+            fontSize = LocalEditorTheme.current.fontSize.value.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    if (profile.movement == EnemyMovement.KIHUNTER) {
+        PlacementChoice("Starting form", KihunterPlacement.form(entry), KihunterPlacement.forms) {
+            update(KihunterPlacement.withForm(entry, it))
+        }
+        Text(if (KihunterPlacement.form(entry) == 0) "The shaded area shows where Samus triggers a swoop from this position. It moves with the Kihunter."
+            else "Place above solid ground so it can land and hop. The wing slot stays reserved in both forms.",
+            fontSize = LocalEditorTheme.current.fontSize.value.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    if (profile.movement == EnemyMovement.YARD) {
+        PlacementChoice("Starting path", entry.initParam, YardCrawl.paths, customPlacementValue(entry.initParam)) {
+            update(entry.copy(initParam = it))
+        }
+    }
+    if (profile.movement == EnemyMovement.HIBASHI) {
+        val pause = enemyCountdownSteps(entry.extra2)
+        EditableNumberRow("Burst pause", pause, 1..32769, suffix = "frames", live = true, labelWidth = tilePropertiesLabelWidth()) {
+            if (it != pause) update(entry.copy(extra2 = it - 1))
+        }
+        Text("The orange area shows the damage reach across a full burst.",
+            fontSize = LocalEditorTheme.current.fontSize.value.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (!EnemyFormation.HIBASHI.validLeader(entry)) Text("Parameter 2 selects a hitbox. Set it to zero for the flame.",
+            fontSize = LocalEditorTheme.current.fontSize.value.detail, color = MaterialTheme.colorScheme.error)
+    }
+    if (profile.movement == EnemyMovement.KAGO) {
+        val hits = enemyCountdownSteps(entry.extra2)
+        EditableNumberRow("Hits to break", hits, 1..32769, suffix = "hits", live = true, labelWidth = tilePropertiesLabelWidth()) {
+            if (it != hits) update(entry.copy(extra2 = it - 1))
+        }
+    }
+    if (profile.movement == EnemyMovement.BOULDER) BoulderFields(entry, update)
+    if (profile.movement == EnemyMovement.RIDEABLE_PLATFORM) {
+        PlacementChoice("Initial travel", entry.extra2, RideablePlatform.directions, customPlacementValue(entry.extra2)) {
+            update(entry.copy(extra2 = it))
+        }
+        val vertical = entry.extra3 ushr 8
+        val speeds = remember(parser) { RideablePlatform.verticalPresets.associateWith { RideablePlatform.verticalSpeedLabel(parser, it) } }
+        PlacementChoice("Vertical speed", vertical, speeds, RideablePlatform.verticalSpeedLabel(parser, vertical)) {
+            update(entry.copy(extra3 = (it shl 8) or (entry.extra3 and 0xFF)))
+        }
+        Text("Maximum speed while sinking under Samus and rising back after she steps off.",
+            fontSize = LocalEditorTheme.current.fontSize.value.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (entry.extra2 !in RideablePlatform.directions) Text("Choose Left or Right to use a native movement direction.",
+            fontSize = LocalEditorTheme.current.fontSize.value.detail, color = MaterialTheme.colorScheme.error)
+    }
+    if (profile.movement == EnemyMovement.HOMING) {
+        val activity = EnemyPlacementFlag.ACTIVITY
+        PlacementChoice(activity.label, activity.indexOf(entry), activity.choices) { update(activity.apply(entry, it)) }
+        if (entry.id == 0xDD7F) {
+            EditableNumberRow("Freeze threshold", entry.extra3, 0..65535, suffix = "ice damage", live = true,
+                labelWidth = tilePropertiesLabelWidth()) { update(entry.copy(extra3 = it)) }
+            Text("Ice damage needed for the first freeze. Zero freezes on the first ice hit.",
+                fontSize = LocalEditorTheme.current.fontSize.value.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+    if (profile.movement == EnemyMovement.WORK_ROBOT || profile.movement == EnemyMovement.DEACTIVATED_ROBOT) {
+        WorkRobotFields(entry, profile.movement == EnemyMovement.WORK_ROBOT, update)
+    }
+    if (profile.movement == EnemyMovement.ATOMIC) {
+        PlacementChoice("Spin animation", entry.extra2, AtomicSpin.choices, customPlacementValue(entry.extra2)) {
+            update(entry.copy(extra2 = it))
+        }
+    }
+    if (profile.movement == EnemyMovement.GERUTA && !EnemyFormation.GERUTA.validLeader(entry)) {
+        Text("Parameter 1 selects flames. Use a value below $8000 for the body.",
+            fontSize = LocalEditorTheme.current.fontSize.value.detail, color = MaterialTheme.colorScheme.error)
+    }
+    if (profile.movement == EnemyMovement.DRAGON) {
+        if (!EnemyFormation.DRAGON.validLeader(entry)) {
+            Text("Set Parameter 1 to zero for the body. The wings have their own record.",
+                fontSize = LocalEditorTheme.current.fontSize.value.detail, color = MaterialTheme.colorScheme.error)
+        } else dragonFireballOffset(parser)?.let { offset ->
+            EditableNumberRow("Fireball Y", entry.y - offset, -offset..(65535 - offset), suffix = "px", live = true,
+                labelWidth = tilePropertiesLabelWidth()) { update(entry.copy(y = it + offset)) }
+        }
+    }
+    if (profile.movement == EnemyMovement.MULTIVIOLA) {
+        val angle = entry.extra2 and 0xFF
+        PlacementChoice("Starting direction", angle, MultiviolaFlight.directions, MultiviolaFlight.directionLabel(angle)) {
+            update(entry.copy(extra2 = (entry.extra2 and 0xFF00) or it))
+        }
+        val speed = entry.extra3 and 0xFF
+        val choices = remember(parser, angle) { (0..8).associateWith { MultiviolaFlight.speedLabel(parser, angle, it) } }
+        PlacementChoice("Flight speed", speed, choices, MultiviolaFlight.speedLabel(parser, angle, speed)) {
+            update(entry.copy(extra3 = (entry.extra3 and 0xFF00) or it))
+        }
+    }
     if (profile.movement == EnemyMovement.CRAWLER) {
         val surface = CrawlerSurface.of(entry)
         PlacementChoice("Starting surface", surface.pose, CrawlerSurface.entries.associate { it.pose to it.title }) { pose ->
@@ -188,6 +354,17 @@ private fun EnemyMovementFields(profile: EnemyPlacementProfile, entry: EnemyEntr
     profile.movement.orientation?.let { side ->
         PlacementChoice(side.label, side.indexOf(entry), side.choices) { update(side.apply(entry, it)) }
     }
+    profile.movement.piratePatrol?.let { patrol ->
+        PiratePatrolFields(patrol, profile.parameter2, entry, update)
+    }
+    if (profile.movement == EnemyMovement.GAMET) {
+        val range = GametSwarm.triggerRange(entry)
+        EditableNumberRow("Trigger range", range, 1..255, suffix = "px", live = true, labelWidth = tilePropertiesLabelWidth()) {
+            update(GametSwarm.withRange(entry, it))
+        }
+        if (range == 0) Text("The swarm leader needs a trigger range of 1–255 px.",
+            fontSize = LocalEditorTheme.current.fontSize.value.detail, color = MaterialTheme.colorScheme.error)
+    }
     profile.movement.speed?.let { speed ->
         val index = speed.indexOf(entry)
         val presets = remember(profile, parser) {
@@ -198,10 +375,78 @@ private fun EnemyMovementFields(profile: EnemyPlacementProfile, entry: EnemyEntr
             update(speed.apply(entry, it))
         }
     }
+    val patrol = profile.movement.patrolRadius
+    if (patrol != null && patrol.speed.indexOf(entry) != 0) {
+        val direction = entry.extra2 and 0xFF
+        PlacementChoice("Initial travel", direction, mapOf(0 to "Left", 1 to "Right"), customPlacementValue(direction)) {
+            update(entry.copy(extra2 = (entry.extra2 and 0xFF00) or it))
+        }
+        val radius = patrol.indexOf(entry)
+        val radii = remember(parser, patrol) { patrol.radii(parser).mapValues { "${it.value} px" } }
+        PlacementChoice("Patrol radius", radius, radii, customPlacementValue(radius)) {
+            update(patrol.apply(entry, it))
+        }
+    }
+    if (profile.movement == EnemyMovement.OWTCH) {
+        val time = entry.extra2 ushr 8
+        val times = remember(parser) { owtchBurrowTimes(parser).mapValues { "${it.value} frames" } }
+        PlacementChoice("Time underground", time, times, customPlacementValue(time)) {
+            update(entry.copy(extra2 = (it shl 8) or (entry.extra2 and 0xFF)))
+        }
+    }
+    if (profile.movement == EnemyMovement.BULL) BullFields(entry, parser, update)
+    if (profile.movement == EnemyMovement.CHOOT) {
+        val pattern = entry.extra2 ushr 8
+        PlacementChoice("Glide pattern", pattern, ChootGlide.patterns, customPlacementValue(pattern)) {
+            update(ChootGlide.withPattern(entry, it, parser))
+        }
+        val cycles = entry.extra2 and 0xFF
+        val heights = remember(parser, pattern) { ChootGlide.heightChoices(parser, pattern).mapValues { "${it.value} px" } }
+        PlacementChoice("Glide height", cycles, heights, if (cycles == 0) "Choose a height" else customPlacementValue(cycles)) {
+            update(entry.copy(extra2 = (entry.extra2 and 0xFF00) or it))
+        }
+        EditableNumberRow("Jump delay", enemyDelayFrames(entry.extra3), 0..0x8000, suffix = "frames", live = true,
+            labelWidth = tilePropertiesLabelWidth()) { update(entry.copy(extra3 = it)) }
+    }
+    if (profile.movement == EnemyMovement.SBUG) SbugFields(entry, update)
+    if (profile.movement == EnemyMovement.SPARK) SparkFields(entry, profile.parameter2, update)
     if (profile.movement == EnemyMovement.SKULTERA) {
         val path = SkulteraPath.choice(entry.extra3)
         PlacementChoice("Swim path", path, SkulteraPath.choices, SkulteraPath.display(entry.extra3)) {
             if (it != path) update(entry.copy(extra3 = it))
+        }
+    }
+    if (profile.movement == EnemyMovement.WALL_SPITTER) WallSpitterFields(entry, parser, update)
+    profile.movement.horizontalTrigger?.let { trigger ->
+        for (flag in trigger.flags) {
+            PlacementChoice(flag.label, flag.indexOf(entry), flag.choices) { update(flag.apply(entry, it)) }
+        }
+        trigger.range(parser)?.let { range ->
+            val hint = when {
+                range == 0 -> "${trigger.title} disabled in this ROM."
+                trigger == HorizontalAttackTrigger.LUNGE -> "When choosing its next move, it lunges if Samus is less than $range px away horizontally."
+                trigger == HorizontalAttackTrigger.GERUTA_SWOOP -> "Can start a swoop when Samus is less than $range px away horizontally, at any height."
+                else -> "Samus triggers the ${trigger.title.lowercase()} from less than $range px to either side, at any height."
+            }
+            Text(hint, fontSize = LocalEditorTheme.current.fontSize.value.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+    if (profile.movement.isPipeFlyer) {
+        for (setting in listOf(EnemyPlacementFlag.ENTRY, EnemyPlacementFlag.DEFEAT)) {
+            PlacementChoice(setting.label, setting.indexOf(entry), setting.choices) { update(setting.apply(entry, it)) }
+        }
+        Text("The shaded area shows where Samus triggers a launch.", fontSize = LocalEditorTheme.current.fontSize.value.detail,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (profile.movement == EnemyMovement.ZEB && (entry.extra2 != 0) != (profile.parameter1 != 0)) {
+            TextButton(onClick = { update(entry.copy(extra2 = profile.parameter1)) }, contentPadding = PaddingValues(0.dp)) {
+                Text("Use ${RomParser.enemyName(entry.id)} animation", fontSize = LocalEditorTheme.current.fontSize.value.detail)
+            }
+        }
+    }
+    if (profile.movement == EnemyMovement.YAPPING_MAW) {
+        EnemyTriggerRangeField("Lunge range", entry.extra2, profile.parameter1) { update(entry.copy(extra2 = it)) }
+        if (entry.extra2 <= 32) {
+            Text("Choose a range above 32 px to enable lunges.", fontSize = LocalEditorTheme.current.fontSize.value.detail)
         }
     }
     if (profile.movement == EnemyMovement.BOYON || profile.movement == EnemyMovement.PUYO) {
@@ -211,18 +456,221 @@ private fun EnemyMovementFields(profile: EnemyPlacementProfile, entry: EnemyEntr
                 update(entry.copy(extra2 = it))
             }
         } else {
-            EditableNumberRow("Hop pause", puyoPauseFrames(entry.extra2), 0..0x8000, suffix = "frames", live = true,
+            EditableNumberRow("Hop pause", enemyDelayFrames(entry.extra2), 0..0x8000, suffix = "frames", live = true,
                 labelWidth = tilePropertiesLabelWidth()) { update(entry.copy(extra2 = it)) }
         }
         val label = if (boyon) "Trigger range" else "Long hop range"
-        if (entry.extra3 in horizontalTriggerRange) {
-            EditableNumberRow(label, entry.extra3, horizontalTriggerRange, suffix = "px", live = true,
-                labelWidth = tilePropertiesLabelWidth()) { update(entry.copy(extra3 = it)) }
-        } else {
-            // Imported high words wrap the game's signed comparison and have no simple radius.
-            PlacementChoice(label, entry.extra3, mapOf(profile.parameter2 to "${profile.parameter2} px"),
-                customPlacementValue(entry.extra3)) { update(entry.copy(extra3 = it)) }
+        EnemyTriggerRangeField(label, entry.extra3, profile.parameter2) { update(entry.copy(extra3 = it)) }
+    }
+}
+
+@Composable
+private fun WorkRobotFields(entry: EnemyEntry, active: Boolean, update: (EnemyEntry) -> Unit) {
+    val pose = WorkRobotPose.indexOf(entry.extra2)
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(Modifier.weight(1f)) {
+            PlacementChoice(if (active) "Inactive pose" else "Pose", pose, WorkRobotPose.choices, WorkRobotPose.display(entry.extra2)) {
+                if (it != pose) update(entry.copy(extra2 = it))
+            }
         }
+        if (active) EnemyPlacementThumbnail(entry.copy(id = 0xE93F), "Inactive robot")
+    }
+    if (pose == 3) Text("This value reads past the native pose table. Choose Neutral, Lean left or Lean right.",
+        fontSize = LocalEditorTheme.current.fontSize.value.detail, color = MaterialTheme.colorScheme.error)
+}
+
+@Composable
+private fun BoulderFields(entry: EnemyEntry, update: (EnemyEntry) -> Unit) {
+    val motion = BoulderMotion.of(entry)
+    val height = entry.extra3 ushr 8
+    var lastHeight by remember(entry.id) { mutableStateOf<Int?>(null) }
+    PlacementChoice("Movement", motion.ordinal, BoulderMotion.entries.associate { it.ordinal to it.label }) { choice ->
+        if (height > 0) lastHeight = height
+        // The Blue Brinstar preset drops 160 px. Keep a new drop inside the room when there is less headroom.
+        update(BoulderMotion.entries[choice].apply(entry, lastHeight ?: entry.y.coerceIn(1, 160)))
+    }
+    if (motion != BoulderMotion.SHATTER) {
+        val left = entry.extra2 ushr 8 != 0
+        PlacementChoice("Travel direction", if (left) 1 else 0, mapOf(0 to "Right", 1 to "Left")) { side ->
+            if ((side == 1) != left) update(entry.copy(extra2 = (side shl 8) or (entry.extra2 and 0xFF)))
+        }
+    } else {
+        Text("Bounces left, then breaks when it hits the ground.", fontSize = LocalEditorTheme.current.fontSize.value.detail)
+    }
+    if (motion != BoulderMotion.ROLL) {
+        EditableNumberRow("Drop height", height, 1..255, suffix = "px", live = true, labelWidth = tilePropertiesLabelWidth()) {
+            update(entry.copy(extra3 = (it shl 8) or (entry.extra3 and 0xFF)))
+        }
+    }
+    val width = entry.extra3 and 0xFF
+    val depth = entry.initParam and 0xFF
+    EditableNumberRow("Trigger width", width, 0..255, suffix = "px", live = true, labelWidth = tilePropertiesLabelWidth()) {
+        update(entry.copy(extra3 = (entry.extra3 and 0xFF00) or it))
+    }
+    EditableNumberRow("Trigger height", depth, 0..255, suffix = "px", live = true, labelWidth = tilePropertiesLabelWidth()) {
+        update(entry.copy(initParam = (entry.initParam and 0xFF00) or it))
+    }
+    if (width == 0 || depth == 0) Text("The trigger needs both a width and a height to activate.",
+        fontSize = LocalEditorTheme.current.fontSize.value.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+@Composable
+private fun BullFields(entry: EnemyEntry, parser: RomParser, update: (EnemyEntry) -> Unit) {
+    val speeds = remember(parser) { BullCharge.speeds(parser) }
+    val paces = remember(parser) { BullCharge.paces(parser) }
+    val speed = speeds[entry.extra3]
+    val choices = remember(speeds) { speeds.entries.distinctBy { it.value }.associate { it.key to it.value.label } }
+    val selected = speeds.entries.firstOrNull { it.value == speed }?.key ?: entry.extra3
+    PlacementChoice("Charge speed", selected, choices, customPlacementValue(entry.extra3)) {
+        if (it != selected) update(entry.copy(extra3 = it))
+    }
+    val buildup = remember(paces, speed) { paces.mapValues { it.value.buildupLabel(speed) } }
+    PlacementChoice("Charge buildup", entry.extra2, buildup, customPlacementValue(entry.extra2)) {
+        update(entry.copy(extra2 = it))
+    }
+    paces[entry.extra2]?.let { pace ->
+        Text(if (pace.brakeEvery == 1) "Brakes every frame." else "Brakes every ${pace.brakeEvery} frames.",
+            fontSize = LocalEditorTheme.current.fontSize.value.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun RinkaFields(entry: EnemyEntry, originalMode: Int, sites: RinkaLaunchSites, arena: Boolean,
+                        roomWidth: Int, roomHeight: Int, update: (EnemyEntry) -> Unit) {
+    val bossMode = entry.extra2 != 0
+    if (arena || bossMode || originalMode != 0) {
+        PlacementChoice("Launch site", if (bossMode) 1 else 0, mapOf(0 to "Placed position", 1 to "Mother Brain arena")) {
+            val arenaMode = if (originalMode != 0) originalMode else 1
+            if ((it != 0) != bossMode) update(entry.copy(extra2 = if (it == 0) 0 else arenaMode))
+        }
+    }
+    if (bossMode) {
+        val choices = sites.vents.mapIndexedNotNull { i, point ->
+            if (point.x in 0 until roomWidth && point.y in 0 until roomHeight) i to "Vent ${i + 1} · (${point.x}, ${point.y})" else null
+        }.toMap()
+        PlacementChoice("Preferred vent", sites.vents.indexOf(sites.preferred), choices, "Placed position (${entry.x}, ${entry.y})") {
+            val point = sites.vents[it]
+            update(entry.copy(x = point.x, y = point.y))
+        }
+    }
+    val hint = when {
+        !bossMode -> "The ring marks where this Rinka returns after leaving the screen."
+        !arena -> "This setting uses Mother Brain's arena. Choose Placed position to launch from here."
+        else -> "The cross marks the preferred launch point. If it is off screen or occupied, the arena chooses another free vent."
+    }
+    Text(hint, fontSize = LocalEditorTheme.current.fontSize.value.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+@Composable
+private fun SbugFields(entry: EnemyEntry, update: (EnemyEntry) -> Unit) {
+    val path = entry.extra3 ushr 8
+    val range = entry.extra3 and 0xFF
+    val heading = entry.extra2 ushr 8
+    val speed = entry.extra2 and 0xFF
+    PlacementChoice("Movement", path, Sbug.paths, customPlacementValue(path)) {
+        update(entry.copy(extra3 = (it shl 8) or range))
+    }
+    val pathHint = when (path) {
+        2, 6 -> "Chooses its direction when triggered and keeps it as Samus moves."
+        3 -> "After hitting a block, it waits for Samus to come near again."
+        5 -> "Moves for 32 frames, then checks the trigger range again."
+        else -> null
+    }
+    if (pathHint != null) Text(pathHint, fontSize = LocalEditorTheme.current.fontSize.value.detail,
+        color = MaterialTheme.colorScheme.onSurfaceVariant)
+    val headingLabel = if (path in 2..4 || path == 6) "Facing at rest" else "Starting direction"
+    PlacementChoice(headingLabel, heading, Sbug.headings, Sbug.headingLabel(heading)) {
+        update(entry.copy(extra2 = (it shl 8) or speed))
+    }
+    PlacementChoice("Scurry speed", speed, Sbug.speeds, customPlacementValue(speed)) {
+        update(entry.copy(extra2 = (heading shl 8) or it))
+    }
+    EditableNumberRow("Trigger range", range, 0..255, suffix = "px", live = true, labelWidth = tilePropertiesLabelWidth()) {
+        update(entry.copy(extra3 = (path shl 8) or it))
+    }
+    if (range == 0) Text("A range of 0 keeps this Sbug idle.", fontSize = LocalEditorTheme.current.fontSize.value.detail)
+}
+
+@Composable
+private fun SparkFields(entry: EnemyEntry, defaultInterval: Int, update: (EnemyEntry) -> Unit) {
+    val mode = Spark.mode(entry)
+    PlacementChoice("Spark pattern", mode, Spark.modes, customPlacementValue(mode)) {
+        update(entry.copy(extra2 = (entry.extra2 and 3.inv()) or it))
+    }
+    if (mode !in 1..2) return
+
+    val interval = entry.extra3
+    // Preserve a wrapped zero countdown or any imported random encoding until a new timing is chosen.
+    val timing = when (interval) { 0 -> 2; in 1..0x7FFF -> 0; else -> 1 }
+    PlacementChoice("Timing", timing, mapOf(0 to "Fixed", 1 to "Random · 4–67 frames"), "Fixed · 65,536 frames") {
+        if (it != timing) update(entry.copy(extra3 = if (it == 0) defaultInterval else 0xFFFF))
+    }
+    if (timing == 0) {
+        EditableNumberRow(if (mode == 1) "Active time" else "Drop interval", interval, 1..0x7FFF, suffix = "frames",
+            live = true, labelWidth = tilePropertiesLabelWidth()) { update(entry.copy(extra3 = it)) }
+    }
+    if (mode == 1) Text("Off for ${Spark.frames(interval, inactive = true)} frames between bursts.",
+        fontSize = LocalEditorTheme.current.fontSize.value.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+@Composable
+private fun EnemyTriggerRangeField(label: String, value: Int, default: Int, update: (Int) -> Unit) {
+    if (value in enemyTriggerRange) {
+        EditableNumberRow(label, value, enemyTriggerRange, suffix = "px", live = true,
+            labelWidth = tilePropertiesLabelWidth(), onValueChange = update)
+    } else {
+        // Imported high words wrap the game's signed comparison and have no simple radius.
+        PlacementChoice(label, value, mapOf(default to "$default px"), customPlacementValue(value), update)
+    }
+}
+
+@Composable
+private fun WallSpitterFields(entry: EnemyEntry, parser: RomParser, update: (EnemyEntry) -> Unit) {
+    val heightTriggered = WallSpitter.heightTriggered(entry)
+    PlacementChoice("Attack style", if (heightTriggered) 1 else 0, WallSpitter.styles) { update(WallSpitter.withStyle(entry, it)) }
+    if (heightTriggered) {
+        val range = entry.extra3 ushr 8
+        EditableNumberRow("Vertical range", range, 0..255, suffix = "px", live = true, labelWidth = tilePropertiesLabelWidth()) {
+            update(entry.copy(extra3 = (it shl 8) or (entry.extra3 and 0xFF)))
+        }
+        if (range == 0) Text("Choose a range above 0 px to enable shots.", fontSize = LocalEditorTheme.current.fontSize.value.detail)
+    } else {
+        EditableNumberRow("Shot pause", entry.extra2 ushr 8, 0..255, suffix = "frames", live = true, labelWidth = tilePropertiesLabelWidth()) {
+            update(entry.copy(extra2 = (it shl 8) or (entry.extra2 and 0xFF)))
+        }
+    }
+    val facingRight = PlacementOrientation.WALL_SPITTER.indexOf(entry) == 1
+    val speeds = remember(parser, facingRight) { (0..7).associateWith { WallSpitter.fireballSpeed(parser, it, facingRight) } }
+    val speed = entry.extra3 and 0xFF
+    PlacementChoice("Fireball speed", speed, speeds, customPlacementValue(speed)) {
+        update(entry.copy(extra3 = (entry.extra3 and 0xFF00) or it))
+    }
+}
+
+@Composable
+private fun PiratePatrolFields(patrol: PiratePatrol, defaultDistance: Int, entry: EnemyEntry, update: (EnemyEntry) -> Unit) {
+    val choices = remember(patrol, defaultDistance) {
+        val presets = if (patrol == PiratePatrol.WALKING) listOf(8, 16, 24, 32, 48, 64, 128) else listOf(32, 64, 96, 128, 160, 256)
+        (presets + defaultDistance).distinct().sorted().associateWith { px ->
+            if (px == 16) "1 tile" else (px / 16.0).toString().removeSuffix(".0") + " tiles"
+        } + (-1 to "Custom distance")
+    }
+    var custom by remember(entry.id) { mutableStateOf(false) }
+    val distance = entry.extra3
+    val customInput = custom || (distance !in choices && distance in 0..patrol.maxDistance)
+    PlacementChoice(patrol.distanceLabel, if (customInput) -1 else distance, choices, customPlacementValue(distance)) { choice ->
+        custom = choice == -1
+        if (!custom) update(entry.copy(extra3 = choice))
+    }
+    if (customInput) {
+        EditableNumberRow("Distance", distance, 0..patrol.maxDistance, suffix = "px", live = true,
+            labelWidth = tilePropertiesLabelWidth()) {
+            custom = true
+            update(entry.copy(extra3 = it))
+        }
+    }
+    PlacementChoice(patrol.behaviorLabel, patrol.behavior(entry), patrol.behaviors) {
+        update(patrol.withBehavior(entry, it))
     }
 }
 
@@ -251,7 +699,7 @@ private fun hexWord(word: Int) = "$" + word.toString(16).uppercase().padStart(4,
 @Composable
 private fun PlacementChoice(label: String, value: Int, choices: Map<Int, String>, custom: String = "", select: (Int) -> Unit) {
     var open by remember { mutableStateOf(false) }
-    val canChoose = choices.size > 1 || value !in choices
+    val canChoose = choices.isNotEmpty() && (choices.size > 1 || value !in choices)
     TilePickerField(label, choices[value] ?: custom, label, canChoose, { open = true }) {
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             choices.forEach { (code, name) ->

@@ -195,6 +195,15 @@ class EnemySpritemap(private val romParser: RomParser) {
         return renderSpritemap(sprite, tiles, palette)
     }
 
+    /** Wings inherit the body's graphics and palette, and draw behind its lower-index slot. */
+    fun renderKihunterInitial(speciesId: Int, winged: Boolean): AssembledSprite? {
+        if (speciesId !in setOf(0xEABF, 0xEB3F, 0xEBBF)) return null
+        val body = renderInitialOamRecord(speciesId, 0xA8E9FA) ?: return null
+        if (!winged) return body
+        val wings = renderInitialOamRecord(speciesId, 0xA8EA4E) ?: return null
+        return composeAssembledSprites(listOf(wings, body))
+    }
+
     /**
      * Parse a spritemap at the given SNES address.
      * @return parsed Spritemap or null if the data doesn't look valid
@@ -342,9 +351,8 @@ class EnemySpritemap(private val romParser: RomParser) {
 
         // This shared init AI selects through an indirect table; scanning its opcodes as map data
         // produces a huge invalid pose. Use the source's species-specific, left-facing idle entry.
-        val wallSpitterSlot = when (speciesId) { 0xE6FF -> 0xA896D7; 0xE73F -> 0xA896DF; else -> null }
-        if (wallSpitterSlot != null && aiBank == 0xA8) {
-            val list = 0xA80000 or romParser.readUInt16At(romParser.snesToPc(wallSpitterSlot))
+        if ((speciesId == 0xE6FF || speciesId == 0xE73F) && aiBank == 0xA8) {
+            val list = wallSpitterIdleRecord(romParser, heightTriggered = speciesId == 0xE73F, facingRight = false) ?: return null
             val map = 0xA80000 or romParser.readUInt16At(romParser.snesToPc(list + 2))
             return parseSpritemap(map)
         }
@@ -1236,6 +1244,22 @@ class EnemySpritemap(private val romParser: RomParser) {
     private fun tilemapDestCol(dest: Int): Int = (tilemapDestOffset(dest) and 0x3F) / 2
 
     companion object {
+        /** The shared Fune/Namihe AI chooses its idle animation from this bank-A8 pointer table. */
+        fun wallSpitterIdleRecord(parser: RomParser, heightTriggered: Boolean, facingRight: Boolean): Int? {
+            val slot = (if (heightTriggered) 0xA896DF else 0xA896D7) + (if (facingRight) 2 else 0)
+            return initialListRecordAt(parser, slot)
+        }
+
+        /** A bank-local pointer to an instruction list that begins with a timed pose. */
+        fun initialListRecordAt(parser: RomParser, slot: Int): Int? {
+            val pc = parser.snesToPc(slot)
+            if (pc + 2 > parser.getRomData().size) return null
+            val pointer = parser.readUInt16At(pc)
+            if (pointer < 0x8000) return null
+            val record = (slot and 0xFF0000) or pointer
+            return record.takeIf { parser.snesToPc(it) + 4 <= parser.getRomData().size }
+        }
+
         fun hasSpecialEnemyPreview(speciesId: Int): Boolean =
             speciesId == METROID_SPECIES_ID || speciesId == SUSPENSOR_PLATFORM_SPECIES_ID ||
                 speciesId == DRAGON_SPECIES_ID || speciesId == BANG_SPECIES_ID ||
@@ -1289,10 +1313,10 @@ class EnemySpritemap(private val romParser: RomParser) {
             0xE87F to 0xA8B698, // Beetom: crawling facing left visual list
             0xEABF to 0xA8E9FA, // Kihunter green body: idling facing left
             0xEAFF to 0xA8EA4E, // Kihunter green wings: flapping facing left
-            0xEB3F to 0xA8E9FA, // Kihunter red body: shared body animation data
-            0xEB7F to 0xA8EA4E, // Kihunter red wings: shared wing animation data
-            0xEBBF to 0xA8E9FA, // Kihunter gold body: shared body animation data
-            0xEBFF to 0xA8EA4E, // Kihunter gold wings: shared wing animation data
+            0xEB3F to 0xA8E9FA, // Kihunter gold body: shared body animation data
+            0xEB7F to 0xA8EA4E, // Kihunter gold wings: shared wing animation data
+            0xEBBF to 0xA8E9FA, // Kihunter red body: shared body animation data
+            0xEBFF to 0xA8EA4E, // Kihunter red wings: shared wing animation data
             0xE1FF to 0xA6F061, // Ceres steam, visible up animation
             0xE27F to 0xA6FDCC, // Big zebetite, HP >= 800
             0xE8FF to 0xA8C6E5, // Powered work robot: native initial standing pose

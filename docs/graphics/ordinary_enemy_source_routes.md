@@ -100,10 +100,13 @@ manifest.
 
 ## Kihunter
 
-Kihunter is a two-slot enemy family, not six unrelated sprites. The green, red, and
+Kihunter is a two-slot enemy family, not six unrelated sprites. The green, gold, and red
 gold body headers `$EABF/$EB3F/$EBBF` each transfer the complete `$1000`-byte
 `Tiles_Kihunter` owner. Their paired `$EAFF/$EB7F/$EBFF` headers are runtime slot-2
-wing companions that transfer only the first `$0200` bytes from that same owner. A
+wing companions whose headers declare only the first `$0200` bytes from that same owner.
+Native populations omit wing transfers from bank `$B4`: wing initialization inherits the
+preceding body's palette and tile offset. Placement and export preserve that sharing for
+matching adjacent pairs. A
 generic standalone wing entry could therefore pair the short transfer with neighboring
 body maps and produce the disconnected shapes seen in the old preview.
 

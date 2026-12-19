@@ -269,6 +269,37 @@ class ProjectRoomExporterTest {
     }
 
     @Test
+    fun `Kihunter pairs use one graphics transfer in legacy export and source completion`() {
+        for (id in listOf(0xEABF, 0xEB3F, 0xEBBF)) {
+            val rom = TestRomHelper.requireRomBytes().copyOf()
+            val parser = RomParser(rom)
+            val pair = listOf(RomParser.EnemyEntry(id, 128, 80, 0, 0x2800),
+                RomParser.EnemyEntry(id + 0x40, 128, 80, 0, 0x2C00, extra2 = 32))
+            val empty = SourceEnemyGraphics("test", emptyList())
+            val completed = completeEnemyGraphics(parser, pair, emptyList(), empty, empty)
+            assertEquals(listOf(id), completed.entries.map { it.speciesId })
+            // Every occurrence needs its matching predecessor. Do not infer sharing for an orphan.
+            assertTrue(parser.inheritedEnemyGraphicsSpecies(pair + pair.last()).isEmpty())
+            assertTrue(parser.inheritedEnemyGraphicsSpecies(pair.reversed()).isEmpty())
+            assertTrue(parser.inheritedEnemyGraphicsSpecies(listOf(pair.last())).isEmpty())
+            assertEquals(setOf(id + 0x40), parser.inheritedEnemyGraphicsSpecies(pair + pair))
+            val changedInit = parser.snesToPc(0xA00000 or (id + 0x40)) + 0x12
+            val originalByte = rom[changedInit]
+            rom[changedInit] = 0
+            assertTrue(parser.inheritedEnemyGraphicsSpecies(pair).isEmpty())
+            rom[changedInit] = originalByte
+            val project = SmEditProject(romPath = "base.smc")
+            val room = project.getOrCreateRoom(0xDE23)
+            pair.forEach { entry -> room.enemyChanges += EnemyChange("add", entry.id, entry.x, entry.y,
+                initParam = entry.initParam, properties = entry.properties, extra2 = entry.extra2) }
+            ProjectRoomExporter(project, parser, rom).exportRooms()
+            val header = requireNotNull(parser.readRoomHeader(room.roomId))
+            assertEquals(pair, parser.parseEnemyPopulation(header.enemySetPtr))
+            assertEquals(listOf(id), parser.parseEnemyGfxSet(header.enemyGfxPtr).map { it.speciesId })
+        }
+    }
+
+    @Test
     fun `state graphics overflow names the offending placement and the four occupied slots`() {
         val bytes = TestRomHelper.requireRomBytes()
         val parser = RomParser(bytes)

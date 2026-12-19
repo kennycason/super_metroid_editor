@@ -76,6 +76,7 @@ import com.supermetroid.editor.data.SaveStationSpawnChange
 import com.supermetroid.editor.data.ScrollChange
 import com.supermetroid.editor.data.ScrollCommand
 import com.supermetroid.editor.rom.SourceSaveResource
+import com.supermetroid.editor.rom.SourceEnemyPopulation
 import com.supermetroid.editor.rom.indexOfEnemyChangeOriginal
 import com.supermetroid.editor.rom.words
 import com.supermetroid.editor.data.SmEditProject
@@ -89,7 +90,6 @@ import com.supermetroid.editor.data.TileEdit
 import com.supermetroid.editor.data.TilePattern
 import com.supermetroid.editor.data.PatternCell
 import com.supermetroid.editor.data.PatternLibrary
-import com.supermetroid.editor.data.EnemyUpdate
 import com.supermetroid.editor.data.MusicTrackEdit
 import com.supermetroid.editor.data.Room
 import com.supermetroid.editor.data.RoomEdits
@@ -126,6 +126,7 @@ import com.supermetroid.editor.rom.RomParser
 import com.supermetroid.editor.rom.EnemyGraphicsSlots
 import com.supermetroid.editor.rom.applyEnemyChanges
 import com.supermetroid.editor.rom.enemyGraphicsSizeWord
+import com.supermetroid.editor.rom.inheritedEnemyGraphicsSpecies
 import com.supermetroid.editor.rom.BeamAmmoPatch
 import com.supermetroid.editor.rom.PickupSprite
 import com.supermetroid.editor.rom.PatchPickups
@@ -10314,8 +10315,15 @@ class EditorState(
 
     // ─── Enemy editing ────────────────────────────────────────
 
-    fun getEnemiesNear(pixelX: Int, pixelY: Int, radius: Int = 16): List<RomParser.EnemyEntry> =
-        _workingEnemies.filter { kotlin.math.abs(it.x - pixelX) < radius && kotlin.math.abs(it.y - pixelY) < radius }
+    internal fun enemyPlacementsNear(pixelX: Int, pixelY: Int, radius: Int = 16): List<EnemyPlacementRow> {
+        fun near(x: Int, y: Int) = kotlin.math.abs(x - pixelX) < radius && kotlin.math.abs(y - pixelY) < radius
+        return enemyPlacementRows(workingEnemies).filter { placement ->
+            val enemy = placement.enemy
+            near(enemy.x, enemy.y) || (enemy.id == 0xD6BF && currentRomParser?.let { parser ->
+                FirefleaFlight.offset(enemy, parser)?.let { near(enemy.x + it.x, enemy.y + it.y) }
+            } == true)
+        }.toList()
+    }
 
     /** Inspect the selected state's native transfers plus the pending population, without adopting source. */
     internal fun enemyGraphicsSlots(): EnemyGraphicsSlots? {
@@ -10333,7 +10341,7 @@ class EditorState(
         val edits = project.rooms[project.roomKey(currentRoomId)]
         if (usesRoomAsmAuthoring || edits == null || edits.enemyChanges.isEmpty()) {
             val retained = if (hasManagedEnemies()) workingEnemyGraphics.map { it.speciesId } else nativeGraphics
-            return EnemyGraphicsSlots(retained, implicit, workingEnemies.map { it.id }, ::hasTransfer)
+            return EnemyGraphicsSlots(retained, implicit + parser.inheritedEnemyGraphicsSpecies(workingEnemies), workingEnemies.map { it.id }, ::hasTransfer)
         }
 
         // The ROM build applies legacy common edits to the room header's population and graphics
@@ -10342,74 +10350,68 @@ class EditorState(
         val commonBase = parser.parseEnemyPopulation(header.enemySetPtr)
         val commonPopulation = runCatching { applyEnemyChanges(commonBase, edits.enemyChanges) }.getOrNull() ?: return null
         val retained = if (header.enemyGfxPtr == state.enemyGfxPtr) {
-            nativeGraphics + EnemyGraphicsSlots(nativeGraphics, commonBase.map { it.id }.toSet(),
+            nativeGraphics + EnemyGraphicsSlots(nativeGraphics, commonBase.map { it.id }.toSet() + parser.inheritedEnemyGraphicsSpecies(commonPopulation),
                 commonPopulation.map { it.id }, ::hasTransfer).additions
         } else nativeGraphics
         val selectedBase = if (header.enemySetPtr == state.enemySetPtr) commonPopulation else original
         val scoped = selectedStateEdits(edits)?.enemyChanges.orEmpty()
         val selectedPopulation = runCatching { applyEnemyChanges(selectedBase, scoped) }.getOrNull() ?: return null
-        return EnemyGraphicsSlots(retained, selectedBase.map { it.id }.toSet(), selectedPopulation.map { it.id }, ::hasTransfer)
+        return EnemyGraphicsSlots(retained, selectedBase.map { it.id }.toSet() + parser.inheritedEnemyGraphicsSpecies(selectedPopulation),
+            selectedPopulation.map { it.id }, ::hasTransfer)
+    }
+
+    internal fun enemyPopulationSpaceProblem(count: Int): String? {
+        val free = (SourceEnemyPopulation.LIMIT - workingEnemies.size).coerceAtLeast(0)
+        return when {
+            free >= count -> null
+            count > 1 -> "Needs $count enemy slots · $free free"
+            else -> "All ${SourceEnemyPopulation.LIMIT} enemy slots are used"
+        }
     }
 
     fun addEnemy(enemyId: Int, pixelX: Int, pixelY: Int, initParam: Int? = null, properties: Int? = null) {
+        val guided = initParam == null && properties == null
+        val formation = if (guided) EnemyFormation.forSpecies(enemyId) else null
+        enemyPopulationSpaceProblem(formation?.size ?: 1)?.let { postStatus(it); return }
         val slots = enemyGraphicsSlots()
         if (slots != null && slots.blocks(enemyId)) {
             postStatus(slots.fullMessage(enemyId, ::enemyDisplayName))
             return
         }
-        val entry = if (initParam == null && properties == null) {
-            newEnemyPlacement(enemyId, pixelX, pixelY, workingBlocksWide * 16)
-        } else RomParser.EnemyEntry(enemyId, pixelX, pixelY, initParam ?: 0, properties ?: 0x2800)
-        if (usesRoomAsmAuthoring || hasManagedEnemies()) { editSourceEnemies("Add ${enemyDisplayName(enemyId)}", { it + entry }); return }
-        _workingEnemies.add(entry)
-        val ec = EnemyChange("add", enemyId, pixelX, pixelY, entry.initParam, entry.properties, entry.extra1, entry.extra2, entry.extra3,
-            origIndex = _workingEnemies.lastIndex)
-        currentEnemyChanges().add(ec)
-
-        val name = enemyDisplayName(enemyId)
-        val op = EditOperation("Add $name", enemyAdds = listOf(ec))
-        pushEditOperation(op)
+        val entry = if (guided) newEnemyPlacement(enemyId, pixelX, pixelY, workingBlocksWide * 16)
+            else RomParser.EnemyEntry(enemyId, pixelX, pixelY, initParam ?: 0, properties ?: 0x2800)
+        val placement = EnemyPlacementRow(workingEnemies.size, entry, formation)
+        applyEnemyPlacementEdit("Add ${placement.name(enemyDisplayName(enemyId))}",
+            EnemyPlacementEdit(placement.index, emptyList(), placement.records(entry)))
     }
 
-    fun removeEnemy(enemy: RomParser.EnemyEntry) {
-        val index = _workingEnemies.indexOfFirst { it === enemy }.takeIf { it >= 0 } ?: _workingEnemies.indexOf(enemy)
-        if (index < 0) { postStatus("This actor changed; select its current placement again."); return }
-        if (usesRoomAsmAuthoring || hasManagedEnemies()) {
-            editSourceEnemies("Remove ${enemyDisplayName(enemy.id)}") { entries ->
-                require(entries.getOrNull(index) == enemy) { "This actor changed; select its current placement again." }
-                entries.toMutableList().also { it.removeAt(index) }
-            }
-            return
-        }
-        _workingEnemies.removeAt(index)
-        val ec = EnemyChange("remove", enemy.id, enemy.x, enemy.y, enemy.initParam, enemy.properties,
-            enemy.extra1, enemy.extra2, enemy.extra3, origX = enemy.x, origY = enemy.y, origIndex = index)
-        currentEnemyChanges().add(ec)
+    fun removeEnemy(enemy: RomParser.EnemyEntry) = editSingleEnemy(enemy, null)
 
-        val name = enemyDisplayName(enemy.id)
-        val op = EditOperation("Remove $name", enemyRemoves = listOf(ec))
-        pushEditOperation(op)
+    fun updateEnemy(old: RomParser.EnemyEntry, new: RomParser.EnemyEntry) = editSingleEnemy(old, new)
+
+    private fun editSingleEnemy(old: RomParser.EnemyEntry, new: RomParser.EnemyEntry?) {
+        val index = workingEnemies.indexOfFirst { it === old }.takeIf { it >= 0 } ?: workingEnemies.indexOf(old)
+        editEnemyPlacement(EnemyPlacementRow(index, old), new)
     }
 
-    fun updateEnemy(old: RomParser.EnemyEntry, new: RomParser.EnemyEntry) {
-        val index = _workingEnemies.indexOfFirst { it === old }.takeIf { it >= 0 } ?: _workingEnemies.indexOf(old)
-        if (index < 0) { postStatus("This actor changed; select its current placement again."); return }
+    internal fun editEnemyPlacement(placement: EnemyPlacementRow, replacement: RomParser.EnemyEntry?) {
+        val edit = EnemyPlacementEdit(placement.index, placement.records(placement.enemy),
+            replacement?.let(placement::records).orEmpty())
+        val action = if (replacement == null) "Remove" else "Update"
+        applyEnemyPlacementEdit("$action ${placement.name(enemyDisplayName(placement.enemy.id))}", edit)
+    }
+
+    private fun applyEnemyPlacementEdit(name: String, edit: EnemyPlacementEdit) {
+        val stale = "This actor changed; select its current placement again."
+        val next = edit.applyTo(workingEnemies) ?: run { postStatus(stale); return }
         if (usesRoomAsmAuthoring || hasManagedEnemies()) {
-            editSourceEnemies("Update ${enemyDisplayName(new.id)}") { entries ->
-                require(entries.getOrNull(index) == old) { "This actor changed; select its current placement again." }
-                entries.toMutableList().also { it[index] = new }
-            }
+            editSourceEnemies(name) { entries -> requireNotNull(edit.applyTo(entries)) { stale } }
             return
         }
-        _workingEnemies[index] = new
-        val newEc = EnemyChange("update", new.id, new.x, new.y, new.initParam, new.properties,
-            new.extra1, new.extra2, new.extra3, origX = old.x, origY = old.y, origIndex = index)
-        currentEnemyChanges().add(newEc)
-
-        val oldEc = EnemyChange("update", old.id, old.x, old.y, old.initParam, old.properties,
-            old.extra1, old.extra2, old.extra3, origX = old.x, origY = old.y, origIndex = index)
-        val name = enemyDisplayName(new.id)
-        val op = EditOperation("Update $name", enemyUpdates = listOf(EnemyUpdate(oldEc, newEc)))
+        val op = edit.operation(name)
+        _workingEnemies.clear()
+        _workingEnemies.addAll(next)
+        currentEnemyChanges().addAll(op.enemyPlacementChanges())
         pushEditOperation(op)
     }
 
@@ -13586,36 +13588,22 @@ class EditorState(
 
     /** Indexed inspector edits can retract their original delta and restore a removed actor in its exact slot. */
     private fun restoreIndexedEnemyEdit(op: EditOperation, undo: Boolean): Boolean? {
-        val update = op.enemyUpdates.singleOrNull()
-        val before = update?.old ?: op.enemyRemoves.singleOrNull()
-        val after = update?.new ?: op.enemyAdds.singleOrNull()
-        val change = after ?: before ?: return null
-        val index = change.origIndex ?: return null
-        // Older combined operations still replay all their components through the general history path.
-        if (op.edits.isNotEmpty() || op.enemyAdds.size + op.enemyRemoves.size + op.enemyUpdates.size != 1 ||
-            op.copy(enemyAdds = emptyList(), enemyRemoves = emptyList(), enemyUpdates = emptyList()).hasNonLayoutChanges()) return null
-
-        fun EnemyChange.entry() = RomParser.EnemyEntry(enemyId, x, y, initParam, properties, extra1, extra2, extra3)
-        val expected = (if (undo) after else before)?.entry()
-        val replacement = (if (undo) before else after)?.entry()
+        val edit = EnemyPlacementEdit.fromHistory(op) ?: return null
+        val deltas = op.enemyPlacementChanges()
         val changes = currentEnemyChanges()
-        if ((undo && changes.lastOrNull() != change) || index !in 0.._workingEnemies.size ||
-            (expected != null && _workingEnemies.getOrNull(index) != expected) ||
-            (!undo && before == null && index != _workingEnemies.size)) {
+        val next = edit.applyTo(workingEnemies, undo)
+        if (next == null || (undo && changes.takeLast(deltas.size) != deltas)) {
             postStatus("This room's enemy list has changed. Reopen the placement to edit it.")
             return false
         }
-        when {
-            replacement == null -> _workingEnemies.removeAt(index)
-            expected == null -> _workingEnemies.add(index, replacement)
-            else -> _workingEnemies[index] = replacement
-        }
+        _workingEnemies.clear()
+        _workingEnemies.addAll(next)
         if (undo) {
-            changes.removeAt(changes.lastIndex)
+            changes.subList(changes.size - deltas.size, changes.size).clear()
             removeRecordedOperationForCurrentScope(op)
             redoStack.add(undoStack.removeAt(undoStack.lastIndex))
         } else {
-            changes.add(change)
+            changes.addAll(deltas)
             recordOperationForCurrentScope(op)
             undoStack.add(redoStack.removeAt(redoStack.lastIndex))
         }

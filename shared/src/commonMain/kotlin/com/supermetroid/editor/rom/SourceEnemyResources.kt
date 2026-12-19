@@ -4,8 +4,10 @@ import com.supermetroid.editor.data.EnemyChange
 
 /** Disposable decoded source values. Project JSON stores ownership, never another actor list. */
 data class SourceEnemyPopulation(val identity: String, val entries: List<RomParser.EnemyEntry>, val killCount: Int) {
+    companion object { const val LIMIT = 32 }
+
     init {
-        require(entries.size <= 32 && killCount in 0..255) { "$identity: the native engine has 32 enemy slots; kill quota must fit one byte." }
+        require(entries.size <= LIMIT && killCount in 0..255) { "$identity: the native engine has $LIMIT enemy slots; kill quota must fit one byte." }
         entries.forEach { require(it.fields().all { value -> value in 0..0xFFFF } && it.id in 0x8000..0xFFC0) {
             "$identity: enemy records require eight words and a bank-\$A0 header, not a terminator."
         } }
@@ -59,7 +61,7 @@ fun readSourceEnemyPopulation(parser: RomParser, pointer: Int, identity: String)
             }
             return SourceEnemyPopulation(identity, entries.toList(), quota)
         }
-        require(entries.size < 32 && pc + 16 <= end) { "$identity: truncated, unterminated or over-32-slot population." }
+        require(entries.size < SourceEnemyPopulation.LIMIT && pc + 16 <= end) { "$identity: truncated, unterminated or over-32-slot population." }
         entries += enemyEntryFromFields((0..7).map { parser.readUInt16At(pc + it * 2) })
         pc += 16
     }
@@ -110,7 +112,8 @@ fun completeEnemyGraphics(parser: RomParser, population: List<RomParser.EnemyEnt
                           graphics: SourceEnemyGraphics, originalGraphics: SourceEnemyGraphics,
                           customGfxSizeWords: Map<Int, Int> = emptyMap()): SourceEnemyGraphics {
     val entries = graphics.entries.toMutableList()
-    val implicit = originalPopulation.map { it.id }.toSet() - originalGraphics.entries.map { it.speciesId }.toSet()
+    val implicit = (originalPopulation.map { it.id }.toSet() - originalGraphics.entries.map { it.speciesId }.toSet()) +
+        parser.inheritedEnemyGraphicsSpecies(population)
     val slots = EnemyGraphicsSlots(entries.map { it.speciesId }, implicit, population.map { it.id }) { species ->
         val declared = customGfxSizeWords[species]
         val size = if (declared != null) {

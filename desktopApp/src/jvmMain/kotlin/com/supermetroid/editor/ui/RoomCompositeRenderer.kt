@@ -62,8 +62,9 @@ internal object EnemySpriteCache {
         }
     }
 
-    fun getPreview(enemy: RomParser.EnemyEntry): AnchoredEnemySprite? {
-        if (previewParser == null) return null
+    fun getPreview(enemy: RomParser.EnemyEntry, individualDragonPart: Boolean = false,
+        individualKihunterPart: Boolean = false): AnchoredEnemySprite? {
+        val parser = previewParser ?: return null
         val hexId = enemy.id.toString(16).uppercase().padStart(4, '0')
         if (enemy.id == TourianStatueSprites.SPECIES) {
             return cache.getOrPut("g4:objects") {
@@ -88,10 +89,23 @@ internal object EnemySpriteCache {
                 previewParser?.let { CrawlerSpritemap(it).renderInitial(enemy.id, enemy.initParam) }?.let(::assembledSpriteToImage)
             }
         }
-        val record = enemyPlacementProfile(enemy.id)?.initialPoseRecord(enemy) ?: return preview(hexId, enemy.initParam)
-        return cache.getOrPut("placement:$hexId:$record") {
+        if (enemy.id in KihunterPlacement.bodies) {
+            val winged = !individualKihunterPart && KihunterPlacement.form(enemy) == 0
+            return cache.getOrPut("kihunter:$hexId:$winged") {
+                previewParser?.let { EnemySpritemap(it).renderKihunterInitial(enemy.id, winged) }?.let(::assembledSpriteToImage)
+            }
+        }
+        val record = if (individualDragonPart && enemy.id == EnemyFormation.DRAGON.id) {
+            if (enemy.extra2 == 0) 0xA2E59B else 0xA2E5A1
+        } else enemyPlacementProfile(enemy.id)?.initialPoseRecord(enemy, parser) ?: return preview(hexId, enemy.initParam)
+        val sprite = cache.getOrPut("placement:$hexId:$record") {
             previewParser?.let { EnemySpritemap(it).renderInitialOamRecord(enemy.id, record) }?.let(::assembledSpriteToImage)
         }
+        if (enemy.id == 0xD6BF) {
+            val offset = FirefleaFlight.offset(enemy, parser) ?: return sprite
+            return sprite?.copy(originX = sprite.originX - offset.x, originY = sprite.originY - offset.y)
+        }
+        return sprite
     }
 
     private fun assembleFromRom(speciesId: Int, initParam: Int): AnchoredEnemySprite? {
@@ -859,10 +873,11 @@ internal fun buildCompositeImage(
         val enemies = roomEnemyPreviewEntries(data.enemyEntries, roomId)
         val hiddenCompanions = hiddenRoomEnemyCompanions(enemies)
         val hasStatueSpawner = enemies.any { it.id == TourianStatueSprites.SPECIES && it.extra2 == 0 }
-        for (enemy in enemies) {
+        for (placement in enemyPlacementRows(enemies)) {
+            val enemy = placement.enemy
             if (enemy.id in hiddenCompanions) continue
             if (hasStatueSpawner && enemy.id == TourianStatueSprites.SPECIES && enemy.extra2 != 0) continue
-            val preview = EnemySpriteCache.getPreview(enemy)
+            val preview = EnemySpriteCache.getPreview(enemy, placement.individualDragonPart, placement.individualKihunterPart)
             val (ex, ey) = roomEnemyDisplayPosition(enemy, data.width, data.height, preview)
             if (ex < 0 || ex >= data.width || ey < 0 || ey >= data.height) continue
             val sprite = preview?.image
@@ -891,7 +906,7 @@ internal fun buildCompositeImage(
             // The top, bottom and entrance pad are one ship, so only its top entry owns a label.
             if (showEnemyNames && enemy.id != ShipSpritemap.BOTTOM_SPECIES &&
                 (showMetaNames || !RomParser.isMapMetaEnemy(enemy.id))) {
-                val name = customEnemyNames[enemy.id] ?: RomParser.enemyName(enemy.id)
+                val name = placement.name(customEnemyNames[enemy.id] ?: RomParser.enemyName(enemy.id))
                 val textWidth = fm.stringWidth(name)
                 val badgeW = textWidth + 6
                 val badgeH = fm.height + 2
@@ -908,9 +923,10 @@ internal fun buildCompositeImage(
             }
         }
         if (overflowEnemySpecies.isNotEmpty()) {
-            for (enemy in data.enemyEntries) {
+            for (placement in enemyPlacementRows(data.enemyEntries)) {
+                val enemy = placement.enemy
                 if (enemy.id !in overflowEnemySpecies) continue
-                val preview = EnemySpriteCache.getPreview(enemy)
+                val preview = EnemySpriteCache.getPreview(enemy, placement.individualDragonPart, placement.individualKihunterPart)
                 val (ex, ey) = roomEnemyDisplayPosition(enemy, data.width, data.height, preview)
                 val width = preview?.image?.width ?: 14
                 val height = preview?.image?.height ?: 14

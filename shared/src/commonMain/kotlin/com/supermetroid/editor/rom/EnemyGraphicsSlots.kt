@@ -33,3 +33,17 @@ fun RomParser.enemyGraphicsSizeWord(species: Int): Int? {
     if (pc < 0 || pc + 64 > getRomData().size || readByteAt(pc + 12) !in 0xA0..0xB3) return null
     return readUInt16At(pc)
 }
+
+/** Native Kihunter wings copy the preceding body's palette and tile offset despite a nonzero size word. */
+fun RomParser.inheritedEnemyGraphicsSpecies(population: List<RomParser.EnemyEntry>): Set<Int> {
+    fun nativeInit(species: Int, routine: Int): Boolean {
+        val pc = snesToPc(0xA00000 or species)
+        return pc >= 0 && pc + 0x14 <= getRomData().size &&
+            readByteAt(pc + 12) == 0xA8 && readUInt16At(pc + 0x12) == routine
+    }
+    return setOf(0xEAFF, 0xEB7F, 0xEBFF).filterTo(mutableSetOf()) { wings ->
+        val indices = population.indices.filter { population[it].id == wings }
+        indices.isNotEmpty() && nativeInit(wings, 0xF214) && nativeInit(wings - 0x40, 0xF188) &&
+            indices.all { it > 0 && population[it - 1].id == wings - 0x40 }
+    }
+}

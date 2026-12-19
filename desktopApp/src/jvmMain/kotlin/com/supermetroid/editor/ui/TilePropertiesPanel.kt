@@ -128,7 +128,7 @@ internal fun TilePropertiesPanel(
     onNavigateToEnemyPlacement: ((RomParser.EnemyEntry) -> Unit)? = null,
     onDismiss: () -> Unit,
     onDrag: (Offset) -> Unit = {},
-    onPatrolPreview: (RomParser.EnemyEntry?) -> Unit = {},
+    onPlacementGuide: (EnemyPlacementGuide?) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val asmLink = editorState.projectAsmNavigation(onNavigateToAsm)
@@ -1762,11 +1762,11 @@ internal fun TilePropertiesPanel(
 
             val tileCenterX = blockX * 16 + 8
             val tileCenterY = blockY * 16 + 8
-            val enemiesHere = editorState.getEnemiesNear(tileCenterX, tileCenterY, radius = 16)
+            val enemiesHere = editorState.enemyPlacementsNear(tileCenterX, tileCenterY)
             if (graphicsSlots != null && graphicsSlots.overflow.isNotEmpty()) {
                 for (species in graphicsSlots.overflow) {
                     // A retained transfer can overflow even when no visible actor owns it.
-                    if (enemiesHere.any { it.id == species } || editorState.workingEnemies.none { it.id == species }) {
+                    if (enemiesHere.any { it.enemy.id == species } || editorState.workingEnemies.none { it.id == species }) {
                         Text(graphicsSlots.fullMessage(species, editorState::enemyDisplayName),
                             fontSize = uiFont.detail, color = MaterialTheme.colorScheme.error)
                     }
@@ -1778,8 +1778,9 @@ internal fun TilePropertiesPanel(
             var editingEnemy by remember(roomId, editorState.currentStateId, blockX, blockY) {
                 mutableStateOf<RomParser.EnemyEntry?>(null, referentialEqualityPolicy())
             }
-            for (enemy in enemiesHere) {
-                val eName = editorState.enemyDisplayName(enemy.id)
+            for (placement in enemiesHere) {
+                val enemy = placement.enemy
+                val eName = placement.name(editorState.enemyDisplayName(enemy.id))
                 if (editingEnemy !== enemy) {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(vertical = 1.dp),
@@ -1808,7 +1809,7 @@ internal fun TilePropertiesPanel(
                                     )
                                 }
                             }
-                            val summary = enemyMovementSummary(enemy, romParser)
+                            val summary = if (placement.individualDragonPart || placement.individualKihunterPart) "Individual record" else enemyMovementSummary(enemy, romParser)
                             Text(
                                 if (summary != null) "(${enemy.x}, ${enemy.y}) · $summary"
                                 else "pos: (${enemy.x}, ${enemy.y})  prop: 0x${enemy.properties.toString(16).uppercase().padStart(4, '0')}",
@@ -1831,17 +1832,17 @@ internal fun TilePropertiesPanel(
                         Text(
                             "✕",
                             modifier = Modifier
-                                .clickable { editorState.removeEnemy(enemy) }
+                                .clickable { editorState.editEnemyPlacement(placement, null) }
                                 .padding(horizontal = 4.dp),
                             fontSize = LocalEditorTheme.current.fontSize.value.heading,
                             color = MaterialTheme.colorScheme.error
                         )
                     }
                 } else key(enemy) {
-                    EnemyPlacementEditor(enemy, eName, romParser, editorState, onSave = { updated ->
-                        if (updated != enemy) editorState.updateEnemy(enemy, updated)
+                    EnemyPlacementEditor(placement, eName, romParser, editorState, onSave = { updated ->
+                        if (updated != enemy) editorState.editEnemyPlacement(placement, updated)
                         editingEnemy = null
-                    }, onCancel = { editingEnemy = null }, onPatrolPreview = onPatrolPreview)
+                    }, onCancel = { editingEnemy = null }, onPlacementGuide = onPlacementGuide)
                 }
             }
 
@@ -1956,15 +1957,17 @@ private fun EnemyPlacementMenu(
                 } else key(search) {
                     LazyColumn(Modifier.fillMaxWidth().heightIn(max = 360.dp)) {
                         items(rows, key = { it.first }) { (id, name) ->
-                            val blocked = slots?.blocks(id) == true
-                            val description = if (blocked) "Needs another graphics slot" else enemyPlacementProfile(id)?.description
+                            val formation = EnemyFormation.forSpecies(id)
+                            val spaceProblem = editor.enemyPopulationSpaceProblem(formation?.size ?: 1)
+                            val blocked = spaceProblem != null || slots?.blocks(id) == true
+                            val description = spaceProblem ?: if (blocked) "Needs another graphics slot" else enemyPlacementProfile(id)?.description
                             val hex = id.toString(16).uppercase().padStart(4, '0')
                             DropdownMenuItem(onClick = { select(id) }, enabled = !blocked, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                                 text = {
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                         EnemyPlacementThumbnail(newEnemyPlacement(id, 0, 0, 256), name, blocked)
                                         Column(Modifier.weight(1f).padding(vertical = 4.dp)) {
-                                            Text(name, fontSize = font.body)
+                                            Text(formation?.label(name) ?: name, fontSize = font.body)
                                             Text(if (description == null) hex else "$hex · $description", fontSize = font.statusBar,
                                                 color = if (blocked) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
                                         }

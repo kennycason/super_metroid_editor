@@ -1696,7 +1696,8 @@ class ProjectRoomExporter(
                     "(${skippedVanilla.joinToString { "0x${it.toString(16)}" }})"
             )
         }
-        val slots = EnemyGraphicsSlots(gfxEntries.map { it.speciesId }, vanillaSpecies, finalSpecies) { speciesId ->
+        val slots = EnemyGraphicsSlots(gfxEntries.map { it.speciesId },
+            vanillaSpecies + romParser.inheritedEnemyGraphicsSpecies(population), finalSpecies) { speciesId ->
             val speciesPc = romParser.snesToPc(RomConstants.BANK_ENEMY_AI or speciesId)
             val speciesHp = if (speciesPc + 6 < romData.size) readU16(romData, speciesPc + 4) else 0
             if (speciesHp == 0) {

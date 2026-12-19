@@ -29,19 +29,23 @@ class NativeEnemyCoverageTest {
         assertNull(javaClass.getResource("/enemies/unknown.png"))
     }
     @Test
-    fun `Fune and Namihe use their own complete source idle maps`() {
+    fun `wall spitter previews follow both attack styles and wall mounts using each species palette`() {
         val parser = TestRomHelper.requireRomParser()
         val maps = EnemySpritemap(parser)
         EnemySpriteCache.setRomParser(parser)
         try {
-            for ((species, slot) in listOf(0xE6FF to 0xA896D7, 0xE73F to 0xA896DF)) {
+            for (species in listOf(0xE6FF, 0xE73F)) for ((parameter, slot) in mapOf(
+                0x8000 to 0xA896D7, 0x8020 to 0xA896D9, 0x8003 to 0xA896DF, 0x8043 to 0xA896E1,
+            )) {
                 val list = 0xA80000 or parser.readUInt16At(parser.snesToPc(slot))
                 val address = 0xA80000 or parser.readUInt16At(parser.snesToPc(list + 2))
                 val map = requireNotNull(maps.parseSpritemap(address))
                 val tiles = requireNotNull(EnemySpriteGraphics.loadStandardOamRenderTileData(parser, species))
                 val palette = requireNotNull(EnemySpriteGraphics.loadEnemyPreviewPaletteSource(parser, species)).colors
                 val expected = requireNotNull(maps.renderSpritemap(map, tiles, palette))
-                val actual = requireNotNull(EnemySpriteCache.getPreview(RomParser.EnemyEntry(species, 128, 128, 0, 0)))
+                val entry = RomParser.EnemyEntry(species, 128, 128, 0, 0, extra2 = parameter)
+                val actual = requireNotNull(EnemySpriteCache.getPreview(entry))
+                assertFalse(shouldFlipEnemySprite(entry))
                 assertArrayEquals(expected.pixels, actual.image.getRGB(0, 0, actual.image.width, actual.image.height, null, 0, actual.image.width), species.toString(16))
                 assertEquals(expected.originX, actual.originX)
                 assertEquals(expected.originY, actual.originY)

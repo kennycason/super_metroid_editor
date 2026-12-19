@@ -119,6 +119,42 @@ the state's Graphics macro.
 | Boyon `$CEBF` | Bounce, trigger range (px) | Choose Low, Medium or High, each with a quick variation. A new Boyon uses Low and starts bouncing when Samus is fewer than 32 pixels away horizontally. Zero range keeps it idle. |
 | Waver `$D63F` | Initial travel | Flies left or right in a wave and reverses at walls. The game sets its flight speed. |
 | Skultera `$D6FF` | Initial travel, swim speed, swim path | Sets horizontal speed in pixels per frame. Choose Level, Gentle wave, Rolling wave or Deep wave for the vertical motion. A new fish starts right at 1 px/frame with a rolling wave. |
+| Cacatac `$CFFF` | Mount, patrol speed, initial travel, patrol radius | Starts on the floor and walks left with a 64 px radius, as on Noob Bridge. Select **Stationary** for a cactus that fires in place. |
+| Choot `$D3BF` | Glide pattern, glide height, jump delay | The East Ocean placement waits 16 frames, jumps, then starts a very wide glide 96 px above its starting point. |
+| Sbug (roach) `$D87F`, alternate VRAM `$D8BF` | Movement, starting direction, scurry speed, trigger range | Both use the Parlor roach's settings. It scurries straight down-left at medium speed when Samus is fewer than 80 px away on both axes. |
+| Wrecked Ship spark `$EA3F` | Spark pattern, timing, active time or drop interval | The Attic spark starts active for 32 frames, switches off for 40, then repeats. |
+| Rinka `$D23F` | Launch point, preferred vent in Mother Brain's encounter | Rinka Shaft uses fixed launch points. Each ring aims at Samus when it fires, flies straight, and returns to its launch point after leaving the screen. |
+| Beetom `$E87F` | Lunge range preview, respawn after defeat | The Green Brinstar Beetoms stay defeated for the rest of the visit. When choosing a move, they lunge if Samus is fewer than 96 px away horizontally. |
+| Bull `$E97F` | Charge speed, charge buildup | The powered Sponge Bath Bull takes 72 frames of uninterrupted acceleration to reach about 3.63 px/frame. It brakes and aims again after a miss. |
+| Owtch `$D03F` | Patrol speed, initial travel, patrol radius, time underground | The Pseudo Plasma Spark Room placement starts right at 0.5 px/frame with a 48 px radius. Each time it burrows, it waits 64 frames underground. |
+| Dragon `$D4BF` | Paired body and wings, resting Y, fireball Y | The Norfair Reserve Tank Room uses two consecutive records per Dragon. It rises 49 px, fires three times toward the side Samus occupied at the start of the rise, then sinks. |
+| Multiviola `$D1BF` | Starting direction, flight speed | The Magdollite Tunnel placement starts down-right at about 2 px/frame and bounces on contact with solid tiles. |
+| Boulder `$DFBF` | Movement, travel direction, drop height, trigger width and height | The Lower Norfair Fireflea Room uses a rightward roll with a 128 × 80 px trigger. The Blue Brinstar Boulders drop 160 px, bounce left and shatter. |
+| Reo (Rio) `$D27F` | Swoop range preview, check for Samus off-screen | The Pre-Map Flyway Reo waits near the camera until Samus is fewer than 160 px away horizontally. It swoops toward her and can attack again. |
+| Skree `$DB7F` | Dive range preview, check for Samus off-screen | The Skree Boost Room enemies dive when Samus is fewer than 48 px away horizontally. They burrow on impact and scatter four fragments. |
+| Atomic `$E9FF` | Chase speed, spin animation | The powered Basement placement chases at 0.5 px/frame on each axis. The four spin animations share the same pursuit behavior. |
+| Zoa `$DA7F` | Launch range preview, check for Samus off-screen, respawn after defeat | The Butterfly Room Zoas start hidden, activate within 128 px horizontally, rise to Samus's height and fly toward the side she occupied at launch. |
+| Geruta `$D2FF` | Paired body and flames, swoop range preview, check for Samus off-screen | Cathedral uses two consecutive records per Geruta. It can swoop within 192 px horizontally, then climbs back to the ceiling. |
+| Metroid `$DD7F` | Check for Samus off-screen, freeze threshold | Tourian's placements start near the camera with a 5-point ice-damage threshold for their first freeze. They pursue Samus and latch on to drain energy. |
+| Mochtroid `$D8FF` | Check for Samus off-screen | The Maridia placements start pursuing near the camera and drain energy on contact. Solid tiles block their flight. |
+| Work Robot `$E8FF` | Inactive pose and preview | The powered Basement uses Neutral. The robot wakes when bit 0 of its area's boss byte is set, which represents Phantoon in Wrecked Ship. |
+| Work Robot (deactivated) `$E93F` | Pose and preview | The unpowered Basement uses both Neutral and Lean left. This header keeps its pose when area power changes. |
+| Metaree `$D67F` | Dive range preview, check for Samus off-screen | The Dachora Room placements dive when Samus is fewer than 72 px away horizontally. Her height at activation sets the fall speed. |
+| Tripper `$D7FF` | Initial travel, horizontal speed, vertical speed, resting Y | The West Ocean placement starts left at 1 px/frame and stays level while carrying Samus. |
+| Suspensor Platform `$D83F` | Initial travel, horizontal speed, vertical speed, resting Y | East Ocean uses stationary platforms with a vertical speed cap of about 3.21 px/frame. They sink under Samus and return after she steps off. |
+| Yard `$DBBF` | Starting path, crawl speed | The Shaktool Room placement starts left along the floor at 0.5 px/frame. Yards hide when Samus faces them and can crawl around corners. |
+| Hibashi `$E07F` | Paired flame and damage hitbox, base Y, burst pause, damage reach preview | The Main Hall entry uses an 81-frame pause between bursts. A new pillar fires its first burst on entry. |
+| Kago `$E7FF` | Hits to break | Lower Mushrooms uses a native counter of 10, which breaks the nest on hit 11. Every hit releases a bug. |
+| Kihunter green `$EABF`, gold `$EB3F`, red `$EBBF` | Paired body and wings, starting form, swoop activation preview | Crateria Kihunter Room and Red Kihunter Shaft use winged enemies. Attic includes both forms. New placements start winged. |
+| Fireflea `$D6BF` | Circle or vertical flight, direction, travel radius, pace, starting point, path preview | Green Brinstar Firefleas uses a clockwise 24 px orbit at 256 frames per orbit. Other native placements move vertically. |
+| Koma (face block) `$EA7F` | Trigger range, activation side, activation area preview | Morph Ball Room uses a 64 px range with left- and right-activated faces. Other rooms use range zero for decorative faces. |
+| Walking Space Pirates (Mk.III, `$F653`–`$F793`) | Initial travel, patrol radius, reaction to nearby shots | Patrol on level ground and aim at Samus when she is within 16 pixels of their height. |
+| Wall Space Pirates (`$F353`, `$F413`, `$F453`, `$F493`) | Starting wall, wall spacing, jump pace | Climb the selected wall. When Samus comes within 32 pixels of their height, they fire and jump toward the opposite wall. |
+| Fune `$E6FF`, Namihe `$E73F` | Mount, attack style, shot pause or vertical range, fireball speed | Fire away from the selected wall. Fune defaults to an 80-frame pause between attack animations. Namihe starts its attack when Samus is fewer than 128 pixels above or below it. |
+| Yapping Maw `$E7BF` | Mount, lunge range | A new Maw faces up from the floor and detects Samus within 112 pixels. A ceiling mount starts facing down. |
+| Zeb `$F193`, Zebbo `$F1D3` | Visibility on room entry, respawn after defeat | Wait at the pipe mouth, rise past Samus's height, then fly toward the side she was on when they launched. |
+| Gamet `$F213` | Swarm trigger range, dash speed | Places five Gamets at one pipe. They rise to Samus's height, fan out vertically, and dash toward her one at a time. |
+| Geega `$F253` | Launch direction, horizontal speed, visibility on room entry, respawn after defeat | Waits for Samus in front of the pipe, flies out in the selected direction, then dips. The Red Tower placement starts right at 2 px/frame. |
 
 Place a floor crawler in the air tile immediately above a solid floor. For crawlers with a **Starting surface** picker,
 the low two init bits select the pose. The low two property bits set velocity signs. Zero negates X, two negates Y, and one or three keep both positive.
@@ -158,6 +194,247 @@ found in vanilla room populations. In the NTSC game, Low, Medium and High rise 4
 Their quick variations rise 52, 70 and 100 pixels respectively. Editing the trigger range on a custom
 bounce preserves the original pair.
 
+Search **walking pirate** or **wall pirate** in the placement picker. For a walking pirate,
+**Patrol radius** applies on both sides of the starting X. A two-tile radius gives it four tiles
+of level floor to patrol. For a wall pirate, place it against the selected **Starting wall** and
+set **Wall spacing** to the full horizontal distance across the gap. The game uses this distance
+to build the jump (`$B2:EED4`). Both controls offer tile presets and **Custom distance** in pixels.
+The room map marks the two patrol posts or the configured jump span while the pencil is open.
+
+New pirates use the settings of a vanilla placement of their own color, including the extended
+spritemap flag in extra properties (`$0004`). For example, a grey walking pirate patrols one tile
+each way and flinches near shots. The grey wall pirate starts on the left wall and makes a slow
+ten-tile jump. The magenta wall pirate's native gap is 26 tiles, so choose a shorter spacing
+when placing it in a narrow shaft.
+
+Search **wall spitter** to find Fune and Namihe together. Either species can use either attack
+style. **Timed spit** uses Fune's mouth animation and fireball. **Height-triggered spit** uses
+Namihe's and checks only the vertical distance to Samus. A vertical range of zero keeps it idle.
+Switching styles keeps the values entered for each. The Double Chamber Fune fires at 2 px/frame
+and the Lava Dive Namihe fires at 1.5 px/frame. These are the new placement defaults.
+
+For **Yapping Maw**, set **Lunge range** to the distance at which it should notice Samus.
+The native AI starts a lunge when its distance estimate is at least 32 px and below the selected
+range. Its neck targets at most 64 px of extension even when it notices Samus farther away.
+The floor mount and 112 px default come from Gauntlet Entrance.
+
+Search **pipe flyer** to find Zeb, Zebbo, and Geega. Open the placement pencil to see the
+shaded area where Samus's center triggers a launch. Move the placement or change Geega's
+direction to line the area up with a platform. Zeb and Zebbo trigger when Samus is 1–96 px
+above them and fewer than 64 px away horizontally. Geega's area extends 12 tiles in its
+launch direction and just under three tiles above and below its center.
+
+All three start hidden and respawn after defeat by default. **On room entry** controls their
+initial visibility. A flyer that escapes off screen returns to its starting point and hides
+again. **After defeat** controls whether a killed flyer can return during the same room visit.
+New Zeb and Zebbo placements use their own rising animations (`$B3:883B`). If a placement uses
+the other species' animation, its pencil offers **Use Zeb animation** or **Use Zebbo animation**.
+
+Search **swarm** in **Add Runtime Object** and place **Gamet swarm (5)** at a pipe mouth.
+Open its pencil to see where Samus can trigger the swarm. Her center must be at or above the
+pipe and closer horizontally than the selected range. The Purple Farming Room defaults are
+48 px of trigger range and 3 px/frame of dash speed. Moving, editing, or removing this row
+affects all five members in one undo step. The picker shows how many enemy slots are free
+when a room state cannot fit the swarm.
+
+The native leader reads the low byte of parameter 2 and directs the next four slots
+(`$B3:8BCD`). Each follower has a zero low byte. All five read dash speed from the high byte.
+The inspector also groups existing swarms whose five consecutive records match this layout
+and share all other fields. Custom formations with individual offsets or settings retain
+their individual inspector rows.
+
+Search **cactus** to place a Cacatac. Its pencil draws a horizontal line between the two
+turning thresholds. The cactus stays at its placed height even over a gap. A floor mount
+fires spikes upward and sideways. A ceiling mount fires downward and sideways. A stationary
+cactus keeps its travel direction and radius for the next time you give it a patrol speed.
+The native initialization reads six patrol radii from `$A2:9F36`.
+
+Search **glider** to place a Choot. The pencil traces its fall from the chosen glide height
+back to the placement. Samus triggers the jump from fewer than 80 px away horizontally.
+The selected pattern repeats in whole cycles. Changing the pattern keeps the closest
+available height. The editor reads the five offset and distance tables through `$A2:DF5E`
+and `$A2:DF6A` and offers heights the ROM's jump-speed table can reach.
+
+Search **roach** and open its placement pencil to see the trigger square. The Sbug waits
+until Samus's center enters it. A range of zero keeps it idle. **Straight**, **Zigzag**
+and **Short bursts** use the starting direction. A short burst lasts 32 frames before the
+roach checks the range again. **Toward Samus** and **Away from Samus** take their direction
+when triggered. The two wander patterns choose their own directions too, so the compass
+sets their facing at rest. The thumbnail follows the eight native poses. Imported headings
+between compass points keep their exact angle until you choose a new direction.
+Use **Sbug (roach)** for ordinary placements. The alternate VRAM header shares its AI and
+requires a matching graphics layout. Vanilla rooms only place the standard header.
+
+Search **spark** or **Spa (variant)** for the Wrecked Ship spark. Choose **Steady** for a
+continuous arc, **Intermittent** for bursts, or **Falling sparks** to drop projectiles from
+the placement. For bursts, the off phase lasts eight frames longer than the active setting.
+For falling sparks, **Drop interval** sets the time between emissions. **Random** rolls a
+fresh 4–67 frames each time the timer resets. Steady retains the timer for later use.
+An imported zero counts down for 65,536 frames, with an eight-frame off phase in intermittent mode.
+
+Search **ring emitter** to place a Rinka. Open its pencil and move X or Y to position its
+launch marker. In a state with Mother Brain's body in the first enemy slot, **Launch site**
+also offers **Mother Brain arena**. Its map shows the vents from the ROM's table at
+`$A2:B75B`. Choose a **Preferred vent** to set both coordinates. If that site is off
+screen or occupied, the boss AI looks for another available vent. Existing boss records
+keep their original nonzero parameter 1 values. New Rinkas use a fixed point by default.
+Vanilla graphics sets load Rinka's palette into enemy palette row 2, which its AI selects at launch setup.
+
+Search **Beetom** and open its pencil to see the horizontal band where it can choose a
+lunge from its starting position. As the Beetom moves, the game measures the distance
+from its current X. The editor reads the range at `$A8:B817`; the vanilla value is
+six tiles. **After defeat → Respawn** lets a defeated Beetom return during the same visit.
+
+Search **Bull** or its former picker name **Zeb Spawner (pipe)**. **Charge speed** shows
+the approximate speed in straight flight. **Charge buildup** measures the time from the
+start of acceleration to full speed. The ROM pairs each acceleration interval with a
+braking interval at `$A8:D895`. The two highest vanilla thresholds at `$A8:D885` reach
+the same speed, so they share one menu choice. Editing the buildup preserves either encoding.
+
+For an **Owtch**, the line through its starting point marks where it turns. The pencil
+reads the patrol distances and underground timers from `$A2:A3DD` and `$A2:A3ED`.
+**Time underground** starts once the Owtch has sunk one tile. Choose **Stationary**
+to keep it burrowing and resurfacing in one spot.
+
+Choose **Dragon** once to place its body and wings. Set **Fireball Y** to the height
+where its shots should start. The arrow measures from its resting center to that height.
+In vanilla this is 77 px, including the 28 px from its raised center to its mouth.
+Moving or removing a paired Dragon edits both slots together. An individual body or
+custom wing record keeps its own pencil. The native body moves the slot immediately after it.
+
+Open a **Multiviola** pencil to see where it will travel in eight updates in open space.
+The speed and arrow use the loaded ROM's sine table at `$A0:B7EE`. **Nearly right** and
+**Nearly up** use the closest angles that avoid the native one-pixel drift on those axes.
+Imported angles keep their exact value when you change speed.
+
+Open a **Boulder** pencil and choose **Roll**, **Drop and roll** or **Drop and shatter**.
+The shaded rectangle is where Samus can start it moving. It extends in the direction
+of travel and down from the boulder's starting height. A zero width or height disables
+the trigger. For a drop, **Bounce Y** marks where the initial fall ends and **Drop height**
+sets how far above that point it starts. The arrow connects the two. **Drop and shatter**
+always bounces left and breaks on its next ground contact. A rolling boulder breaks at a wall.
+
+Open the pencil on a **Reo** or **Skree** to see its horizontal attack range from the
+placed X. Samus can trigger it at any height. The range comes from the ROM at
+`$A2:BBED` for Reo and `$A3:C6E5` for Skree. Choose **Check for Samus → Even off-screen**
+to let one react while the camera is elsewhere. Both default to **Near the camera**.
+A Skree continues its dive once launched, even if the camera moves away.
+
+An **Atomic** follows Samus on each axis, passing through solid tiles. **Chase speed**
+uses the ROM's common movement table in bank `$A8`. **Stationary** keeps it spinning in
+place. **Spin animation** selects one of four native animation sequences.
+
+Place a **Zoa** below the height where you want it to fly. Its shaded band marks the
+launch range read from `$A3:B485`. It rises until it reaches Samus's current height,
+then keeps flying toward the side she occupied when it launched. Leaving the screen
+returns it to its placed point. **After defeat** controls whether it can respawn
+during the visit. New Zoas use the Butterfly Room settings.
+
+Choose **Geruta** once to place its body and flames together. Its shaded band reads
+the swoop range at `$A2:C2EF`. The AI can start a swoop on each idle update inside
+that range. **Check for Samus → Even off-screen** keeps both parts active. Moving,
+removing and undoing a paired placement includes both records. Imported individual
+bodies or custom flame records retain their own pencils.
+
+For a **Metroid** or **Mochtroid**, choose **Check for Samus → Even off-screen** to let
+its pursuit continue beyond the camera. Both default to **Near the camera** and
+collide with solid tiles. Metroid previews include the shell, electricity and insides.
+**Freeze threshold** sets the ice damage needed for a Metroid's first freeze. Each
+ice hit subtracts its projectile damage until the threshold reaches zero. A zero
+threshold freezes on the first ice hit. After freezing once, the native threshold
+stays at zero. New Metroids use Tourian's value of 5.
+
+A **Work Robot** wakes according to its area's first boss flag. In Wrecked Ship,
+defeating Phantoon powers it. Place its center 32 px above a solid floor for its
+walking pose. **Inactive pose** selects **Neutral**, **Lean left** or **Lean right**,
+with a preview beside the control. **Work Robot (deactivated)** retains its selected
+pose regardless of the area's boss flags and can also be found by its former name
+**Work Robot (broken)**.
+
+The native inactive-pose clamp accepts 0–3, but its pointer table at `$A8:CC30`
+contains entries 0–2. Imported 3 appears as a custom value with a prompt to select a
+supported pose. Other imported values resolve to Neutral in the native AI and
+retain their exact word when editing another field.
+
+Place a **Metaree** above Samus's path. Its pencil shows the horizontal trigger band
+read from `$A3:8997`. It waits at exactly 72 px and starts its windup closer than that.
+At activation, vanilla sets its fall speed to 4 plus one pixel per frame for each
+24 px of vertical distance to Samus. It steers horizontally at 2 px/frame, burrows
+on contact with the ground and scatters four metal fragments. The native proximity
+check also accepts Samus above it, so overhead placement keeps the speed calculation
+within its intended use.
+
+**Tripper** and **Suspensor Platform** share the same movement controls. **Horizontal
+speed** and **Initial travel** set a patrol that reverses at walls. **Vertical speed**
+sets the maximum speed while sinking under Samus and rising after she steps off.
+Choose **Stay level** to carry her horizontally at the placed height. **Resting Y**
+sets the return height. The native return can overshoot it by a few pixels.
+Vertical choices read the ROM's quadratic speed table at `$A3:838F`, including its
+fractional speeds. Editing one speed preserves the other byte in parameter 2.
+
+For a **Yard**, choose one of eight **Starting path** options covering both directions
+on the floor, ceiling or either wall. Place its center 8 px from the selected solid
+surface. **Crawl speed** reads the Yard table at `$A3:CCA2`. **Stationary** uses
+native speed entry 31. The starting pose follows the loaded direction table at
+`$A3:CD42`, including the setup instructions before its first visible frame.
+
+Choose **Hibashi** once to place both the visible flame and its moving damage hitbox.
+**Base Y** marks the pillar's base. The orange area shows the union of its damage
+bounds across the full burst, using the ROM's offset and radius tables. In vanilla
+it reaches 118 px above the base and 19 px below it. **Burst pause** measures inactive
+AI updates between bursts. The first burst starts on room entry. A native parameter 1
+of 80 produces an 81-frame pause. Moving, deleting, saving and undoing a paired
+placement includes both population records. Custom individual parts keep their own pencils.
+
+For **Kago**, set **Hits to break** directly. Its native counter stores one less than
+the number shown, so vanilla parameter 1 = 10 appears as 11 hits. A bug is released
+on each shot, including the final hit. Both this counter and Hibashi's pause use
+decrement-then-signed-branch logic. Imported values above `$8000` expire after one
+step, while `$8000` takes 32,769 steps. Unrelated edits preserve equivalent imported
+encodings.
+
+Choose a **Kihunter** color once to place its body and matching wings together.
+**Starting form** selects **Winged** or **Wingless** using only parameter 1's sign
+bit, preserving the other bits. Winged Kihunters start flying left, reverse at walls
+and bob within 16 px of their starting height. Their shaded area shows the swoop
+activation zone from the placed position: Samus must be fewer than 96 px away
+horizontally and at least 32 px below. This zone moves with the flying body; its
+thresholds read the loaded ROM at `$A8:F180` and `$A8:F2FC`.
+
+Wingless Kihunters fall onto solid ground, hop toward Samus and spit acid when
+nearby. Both forms reserve two consecutive population records: even a wingless
+body accesses the next slot when shot or killed. Wings use their matching body
+header's graphics transfer and palette, so the pair needs only one graphics slot.
+Previews include wings only for the winged form. Moving, removing and undoing a
+placement includes both records. Custom wings, including edited wing-loss health
+thresholds (native wings parameter 1 = 32), retain their individual pencils and
+exact bytes. Red defaults retain the native body's otherwise unused low value 80.
+
+For a **Fireflea**, choose **Circle** or **Up and down**. **Center X** and **Center Y**
+place the center of a circle; vertical movement uses **X** and **Center Y**.
+**Travel radius** reads the loaded ROM's eight radii at `$A3:8D1D` (8–64 px in vanilla).
+The circle's **Starting point** selects its initial position, and its thumbnail and
+room sprite retain that offset from the center. The path uses the ROM's 8-bit sine
+table and native integer rounding: a nominal 24 px circle reaches 23 px from its center.
+The initial position follows the first main-AI update; native initialization briefly
+ignores the selected angle before that update.
+
+**Orbit pace** reports AI frames per orbit, using the native 8.8 angular increment.
+**Vertical speed** reports pixels per AI frame. Both read the linear speed table at
+`$A3:8187`; **Stationary** retains the configured radius and starting point.
+Vertical Firefleas can move a little past their nominal limits before reversing.
+Both movement modes pass through solid tiles. Editing movement or direction preserves
+the remaining bits of parameter 1, and editing speed or radius preserves the other
+byte of parameter 2. Imported table indices outside the supported ranges remain
+custom and omit a path preview until a supported value is selected.
+
+For **Koma**, the blue Brinstar face block, **Trigger range** sets a square proximity
+check on the selected **Activation side**. **0** keeps the face forward as decoration.
+A positive range requires Samus strictly inside that distance on both axes, after
+Morph Ball has been collected. Equal X belongs to the right side. The face turns once
+and keeps that pose for the visit. The side control edits only parameter 2 bit 0;
+imported signed/custom ranges remain available in Advanced without being normalized.
+
 To add another species, trace its exact bank-A0 header to the initialization and movement routines, then
 compare the decoded values against actual bank-A1 placements. Register its defaults and first visible animation
 records in `EnemyPlacementProfile.kt`. The picker, inspector, summary and room preview share that profile.
@@ -172,27 +449,26 @@ walls, etc.). The following species encode static facing in the population data:
 
 | Species | Field | Bit/Value | Default (0) | Set |
 |---------|-------|-----------|-------------|-----|
-| Wall Space Pirates ($F353..$F493) | Speed (extra2) | bit 0 (0x0001) | Right-facing (left wall) | Left-facing (right wall) |
-| Ninja and walking Space Pirates ($F4D3..$F793) | Speed (extra2) | bit 0 (0x0001) | Left-facing | Right-facing |
-| Namihe ($E73F) | Speed (extra2) | bit 4 (0x0010) | Right wall | Left wall |
-| Fune ($E6FF) | Speed (extra2) | bit 4 (0x0010) | Right wall | Left wall |
+| Wall Space Pirates ($F353..$F493) | Parameter 1 (extra2) | bit 0 (0x0001) | Right-facing (left wall) | Left-facing (right wall) |
+| Ninja and walking Space Pirates ($F4D3..$F793) | Parameter 1 (extra2) | bit 0 (0x0001) | Left-facing | Right-facing |
+| Namihe ($E73F), Fune ($E6FF) | Parameter 1 (extra2) | bits 4–7 (0x00F0) | Right wall, fires left | Left wall, fires right |
+| Yapping Maw ($E7BF) | Parameter 2 (extra3) | nonzero | Ceiling, faces down | Floor, faces up |
 | Ripper ($D43F/$D47F) | Parameter 2 (extra3) | non-zero | Left | Right |
-| Geruta ($D2FF) | Init parameter | non-zero | Right | Left |
 | Waver ($D63F) | Parameter 1 (extra2) | bit 0 | Left | Right |
 | Skultera ($D6FF) | Parameter 1 (extra2) | high byte nonzero | Right | Left |
 | Holtz ($D33F) | Init parameter | non-zero | Right | Left |
 
-**Space Pirate facing:** All 18 variants test `$0FB4,x` (`Enemy.init0`,
-Speed/extra2) bit 0, but wall mounting and facing are not interchangeable.
+All 18 Space Pirate variants test bit 0 of parameter 1 at `$0FB4,x` (`Enemy.init0`).
 Wall initialization at `$B2:EF9F` chooses `$ED36` (left wall, facing right)
 or `$EDAC` (right wall, facing left). Ninja initialization at `$B2:F5DE`
 and walking initialization at `$B2:FD02` instead choose explicitly left/right-facing
 lists, with bit 0 clear for left and set for right. The editor toggle follows each
-family's encoding and preserves all unrelated speed bits.
+family's encoding and preserves the other bits in parameter 1.
 
-**Namihe/Fune facing** (verified from disassembly at `$A8:96F2`):
-The init AI loads `$0FB4,x` (Speed/extra2), masks bits 0-3, and branches on
-the result. Bit 4 (`0x0010`) determines wall mounting side.
+Fune and Namihe share the init routine at `$A8:96E3`. The low nibble of parameter 1 selects
+the attack style (zero for timed), and any nonzero value in bits 4–7 selects the left wall.
+The high byte sets the timed pause. The high byte of parameter 2 sets vertical range and
+the low byte selects one of eight fireball velocities in the table at `$86:DEB6`.
 
 ## Multi-Piece Enemies and Possessors
 
@@ -266,7 +542,7 @@ Key corrections from vanilla SM analysis (April 2026):
 | $D6BF | HOTARY | Fireflea | Brinstar firefly |
 | $D6FF | FISH | Skultera | Maridia fish |
 | $D77F | KANI | Sciser | Crab enemy |
-| $D7FF | KAMER | Tripper | Falling enemy |
+| $D7FF | KAMER | Tripper | Rideable flying creature |
 | $D87F/$D8BF | SBUG | Sbug (roach) | Eight-direction animated roach; second header uses alternate VRAM layout |
 | $D93F | SSIDE | Sidehopper | Small green hopper |
 | $D97F | SDEATH | Dessgeega | Blue 4-legged hopper |
@@ -283,9 +559,10 @@ Key corrections from vanilla SM analysis (April 2026):
 | $E7BF | HAND | Yapping Maw | Skull-faced snapping creature |
 | $E87F | — | Beetom | Green hopping bug |
 | $E8BF | PUU | Puu | Grapple point puffball |
+| $E97F | PIPE | Bull | Flying enemy that charges toward Samus |
 | $EABF | HACHI1 | Kihunter (green) | Green body, pink wings |
-| $EB3F | HACHI2 | Kihunter (red) | Red/Norfair variant |
-| $EBBF | HACHI3 | Kihunter (gold) | Gold/Tourian variant |
+| $EB3F | HACHI2 | Kihunter (gold) | Yellow/Wrecked Ship variant |
+| $EBBF | HACHI3 | Kihunter (red) | Red/Lower Norfair variant |
 | $F07F | DORI | Shaktool | 7-piece digging robot |
 | $F193 | ZEB | Zeb | Small spawner fly |
 | $F1D3 | ZEBBO | Zebbo | Spawner fly variant |

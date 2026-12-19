@@ -1544,7 +1544,7 @@ internal fun MapCanvas(
                             var propsBts by remember { mutableStateOf(0) }
                             var propsBtsMixed by remember { mutableStateOf(false) }
                             var propsMetatile by remember { mutableStateOf(0) }
-                            var patrolPreview by remember(currentRoomId) { mutableStateOf<RomParser.EnemyEntry?>(null) }
+                            var placementGuide by remember(currentRoomId) { mutableStateOf<EnemyPlacementGuide?>(null) }
                             var propsPanelOnLeft by remember { mutableStateOf(false) }
                             var propsPanelDragOffset by remember {
                                 mutableStateOf(androidx.compose.ui.geometry.Offset.Zero)
@@ -2128,17 +2128,74 @@ internal fun MapCanvas(
                                             }
                                         }
                                     }
-                                    patrolPreview?.let { patrol ->
+                                    placementGuide?.let { guide ->
                                         Canvas(Modifier.requiredWidth((data.width * zoomLevel).dp)
                                             .requiredHeight((data.height * zoomLevel).dp).clipToBounds()) {
-                                            val scale = size.width / data.width
-                                            val left = patrol.extra2 * scale
-                                            val right = patrol.extra3 * scale
-                                            val y = patrol.y * size.height / data.height
-                                            val color = if (left < right) Color.Cyan else Color.Red
-                                            drawLine(color, Offset(left, y), Offset(right, y), 2.dp.toPx())
-                                            for (x in listOf(left, right)) {
-                                                drawLine(color, Offset(x, y - 5.dp.toPx()), Offset(x, y + 5.dp.toPx()), 2.dp.toPx())
+                                            val scaleX = size.width / data.width
+                                            val scaleY = size.height / data.height
+                                            fun drawTravel(arrow: EnemyTravelArrow) {
+                                                val start = Offset(arrow.start.x * scaleX, arrow.start.y * scaleY)
+                                                val end = Offset(arrow.end.x * scaleX, arrow.end.y * scaleY)
+                                                val delta = end - start
+                                                val length = delta.getDistance()
+                                                if (length > 0f) {
+                                                    val back = delta * minOf(0.4f, 6.dp.toPx() / length)
+                                                    val side = Offset(-back.y, back.x) * 0.55f
+                                                    val stroke = 1.5.dp.toPx()
+                                                    drawLine(Color.Cyan, start, end, stroke)
+                                                    drawLine(Color.Cyan, end, end - back + side, stroke)
+                                                    drawLine(Color.Cyan, end, end - back - side, stroke)
+                                                }
+                                            }
+                                            fun drawArea(bounds: androidx.compose.ui.unit.IntRect, color: Color) {
+                                                if (bounds.isEmpty) return
+                                                val origin = Offset(bounds.left * scaleX, bounds.top * scaleY)
+                                                val area = androidx.compose.ui.geometry.Size(bounds.width * scaleX, bounds.height * scaleY)
+                                                drawRect(color.copy(alpha = 0.12f), origin, area)
+                                                drawRect(color, origin, area, style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx()))
+                                            }
+                                            fun drawFlightPath(points: List<androidx.compose.ui.unit.IntOffset>) {
+                                                if (points.isEmpty()) return
+                                                val path = androidx.compose.ui.graphics.Path().apply {
+                                                    moveTo(points.first().x * scaleX, points.first().y * scaleY)
+                                                    for (point in points.drop(1)) lineTo(point.x * scaleX, point.y * scaleY)
+                                                }
+                                                drawPath(path, Color.Cyan, style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx()))
+                                            }
+                                            when (guide) {
+                                                is EnemyPathPreview -> {
+                                                    drawFlightPath(guide.points)
+                                                    guide.travel?.let(::drawTravel)
+                                                }
+                                                is EnemyDamageArea -> drawArea(guide.bounds, Color(0xFFFFB74D))
+                                                is EnemyTravelArrow -> drawTravel(guide)
+                                                is RinkaLaunchSites -> {
+                                                    val radius = 6 * scaleX
+                                                    val stroke = 1.dp.toPx()
+                                                    for (vent in guide.vents) {
+                                                        drawCircle(Color.Cyan, radius, Offset(vent.x * scaleX, vent.y * scaleY),
+                                                            style = androidx.compose.ui.graphics.drawscope.Stroke(stroke))
+                                                    }
+                                                    val center = Offset(guide.preferred.x * scaleX, guide.preferred.y * scaleY)
+                                                    drawCircle(Color.Cyan, radius, center, style = androidx.compose.ui.graphics.drawscope.Stroke(2 * stroke))
+                                                    drawLine(Color.Cyan, center - Offset(radius, 0f), center + Offset(radius, 0f), stroke)
+                                                    drawLine(Color.Cyan, center - Offset(0f, radius), center + Offset(0f, radius), stroke)
+                                                }
+                                                is EnemyGlidePreview -> drawFlightPath(guide.points)
+                                                is EnemyTriggerArea -> {
+                                                    drawArea(guide.bounds, Color.Cyan)
+                                                    guide.travel?.let(::drawTravel)
+                                                }
+                                                is EnemyPatrolPreview -> {
+                                                    val left = guide.leftX * scaleX
+                                                    val right = guide.rightX * scaleX
+                                                    val y = guide.y * scaleY
+                                                    val color = if (left < right) Color.Cyan else Color.Red
+                                                    drawLine(color, Offset(left, y), Offset(right, y), 2.dp.toPx())
+                                                    for (x in listOf(left, right)) {
+                                                        drawLine(color, Offset(x, y - 5.dp.toPx()), Offset(x, y + 5.dp.toPx()), 2.dp.toPx())
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -2444,7 +2501,7 @@ internal fun MapCanvas(
                                     onNavigateToSaveSpawn = onNavigateToSaveSpawn,
                                     onNavigateToEnemyPlacement = onNavigateToEnemyPlacement,
                                     onDismiss = { propsExpanded = false; mapFocusReq.requestFocus() },
-                                    onPatrolPreview = { patrolPreview = it },
+                                    onPlacementGuide = { placementGuide = it },
                                     onDrag = { delta ->
                                         val x = (baseX + propsPanelDragOffset.x).coerceIn(0f, maxX)
                                         val y = propsPanelDragOffset.y.coerceIn(0f, maxY)
