@@ -1809,7 +1809,7 @@ internal fun TilePropertiesPanel(
                                     )
                                 }
                             }
-                            val summary = if (placement.individualDragonPart || placement.individualKihunterPart) "Individual record" else enemyMovementSummary(enemy, romParser)
+                            val summary = if (placement.individualDragonPart || placement.individualKihunterPart || placement.individualEvirPart || placement.individualPuuPart || placement.individualEyePart || placement.individualKzanPart) "Individual record" else enemyMovementSummary(enemy, romParser)
                             Text(
                                 if (summary != null) "(${enemy.x}, ${enemy.y}) · $summary"
                                 else "pos: (${enemy.x}, ${enemy.y})  prop: 0x${enemy.properties.toString(16).uppercase().padStart(4, '0')}",
@@ -1819,6 +1819,9 @@ internal fun TilePropertiesPanel(
                             if (enemyPlacementProfile(enemy.id)?.movement == EnemyMovement.GROUND_PATROL &&
                                 editorState.stokeNeedsFloor(enemy.x, enemy.y)) {
                                 Text("Needs solid floor", fontSize = uiFont.detail, color = MaterialTheme.colorScheme.error)
+                            }
+                            if (placement.formation == EnemyFormation.EYE && placement.index != 0) {
+                                Text("Beam needs the first two enemy slots", fontSize = uiFont.detail, color = MaterialTheme.colorScheme.error)
                             }
                         }
                         Text(
@@ -1839,8 +1842,8 @@ internal fun TilePropertiesPanel(
                         )
                     }
                 } else key(enemy) {
-                    EnemyPlacementEditor(placement, eName, romParser, editorState, onSave = { updated ->
-                        if (updated != enemy) editorState.editEnemyPlacement(placement, updated)
+                    EnemyPlacementEditor(placement, eName, romParser, editorState, onSave = { updated, eye ->
+                        if (updated != enemy || eye != placement.eye) editorState.editEnemyPlacement(placement, updated, eye)
                         editingEnemy = null
                     }, onCancel = { editingEnemy = null }, onPlacementGuide = onPlacementGuide)
                 }
@@ -1958,7 +1961,7 @@ private fun EnemyPlacementMenu(
                     LazyColumn(Modifier.fillMaxWidth().heightIn(max = 360.dp)) {
                         items(rows, key = { it.first }) { (id, name) ->
                             val formation = EnemyFormation.forSpecies(id)
-                            val spaceProblem = editor.enemyPopulationSpaceProblem(formation?.size ?: 1)
+                            val spaceProblem = editor.enemyPlacementProblem(id)
                             val blocked = spaceProblem != null || slots?.blocks(id) == true
                             val description = spaceProblem ?: if (blocked) "Needs another graphics slot" else enemyPlacementProfile(id)?.description
                             val hex = id.toString(16).uppercase().padStart(4, '0')

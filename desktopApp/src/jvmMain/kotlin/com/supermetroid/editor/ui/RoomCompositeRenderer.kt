@@ -63,7 +63,8 @@ internal object EnemySpriteCache {
     }
 
     fun getPreview(enemy: RomParser.EnemyEntry, individualDragonPart: Boolean = false,
-        individualKihunterPart: Boolean = false): AnchoredEnemySprite? {
+        individualKihunterPart: Boolean = false, individualEvirPart: Boolean = false, individualPuuPart: Boolean = false,
+        individualEyePart: Boolean = false, eye: RomParser.EnemyEntry? = null): AnchoredEnemySprite? {
         val parser = previewParser ?: return null
         val hexId = enemy.id.toString(16).uppercase().padStart(4, '0')
         if (enemy.id == TourianStatueSprites.SPECIES) {
@@ -79,10 +80,15 @@ internal object EnemySpriteCache {
             }
         }
         if (PirateSpritemap.supports(enemy.id)) {
-            return cache.getOrPut("pirate:$hexId:${enemy.extra2 and 1}") {
+            val sprite = cache.getOrPut("pirate:$hexId:${enemy.extra2 and 1}") {
                 previewParser?.let { PirateSpritemap(it).renderInitial(enemy.id, enemy.extra2) }
                     ?.let(::assembledSpriteToImage)
             }
+            if (enemy.id in NinjaPirateArena.species) {
+                val start = NinjaPirateArena.posts(enemy, parser)?.start ?: return sprite
+                return sprite?.copy(originX = sprite.originX - (start - enemy.x))
+            }
+            return sprite
         }
         if (enemy.id in CrawlerSpritemap.SPECIES) {
             return cache.getOrPut("crawler:$hexId:${enemy.initParam and 3}") {
@@ -95,11 +101,37 @@ internal object EnemySpriteCache {
                 previewParser?.let { EnemySpritemap(it).renderKihunterInitial(enemy.id, winged) }?.let(::assembledSpriteToImage)
             }
         }
+        if (enemy.id == EvirFlight.BODY && enemy.extra2 == 0) {
+            return cache.getOrPut("evir:${!individualEvirPart}") {
+                previewParser?.let { EnemySpritemap(it).renderEvirInitial(complete = !individualEvirPart) }?.let(::assembledSpriteToImage)
+            }
+        }
+        if (enemy.id == PuuRise.SPECIES && enemy.extra2 != 0 && !individualPuuPart) {
+            return cache.getOrPut("puu:pair") {
+                previewParser?.let { EnemySpritemap(it).renderPuuInitial() }?.let(::assembledSpriteToImage)
+            }
+        }
+        if (enemy.id == EyeWatcher.SPECIES && EyeWatcher.supportedMount(enemy) && !individualEyePart) {
+            val mount = EyeWatcher.mount(enemy)
+            val facing = (eye ?: EyeWatcher.eyeFor(enemy)).extra2 and 1
+            return cache.getOrPut("eye:$mount:$facing") {
+                previewParser?.let { EnemySpritemap(it).renderEyeInitial(mount, facing != 0) }?.let(::assembledSpriteToImage)
+            }
+        }
+        val profile = enemyPlacementProfile(enemy.id)
         val record = if (individualDragonPart && enemy.id == EnemyFormation.DRAGON.id) {
             if (enemy.extra2 == 0) 0xA2E59B else 0xA2E5A1
-        } else enemyPlacementProfile(enemy.id)?.initialPoseRecord(enemy, parser) ?: return preview(hexId, enemy.initParam)
+        } else profile?.initialPoseRecord(enemy, parser) ?: return preview(hexId, enemy.initParam)
         val sprite = cache.getOrPut("placement:$hexId:$record") {
-            previewParser?.let { EnemySpritemap(it).renderInitialOamRecord(enemy.id, record) }?.let(::assembledSpriteToImage)
+            previewParser?.let {
+                val maps = EnemySpritemap(it)
+                if (profile?.extendedPose == true) maps.renderInitialExtendedRecord(enemy.id, record)
+                else maps.renderInitialOamRecord(enemy.id, record)
+            }?.let(::assembledSpriteToImage)
+        }
+        if (enemy.id == EyeWatcher.SPECIES && EyeWatcher.supportedMount(enemy)) {
+            return sprite?.copy(originX = sprite.originX + when (EyeWatcher.mount(enemy)) { 0 -> 8; 1 -> -8; else -> 0 },
+                originY = sprite.originY + when (EyeWatcher.mount(enemy)) { 2 -> 8; 3 -> -8; else -> 0 })
         }
         if (enemy.id == 0xD6BF) {
             val offset = FirefleaFlight.offset(enemy, parser) ?: return sprite
@@ -877,7 +909,7 @@ internal fun buildCompositeImage(
             val enemy = placement.enemy
             if (enemy.id in hiddenCompanions) continue
             if (hasStatueSpawner && enemy.id == TourianStatueSprites.SPECIES && enemy.extra2 != 0) continue
-            val preview = EnemySpriteCache.getPreview(enemy, placement.individualDragonPart, placement.individualKihunterPart)
+            val preview = EnemySpriteCache.getPreview(enemy, placement.individualDragonPart, placement.individualKihunterPart, placement.individualEvirPart, placement.individualPuuPart, placement.individualEyePart, placement.eye)
             val (ex, ey) = roomEnemyDisplayPosition(enemy, data.width, data.height, preview)
             if (ex < 0 || ex >= data.width || ey < 0 || ey >= data.height) continue
             val sprite = preview?.image
@@ -926,7 +958,7 @@ internal fun buildCompositeImage(
             for (placement in enemyPlacementRows(data.enemyEntries)) {
                 val enemy = placement.enemy
                 if (enemy.id !in overflowEnemySpecies) continue
-                val preview = EnemySpriteCache.getPreview(enemy, placement.individualDragonPart, placement.individualKihunterPart)
+                val preview = EnemySpriteCache.getPreview(enemy, placement.individualDragonPart, placement.individualKihunterPart, placement.individualEvirPart, placement.individualPuuPart, placement.individualEyePart, placement.eye)
                 val (ex, ey) = roomEnemyDisplayPosition(enemy, data.width, data.height, preview)
                 val width = preview?.image?.width ?: 14
                 val height = preview?.image?.height ?: 14

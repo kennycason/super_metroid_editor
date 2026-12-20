@@ -1644,13 +1644,18 @@ class ProjectRoomExporter(
         }
 
         val originalSpeciesIds = originalEnemies.map { it.id }.toSet()
+        // Kzan's native lower collision follower never starts a sprite instruction list.
+        // Keep its authored flags rather than applying the legacy animation default for new species.
+        val kzanBottomHeader = romParser.snesToPc(0xA0E03F)
+        val hasNativeKzanBottom = romParser.enemyGraphicsSizeWord(0xE03F) != null &&
+            romParser.readByteAt(kzanBottomHeader + 12) == 0xA6 && romParser.readUInt16At(kzanBottomHeader + 0x12) == 0x8B85
         var offset = writePc
         for (enemy in modified) {
             writeU16(romData, offset, enemy.id)
             writeU16(romData, offset + 2, enemy.x)
             writeU16(romData, offset + 4, enemy.y)
             writeU16(romData, offset + 6, enemy.initParam)
-            val props = if (enemy in originalSet || enemy.id in originalSpeciesIds) {
+            val props = if (enemy in originalSet || enemy.id in originalSpeciesIds || (enemy.id == 0xE03F && hasNativeKzanBottom)) {
                 enemy.properties
             } else {
                 enemy.properties or 0x2000

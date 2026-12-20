@@ -19,6 +19,54 @@ import kotlin.test.assertTrue
 
 class ProjectRoomExporterTest {
     @Test
+    fun `Kzan invisible lower pieces use no extra graphics transfer in source completion and legacy export`() {
+        val rom = TestRomHelper.requireRomBytes().copyOf()
+        val parser = RomParser(rom)
+        val pair = listOf(RomParser.EnemyEntry(0xDFFF, 176, 80, 0, 0xA800, extra2 = 64, extra3 = 0x6810),
+            RomParser.EnemyEntry(0xE03F, 176, 88, 0, 0x0100))
+        assertEquals(setOf(0xE03F), parser.inheritedEnemyGraphicsSpecies(pair + pair))
+        for (population in listOf(pair.reversed(), pair.drop(1), pair + pair.last())) {
+            assertTrue(parser.inheritedEnemyGraphicsSpecies(population).isEmpty())
+        }
+        for (id in listOf(0xDFFF, 0xE03F)) {
+            for (offset in listOf(12, 0x12)) {
+                val pc = parser.snesToPc(0xA00000 or id) + offset
+                val original = rom[pc]
+                rom[pc] = 0
+                assertTrue(parser.inheritedEnemyGraphicsSpecies(pair).isEmpty())
+                rom[pc] = original
+            }
+        }
+        val population = pair + listOf(0xD47F, 0xCEFF, 0xD3FF).map { RomParser.EnemyEntry(it, 64, 80, 0, 0x2000) }
+        val empty = SourceEnemyGraphics("test", emptyList())
+        val graphics = completeEnemyGraphics(parser, population, emptyList(), empty, empty)
+        assertEquals(listOf(0xDFFF, 0xD47F, 0xCEFF, 0xD3FF), graphics.entries.map { it.speciesId })
+        val retained = SourceEnemyGraphics("native", listOf(RomParser.EnemyGfxEntry(0xDFFF, 1), RomParser.EnemyGfxEntry(0xE03F, 2)))
+        assertEquals(retained, completeEnemyGraphics(parser, pair, emptyList(), retained, empty))
+        val project = SmEditProject(romPath = "base.smc")
+        val room = project.getOrCreateRoom(0xDE23)
+        population.forEach { entry -> room.enemyChanges += EnemyChange("add", entry.id, entry.x, entry.y,
+            initParam = entry.initParam, properties = entry.properties, extra2 = entry.extra2, extra3 = entry.extra3) }
+        ProjectRoomExporter(project, parser, rom).exportRooms()
+        val header = requireNotNull(parser.readRoomHeader(room.roomId))
+        assertEquals(population, parser.parseEnemyPopulation(header.enemySetPtr))
+        assertEquals(graphics.entries.map { it.speciesId }, parser.parseEnemyGfxSet(header.enemyGfxPtr).map { it.speciesId })
+        // An extra individual lower record makes graphics inference conservative. It must
+        // not turn animation processing on for either native collision-only record.
+        val mixedRom = TestRomHelper.requireRomBytes().copyOf()
+        val mixedParser = RomParser(mixedRom)
+        val mixedProject = SmEditProject(romPath = "base.smc")
+        val mixedRoom = mixedProject.getOrCreateRoom(0xDE23)
+        val mixed = pair + pair.last().copy(y = 120)
+        mixed.forEach { entry -> mixedRoom.enemyChanges += EnemyChange("add", entry.id, entry.x, entry.y,
+            initParam = entry.initParam, properties = entry.properties, extra2 = entry.extra2, extra3 = entry.extra3) }
+        ProjectRoomExporter(mixedProject, mixedParser, mixedRom).exportRooms()
+        val mixedHeader = requireNotNull(mixedParser.readRoomHeader(mixedRoom.roomId))
+        assertEquals(mixed, mixedParser.parseEnemyPopulation(mixedHeader.enemySetPtr))
+        assertEquals(listOf(0xDFFF, 0xE03F), mixedParser.parseEnemyGfxSet(mixedHeader.enemyGfxPtr).map { it.speciesId })
+    }
+
+    @Test
     fun `Double Chamber layer 2 export preserves layer 1 and all allocated BTS bytes`() {
         val rom = TestRomHelper.requireRomBytes().copyOf()
         val parser = RomParser(rom)
@@ -297,6 +345,44 @@ class ProjectRoomExporterTest {
             assertEquals(pair, parser.parseEnemyPopulation(header.enemySetPtr))
             assertEquals(listOf(id), parser.parseEnemyGfxSet(header.enemyGfxPtr).map { it.speciesId })
         }
+    }
+
+    @Test
+    fun `Evir triples inherit projectile graphics in source completion and legacy export without pruning retained transfers`() {
+        val rom = TestRomHelper.requireRomBytes().copyOf()
+        val parser = RomParser(rom)
+        val triple = listOf(
+            RomParser.EnemyEntry(0xE63F, 128, 96, 0, 0x2000, extra3 = 0xF808),
+            RomParser.EnemyEntry(0xE63F, 128, 96, 0, 0x2400, extra2 = 1),
+            RomParser.EnemyEntry(0xE67F, 128, 96, 0, 0x2800, extra2 = 2))
+        assertEquals(setOf(0xE67F), parser.inheritedEnemyGraphicsSpecies(triple + triple))
+        for (population in listOf(triple.drop(1), triple.reversed(), triple + triple.last(),
+            listOf(triple[0].copy(extra2 = 1), triple[1], triple[2]),
+            listOf(triple[0], triple[1].copy(extra2 = 0), triple[2]),
+            listOf(triple[0], triple[2], triple[1]))) {
+            assertTrue(parser.inheritedEnemyGraphicsSpecies(population).isEmpty())
+        }
+        for (id in listOf(0xE63F, 0xE67F)) {
+            val pc = parser.snesToPc(0xA00000 or id) + 0x12
+            val original = rom[pc]
+            rom[pc] = 0
+            assertTrue(parser.inheritedEnemyGraphicsSpecies(triple).isEmpty())
+            rom[pc] = original
+        }
+        val empty = SourceEnemyGraphics("test", emptyList())
+        val population = triple + listOf(0xD47F, 0xCEFF, 0xD3FF).map { RomParser.EnemyEntry(it, 64, 80, 0, 0x2000) }
+        val graphics = completeEnemyGraphics(parser, population, emptyList(), empty, empty)
+        assertEquals(listOf(0xE63F, 0xD47F, 0xCEFF, 0xD3FF), graphics.entries.map { it.speciesId })
+        val retained = SourceEnemyGraphics("native", listOf(RomParser.EnemyGfxEntry(0xE63F, 1), RomParser.EnemyGfxEntry(0xE67F, 2)))
+        assertEquals(retained, completeEnemyGraphics(parser, triple, emptyList(), retained, empty))
+        val project = SmEditProject(romPath = "base.smc")
+        val room = project.getOrCreateRoom(0xDE23)
+        population.forEach { entry -> room.enemyChanges += EnemyChange("add", entry.id, entry.x, entry.y,
+            initParam = entry.initParam, properties = entry.properties, extra2 = entry.extra2, extra3 = entry.extra3) }
+        ProjectRoomExporter(project, parser, rom).exportRooms()
+        val header = requireNotNull(parser.readRoomHeader(room.roomId))
+        assertEquals(population, parser.parseEnemyPopulation(header.enemySetPtr))
+        assertEquals(graphics.entries.map { it.speciesId }, parser.parseEnemyGfxSet(header.enemyGfxPtr).map { it.speciesId })
     }
 
     @Test

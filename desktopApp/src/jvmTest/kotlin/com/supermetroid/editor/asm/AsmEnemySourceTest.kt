@@ -3,6 +3,8 @@ package com.supermetroid.editor.asm
 import com.supermetroid.editor.data.*
 import com.supermetroid.editor.rom.*
 import com.supermetroid.editor.ui.EditorState
+import com.supermetroid.editor.ui.EyeWatcher
+import com.supermetroid.editor.ui.KzanMotion
 import com.supermetroid.editor.ui.RomExporter
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
@@ -52,6 +54,18 @@ class AsmEnemySourceTest {
             word(pc, if (part == 0) 32 else 16); word(pc + 4, 60)
             rom[pc + 12] = 0xA8.toByte(); word(pc + 0x12, if (part == 0) 0xF188 else 0xF214)
             word(pc + 54, id); rom[pc + 56] = 0xAD.toByte()
+        }
+        for (id in listOf(0xE63F, 0xE67F, 0xE8BF, EyeWatcher.SPECIES)) {
+            val pc = 0x100000 + (id and 0x7FFF)
+            word(pc, 32); word(pc + 4, 300)
+            rom[pc + 12] = 0xA8.toByte(); word(pc + 0x12, when (id) { 0xE63F -> 0x87E0; 0xE67F -> 0x88B0; EyeWatcher.SPECIES -> 0x9058; else -> 0xC1C9 })
+            word(pc + 54, if (id in listOf(0xE8BF, EyeWatcher.SPECIES)) id else 0xE63F); rom[pc + 56] = 0xAD.toByte()
+        }
+        for (id in listOf(KzanMotion.TOP, KzanMotion.BOTTOM)) {
+            val pc = 0x100000 + (id and 0x7FFF)
+            word(pc, 32); word(pc + 4, 500)
+            rom[pc + 12] = 0xA6.toByte(); word(pc + 0x12, if (id == KzanMotion.TOP) 0x8B2F else 0x8B85)
+            word(pc + 54, KzanMotion.TOP); rom[pc + 56] = 0xAD.toByte()
         }
         val parser = RomParser(rom)
         val project = SmEditProject(File(directory, "base.sfc").apply { writeBytes(rom) }.path)
@@ -129,6 +143,57 @@ class AsmEnemySourceTest {
         editor.removeEnemy(editor.workingEnemies.last())
         assertEquals(count, editor.workingEnemies.size)
         assertEquals(4, editor.workingEnemyGraphics.size, "Do not prune transfer-only or shared owners")
+    }
+
+    @Test fun `source-owned Kzan keeps its collision follower and one graphics transfer through edits and history`() = runBlocking<Unit> {
+        val f = fixture()
+        val editor = f.editor()
+        editor.addEnemy(KzanMotion.TOP, 128, 80)
+        val placed = f.bridge.enemies.sourceText()
+        val row = editor.enemyPlacementsNear(128, 80).single()
+        editor.editEnemyPlacement(row, row.enemy.copy(x = 144, y = 96, extra2 = 0xAB20, extra3 = 0x5030))
+        val moved = f.bridge.enemies.sourceText()
+        val room = f.project.rooms.getValue("91F8")
+        val states = AsmEnemySource(moved).resources(room)
+        val stateId = assertNotNull(editor.currentPlmStateId())
+        val selected = states.getValue(stateId)
+        assertEquals(listOf(RomParser.EnemyEntry(KzanMotion.TOP, 144, 96, 0, 0xA800, extra2 = 0xAB20, extra3 = 0x5030),
+            RomParser.EnemyEntry(KzanMotion.BOTTOM, 144, 104, 0, 0x0100)), selected.population.entries.takeLast(2))
+        assertEquals(1, selected.graphics.entries.count { it.speciesId == KzanMotion.TOP })
+        assertTrue(selected.graphics.entries.none { it.speciesId == KzanMotion.BOTTOM })
+        assertTrue(states.filterKeys { it != stateId }.values.all { it.population.entries.none { e -> e.id == KzanMotion.TOP } })
+        assertTrue(editor.saveProject(f.bridge.catalog.parser))
+        editor.editEnemyPlacement(editor.enemyPlacementsNear(144, 96).single(), null)
+        assertTrue(editor.workingEnemies.none { it.id == KzanMotion.TOP || it.id == KzanMotion.BOTTOM })
+        assertTrue(editor.undo()); assertEquals(moved, f.bridge.enemies.sourceText())
+        assertTrue(editor.undo()); assertEquals(placed, f.bridge.enemies.sourceText())
+        assertTrue(editor.redo()); assertEquals(moved, f.bridge.enemies.sourceText())
+    }
+
+    @Test fun `source-owned Eye keeps its two fixed slots and independent watcher words through save and history`() = runBlocking<Unit> {
+        val f = fixture()
+        val editor = f.editor()
+        editor.workingEnemies.toList().forEach(editor::removeEnemy)
+        editor.addEnemy(EyeWatcher.SPECIES, 128, 120)
+        val row = editor.enemyPlacementsNear(128, 120).single()
+        assertEquals(0, row.index)
+        val placed = f.bridge.enemies.sourceText()
+        val mount = row.enemy.copy(x = 144, y = 112, extra3 = 0x8003)
+        val watcher = requireNotNull(row.eye).copy(initParam = 0x1234, extra1 = 0x80, extra2 = 0xBEEF, extra3 = 0x5678)
+        editor.editEnemyPlacement(row, mount, watcher)
+        val moved = f.bridge.enemies.sourceText()
+        val room = f.project.rooms.getValue("91F8")
+        val states = AsmEnemySource(moved).resources(room)
+        val stateId = assertNotNull(editor.currentPlmStateId())
+        assertEquals(listOf(mount, watcher.copy(x = 144, y = 112)), states.getValue(stateId).population.entries)
+        assertEquals(1, states.getValue(stateId).graphics.entries.count { it.speciesId == EyeWatcher.SPECIES })
+        assertTrue(states.filterKeys { it != stateId }.values.all { it.population.entries.none { e -> e.id == EyeWatcher.SPECIES } })
+        assertTrue(editor.saveProject(f.bridge.catalog.parser))
+        editor.editEnemyPlacement(editor.enemyPlacementsNear(144, 112).single(), null)
+        assertTrue(editor.workingEnemies.isEmpty())
+        assertTrue(editor.undo()); assertEquals(moved, f.bridge.enemies.sourceText())
+        assertTrue(editor.undo()); assertEquals(placed, f.bridge.enemies.sourceText())
+        assertTrue(editor.redo()); assertEquals(moved, f.bridge.enemies.sourceText())
     }
 
     @Test fun `source-owned Dragon edits keep both records together and use one graphics entry`() = runBlocking<Unit> {
@@ -222,6 +287,56 @@ class AsmEnemySourceTest {
             assertTrue(editor.undo()); assertEquals(moved, f.bridge.enemies.sourceText())
             assertTrue(editor.undo()); assertEquals(placed, f.bridge.enemies.sourceText())
         }
+    }
+
+    @Test fun `source-owned Evir placement keeps three distinct parts and one graphics transfer through history`() = runBlocking<Unit> {
+        val f = fixture()
+        val editor = f.editor()
+        editor.addEnemy(0xE63F, 128, 96)
+        val placed = f.bridge.enemies.sourceText()
+        val triple = editor.workingEnemies.takeLast(3)
+        assertEquals(listOf(0xE63F, 0xE63F, 0xE67F), triple.map { it.id })
+        val row = editor.enemyPlacementsNear(128, 96).single()
+        editor.editEnemyPlacement(row, row.enemy.copy(x = 144, y = 112, extra3 = 0x180C))
+        val moved = f.bridge.enemies.sourceText()
+        val room = f.project.rooms.getValue("91F8")
+        val stateId = assertNotNull(editor.currentPlmStateId())
+        val states = AsmEnemySource(moved).resources(room)
+        val state = states.getValue(stateId)
+        assertEquals(triple.mapIndexed { index, entry -> entry.copy(x = 144, y = 112, extra3 = if (index == 0) 0x180C else 0) },
+            state.population.entries.takeLast(3))
+        assertEquals(1, state.graphics.entries.count { it.speciesId == 0xE63F })
+        assertTrue(state.graphics.entries.none { it.speciesId == 0xE67F })
+        assertTrue(states.filterKeys { it != stateId }.values.all { s -> s.population.entries.none { it.id in setOf(0xE63F, 0xE67F) } })
+        editor.editEnemyPlacement(editor.enemyPlacementsNear(144, 112).single(), null)
+        assertTrue(editor.workingEnemies.none { it.id in setOf(0xE63F, 0xE67F) })
+        assertTrue(editor.undo()); assertEquals(moved, f.bridge.enemies.sourceText())
+        assertTrue(editor.undo()); assertEquals(placed, f.bridge.enemies.sourceText())
+        assertTrue(editor.redo()); assertEquals(moved, f.bridge.enemies.sourceText())
+    }
+
+    @Test fun `source-owned Puu placement keeps balloon before body and shares one graphics transfer through history`() = runBlocking<Unit> {
+        val f = fixture()
+        val editor = f.editor()
+        editor.addEnemy(0xE8BF, 128, 176)
+        assertEquals(listOf(1, 0), editor.workingEnemies.takeLast(2).map { it.extra2 })
+        val placed = f.bridge.enemies.sourceText()
+        val row = editor.enemyPlacementsNear(128, 176).single()
+        editor.editEnemyPlacement(row, row.enemy.copy(x = 144, y = 192, properties = 0x2400, extra3 = 80))
+        val moved = f.bridge.enemies.sourceText()
+        val room = f.project.rooms.getValue("91F8")
+        val stateId = assertNotNull(editor.currentPlmStateId())
+        val states = AsmEnemySource(moved).resources(room)
+        val state = states.getValue(stateId)
+        assertEquals(listOf(RomParser.EnemyEntry(0xE8BF, 144, 192, 0, 0x2400, extra2 = 1, extra3 = 80),
+            RomParser.EnemyEntry(0xE8BF, 144, 192, 0, 0x2000)), state.population.entries.takeLast(2))
+        assertEquals(1, state.graphics.entries.count { it.speciesId == 0xE8BF })
+        assertTrue(states.filterKeys { it != stateId }.values.all { s -> s.population.entries.none { it.id == 0xE8BF } })
+        editor.editEnemyPlacement(editor.enemyPlacementsNear(144, 192).single(), null)
+        assertTrue(editor.workingEnemies.none { it.id == 0xE8BF })
+        assertTrue(editor.undo()); assertEquals(moved, f.bridge.enemies.sourceText())
+        assertTrue(editor.undo()); assertEquals(placed, f.bridge.enemies.sourceText())
+        assertTrue(editor.redo()); assertEquals(moved, f.bridge.enemies.sourceText())
     }
 
     @Test fun `invalid draft retains last valid preview stays saveable and blocks stale GUI overwrite`() = runBlocking<Unit> {

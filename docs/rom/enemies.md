@@ -139,6 +139,14 @@ the state's Graphics macro.
 | Squeept `$D2BF` | Paired body and flames, launch Y, highest-jump preview | Rising Tide uses a launch point at Y 240. Native random jumps rise 59–151 px, then return to the launch point after falling. |
 | Alcoon `$E9BF` | Hiding Y, place under nearby floor, landing and emergence-area preview, camera activity | Crateria Power Bomb Room starts with buried Alcoons. They emerge when Samus is within 80 px horizontally and 32 px of their predicted landing height. |
 | Lavaman (Magdollite) `$E83F` | Linked head, pillar and hand, head Y, attack range and preview, arm speed, camera activity | Magdollite Tunnel uses a 96 px attack range and 3.625 px/frame arm speed. All three records occupy the same authored position. |
+| Evir `$E63F` + `$E67F` | Linked body, arms and projectile, starting Y, vertical speed, turn interval, firing-range preview, camera activity | West Sand Hall uses 0.5 px/frame and 249 frames per repeating leg. The three records share one graphics transfer. |
+| Polyp `$D1FF` | Vent Y, eruption trigger preview, visibility, camera activity | Volcano uses hidden lava-rock vents. Samus must be strictly within 64 px on both axes before each eruption. |
+| Reflec `$DBFF` | Eight facings and matching surface previews | The native debug population starts facing left. Opposite facings share a reflection axis; the remaining parameter words are retained. |
+| Ninja Space Pirates (Mk.II, `$F593`, `$F613`) | Starting post, post spacing, rounded post guide, standing Y, camera activity | Metal Pirates uses left-starting gold ninjas with 192 px requested spacing. The escape Climb uses silver ninjas with zero spacing. |
+| Puu / Powamp `$E8BF` | Paired balloon and body, resting Y, grapple rise target, camera activity | Mt. Everest uses grapple rise targets of 112, 288 and 48 px. The normal rise target is 64 px, followed by wiggle centering. |
+| Oum `$D37F` | Drop Y, initial rolling-trigger preview, camera activity | Halfie Climb uses Oums that remain active off-screen. They settle on a floor, start rolling strictly inside 24 px horizontally, and can attack inside a separate 32 px range. |
+| Eye `$E6BF` | Paired mount and watcher, mount position, closed-eye direction, activation preview | Final Missile uses a left-side mount and a right-facing eye in the first two enemy slots. The light activates after Morph Ball is collected and tracks nearby Samus. |
+| Kzan `$DFFF` + `$E03F` | Paired platform and lower collision piece, upper Y, drop distance, starting fall speed, top pause, camera activity | Powered Spiky Death starts with a 104 px drop, 4 px/frame initial speed and a 16-update top pause. It pauses below for 64 updates, then returns at 0.5 px/frame. |
 | Metroid `$DD7F` | Check for Samus off-screen, freeze threshold | Tourian's placements start near the camera with a 5-point ice-damage threshold for their first freeze. They pursue Samus and latch on to drain energy. |
 | Mochtroid `$D8FF` | Check for Samus off-screen | The Maridia placements start pursuing near the camera and drain energy on contact. Solid tiles block their flight. |
 | Work Robot `$E8FF` | Inactive pose and preview | The powered Basement uses Neutral. The robot wakes when bit 0 of its area's boss byte is set, which represents Phantoon in Wrecked Ship. |
@@ -440,6 +448,172 @@ Morph Ball has been collected. Equal X belongs to the right side. The face turns
 and keeps that pose for the visit. The side control edits only parameter 2 bit 0;
 imported signed/custom ranges remain available in Advanced without being normalized.
 
+For **Kzan**, **Upper Y** sets its initial platform center. **Drop distance**
+sets the lower target, 0–255 px below it; the arrow shows that travel.
+**Starting fall speed** reads the loaded `$A6:8187` table. Falling accelerates
+through the table to its last supported speed, so a starting speed of zero still
+moves. Kzan passes through solid tiles instead of stopping against them; keep
+the route clear. Its solid top can carry Samus as it descends and rises.
+
+**Top pause** accepts 1–255 updates. Imported raw zero stays explicit as a
+65,536-update wait, with shorter choices available; it is not an immediate start.
+The lower pause and return speed are set by the game. The inspector reads their
+loaded immediates at `$A6:8C05`, `$A6:8C68` and `$A6:8C6D` (64 updates and
+0.5 px/frame on NTSC). **Movement** controls whether the platform cycles near the
+camera or even off-screen. It does not wait for Samus to enter a trigger area.
+
+The picker reserves two population slots and one graphics transfer. The native
+lower collision record is authored 8 px below the top; its AI follows 12 px below
+the top at runtime (`$A6:8B85..8BAC`). Its invisible flag and disabled animation
+processing remain intact in legacy ROM export and source builds. Native header
+checks keep custom AI from inheriting this graphics exception. Moving, deleting
+and undoing a recognized pair affect both slots together; custom or incomplete
+records keep individual advanced editing. Position, timing, speed and activity
+edits preserve unrelated imported words and the high byte of parameter 1.
+New defaults match the first powered Spiky Death pair, room `$CB8B`, state `$CBB7`.
+
+For **Eye**, the picker places its mount and watcher together in the first two
+enemy slots. Native beam code reads slot 1 directly, so the picker explains why
+Eye must be added before other enemies and prevents adding another pair. Existing
+pairs later in a population show a warning; the editor does not reorder actors.
+**Mount position** chooses the native left, right, above or below mount offset.
+**Closed eye faces** chooses the initial horizontal eye pose independently of the
+mount. The eye opens only after Morph Ball has been collected, with Samus strictly
+inside 128 px on both axes. After a 32-update opening delay its light tracks
+Samus; it closes at 176 px horizontally or 128 px vertically. It has no damaging
+shot. These distances and the activation guide follow the loaded native checks;
+custom code shapes omit the guide. Moving or removing a recognized pair is one
+undoable edit. Each member retains its own imported words, including unused bits
+in the direction word. Separate, reversed, unsupported-mount or differently
+positioned records retain individual advanced editing.
+
+Eye evidence: mount offsets and role selection at `$A8:9058..90E0`, Morph Ball
+and proximity checks at `$A8:90E2..9172`, and beam reads of the second enemy's
+angle and position at `$88:E98B..E9A1`. New defaults match Final Missile's first
+state with an Eye population (`$A1:8586`).
+
+For **Oum**, **Drop Y** sets its initial center above a solid floor. It falls and
+bounces before checking whether Samus is near. The shaded area reads the native
+rolling trigger at `$A2:CE0D`: Samus must be strictly within 24 px horizontally
+in vanilla, at any height, after it settles. The band describes starting the roll,
+not its full travel range. Once moving it turns at walls, falls and bounces when
+ground drops away, and can attack strictly inside 32 px horizontally when its
+cooldown and rotation animation permit. The inspector reads that separate range
+at `$A2:CE67`. Samus can hold it back by pushing against it.
+
+New defaults match Halfie Climb: properties `$A800`, extra properties 4, and zero
+init and parameter words. **Check for Samus** controls whether an off-screen Oum
+can fall and settle. Its facing, rolling speed, bounce behavior and attack timing
+come from the AI, so the inspector does not present unused words as those inputs.
+Imported words remain unchanged through position/activity edits, Save, Cancel and
+undo. The initial preview follows its extended map at `$A2:CA4B`, including native
+OAM overlap priority. Unsupported trigger code shapes omit their read-only guide.
+
+Choose **Puu** (also searchable as **Powamp**) once to place its balloon followed
+by its body. The picker and map combine their native resting sprites, with the
+deflated balloon 12 px above the authored body center. **Resting Y** positions
+both records. **Grapple rise** sets the body's nominal target distance above its
+resting position while the Grapple Beam is attached. The arrow shows that target,
+not an exact flight path or final stopping point: the native AI can keep rising
+slightly while it finishes its horizontal wiggle, and ceilings can stop it early.
+Zero requests the resting height; it does not disable Grapple or the normal cycle.
+
+New defaults match the first Mt. Everest pair: balloon role 1, properties `$2C00`
+and grapple rise 112, then body role 0 with properties `$2800` and parameter 2 zero.
+Both records begin at the same authored X/Y. Without Grapple, it inflates, rises
+toward a 64 px target, deflates, sinks and repeats. The inspector reads this
+normal target from the loaded ROM at `$A8:C19F` and checks its use at `$A8:C335`.
+Inflation timing, vertical speed and wiggle are set by the game, so they are not
+presented as placement parameters. **Check for Samus** edits activity on both parts.
+
+Add, move, Save, delete and undo operate on an exact consecutive pair together,
+reserving two population slots and one graphics transfer. The grapple rise belongs
+to the balloon's parameter 2; the body reads it from the preceding record. Changing
+the grouped role to body in Advanced disables Save. Custom or incomplete parts stay
+individually editable, and imported signed/custom rise words remain explicit until
+a supported preset is chosen. Unrelated init, flag and parameter words are retained.
+
+For **Ninja Space Pirates (Mk.II)**, **Starting post** chooses Left (initially
+faces right) or Right (initially faces left). **Post spacing** requests 0–255 px
+between fighting posts. New gold placements match Metal Pirates: Left, 192 px,
+properties `$2800` and extra properties 4. New silver placements match the escape
+Climb: Right and zero spacing, with the same flags. Both variants can be found by
+their color plus “ninja” in the picker.
+
+The native initialization at `$B2:F632..F665` rounds the posts using an accumulated
+acceleration loop. The guide and the sprite's starting position use those rounded
+coordinates from the loaded ROM, rather than assuming the requested endpoints.
+For example, a gold pirate authored at X 232 with Left and spacing 192 starts at
+X 231, with its other post at X 425. **Standing Y** is the resting center; place
+its feet on level ground with headroom for jumps. Posts are fighting anchors,
+not collision walls: horizontal spin jumps do not stop at terrain, while the
+divekick's downward phase checks collision before it walks back to a post.
+
+Zero spacing puts both posts together and omits the patrol line. It is a valid
+native configuration; the pirate can still kick, jump and throw claws. Attack
+choices and movement pace are controlled by the game, so the inspector has no
+speed, flinch or jump-pace fields. **Check for Samus** controls off-screen activity.
+Changing the starting post edits only parameter 1 bit 0, and spacing edits only
+parameter 2. Imported custom spacing outside 0–255 remains explicit until a
+preset is chosen; unrelated init words, extra properties and parameter bits stay
+intact through Save, Cancel and undo. Wrapped coordinates or unsupported rounding
+code omit the post guide without normalizing the record.
+
+For **Polyp**, **Vent Y** positions a stationary lava-rock emitter. New defaults
+match Volcano: properties `$2500`, keeping the vent hidden and its ordinary
+collision disabled. **On room entry** can make the emitter visible; **Check for
+Samus** controls camera activity. The shaded rectangle reads both native checks
+at `$A2:B599` and `$A2:B5A2`: Samus must be strictly within 64 px horizontally and
+vertically in vanilla. It is an eruption trigger, not the rocks' flight envelope.
+The vent checks proximity again after its random cooldown, so moving away stops
+new eruptions after the current one. The game randomly selects rock velocities,
+arcs and pauses; no population parameter supplies those controls. Imported init
+and parameter words are preserved when editing position or flags. Unsupported
+trigger code shapes omit the guide.
+
+For **Reflec**, **Facing** offers all eight native surface poses, from Left through
+Down-left. The inspector and picker render the selected surface from the loaded
+ROM's init pointer table at `$A3:DC0B`, skipping its reflection-axis instruction
+before the first visible frame. Left and Right reflect across a vertical axis,
+Up and Down across a horizontal axis, and opposite diagonal facings share their
+diagonal axis. It stays in place; no speed or patrol controls are needed. Shots
+parallel to the reflection surface are not redirected. New defaults match the
+native debug population at `$B4:E86F`. Choosing a facing changes parameter 1 only;
+imported custom values remain explicit in the menu and Advanced, and unrelated
+init, flag and parameter words survive position edits and undo.
+
+Choose **Evir** once to place its body, arms and detachable projectile together.
+The picker and room show a combined resting preview. **Starting Y** positions the
+body, **Vertical speed** selects the loaded ROM's speed at `$A8:8187`, and **Turn
+every** sets each repeating vertical leg to 1–256 frames. The inspector also shows
+the distance traveled per repeating leg. It passes through solid tiles and faces
+Samus automatically, so it has no facing or wall-boundary controls. A stationary
+speed keeps the body at its placed Y while retaining its firing behavior.
+
+New defaults match the first West Sand Hall triple: `$F808`, or 0.5 px/frame for
+249 frames per repeating leg (124.5 px). The native initialization at `$A8:8811`
+reads its first movement timer using the speed-table offset in Y rather than the
+body's enemy slot in X. That first leg can depend on other enemy memory. The
+editor therefore describes repeated travel without drawing fixed endpoints or
+presenting the starting Y as the center of a guaranteed patrol.
+
+The shaded firing band reads the native horizontal check at `$A8:89DC`: exactly
+128 px away stays idle in vanilla. At any height inside the band, a ready
+projectile aims toward Samus and launches. It regrows beside the body after flying
+far off-screen, then can fire again. The band is the activation area, not the
+projectile's flight path. **Check for Samus** changes body and arms activity; the
+projectile retains its native off-screen activity so it can complete regeneration.
+
+The arms and projectile records retain their native roles and authored body
+position. Add, move, Save, delete and undo treat exact consecutive triples as one
+placement and reserve three population slots. Custom, incomplete or interrupted
+parts remain separate Advanced records. The native projectile init at `$A8:88B0`
+copies the palette and tile offset from two enemy slots earlier. Graphics planning
+omits an added projectile transfer only when every projectile has native headers
+and correctly ordered body/arms predecessors. Existing transfers remain retained,
+and orphaned or custom-header projectiles do not imply graphics sharing. The same
+rule applies to source completion, legacy export and the editor's capacity check.
+
 Choose **Lavaman (Magdollite)** once to place its head, growing pillar and throwing
 hand as one editable placement. **Head Y** sets the resting head position, normally
 at a liquid surface with open space above. **Attack range** is the horizontal
@@ -603,7 +777,7 @@ These don't require all pieces; missing pieces just remove some visual element:
 | Geruta | $D2FF | 2 | 1=main, 2=flame animation |
 | Squeept | $D2BF | 2 | 1=main, 2=flame animation |
 | Holtz | $D33F | 2 | 1=main, 2=flame animation |
-| Eye | $E6BF | 2 | 1=neck (wall mount, yellow light, sound), 2=eye following Samus |
+| Eye | $E6BF | 2 | 1=decorative mount, 2=eye tracking Samus. The beam reads slot 1 directly, so the guided pair occupies the first two enemy slots. |
 
 Excluding Holtz/Geruta/Squeept flame pieces can create variants (e.g., blue Squeept
 from water instead of lava) when combined with shared palette values.

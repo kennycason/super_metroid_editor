@@ -49,14 +49,15 @@ import com.supermetroid.editor.rom.RomParser.EnemyEntry
 
 @Composable
 internal fun EnemyPlacementEditor(
-    placement: EnemyPlacementRow, name: String, parser: RomParser, editor: EditorState, onSave: (EnemyEntry) -> Unit, onCancel: () -> Unit,
+    placement: EnemyPlacementRow, name: String, parser: RomParser, editor: EditorState, onSave: (EnemyEntry, EnemyEntry?) -> Unit, onCancel: () -> Unit,
     onPlacementGuide: (EnemyPlacementGuide?) -> Unit,
 ) {
     val enemy = placement.enemy
     var draft by remember(enemy) { mutableStateOf(enemy) }
+    var eye by remember(placement) { mutableStateOf(placement.eye) }
     val individualGamet = enemy.id == EnemyFormation.GAMET.id && placement.formation == null
     val profile = enemyPlacementProfile(enemy.id).takeUnless {
-        individualGamet || placement.individualDragonPart || placement.individualFlamePart || placement.individualHibashiPart || placement.individualKihunterPart || placement.individualLavamanPart
+        individualGamet || placement.individualDragonPart || placement.individualFlamePart || placement.individualHibashiPart || placement.individualKihunterPart || placement.individualLavamanPart || placement.individualEvirPart || placement.individualPuuPart || placement.individualEyePart || placement.individualKzanPart
     }
     val roomWidth = editor.workingBlocksWide * 16
     val roomHeight = editor.workingBlocksTall * 16
@@ -78,7 +79,8 @@ internal fun EnemyPlacementEditor(
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 EnemyPlacementThumbnail(draft, name, individualDragonPart = placement.individualDragonPart,
-                    individualKihunterPart = placement.individualKihunterPart)
+                    individualKihunterPart = placement.individualKihunterPart, individualEvirPart = placement.individualEvirPart,
+                    individualPuuPart = placement.individualPuuPart, individualEyePart = placement.individualEyePart, eye = eye)
                 Column {
                     Text(name, fontSize = font.body, fontWeight = FontWeight.Bold)
                     Text("ID " + hexWord(enemy.id), fontSize = font.statusBar, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -91,12 +93,17 @@ internal fun EnemyPlacementEditor(
             }
             val yLabel = when {
                 profile?.movement == EnemyMovement.FIREFLEA -> "Center Y"
-                placement.formation == EnemyFormation.DRAGON || profile?.movement == EnemyMovement.RIDEABLE_PLATFORM -> "Resting Y"
+                placement.formation == EnemyFormation.DRAGON || profile?.movement in listOf(EnemyMovement.RIDEABLE_PLATFORM, EnemyMovement.PUU) -> "Resting Y"
                 profile?.movement == EnemyMovement.BOULDER && BoulderMotion.of(draft) != BoulderMotion.ROLL -> "Bounce Y"
                 profile?.movement == EnemyMovement.HIBASHI -> "Base Y"
                 profile?.movement == EnemyMovement.SQUEEPT -> "Launch Y"
                 profile?.movement == EnemyMovement.ALCOON -> "Hiding Y"
                 profile?.movement == EnemyMovement.LAVAMAN -> "Head Y"
+                profile?.movement == EnemyMovement.EVIR -> "Starting Y"
+                profile?.movement == EnemyMovement.POLYP -> "Vent Y"
+                profile?.movement == EnemyMovement.NINJA_PIRATE -> "Standing Y"
+                profile?.movement == EnemyMovement.OUM -> "Drop Y"
+                profile?.movement == EnemyMovement.KZAN -> "Upper Y"
                 else -> "Y:"
             }
             EditableNumberRow(yLabel, draft.y, 0..65535,
@@ -129,9 +136,42 @@ internal fun EnemyPlacementEditor(
                 Text("Individual Lavaman ${lavamanRole(draft.extra2)} record. Its head, pillar and hand require three consecutive slots. The picker places them together.",
                     fontSize = font.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+            if (placement.individualEvirPart) {
+                Text("Individual Evir record. Its body, arms and projectile require three consecutive slots. The picker places them together.",
+                    fontSize = font.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (placement.individualPuuPart) {
+                Text("Individual Puu record. The balloon must be followed by its body. The picker places both together.",
+                    fontSize = font.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (placement.individualEyePart) {
+                Text("Individual Eye record. The picker places a mount and watcher in the first two enemy slots; the beam reads the second slot directly.",
+                    fontSize = font.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (placement.individualKzanPart) {
+                Text("Individual Kzan record. Its lower collision piece follows the preceding top record. The picker places a matching pair together.",
+                    fontSize = font.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             if (profile != null) {
                 Text(profile.description, fontSize = font.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (profile.movement == EnemyMovement.EYE) {
+                    PlacementChoice("Mount position", EyeWatcher.mount(draft), EyeWatcher.mounts) { draft = EyeWatcher.withMount(draft, it) }
+                    eye?.let { watcher ->
+                        PlacementChoice("Closed eye faces", watcher.extra2 and 1, EyeWatcher.facing) { eye = EyeWatcher.withFacing(watcher, it) }
+                    }
+                    EyeWatcher.proximity(parser)?.let { range ->
+                        Text("After Morph Ball is collected, Samus must be less than ${range.activateX} px away horizontally and ${range.activateY} px vertically to open the eye. The shaded area shows this trigger.",
+                            fontSize = font.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("Its light tracks Samus, then closes at ${range.deactivateX} px horizontally or ${range.deactivateY} px vertically. It does not fire damaging shots.",
+                            fontSize = font.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    if (placement.index != 0) Text("Eye's beam requires its mount and watcher in the first two enemy slots. This pair is later in the list.",
+                        fontSize = font.detail, color = MaterialTheme.colorScheme.error)
+                }
                 EnemyMovementFields(profile, draft, parser) { draft = it }
+                if (profile.movement == EnemyMovement.NINJA_PIRATE) {
+                    NinjaPirateFields(draft, parser, roomWidth) { draft = it }
+                }
                 if (profile.movement == EnemyMovement.ALCOON) {
                     AlcoonFields(draft, parser, editor, preview as? EnemyTriggerArea) { draft = it }
                 }
@@ -180,7 +220,7 @@ internal fun EnemyPlacementEditor(
                 RawWord("Parameter 2", draft.extra3) { patrol = null; draft = draft.copy(extra3 = it) }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                Surface(onClick = { onSave(draft) }, enabled = invalid.isEmpty() && placement.formation?.validLeader(draft) != false,
+                Surface(onClick = { onSave(draft, eye) }, enabled = invalid.isEmpty() && placement.formation?.validLeader(draft) != false,
                     shape = MaterialTheme.shapes.small,
                     color = MaterialTheme.colorScheme.primaryContainer) {
                     Text("Save", fontSize = font.detail, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
@@ -202,8 +242,9 @@ internal fun rememberEnemyGraphicsSlots(editor: EditorState?, roomId: Int): Enem
 
 @Composable
 internal fun EnemyPlacementThumbnail(entry: EnemyEntry, name: String, blocked: Boolean = false, individualDragonPart: Boolean = false,
-    individualKihunterPart: Boolean = false) {
-    val image = EnemySpriteCache.getPreview(entry, individualDragonPart, individualKihunterPart)?.image
+    individualKihunterPart: Boolean = false, individualEvirPart: Boolean = false, individualPuuPart: Boolean = false,
+    individualEyePart: Boolean = false, eye: EnemyEntry? = null) {
+    val image = EnemySpriteCache.getPreview(entry, individualDragonPart, individualKihunterPart, individualEvirPart, individualPuuPart, individualEyePart, eye)?.image
     val error = MaterialTheme.colorScheme.error
     val frame = if (blocked) Modifier.drawWithContent {
         drawContent()
@@ -227,6 +268,81 @@ internal fun EnemyPlacementThumbnail(entry: EnemyEntry, name: String, blocked: B
 
 @Composable
 private fun EnemyMovementFields(profile: EnemyPlacementProfile, entry: EnemyEntry, parser: RomParser, update: (EnemyEntry) -> Unit) {
+    if (profile.movement == EnemyMovement.KZAN) {
+        EditableNumberRow("Drop distance", KzanMotion.distance(entry), 0..255, suffix = "px", live = true, labelWidth = tilePropertiesLabelWidth()) {
+            update(KzanMotion.withDistance(entry, it))
+        }
+        val pause = KzanMotion.pause(entry)
+        if (pause == 0) {
+            PlacementChoice("Top pause", pause, mapOf(0 to "65,536 frames", 1 to "1 frame", 16 to "16 frames", 48 to "48 frames", 112 to "112 frames")) {
+                update(KzanMotion.withPause(entry, it))
+            }
+        } else EditableNumberRow("Top pause", pause, 1..255, suffix = "frames", live = true, labelWidth = tilePropertiesLabelWidth()) {
+            update(KzanMotion.withPause(entry, it))
+        }
+        val activity = EnemyPlacementFlag.ACTIVITY
+        PlacementChoice("Movement", activity.indexOf(entry), activity.choices) { update(activity.apply(entry, it)) }
+        KzanMotion.returnMotion(parser)?.let { (frames, speed) ->
+            Text("Pauses $frames frames at the bottom, then rises at ${speed.toString().removeSuffix(".0")} px/frame. These values are set by the game.",
+                fontSize = LocalEditorTheme.current.fontSize.value.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Text("The arrow shows its downward travel. It accelerates while falling, even from a starting speed of zero. Solid tiles do not stop it; keep the route clear.",
+            fontSize = LocalEditorTheme.current.fontSize.value.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    if (profile.movement == EnemyMovement.OUM) {
+        Text("Place above a solid floor with room to roll. Facing and speed are set by the game. Samus can hold it back by pushing against it.",
+            fontSize = LocalEditorTheme.current.fontSize.value.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        HorizontalAttackTrigger.OUM_ATTACK.range(parser)?.let { range ->
+            Text(if (range == 0) "Rolling attacks are disabled in this ROM."
+                else "While rolling, it can attack with Samus less than $range px away horizontally, after its cooldown and between bounces.",
+                fontSize = LocalEditorTheme.current.fontSize.value.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+    if (profile.movement == EnemyMovement.PUU) {
+        if (entry.extra3 in 0..0x7FFF) {
+            EditableNumberRow("Grapple rise", entry.extra3, 0..0x7FFF, suffix = "px", live = true, labelWidth = tilePropertiesLabelWidth()) {
+                update(entry.copy(extra3 = it))
+            }
+        } else PlacementChoice("Grapple rise", entry.extra3, PuuRise.presets, customPlacementValue(entry.extra3)) {
+            update(entry.copy(extra3 = it))
+        }
+        val activity = EnemyPlacementFlag.ACTIVITY
+        PlacementChoice(activity.label, activity.indexOf(entry), activity.choices) { update(activity.apply(entry, it)) }
+        PuuRise.normalRise(parser)?.let { rise ->
+            Text("Normal rise target: $rise px. The arrow shows the body target while grappled. It can rise a little past a target as it finishes wiggling; ceilings stop its rise.",
+                fontSize = LocalEditorTheme.current.fontSize.value.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Text("Place with clear space above. Inflation, movement speed and pauses are set by the game.",
+            fontSize = LocalEditorTheme.current.fontSize.value.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (!EnemyFormation.PUU.validLeader(entry)) Text("Set Parameter 1 to a nonzero value for the balloon. The body has its own record.",
+            fontSize = LocalEditorTheme.current.fontSize.value.detail, color = MaterialTheme.colorScheme.error)
+    }
+    if (profile.movement == EnemyMovement.POLYP) {
+        for (flag in listOf(EnemyPlacementFlag.ENTRY, EnemyPlacementFlag.ACTIVITY)) {
+            PlacementChoice(flag.label, flag.indexOf(entry), flag.choices) { update(flag.apply(entry, it)) }
+        }
+        Text("The shaded area shows where Samus triggers another eruption. Rock speed, arc and pause are chosen by the game. The vent is hidden by default.",
+            fontSize = LocalEditorTheme.current.fontSize.value.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    if (profile.movement == EnemyMovement.REFLEC) {
+        PlacementChoice("Facing", entry.extra2, ReflecFacing.choices, customPlacementValue(entry.extra2)) { update(entry.copy(extra2 = it)) }
+        Text("Opposite facings share the same reflection angle. The preview shows the chosen surface.",
+            fontSize = LocalEditorTheme.current.fontSize.value.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (entry.extra2 !in ReflecFacing.choices) Text("Choose a facing for native Reflec behavior. Custom parameter values remain in Advanced.",
+            fontSize = LocalEditorTheme.current.fontSize.value.detail, color = MaterialTheme.colorScheme.error)
+    }
+    if (profile.movement == EnemyMovement.EVIR) {
+        EditableNumberRow("Turn every", EvirFlight.turnFrames(entry), 1..256, suffix = "frames", live = true,
+            labelWidth = tilePropertiesLabelWidth()) { update(EvirFlight.withTurnFrames(entry, it)) }
+        val travel = EvirFlight.legTravel(entry, parser)?.toString()?.removeSuffix(".0")
+        Text(if (travel != null) "After the first turn: $travel px between turns. The game sets its first turn."
+            else "The game sets its first turn. Later turns use this interval and vertical speed.",
+            fontSize = LocalEditorTheme.current.fontSize.value.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("When ready, it aims at Samus and fires. It regrows its projectile after it flies off-screen. Solid tiles do not block its movement.",
+            fontSize = LocalEditorTheme.current.fontSize.value.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (!EnemyFormation.EVIR.validLeader(entry)) Text("Set Parameter 1 to zero for the body. The arms and projectile have their own records.",
+            fontSize = LocalEditorTheme.current.fontSize.value.detail, color = MaterialTheme.colorScheme.error)
+    }
     if (profile.movement == EnemyMovement.LAVAMAN) {
         EditableNumberRow("Attack range", entry.extra3 and 0xFF, 0..255, suffix = "px", live = true, labelWidth = tilePropertiesLabelWidth()) {
             update(entry.copy(extra3 = (entry.extra3 and 0xFF00) or it))
@@ -463,6 +579,7 @@ private fun EnemyMovementFields(profile: EnemyPlacementProfile, entry: EnemyEntr
                 trigger == HorizontalAttackTrigger.GERUTA_SWOOP -> "Can start a swoop when Samus is less than $range px away horizontally, at any height."
                 trigger == HorizontalAttackTrigger.HOLTZ_SWOOP -> "Can start a swoop when Samus is less than $range px away horizontally, at any height. It aims toward her when it launches."
                 trigger == HorizontalAttackTrigger.FLY_SWOOP -> "While circling, it can swoop when Samus is less than $range px away horizontally, at any height. The shaded area moves with it."
+                trigger == HorizontalAttackTrigger.OUM_ROLL -> "After settling on a floor, it starts rolling when Samus is less than $range px away horizontally, at any height. The shaded area shows this first trigger."
                 else -> "Samus triggers the ${trigger.title.lowercase()} from less than $range px to either side, at any height."
             }
             Text(hint, fontSize = LocalEditorTheme.current.fontSize.value.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -499,6 +616,36 @@ private fun EnemyMovementFields(profile: EnemyPlacementProfile, entry: EnemyEntr
         val label = if (boyon) "Trigger range" else "Long hop range"
         EnemyTriggerRangeField(label, entry.extra3, profile.parameter2) { update(entry.copy(extra3 = it)) }
     }
+}
+
+@Composable
+private fun NinjaPirateFields(entry: EnemyEntry, parser: RomParser, roomWidth: Int, update: (EnemyEntry) -> Unit) {
+    val font = LocalEditorTheme.current.fontSize.value
+    if (entry.extra3 in 0..255) {
+        EditableNumberRow("Post spacing", entry.extra3, 0..255, suffix = "px", live = true, labelWidth = tilePropertiesLabelWidth()) {
+            update(entry.copy(extra3 = it))
+        }
+    } else {
+        PlacementChoice("Post spacing", entry.extra3, NinjaPirateArena.spacingPresets, customPlacementValue(entry.extra3)) {
+            update(entry.copy(extra3 = it))
+        }
+        Text("Custom spacing is preserved. Choose a preset for native spacing controls.", fontSize = font.detail,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    val activity = EnemyPlacementFlag.ACTIVITY
+    PlacementChoice(activity.label, activity.indexOf(entry), activity.choices) { update(activity.apply(entry, it)) }
+    val posts = NinjaPirateArena.posts(entry, parser)
+    posts?.let {
+        Text(if (posts.left == posts.right) "Both posts at X ${posts.start}. It can still kick, jump and throw claws."
+            else "Posts at X ${posts.left} and ${posts.right}; starts at X ${posts.start}. The game rounds the requested spacing.",
+            fontSize = font.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    val leftStart = entry.extra2 and 1 != 0
+    val outside = posts?.let { it.right >= roomWidth } ?: (entry.extra3 in 0..255 &&
+        (entry.x - (if (leftStart) 0 else entry.extra3) < 0 || entry.x + (if (leftStart) entry.extra3 else 0) >= roomWidth))
+    if (outside) Text("Keep both fighting posts inside the room.", fontSize = font.detail, color = MaterialTheme.colorScheme.error)
+    Text("Place its feet on level ground with headroom for jumps. It starts facing into the arena; walls do not stop its horizontal jumps.",
+        fontSize = font.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
 @Composable

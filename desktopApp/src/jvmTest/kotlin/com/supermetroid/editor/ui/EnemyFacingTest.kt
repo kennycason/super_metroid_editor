@@ -10,6 +10,209 @@ import org.junit.jupiter.api.Test
 
 class EnemyFacingTest {
     @Test
+    fun `Kzan preview renders its native platform map independently of motion and unused words`() {
+        val parser = TestRomHelper.requireRomParser()
+        val maps = EnemySpritemap(parser)
+        val tiles = requireNotNull(EnemySpriteGraphics.loadStandardOamRenderTileData(parser, KzanMotion.TOP))
+        val palette = requireNotNull(EnemySpriteGraphics.loadEnemyPreviewPaletteSource(parser, KzanMotion.TOP)).colors
+        val expected = requireNotNull(maps.renderSpritemap(requireNotNull(maps.parseSpritemap(0xA68CE5)), tiles, palette))
+        EnemySpriteCache.setRomParser(parser)
+        try {
+            for (entry in listOf(newEnemyPlacement(KzanMotion.TOP, 128, 96, 512),
+                newEnemyPlacement(KzanMotion.TOP, 128, 96, 512).copy(initParam = 0x5678, extra2 = 0xBEEF, extra3 = 0xCAFE))) {
+                val actual = requireNotNull(EnemySpriteCache.getPreview(entry))
+                assertTrue(expected.pixels.any { it ushr 24 != 0 })
+                assertEquals(expected.originX to expected.originY, actual.originX to actual.originY)
+                assertArrayEquals(expected.pixels, actual.image.getRGB(0, 0, actual.image.width, actual.image.height, null, 0, actual.image.width))
+                assertFalse(shouldFlipEnemySprite(entry))
+            }
+        } finally { EnemySpriteCache.setRomParser(null) }
+    }
+
+    @Test
+    fun `Eye previews combine each native mount offset with either closed eye and preserve individual sprite anchors`() {
+        val parser = TestRomHelper.requireRomParser()
+        val maps = EnemySpritemap(parser)
+        val tiles = requireNotNull(EnemySpriteGraphics.loadStandardOamRenderTileData(parser, EyeWatcher.SPECIES))
+        val palette = requireNotNull(EnemySpriteGraphics.loadEnemyPreviewPaletteSource(parser, EyeWatcher.SPECIES)).colors
+        fun sprite(address: Int) = requireNotNull(maps.renderSpritemap(requireNotNull(maps.parseSpritemap(address)), tiles, palette))
+        EnemySpriteCache.setRomParser(parser)
+        try {
+            for ((mount, address) in listOf(0 to 0xA892B1, 1 to 0xA89299, 2 to 0xA892BD, 3 to 0xA892A5)) {
+                val base = sprite(address).let { it.copy(
+                    originX = it.originX + when (mount) { 0 -> 8; 1 -> -8; else -> 0 },
+                    originY = it.originY + when (mount) { 2 -> 8; 3 -> -8; else -> 0 }) }
+                for (facing in listOf(0, 1, 0)) {
+                    val eye = sprite(if (facing == 0) 0xA89241 else 0xA8926D)
+                    val parts = listOf(eye, base)
+                    val left = parts.minOf { -it.originX }
+                    val top = parts.minOf { -it.originY }
+                    val right = parts.maxOf { it.width - it.originX }
+                    val bottom = parts.maxOf { it.height - it.originY }
+                    val entry = newEnemyPlacement(EyeWatcher.SPECIES, 128, 128, 512).copy(extra3 = 0x8000 or mount)
+                    val preview = requireNotNull(EnemySpriteCache.getPreview(entry, eye = EyeWatcher.eyeFor(entry).copy(extra2 = facing)))
+                    assertEquals(right - left to bottom - top, preview.image.width to preview.image.height)
+                    assertEquals(-left to -top, preview.originX to preview.originY)
+                    for (y in top until bottom) for (x in left until right) {
+                        var expected = 0
+                        for (part in parts) {
+                            val sx = x + part.originX
+                            val sy = y + part.originY
+                            if (sx in 0 until part.width && sy in 0 until part.height) {
+                                val color = part.pixels[sy * part.width + sx]
+                                if (color ushr 24 != 0) expected = color
+                            }
+                        }
+                        assertEquals(expected, preview.image.getRGB(x - left, y - top))
+                    }
+                    val solo = requireNotNull(EnemySpriteCache.getPreview(entry, individualEyePart = true))
+                    assertEquals(base.originX to base.originY, solo.originX to solo.originY)
+                    assertArrayEquals(base.pixels, solo.image.getRGB(0, 0, solo.image.width, solo.image.height, null, 0, solo.image.width))
+                    val soloEye = requireNotNull(EnemySpriteCache.getPreview(EyeWatcher.eyeFor(entry).copy(extra2 = facing), individualEyePart = true))
+                    assertEquals(eye.originX to eye.originY, soloEye.originX to soloEye.originY)
+                    assertArrayEquals(eye.pixels, soloEye.image.getRGB(0, 0, soloEye.image.width, soloEye.image.height, null, 0, soloEye.image.width))
+                }
+            }
+        } finally { EnemySpriteCache.setRomParser(null) }
+    }
+
+    @Test
+    fun `Oum placement renders the native extended idle map independently of its unused parameter words`() {
+        val parser = TestRomHelper.requireRomParser()
+        val maps = EnemySpritemap(parser)
+        val tiles = requireNotNull(EnemySpriteGraphics.loadStandardOamRenderTileData(parser, 0xD37F))
+        val palette = requireNotNull(EnemySpriteGraphics.loadEnemyPreviewPaletteSource(parser, 0xD37F)).colors
+        val expected = requireNotNull(maps.renderSpritemap(requireNotNull(maps.parseSpritemap(0xA2D3C0)), tiles, palette))
+        EnemySpriteCache.setRomParser(parser)
+        try {
+            for (init in listOf(0, 0x5678)) {
+                val entry = newEnemyPlacement(0xD37F, 176, 112, 768).copy(initParam = init, extra2 = 0xBEEF, extra3 = 0xCAFE)
+                val actual = requireNotNull(EnemySpriteCache.getPreview(entry))
+                assertTrue(expected.pixels.any { it ushr 24 != 0 })
+                assertArrayEquals(expected.pixels, actual.image.getRGB(0, 0, actual.image.width, actual.image.height, null, 0, actual.image.width))
+                assertEquals(expected.originX to expected.originY, actual.originX to actual.originY)
+                assertFalse(shouldFlipEnemySprite(entry))
+            }
+            assertNull(maps.renderInitialExtendedRecord(0xD37F, 0xA2CA4F), "A sleep instruction is not a visible pose")
+        } finally { EnemySpriteCache.setRomParser(null) }
+    }
+
+    @Test
+    fun `Puu previews combine its native body and deflated balloon while individual records keep their own sprite`() {
+        val parser = TestRomHelper.requireRomParser()
+        val maps = EnemySpritemap(parser)
+        EnemySpriteCache.setRomParser(parser)
+        try {
+            val body = requireNotNull(maps.renderInitialOamRecord(PuuRise.SPECIES, 0xA8C173))
+            val balloon = requireNotNull(maps.renderInitialOamRecord(PuuRise.SPECIES, 0xA8C199))
+            val parts = listOf(body, balloon.copy(originY = balloon.originY + 12))
+            val left = parts.minOf { -it.originX }
+            val top = parts.minOf { -it.originY }
+            val right = parts.maxOf { it.width - it.originX }
+            val bottom = parts.maxOf { it.height - it.originY }
+            val entry = newEnemyPlacement(PuuRise.SPECIES, 128, 176, 512)
+            val preview = requireNotNull(EnemySpriteCache.getPreview(entry))
+            assertEquals(right - left to bottom - top, preview.image.width to preview.image.height)
+            assertEquals(-left to -top, preview.originX to preview.originY)
+            for (y in top until bottom) for (x in left until right) {
+                var expected = 0
+                for (part in parts) {
+                    val sx = x + part.originX
+                    val sy = y + part.originY
+                    if (sx in 0 until part.width && sy in 0 until part.height) {
+                        val color = part.pixels[sy * part.width + sx]
+                        if (color ushr 24 != 0) expected = color
+                    }
+                }
+                assertEquals(expected, preview.image.getRGB(x - left, y - top))
+            }
+            for ((part, expected) in listOf(entry to balloon, entry.copy(extra2 = 0) to body)) {
+                val actual = requireNotNull(EnemySpriteCache.getPreview(part, individualPuuPart = true))
+                assertEquals(expected.originX to expected.originY, actual.originX to actual.originY)
+                assertArrayEquals(expected.pixels, actual.image.getRGB(0, 0, actual.image.width, actual.image.height, null, 0, actual.image.width))
+            }
+        } finally { EnemySpriteCache.setRomParser(null) }
+    }
+
+    @Test
+    fun `ninja previews follow the native starting post adjustment without caching a previous spacing`() {
+        val parser = TestRomHelper.requireRomParser()
+        val pirates = com.supermetroid.editor.rom.PirateSpritemap(parser)
+        EnemySpriteCache.setRomParser(parser)
+        try {
+            for (id in listOf(0xF593, 0xF613)) for (side in 0..1) {
+                val body = requireNotNull(pirates.renderInitial(id, side))
+                for ((spacing, shift) in listOf(192 to 1, 128 to 2, 0 to 0, 192 to 1)) {
+                    val entry = newEnemyPlacement(id, 256, 176, 768).copy(extra2 = side, extra3 = spacing)
+                    val actual = requireNotNull(EnemySpriteCache.getPreview(entry))
+                    val delta = if (side == 0) shift else -shift
+                    assertEquals(body.originX - delta to body.originY, actual.originX to actual.originY)
+                    assertArrayEquals(body.pixels, actual.image.getRGB(0, 0, actual.image.width, actual.image.height, null, 0, actual.image.width))
+                }
+            }
+        } finally { EnemySpriteCache.setRomParser(null) }
+    }
+
+    @Test
+    fun `Reflec facing previews match all eight native surfaces and Polyp shows its vent marker`() {
+        val parser = TestRomHelper.requireRomParser()
+        EnemySpriteCache.setRomParser(parser)
+        try {
+            val maps = EnemySpritemap(parser)
+            val poses = (0..7).map { newEnemyPlacement(0xDBFF, 104, 120, 256).copy(extra2 = it) to (0xA3DF1A + 17 * it) } +
+                (newEnemyPlacement(0xD1FF, 104, 120, 256) to 0xA2B5FB)
+            for ((entry, map) in poses) {
+                val tiles = requireNotNull(EnemySpriteGraphics.loadStandardOamRenderTileData(parser, entry.id))
+                val palette = requireNotNull(EnemySpriteGraphics.loadEnemyPreviewPaletteSource(parser, entry.id)).colors
+                val expected = requireNotNull(maps.renderSpritemap(requireNotNull(maps.parseSpritemap(map)), tiles, palette))
+                val preview = requireNotNull(EnemySpriteCache.getPreview(entry)) { "Facing ${entry.extra2}" }
+                assertArrayEquals(expected.pixels, preview.image.getRGB(0, 0, preview.image.width, preview.image.height, null, 0, preview.image.width))
+                assertEquals(expected.originX to expected.originY, preview.originX to preview.originY)
+                assertFalse(shouldFlipEnemySprite(entry))
+            }
+        } finally { EnemySpriteCache.setRomParser(null) }
+    }
+
+    @Test
+    fun `Evir previews show the attached projectile and offset arms while individual bodies stay separate`() {
+        val parser = TestRomHelper.requireRomParser()
+        val maps = EnemySpritemap(parser)
+        EnemySpriteCache.setRomParser(parser)
+        try {
+            val body = requireNotNull(maps.renderInitialOamRecord(EvirFlight.BODY, 0xA886A7))
+            val arms = requireNotNull(maps.renderInitialOamRecord(EvirFlight.BODY, 0xA886C3))
+            val shot = requireNotNull(maps.renderInitialOamRecord(EvirFlight.PROJECTILE, 0xA8876F))
+            val parts = listOf(Triple(shot, -4, 18), Triple(body, 0, 0), Triple(arms, -4, 10))
+            val left = parts.minOf { (sprite, x, _) -> x - sprite.originX }
+            val top = parts.minOf { (sprite, _, y) -> y - sprite.originY }
+            val right = parts.maxOf { (sprite, x, _) -> x - sprite.originX + sprite.width }
+            val bottom = parts.maxOf { (sprite, _, y) -> y - sprite.originY + sprite.height }
+            val entry = newEnemyPlacement(EvirFlight.BODY, 128, 96, 512)
+            val preview = requireNotNull(EnemySpriteCache.getPreview(entry))
+            assertEquals(right - left to bottom - top, preview.image.width to preview.image.height)
+            assertEquals(-left to -top, preview.originX to preview.originY)
+            for (y in top until bottom) for (x in left until right) {
+                var expected = 0
+                for ((sprite, dx, dy) in parts) {
+                    val sx = x - dx + sprite.originX
+                    val sy = y - dy + sprite.originY
+                    if (sx in 0 until sprite.width && sy in 0 until sprite.height) {
+                        val color = sprite.pixels[sy * sprite.width + sx]
+                        if (color ushr 24 != 0) expected = color
+                    }
+                }
+                assertEquals(expected, preview.image.getRGB(x - left, y - top))
+            }
+            for ((part, expected) in listOf(entry to body, entry.copy(extra2 = 1) to arms)) {
+                val individual = requireNotNull(EnemySpriteCache.getPreview(part, individualEvirPart = true))
+                assertEquals(expected.originX to expected.originY, individual.originX to individual.originY)
+                assertArrayEquals(expected.pixels, individual.image.getRGB(0, 0, individual.image.width, individual.image.height, null, 0, individual.image.width))
+            }
+            assertFalse(shouldFlipEnemySprite(entry))
+        } finally { EnemySpriteCache.setRomParser(null) }
+    }
+
+    @Test
     fun `Kihunter thumbnails compose native wings behind each body and omit wings for wingless or individual records`() {
         val parser = TestRomHelper.requireRomParser()
         val maps = EnemySpritemap(parser)

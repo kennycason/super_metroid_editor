@@ -15,6 +15,11 @@ import com.supermetroid.editor.ui.KihunterPlacement
 import com.supermetroid.editor.ui.FirefleaFlight
 import com.supermetroid.editor.ui.SqueeptLeap
 import com.supermetroid.editor.ui.AlcoonBurrow
+import com.supermetroid.editor.ui.EvirFlight
+import com.supermetroid.editor.ui.NinjaPirateArena
+import com.supermetroid.editor.ui.PuuRise
+import com.supermetroid.editor.ui.EyeWatcher
+import com.supermetroid.editor.ui.KzanMotion
 import com.supermetroid.editor.ui.newEnemyPlacement
 import com.supermetroid.editor.ui.dragonFireballOffset
 import com.supermetroid.editor.ui.EditorState
@@ -39,6 +44,521 @@ class EnemyPlacementRuntimeTest {
     @TempDir lateinit var directory: File
 
     private data class Position(val x: Int, val y: Int)
+
+    @Test
+    fun `Kzan drops through tiles then pauses and rises while its lower collision piece follows without moving the next actor`() {
+        val fallDurations = mutableListOf<Int>()
+        for (speed in listOf(0, 32, 64)) {
+            val phases = mutableListOf<Int>()
+            val traces = recordRoom(0x95FF, 0x948C, 1, 0, 1000, observeFrame = { core ->
+                core.holdSamusAt(32, 32)
+                phases += core.word(0x0FA8)
+                assertEquals(core.word(0x0F7E) + 12, core.word(0x0F7E + 0x40), "The lower collision piece must follow at the native 12 px runtime offset")
+                assertEquals(0x8CE5, core.word(0x0F8E))
+            }) {
+                for (row in 2..15) for (col in 1 until workingBlocksWide - 1) {
+                    setTileProperties(col, row, if (row == 8) 8 else 0, 0)
+                }
+                addEnemy(KzanMotion.TOP, 176, 80)
+                val row = enemyPlacementsNear(176, 80).single()
+                editEnemyPlacement(row, row.enemy.copy(initParam = 0x5678, extra2 = 0xAB00 or speed, extra3 = 0x6010))
+                addEnemy(0xD47F, 400, 32, initParam = 0, properties = 0x2000)
+                assertEquals(3, workingEnemies.size, statusMessage)
+            }
+            val runs = mutableListOf<Pair<Int, Int>>()
+            for (phase in phases) {
+                if (runs.lastOrNull()?.first == phase) runs[runs.lastIndex] = phase to runs.last().second + 1
+                else runs += phase to 1
+            }
+            assertTrue(runs.map { it.first }.containsAll(listOf(0x8BB4, 0x8BDC, 0x8C4A, 0x8C5D)))
+            assertTrue(runs.drop(1).dropLast(1).filter { it.first == 0x8BB4 }.all { it.second == 16 }, "Top pause must use its configured byte: $runs")
+            assertTrue(runs.dropLast(1).filter { it.first == 0x8C4A }.all { it.second == 64 }, "Bottom pause is the native 64 updates: $runs")
+            fallDurations += runs.first { it.first == 0x8BDC }.second
+            assertEquals(80, traces[0].minOf { it.y })
+            assertEquals(176, traces[0].maxOf { it.y })
+            assertTrue(traces[0].all { it.x == 176 })
+            assertTrue(traces[0].zipWithNext().count { (a, b) -> a.y > 80 && b.y == 80 } >= 2)
+            assertTrue(traces[2].all { it == Position(400, 32) })
+        }
+        assertTrue(fallDurations[0] > fallDurations[1] && fallDurations[1] > fallDurations[2], "Starting speed must change the fall time: $fallDurations")
+    }
+
+    @Test
+    fun `Kzan camera activity decides whether its off-screen platform cycles`() {
+        val traces = recordRoom(0x95FF, 0x948C, 1, 0, 500, observeFrame = { core ->
+            core.holdSamusAt(128, 64)
+        }) {
+            addEnemy(KzanMotion.TOP, 64, 352)
+            val near = enemyPlacementsNear(64, 352).single()
+            editEnemyPlacement(near, EnemyPlacementFlag.ACTIVITY.apply(near.enemy.copy(extra3 = 0x4010), 0))
+            addEnemy(KzanMotion.TOP, 176, 352)
+            val active = enemyPlacementsNear(176, 352).single()
+            editEnemyPlacement(active, active.enemy.copy(extra3 = 0x4010))
+            assertEquals(4, workingEnemies.size, statusMessage)
+        }
+        assertTrue(traces[0].all { it == Position(64, 352) })
+        assertEquals(352, traces[2].minOf { it.y })
+        assertEquals(416, traces[2].maxOf { it.y })
+        assertTrue(traces[2].zipWithNext().count { (a, b) -> a.y > 352 && b.y == 352 } >= 2)
+    }
+
+    @Test
+    fun `Kzan raw zero pause wraps to a long wait instead of starting immediately`() {
+        var firstTimer = 0
+        var lastTimer = 0
+        var frame = 0
+        val traces = recordRoom(0x95FF, 0x948C, 1, 0, 300, observeFrame = { core ->
+            core.holdSamusAt(32, 32)
+            assertEquals(0x8BB4, core.word(0x0FA8))
+            val timer = core.word(0x0FAA)
+            if (frame++ == 0) firstTimer = timer
+            lastTimer = timer
+        }) {
+            addEnemy(KzanMotion.TOP, 176, 80)
+            val row = enemyPlacementsNear(176, 80).single()
+            editEnemyPlacement(row, row.enemy.copy(extra3 = 0x6000))
+            assertEquals(2, workingEnemies.size, statusMessage)
+        }
+        assertTrue(firstTimer in 65000..65535, "Zero must wrap through the native 16-bit decrement: $firstTimer")
+        assertEquals(firstTimer - 299, lastTimer)
+        assertTrue(traces[0].all { it == Position(176, 80) })
+        assertTrue(traces[1].all { it == Position(176, 92) })
+    }
+
+    @Test
+    fun `Eye waits for Morph Ball and strict proximity then tracks Samus and closes at either exact outer boundary`() {
+        var frame = 0
+        val functions = mutableListOf<Int>()
+        val angles = mutableSetOf<Int>()
+        var beamVisible = false
+        var beamCleared = false
+        val traces = recordRoom(0x95FF, 0x948C, 1, 0, 500, beforeEntry = { core ->
+            core.writeWram(0x09A2, byteArrayOf(0, 0))
+            core.writeWram(0x09A4, byteArrayOf(0, 0))
+        }, observeFrame = { core ->
+            val function = core.word(0x0FB2 + 0x40)
+            functions += function
+            if (frame < 50) assertEquals(0x90F1, function, "Eye stays dormant without collected Morph Ball")
+            if (frame in 60..149) assertEquals(0x90F1, function, "Exactly 128 px on either axis cannot activate Eye")
+            if (frame in 200..269) {
+                assertEquals(0x9160, function)
+                assertEquals(1, core.word(0x0FAC + 0x40))
+                angles += core.word(0x0FAE + 0x40)
+                if ((0 until 224).any { core.word(0x9100 + it * 2) != 0xFF }) beamVisible = true
+            }
+            if (frame in 315..319 || frame >= 450) {
+                assertEquals(0x90F1, function)
+                assertEquals(0, core.word(0x0FAC + 0x40))
+            }
+            if (frame == 499) beamCleared = (0 until 256).all { core.word(0x9100 + it * 2) == 0xFF }
+            if (frame >= 50) core.writeWram(0x09A4, byteArrayOf(4, 0))
+            when {
+                frame < 50 -> core.holdSamusAt(200, 128)
+                frame < 100 -> core.holdSamusAt(256, 128)
+                frame < 150 -> core.holdSamusAt(128, 256)
+                frame < 220 -> core.holdSamusAt(255, 255)
+                frame < 270 -> core.holdSamusAt(128, 64)
+                frame < 320 -> core.holdSamusAt(304, 128)
+                frame < 400 -> core.holdSamusAt(200, 128)
+                else -> core.holdSamusAt(128, 256)
+            }
+            frame++
+        }) {
+            for (row in 2..31) for (col in 1 until workingBlocksWide - 1) setTileProperties(col, row, 0, 0)
+            addEnemy(EyeWatcher.SPECIES, 128, 128)
+            addEnemy(0xD47F, 400, 32, initParam = 0, properties = 0x2000)
+            assertEquals(3, workingEnemies.size, statusMessage)
+        }
+        assertTrue(functions.containsAll(listOf(0x90F1, 0x912E, 0x9160, 0x91CE)))
+        assertTrue(angles.size > 1, "The active beam must turn to follow Samus")
+        assertTrue(beamVisible && beamCleared, "Native HDMA must both draw and clear the beam")
+        assertTrue(traces[0].all { it == Position(120, 128) })
+        assertTrue(traces[1].all { it == Position(128, 128) })
+        assertTrue(traces[2].all { it == Position(400, 32) }, "Eye must leave the following actor intact")
+    }
+
+    @Test
+    fun `Eye supports all four native mount offsets and both closed eye orientations`() {
+        for (mount in 0..3) {
+            val facing = mount and 1
+            val traces = recordRoom(0x95FF, 0x948C, 1, 0, 50, beforeEntry = { core ->
+                core.writeWram(0x09A4, byteArrayOf(0, 0))
+            }, observeFrame = { core ->
+                core.holdSamusAt(200, 128)
+                assertEquals(listOf(0x92B1, 0x9299, 0x92BD, 0x92A5)[mount], core.word(0x0F8E))
+                assertEquals(if (facing == 0) 0x9241 else 0x926D, core.word(0x0F8E + 0x40))
+            }) {
+                addEnemy(EyeWatcher.SPECIES, 128, 128)
+                val row = enemyPlacementsNear(128, 128).single()
+                editEnemyPlacement(row, row.enemy.copy(extra3 = 0x8000 or mount), requireNotNull(row.eye).copy(extra2 = facing))
+                assertEquals(2, workingEnemies.size, statusMessage)
+            }
+            val offset = listOf(Position(120, 128), Position(136, 128), Position(128, 120), Position(128, 136))[mount]
+            assertTrue(traces[0].all { it == offset })
+            assertTrue(traces[1].all { it == Position(128, 128) })
+        }
+    }
+
+    @Test
+    fun `Oum settles before its exact rolling trigger then turns at walls and attacks inside its separate range`() {
+        var frame = 0
+        var settledAt = -1
+        var rolledAt = -1
+        var attackedAt = -1
+        var sawBounce = false
+        val phases = mutableSetOf<Int>()
+        val directions = mutableSetOf<Int>()
+        var previous = 0xCDE6
+        val (oum, neighbor) = recordRoom(0x95FF, 0x948C, 1, 0, 2000, observeFrame = { core ->
+            val function = core.word(0x0FA8)
+            val bouncing = core.word(0x0FB0) != 0
+            phases += function
+            if (bouncing) sawBounce = true
+            if (!bouncing && settledAt < 0) settledAt = frame
+            if (frame < 10) assertEquals(0xCB87, core.word(0x0F8E), "The preview must match Oum's native first extended map")
+            if (settledAt < 0 || frame <= settledAt + 30) {
+                assertEquals(0xCDE6, function, "Exactly 24 px stays idle after settling")
+                core.holdSamusAt(152, 32)
+            } else core.holdSamusAt(153, 32)
+            if (function == 0xCE2B) {
+                if (rolledAt < 0) rolledAt = frame
+                directions += core.word(0x0FAE)
+            }
+            if (function == 0xCF40 && previous == 0xCE2B) {
+                if (attackedAt < 0) attackedAt = frame
+                assertTrue(abs(core.word(0x0F7A) - core.word(0x0AF6)) < 32, "Attacks must start inside the separate 32 px check")
+            }
+            previous = function
+            frame++
+        }) {
+            for (row in 2..15) for (col in 1 until workingBlocksWide - 1) {
+                setTileProperties(col, row, if (row >= 13 || col == 3 || col == 20) 8 else 0, 0)
+            }
+            addEnemy(0xD37F, 176, 112)
+            val entry = workingEnemies.single()
+            updateEnemy(entry, entry.copy(initParam = 0x5678, extra2 = 0xBEEF, extra3 = 0xCAFE))
+            addEnemy(0xD47F, 400, 32, initParam = 0, properties = 0x2000)
+            assertEquals(2, workingEnemies.size, statusMessage)
+        }
+        assertTrue(sawBounce && settledAt >= 0)
+        assertTrue(rolledAt > settledAt + 30)
+        assertTrue(attackedAt >= rolledAt + 128, "The native cooldown must precede the first attack")
+        assertTrue(phases.containsAll(setOf(0xCDE6, 0xCE2B, 0xCF40)))
+        assertEquals(setOf(0, 1), directions)
+        assertEquals(80, oum.minOf { it.x })
+        assertEquals(304, oum.maxOf { it.x })
+        assertTrue(oum.drop(settledAt).all { it.y == 192 })
+        assertTrue(neighbor.all { it == Position(400, 32) })
+    }
+
+    @Test
+    fun `Oum camera activity decides whether an off-screen placement falls and settles`() {
+        val traces = recordRoom(0x95FF, 0x948C, 1, 0, 800, observeFrame = { core ->
+            core.holdSamusAt(128, 64)
+        }) {
+            for (row in 17..31) for (col in 1 until workingBlocksWide - 1) setTileProperties(col, row, if (row >= 28) 8 else 0, 0)
+            addEnemy(0xD37F, 64, 352)
+            workingEnemies.last().let { updateEnemy(it, EnemyPlacementFlag.ACTIVITY.apply(it, 0)) }
+            addEnemy(0xD37F, 176, 352)
+            assertEquals(2, workingEnemies.size, statusMessage)
+        }
+        assertTrue(traces[0].all { it == Position(64, 352) }, "Near-camera Oum must wait on the lower screen")
+        assertEquals(Position(176, 432), traces[1].last(), "Off-screen Oum must settle onto the lower floor")
+        assertTrue(traces[1].map { it.y }.distinct().size > 10)
+    }
+
+    @Test
+    fun `Puu paired setup cycles normally then rises to its configured target under a real grapple latch and returns after release`() {
+        for (rise in listOf(80, 112)) {
+            var frame = 0
+            var normalMin = 0xFFFF
+            var grappleMin = 0xFFFF
+            var restingWhileGrappled = 0
+            var returned = false
+            val phases = mutableSetOf<Int>()
+            val traces = recordRoom(0x95FF, 0x948C, 1, 0, 1500, beforeEntry = { core ->
+                core.writeWram(0x09A2, byteArrayOf(0, 0x40))
+                core.writeWram(0x09A4, byteArrayOf(0, 0x40))
+                core.writeWram(0x09C2, byteArrayOf(0xE7.toByte(), 3))
+                core.writeWram(0x09C4, byteArrayOf(0xE7.toByte(), 3))
+            }, observeFrame = { core ->
+                core.writeWram(0x09C2, byteArrayOf(0xE7.toByte(), 3))
+                val y = core.word(0x0F7E + 0x40)
+                val function = core.word(0x0FB2 + 0x40)
+                phases += function
+                if (frame < 450) normalMin = minOf(normalMin, y)
+                if (frame in 450 until 1100) grappleMin = minOf(grappleMin, y)
+                if (function == 0xC4DC) restingWhileGrappled++
+                if (frame >= 1100 && function == 0xC283 && y == 176) returned = true
+                if (frame > 1) assertTrue((y - core.word(0x0F7E)) in setOf(12, 16, 20), "Balloon must follow the body's inflation state")
+                if (frame in 450 until 1100) {
+                    core.writeWram(0x09D2, byteArrayOf(4, 0))
+                    core.holdSamusAt(112, y + 8)
+                    core.shootRight(true)
+                } else {
+                    core.holdSamusAt(112, 184)
+                    core.shootRight(false)
+                }
+                frame++
+            }) {
+                for (row in 2..15) for (col in 1 until workingBlocksWide - 1) setTileProperties(col, row, 0, 0)
+                addEnemy(PuuRise.SPECIES, 176, 176)
+                assertEquals(2, workingEnemies.size, statusMessage)
+                val pair = enemyPlacementsNear(176, 176).single()
+                editEnemyPlacement(pair, pair.enemy.copy(extra3 = rise))
+                addEnemy(0xD47F, 64, 32, initParam = 0, properties = 0x2000)
+                assertEquals(3, workingEnemies.size, statusMessage)
+            }
+            assertTrue(normalMin in 97..112, "Normal target is 64 px, followed by the native wiggle-centering overshoot: $normalMin")
+            assertTrue(grappleMin in (176 - rise - 15)..(176 - rise), "Configured rise $rise reached Y $grappleMin; phases ${phases.map { it.toString(16) }}")
+            assertTrue(restingWhileGrappled > 20, "Native Grapple Beam must hold it at the configured height ($restingWhileGrappled frames); phases ${phases.map { it.toString(16) }}")
+            assertTrue(returned, "Releasing Grapple must let both parts sink to the authored resting position")
+            assertTrue(traces[2].all { it == Position(64, 32) }, "The pair must not move the following actor")
+        }
+    }
+
+    @Test
+    fun `Puu normal rise stops at a ceiling and repeats without losing its balloon`() {
+        val phases = mutableSetOf<Int>()
+        val traces = recordRoom(0x95FF, 0x948C, 1, 0, 1000, observeFrame = { core ->
+            phases += core.word(0x0FB2 + 0x40)
+            core.holdSamusAt(32, 176)
+        }) {
+            for (row in 2..15) for (col in 1 until workingBlocksWide - 1) setTileProperties(col, row, if (row == 6) 8 else 0, 0)
+            addEnemy(PuuRise.SPECIES, 176, 176)
+            assertEquals(2, workingEnemies.size, statusMessage)
+        }
+        assertEquals(128, traces[1].minOf { it.y })
+        assertEquals(176, traces[1].maxOf { it.y })
+        assertTrue(phases.containsAll(setOf(0xC283, 0xC2A6, 0xC2CF, 0xC500, 0xC51D)))
+        assertTrue(traces[1].zipWithNext().count { (a, b) -> a.y < 176 && b.y == 176 } >= 3)
+        assertTrue(traces[0].all { it.x in 173..179 })
+    }
+
+    @Test
+    fun `ninja pirate post guides match native rounded arenas through spin jumps divekicks and landings`() {
+        val parser = TestRomHelper.requireRomParser()
+        for (id in listOf(0xF593, 0xF613)) {
+            var frame = 0
+            val phases = List(2) { mutableSetOf<Int>() }
+            val posts = listOf(Triple(63, 257, 160), Triple(318, 450, 384))
+            val traces = recordRoom(0x95FF, 0x948C, 1, 0, 1600, beforeEntry = { core ->
+                core.writeWram(0x09C2, byteArrayOf(0xE7.toByte(), 3))
+                core.writeWram(0x09C4, byteArrayOf(0xE7.toByte(), 3))
+            }, observeFrame = { core ->
+                core.writeWram(0x09C2, byteArrayOf(0xE7.toByte(), 3))
+                for ((slot, bounds) in posts.withIndex()) {
+                    val offset = 0x40 * slot
+                    assertEquals(bounds.first, core.word(0x0FB0 + offset))
+                    assertEquals(bounds.second, core.word(0x0FB2 + offset))
+                    assertEquals(bounds.third, core.word(0x0FAE + offset))
+                    phases[slot] += core.word(0x0FA8 + offset)
+                }
+                core.holdSamusAt(when { frame < 90 -> 32; frame < 800 -> 160; else -> 384 }, 128)
+                frame++
+            }) {
+                for (row in 2..15) for (col in 1 until workingBlocksWide - 1) setTileProperties(col, row, if (row >= 13) 8 else 0, 0)
+                addEnemy(id, 64, 176)
+                workingEnemies.last().let { updateEnemy(it, it.copy(extra2 = 1, extra3 = 192)) }
+                addEnemy(id, 448, 176)
+                workingEnemies.last().let { updateEnemy(it, it.copy(extra2 = 0, extra3 = 128)) }
+                assertEquals(2, workingEnemies.size, statusMessage)
+                assertEquals(63, assertNotNull(NinjaPirateArena.posts(workingEnemies[0], parser)).start)
+                assertEquals(450, assertNotNull(NinjaPirateArena.posts(workingEnemies[1], parser)).start)
+                addEnemy(0xD47F, 32, 48, initParam = 0, properties = 0x2000)
+                assertEquals(3, workingEnemies.size, statusMessage)
+            }
+            for (slot in 0..1) {
+                val spin = if (slot == 0) setOf(0xF890, 0xF8C5) else setOf(0xF817, 0xF84C)
+                assertTrue(phases[slot].containsAll(spin), "${id.toString(16)}, slot $slot: ${phases[slot].map { it.toString(16) }}")
+                assertTrue(phases[slot].any { it in setOf(0xF985, 0xFA59) }, "Must rise for a divekick")
+                assertTrue(phases[slot].any { it in setOf(0xF9C1, 0xFA95) }, "Must divekick")
+                assertTrue(phases[slot].any { it in setOf(0xFA15, 0xFAE9) }, "Must return to a post")
+                assertTrue(traces[slot].any { it.x == posts[slot].first && it.y == 176 })
+                assertTrue(traces[slot].any { it.x == posts[slot].second && it.y == 176 })
+                assertTrue(traces[slot].minOf { it.y } < 120)
+            }
+            assertTrue(traces[2].all { it == Position(32, 48) }, "No writes into the following enemy")
+        }
+    }
+
+    @Test
+    fun `native zero-spacing silver ninja stays at one post while throwing claws`() {
+        var fired = false
+        val trace = recordRoom(0x95FF, 0x948C, 1, 0, 500, observeFrame = { core ->
+            assertEquals(176, core.word(0x0FB0))
+            assertEquals(176, core.word(0x0FB2))
+            if (!fired) fired = (0 until 18).any { core.word(0x1997 + 2 * it) == 0xA189 }
+            core.holdSamusAt(112, 128)
+        }) {
+            for (row in 2..15) for (col in 1 until workingBlocksWide - 1) setTileProperties(col, row, if (row >= 13) 8 else 0, 0)
+            addEnemy(0xF613, 176, 176)
+            assertEquals(0, workingEnemies.single().extra3)
+        }.single()
+        assertTrue(fired, "A single-post silver ninja must still throw its native claws")
+        assertTrue(trace.all { it == Position(176, 176) })
+    }
+
+    @Test
+    fun `Polyp vent checks both exact proximity boundaries and repeats native randomized rock eruptions`() {
+        var frame = 0
+        var previous = 0xB596
+        var rocks = false
+        val shots = mutableListOf<Pair<Int, Int>>()
+        val traces = recordRoom(0x95FF, 0x948C, 1, 0, 600, beforeEntry = { core ->
+            core.writeWram(0x09C2, byteArrayOf(0xE7.toByte(), 3))
+            core.writeWram(0x09C4, byteArrayOf(0xE7.toByte(), 3))
+        }, observeFrame = { core ->
+            core.writeWram(0x09C2, byteArrayOf(0xE7.toByte(), 3))
+            val function = core.word(0x0FA8)
+            if (frame in 1..60 || frame >= 480) assertEquals(0xB596, function, "Polyp must wait outside either strict trigger boundary")
+            if (previous == 0xB5B2 && function == 0xB5EA) shots += frame to core.word(0x0FAA)
+            if (!rocks) rocks = (0 until 18).any { core.word(0x1997 + 2 * it) == 0xBD5A }
+            assertEquals(0x0500, core.word(0x0F86) and 0x0500, "Native hidden vent flags must remain set")
+            when {
+                frame < 30 -> core.holdSamusAt(96, 144)
+                frame < 60 -> core.holdSamusAt(97, 80)
+                frame < 400 -> core.holdSamusAt(97, 81)
+                else -> core.holdSamusAt(96, 144)
+            }
+            previous = function
+            frame++
+        }) {
+            for (row in 2..14) for (col in 1 until workingBlocksWide - 1) setTileProperties(col, row, 0, 0)
+            addEnemy(0xD1FF, 160, 144)
+            val vent = workingEnemies.single()
+            updateEnemy(vent, vent.copy(initParam = 0x1234, extra1 = 0x80, extra2 = 0xBEEF, extra3 = 0xCAFE))
+            addEnemy(0xD47F, 64, 48, initParam = 0, properties = 0x2000)
+        }
+        assertTrue(rocks, "The hidden vent must spawn native lavaquake rocks")
+        assertTrue(shots.size >= 3, "Recorded eruptions: $shots")
+        assertTrue(shots.all { (_, pause) -> pause in 16..72 && pause % 8 == 0 })
+        assertTrue(shots.zipWithNext().all { (a, b) -> b.first - a.first == a.second + 3 }, "Eruption frames and native pauses: $shots")
+        assertTrue(traces[0].all { it == Position(160, 144) })
+        assertTrue(traces[1].all { it == Position(64, 48) })
+    }
+
+    @Test
+    fun `Reflec native initialization uses all eight displayed surfaces and matching reflection axes`() {
+        recordRoom(0x95FF, 0x948C, 1, 0, 60, observeFrame = { core ->
+            repeat(8) { facing ->
+                val offset = 0x40 * facing
+                assertEquals(0xDF1A + 17 * facing, core.word(0x0F8E + offset))
+                assertEquals(facing % 4, core.word(0x0FB6 + offset))
+                assertTrue(core.word(0x0F86 + offset) and 0x1000 != 0)
+                assertEquals(64 + 48 * (facing % 4), core.word(0x0F7A + offset))
+                assertEquals(80 + 80 * (facing / 4), core.word(0x0F7E + offset))
+            }
+            core.holdSamusAt(32, 32)
+        }) {
+            repeat(8) { facing ->
+                addEnemy(0xDBFF, 64 + 48 * (facing % 4), 80 + 80 * (facing / 4))
+                workingEnemies.last().let { updateEnemy(it, it.copy(extra2 = facing, extra3 = 0xBEEF)) }
+            }
+            assertEquals(8, workingEnemies.size, statusMessage)
+        }
+    }
+
+    @Test
+    fun `Reflec surface angles return horizontal beams left upward or downward while parallel shots do not reflect`() {
+        for ((facing, reflected) in listOf(0 to 7, 1 to 9, 2 to null, 3 to 4)) {
+            val directions = mutableSetOf<Int>()
+            var frame = 0
+            var hit = false
+            recordRoom(0x95FF, 0x948C, 1, 0, 180, observeFrame = { core ->
+                if (core.word(0x0FA0) > 0) hit = true
+                // Reflec clears the type's high bit; a reflected basic beam has type zero.
+                for (projectile in 0 until 5) if (core.word(0x0C40 + 2 * projectile) != 0) {
+                    directions += core.word(0x0C04 + 2 * projectile) and 15
+                }
+                core.holdSamusAt(80, 128)
+                core.shootRight(frame++ % 20 == 0)
+            }) {
+                for (row in 2..12) for (col in 1 until workingBlocksWide - 1) setTileProperties(col, row, 0, 0)
+                addEnemy(0xDBFF, 176, 120)
+                workingEnemies.single().let { updateEnemy(it, it.copy(extra2 = facing)) }
+            }
+            assertTrue(hit, "The beam must reach facing $facing")
+            assertTrue(2 in directions, "Samus must fire to the right")
+            if (reflected == null) assertTrue(directions.all { it == 2 }, "Parallel directions: $directions")
+            else assertTrue(reflected in directions, "Facing $facing should reflect toward $reflected: $directions")
+        }
+    }
+
+    @Test
+    fun `Evir triples follow configured vertical legs share graphics aim on both sides and regrow their projectile`() {
+        for ((speed, frames) in listOf(8 to 249, 12 to 25)) {
+            var frame = 0
+            var previousDirection = 0
+            var previousY: Long? = null
+            var previousShot = 0x8A34
+            var leftShot = false
+            var regenerated = false
+            var reversals = 0
+            val turnFrames = mutableListOf<Int>()
+            val launchedDirections = mutableSetOf<Int>()
+            val phases = mutableSetOf<Int>()
+            val traces = recordRoom(0x95FF, 0x948C, 1, 0, 1600, beforeEntry = { core ->
+                core.writeWram(0x09C2, byteArrayOf(0xE7.toByte(), 3))
+                core.writeWram(0x09C4, byteArrayOf(0xE7.toByte(), 3))
+            }, observeFrame = { core ->
+                core.writeWram(0x09C2, byteArrayOf(0xE7.toByte(), 3))
+                val direction = core.word(0x7800)
+                val y = (core.word(0x0F7E).toLong() shl 16) + core.word(0x0F80)
+                previousY?.let { last ->
+                    val delta = (y - last).toInt()
+                    assertEquals((if (previousDirection == 0) -1 else 1) * speed * 4096, delta, "Frame $frame, game state ${core.word(0x0998)}")
+                    if (direction != previousDirection) {
+                        assertEquals(frames - 1, core.word(0x0FB0))
+                        turnFrames += frame
+                        reversals++
+                    }
+                }
+                previousY = y
+                previousDirection = direction
+                val facing = core.word(0x0FAA)
+                assertEquals(176 + if (facing == 0) -4 else 4, core.word(0x0F7A + 0x40))
+                assertEquals((core.word(0x0F7E) + 10) and 0xFFFF, core.word(0x0F7E + 0x40))
+                assertEquals(core.word(0x0F96), core.word(0x0F96 + 0x80), "Projectile inherits body palette")
+                assertEquals(core.word(0x0F98), core.word(0x0F98 + 0x80), "Projectile inherits body tiles")
+                val shot = core.word(0x0FAC + 0x80)
+                phases += shot
+                if (frame in 1..60) assertEquals(0x8A34, shot, "Exactly 128 px on either side keeps the projectile attached")
+                if (shot == 0x8A3B) {
+                    val shotFacing = core.word(0x0FAA + 0x80)
+                    launchedDirections += shotFacing
+                    if (shotFacing == 0) leftShot = true
+                }
+                if (previousShot == 0x8A78 && shot == 0x8A34) regenerated = true
+                previousShot = shot
+                core.holdSamusAt(when {
+                    frame < 30 -> 48
+                    frame < 60 -> 304
+                    !leftShot -> 49
+                    !regenerated -> 32
+                    else -> 303
+                }, 64)
+                frame++
+            }) {
+                // Collision is deliberately left solid across part of the vertical path.
+                for (row in 5..8) for (col in 9..12) setTileProperties(col, row, 8, 0)
+                addEnemy(EvirFlight.BODY, 176, 96)
+                assertEquals(3, workingEnemies.size, statusMessage)
+                val row = enemyPlacementsNear(176, 96).single()
+                val entry = EvirFlight.withTurnFrames(PlacementSpeed.EVIR.apply(row.enemy, speed), frames)
+                editEnemyPlacement(row, EnemyPlacementFlag.ACTIVITY.apply(entry, 1))
+                addEnemy(0xD47F, 64, 48, initParam = 0, properties = 0x2000)
+                assertEquals(4, workingEnemies.size, statusMessage)
+            }
+            assertTrue(reversals > 4)
+            assertTrue(turnFrames.zipWithNext().all { (a, b) -> b - a == frames }, "Repeated turn frames: $turnFrames")
+            assertTrue(phases.containsAll(listOf(0x8A34, 0x8A3B, 0x8A78)), "Projectile phases: $phases")
+            assertEquals(setOf(0, 1), launchedDirections)
+            assertTrue(regenerated, "Projectile regrows and attaches again before the next shot")
+            assertTrue(traces[0].all { it.x == 176 })
+            assertTrue(traces[3].all { it == Position(64, 48) }, "No writes into the next actor")
+        }
+    }
 
     @Test
     fun `Lavaman native triples respect attack boundaries grow at the selected speed throw and retract`() {

@@ -195,6 +195,17 @@ class EnemySpritemap(private val romParser: RomParser) {
         return renderSpritemap(sprite, tiles, palette)
     }
 
+    /** Extended enemy maps carry OAM parts and hitbox pointers in a different native record shape. */
+    fun renderInitialExtendedRecord(speciesId: Int, record: Int): AssembledSprite? {
+        val pc = romParser.snesToPc(record)
+        if (pc < 0 || pc + 4 > romParser.getRomData().size || romParser.readUInt16At(pc) !in 1..0x7FFF) return null
+        val sprite = parseExtendedSpritemap((record and 0xFF0000) or romParser.readUInt16At(pc + 2)) ?: return null
+        val tiles = EnemySpriteGraphics.loadStandardOamRenderTileData(romParser, speciesId) ?: return null
+        val palette = EnemySpriteGraphics.loadEnemyPreviewPaletteSource(romParser, speciesId)?.colors ?: return null
+        return renderRenderableFrame(RenderableFrame.Extended(sprite), tiles, palette,
+            RenderOptions(reverseExtendedOamDrawOrder = true))
+    }
+
     /** Wings inherit the body's graphics and palette, and draw behind its lower-index slot. */
     fun renderKihunterInitial(speciesId: Int, winged: Boolean): AssembledSprite? {
         if (speciesId !in setOf(0xEABF, 0xEB3F, 0xEBBF)) return null
@@ -202,6 +213,37 @@ class EnemySpritemap(private val romParser: RomParser) {
         if (!winged) return body
         val wings = renderInitialOamRecord(speciesId, 0xA8EA4E) ?: return null
         return composeAssembledSprites(listOf(wings, body))
+    }
+
+    /** Resting left-facing pose: arms are layer 4, ahead of body and projectile on layer 5. */
+    fun renderEvirInitial(complete: Boolean): AssembledSprite? {
+        val body = renderInitialOamRecord(0xE63F, 0xA886A7) ?: return null
+        if (!complete) return body
+        val arms = renderInitialOamRecord(0xE63F, 0xA886C3)?.let {
+            it.copy(originX = it.originX + 4, originY = it.originY - 10)
+        } ?: return null
+        val projectile = renderInitialOamRecord(0xE67F, 0xA8876F)?.let {
+            it.copy(originX = it.originX + 4, originY = it.originY - 18)
+        } ?: return null
+        return composeAssembledSprites(listOf(projectile, body, arms))
+    }
+
+    /** First body update places the deflated balloon twelve pixels above the authored body center. */
+    fun renderPuuInitial(): AssembledSprite? {
+        val body = renderInitialOamRecord(0xE8BF, 0xA8C173) ?: return null
+        val balloon = renderInitialOamRecord(0xE8BF, 0xA8C199)?.let { it.copy(originY = it.originY + 12) } ?: return null
+        return composeAssembledSprites(listOf(body, balloon))
+    }
+
+    /** Eye's mount is offset by its init AI; the lower-index mount draws in front. */
+    fun renderEyeInitial(mount: Int, facingLeft: Boolean): AssembledSprite? {
+        val record = when (mount) { 0 -> 0xA89044; 1 -> 0xA89038; 2 -> 0xA8904A; 3 -> 0xA8903E; else -> return null }
+        val base = renderInitialOamRecord(0xE6BF, record)?.let {
+            it.copy(originX = it.originX + when (mount) { 0 -> 8; 1 -> -8; else -> 0 },
+                originY = it.originY + when (mount) { 2 -> 8; 3 -> -8; else -> 0 })
+        } ?: return null
+        val eye = renderInitialOamRecord(0xE6BF, if (facingLeft) 0xA8900E else 0xA88FFC) ?: return null
+        return composeAssembledSprites(listOf(eye, base))
     }
 
     /**

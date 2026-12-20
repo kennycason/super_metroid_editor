@@ -34,16 +34,27 @@ fun RomParser.enemyGraphicsSizeWord(species: Int): Int? {
     return readUInt16At(pc)
 }
 
-/** Native Kihunter wings copy the preceding body's palette and tile offset despite a nonzero size word. */
+/** Native followers can share graphics or remain invisible despite a nonzero size word. */
 fun RomParser.inheritedEnemyGraphicsSpecies(population: List<RomParser.EnemyEntry>): Set<Int> {
-    fun nativeInit(species: Int, routine: Int): Boolean {
+    fun nativeInit(species: Int, routine: Int, bank: Int = 0xA8): Boolean {
         val pc = snesToPc(0xA00000 or species)
         return pc >= 0 && pc + 0x14 <= getRomData().size &&
-            readByteAt(pc + 12) == 0xA8 && readUInt16At(pc + 0x12) == routine
+            readByteAt(pc + 12) == bank && readUInt16At(pc + 0x12) == routine
     }
-    return setOf(0xEAFF, 0xEB7F, 0xEBFF).filterTo(mutableSetOf()) { wings ->
+    val inherited = setOf(0xEAFF, 0xEB7F, 0xEBFF).filterTo(mutableSetOf()) { wings ->
         val indices = population.indices.filter { population[it].id == wings }
         indices.isNotEmpty() && nativeInit(wings, 0xF214) && nativeInit(wings - 0x40, 0xF188) &&
             indices.all { it > 0 && population[it - 1].id == wings - 0x40 }
     }
+    // $A8:88BD copies from two slots before the projectile. Require every occurrence
+    // to belong to a native body/arms/projectile chain before omitting its transfer.
+    val projectiles = population.indices.filter { population[it].id == 0xE67F }
+    if (projectiles.isNotEmpty() && nativeInit(0xE63F, 0x87E0) && nativeInit(0xE67F, 0x88B0) &&
+        projectiles.all { i -> i >= 2 && population[i - 2].let { it.id == 0xE63F && it.extra2 == 0 } &&
+            population[i - 1].let { it.id == 0xE63F && it.extra2 != 0 } }) inherited += 0xE67F
+    // $A6:8B85/8B99 only follow the previous platform's position; no sprite is drawn.
+    val kzanBottoms = population.indices.filter { population[it].id == 0xE03F }
+    if (kzanBottoms.isNotEmpty() && nativeInit(0xDFFF, 0x8B2F, 0xA6) && nativeInit(0xE03F, 0x8B85, 0xA6) &&
+        kzanBottoms.all { it > 0 && population[it - 1].id == 0xDFFF }) inherited += 0xE03F
+    return inherited
 }

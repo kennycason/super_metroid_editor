@@ -10430,10 +10430,18 @@ class EditorState(
         }
     }
 
+    internal fun enemyPlacementProblem(enemyId: Int): String? {
+        if (enemyId == EyeWatcher.SPECIES && workingEnemies.isNotEmpty()) {
+            return "Eye needs the first two enemy slots · place it before other enemies"
+        }
+        return enemyPopulationSpaceProblem(EnemyFormation.forSpecies(enemyId)?.size ?: 1)
+    }
+
     fun addEnemy(enemyId: Int, pixelX: Int, pixelY: Int, initParam: Int? = null, properties: Int? = null) {
         val guided = initParam == null && properties == null
         val formation = if (guided) EnemyFormation.forSpecies(enemyId) else null
-        enemyPopulationSpaceProblem(formation?.size ?: 1)?.let { postStatus(it); return }
+        val placementProblem = if (guided) enemyPlacementProblem(enemyId) else enemyPopulationSpaceProblem(1)
+        placementProblem?.let { postStatus(it); return }
         val slots = enemyGraphicsSlots()
         if (slots != null && slots.blocks(enemyId)) {
             postStatus(slots.fullMessage(enemyId, ::enemyDisplayName))
@@ -10455,9 +10463,9 @@ class EditorState(
         editEnemyPlacement(EnemyPlacementRow(index, old), new)
     }
 
-    internal fun editEnemyPlacement(placement: EnemyPlacementRow, replacement: RomParser.EnemyEntry?) {
+    internal fun editEnemyPlacement(placement: EnemyPlacementRow, replacement: RomParser.EnemyEntry?, eye: RomParser.EnemyEntry? = placement.eye) {
         val edit = EnemyPlacementEdit(placement.index, placement.records(placement.enemy),
-            replacement?.let(placement::records).orEmpty())
+            replacement?.let { placement.records(it, eye) }.orEmpty())
         val action = if (replacement == null) "Remove" else "Update"
         applyEnemyPlacementEdit("$action ${placement.name(enemyDisplayName(placement.enemy.id))}", edit)
     }
