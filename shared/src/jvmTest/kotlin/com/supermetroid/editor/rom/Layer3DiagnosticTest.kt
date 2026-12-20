@@ -85,8 +85,11 @@ class Layer3DiagnosticTest {
         assertEquals("Evir", RomParser.enemyName(0xE63F), "0xE63F SMILE:EBI, community:Evir")
         assertEquals("Eye", RomParser.enemyName(0xE6BF), "0xE6BF SMILE:EYE wall-mounted eye")
         assertEquals("Kihunter (green)", RomParser.enemyName(0xEABF), "0xEABF SMILE:HACHI1")
-        assertEquals("Kihunter (red)", RomParser.enemyName(0xEB3F), "0xEB3F SMILE:HACHI2")
-        assertEquals("Kihunter (gold)", RomParser.enemyName(0xEBBF), "0xEBBF SMILE:HACHI3")
+        // Bank A0 pairs HACHI2 with the yellow (gold) palette and HACHI3 with red.
+        assertEquals("Kihunter (gold)", RomParser.enemyName(0xEB3F), "0xEB3F SMILE:HACHI2")
+        assertEquals("Kihunter (gold, wings)", RomParser.enemyName(0xEB7F))
+        assertEquals("Kihunter (red)", RomParser.enemyName(0xEBBF), "0xEBBF SMILE:HACHI3")
+        assertEquals("Kihunter (red, wings)", RomParser.enemyName(0xEBFF))
         assertEquals("Shaktool", RomParser.enemyName(0xF07F), "0xF07F SMILE:DORI, 7-piece digger")
         assertEquals("Sidehopper (big)", RomParser.enemyName(0xD9BF), "0xD9BF SMILE:SIDE")
         assertEquals("Sova", RomParser.enemyName(0xDCBF), "0xDCBF SMILE:NOVA orange Norfair crawler")
