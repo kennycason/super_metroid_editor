@@ -10,6 +10,116 @@ import org.junit.jupiter.api.Test
 
 class EnemyFacingTest {
     @Test
+    fun `Turtle family preview includes all four babies on the native sleeping shell and keeps independent records separate`() {
+        val parser = TestRomHelper.requireRomParser()
+        val mother = newEnemyPlacement(TurtleFamily.MOTHER, 104, 840, 256)
+        val babies = EnemyFormation.TURTLES.members(mother).drop(1)
+        val poses = requireNotNull(TurtleFamily.poses(mother, babies, parser))
+        assertEquals(listOf(EnemySpritemap.TurtleBabyPose(-41, -4, 0xFFFF), EnemySpritemap.TurtleBabyPose(-1, -21, 0xFFFF),
+            EnemySpritemap.TurtleBabyPose(17, -8, 1), EnemySpritemap.TurtleBabyPose(65, -4, 1)), poses)
+        val maps = EnemySpritemap(parser)
+        fun native(species: Int, address: Int): EnemySpritemap.AssembledSprite {
+            val tiles = requireNotNull(EnemySpriteGraphics.loadStandardOamRenderTileData(parser, species))
+            val palette = requireNotNull(EnemySpriteGraphics.loadEnemyPreviewPaletteSource(parser, species)).colors
+            return requireNotNull(maps.renderSpritemap(requireNotNull(maps.parseSpritemap(address)), tiles, palette))
+        }
+        val parent = native(TurtleFamily.MOTHER, 0xA29535)
+        val parts = poses.map { pose -> native(TurtleFamily.BABY, if (pose.initialTravel == 0xFFFF) 0xA294D9 else 0xA29733).let {
+            it.copy(originX = it.originX - pose.offsetX, originY = it.originY - pose.offsetY)
+        } }.asReversed() + parent
+        assertTrue(parts.all { part -> part.pixels.any { it ushr 24 != 0 } })
+        val left = parts.minOf { -it.originX }; val top = parts.minOf { -it.originY }
+        val right = parts.maxOf { it.width - it.originX }; val bottom = parts.maxOf { it.height - it.originY }
+        EnemySpriteCache.setRomParser(parser)
+        try {
+            val actual = requireNotNull(EnemySpriteCache.getPreview(mother, turtleBabies = babies))
+            assertEquals(right - left to bottom - top, actual.image.width to actual.image.height)
+            assertEquals(-left to -top, actual.originX to actual.originY)
+            for (y in top until bottom) for (x in left until right) {
+                var expected = 0
+                for (part in parts) {
+                    val sx = x + part.originX; val sy = y + part.originY
+                    if (sx in 0 until part.width && sy in 0 until part.height) {
+                        val pixel = part.pixels[sy * part.width + sx]
+                        if (pixel ushr 24 != 0) expected = pixel
+                    }
+                }
+                assertEquals(expected, actual.image.getRGB(x - left, y - top))
+            }
+            val solo = requireNotNull(EnemySpriteCache.getPreview(mother, individualMotherTurtle = true))
+            assertEquals(parent.originX to parent.originY, solo.originX to solo.originY)
+            assertArrayEquals(parent.pixels, solo.image.getRGB(0, 0, solo.image.width, solo.image.height, null, 0, solo.image.width))
+            val changed = babies.mapIndexed { i, it -> if (i == 0) it.copy(x = it.x - 20) else it }
+            assertTrue(requireNotNull(EnemySpriteCache.getPreview(mother, turtleBabies = changed)).image.width > actual.image.width)
+        } finally { EnemySpriteCache.setRomParser(null) }
+    }
+
+    @Test
+    fun `Bang placement combines growth-zero core and shell while individual records retain their own sprite`() {
+        val parser = TestRomHelper.requireRomParser()
+        val maps = EnemySpritemap(parser)
+        val tiles = requireNotNull(EnemySpriteGraphics.loadStandardOamRenderTileData(parser, BangChase.SPECIES))
+        val palette = requireNotNull(EnemySpriteGraphics.loadEnemyPreviewPaletteSource(parser, BangChase.SPECIES)).colors
+        fun sprite(address: Int) = requireNotNull(maps.renderSpritemap(requireNotNull(maps.parseSpritemap(address)), tiles, palette))
+        val core = sprite(0xA3BF7D)
+        val shell = sprite(0xA3BF84)
+        assertTrue(core.pixels.any { it ushr 24 != 0 } && shell.pixels.any { it ushr 24 != 0 })
+        val parts = listOf(shell, core)
+        val left = parts.minOf { -it.originX }; val top = parts.minOf { -it.originY }
+        val right = parts.maxOf { it.width - it.originX }; val bottom = parts.maxOf { it.height - it.originY }
+        EnemySpriteCache.setRomParser(parser)
+        try {
+            val entry = newEnemyPlacement(BangChase.SPECIES, 128, 120, 512)
+            val actual = requireNotNull(EnemySpriteCache.getPreview(entry))
+            assertEquals(right - left to bottom - top, actual.image.width to actual.image.height)
+            assertEquals(-left to -top, actual.originX to actual.originY)
+            for (y in top until bottom) for (x in left until right) {
+                var expected = 0
+                for (part in parts) {
+                    val sx = x + part.originX; val sy = y + part.originY
+                    if (sx in 0 until part.width && sy in 0 until part.height) {
+                        val pixel = part.pixels[sy * part.width + sx]
+                        if (pixel ushr 24 != 0) expected = pixel
+                    }
+                }
+                assertEquals(expected, actual.image.getRGB(x - left, y - top))
+            }
+            for ((role, expected) in listOf(BangChase.CORE to core, BangChase.SHELL to shell)) {
+                val individual = requireNotNull(EnemySpriteCache.getPreview(entry.copy(extra2 = role), individualBangPart = true))
+                assertEquals(expected.originX to expected.originY, individual.originX to individual.originY)
+                assertArrayEquals(expected.pixels, individual.image.getRGB(0, 0, individual.image.width, individual.image.height, null, 0, individual.image.width))
+            }
+            val electricity = EnemySpriteCache.getPreview(entry.copy(extra2 = BangChase.ELECTRICITY), individualBangPart = true)
+            assertTrue(electricity == null || electricity.image.getRGB(0, 0, electricity.image.width, electricity.image.height, null, 0, electricity.image.width).all { it ushr 24 == 0 })
+            assertFalse(shouldFlipEnemySprite(entry))
+        } finally { EnemySpriteCache.setRomParser(null) }
+    }
+
+    @Test
+    fun `Puromi preview uses the native initial fireball and offsets it from the authored arc center`() {
+        val parser = TestRomHelper.requireRomParser()
+        val maps = EnemySpritemap(parser)
+        val tiles = requireNotNull(EnemySpriteGraphics.loadStandardOamRenderTileData(parser, PuromiArc.SPECIES))
+        val palette = requireNotNull(EnemySpriteGraphics.loadEnemyPreviewPaletteSource(parser, PuromiArc.SPECIES)).colors
+        val expected = requireNotNull(maps.renderSpritemap(requireNotNull(maps.parseSpritemap(0xA69954)), tiles, palette))
+        val sine = parser.snesToPc(0xA0B143)
+        EnemySpriteCache.setRomParser(parser)
+        try {
+            for (radius in listOf(0, 64, 80, 255, 64)) for (direction in 0..1) {
+                val x = parser.readByteAt(sine + 0x30) * radius / 256 * if (direction == 0) -1 else 1
+                val y = parser.readByteAt(sine + 0x70) * radius / 256
+                val entry = newEnemyPlacement(PuromiArc.SPECIES, 128, 128, 512)
+                    .copy(initParam = 0x5678, extra2 = (radius shl 8) or 16, extra3 = 0xAB00 or direction)
+                val actual = requireNotNull(EnemySpriteCache.getPreview(entry))
+                assertTrue(expected.pixels.any { it ushr 24 != 0 })
+                assertEquals(expected.originX - x to expected.originY - y, actual.originX to actual.originY)
+                assertArrayEquals(expected.pixels, actual.image.getRGB(0, 0, actual.image.width, actual.image.height, null, 0, actual.image.width))
+                assertFalse(shouldFlipEnemySprite(entry))
+            }
+        } finally { EnemySpriteCache.setRomParser(null) }
+    }
+
+    @Test
     fun `Kzan preview renders its native platform map independently of motion and unused words`() {
         val parser = TestRomHelper.requireRomParser()
         val maps = EnemySpritemap(parser)

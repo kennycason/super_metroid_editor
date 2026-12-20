@@ -109,13 +109,11 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
-import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
@@ -423,28 +421,16 @@ internal fun editedDoorBitflag(
     return ((closure * 4 + travel) shl 8) or flags
 }
 
-/** Shared tile-meta icon: black fill, colored 2px border, centered white letter (matches map). */
+/** The legend uses the same transparent square and glyphs as crisp canvas metadata. */
 @Composable
-private fun TileMetaIcon(
-    overlay: TileOverlay,
-    sizeDp: Dp,
-    borderDp: Dp,
-    fontSize: TextUnit
-) {
-    Box(
-        modifier = Modifier
-            .size(sizeDp)
-            .background(Color.Black, RectangleShape)
-            .border(borderDp, Color(overlay.color.toInt()), RectangleShape),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text = overlay.shortLabel,
-            fontSize = fontSize,
-            lineHeight = fontSize,
-            color = Color.White,
-            textAlign = TextAlign.Center
-        )
+private fun TileMetaIcon(overlay: TileOverlay, sizeDp: Dp) {
+    val density = LocalDensity.current.density
+    val image = remember(overlay, sizeDp, density) {
+        metadataLegendImage(overlay, (sizeDp.value * density).roundToInt()).toComposeImageBitmap()
+    }
+    ProjectActionTooltip(metadataOverlayLegend(overlay)) {
+        Image(image, contentDescription = overlay.label, modifier = Modifier.size(sizeDp),
+            filterQuality = FilterQuality.None)
     }
 }
 
@@ -473,6 +459,7 @@ internal fun MapCanvas(
     highlightItems: Boolean = true,
     showEnemyNames: Boolean = true,
     showFlatSlopeSurfaces: Boolean = true,
+    crispMetadata: Boolean = true,
     modifier: Modifier = Modifier,
     roomsSidebarState: RoomsSidebarState? = null,
 ) {
@@ -941,7 +928,7 @@ internal fun MapCanvas(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 if (firstOverlay != null) {
-                                    TileMetaIcon(overlay = firstOverlay, sizeDp = actionIcon, borderDp = 2.dp, fontSize = toolbarFont.statusBar)
+                                    TileMetaIcon(overlay = firstOverlay, sizeDp = actionIcon)
                                 }
                                 Text(
                                     text = if (overlayCount > 0) "Tile Meta ($overlayCount)" else "Tile Meta",
@@ -976,7 +963,7 @@ internal fun MapCanvas(
                                                 onCheckedChange = null,
                                                 modifier = Modifier.size(20.dp),
                                             )
-                                            TileMetaIcon(overlay = overlay, sizeDp = actionIcon, borderDp = 2.dp, fontSize = toolbarFont.statusBar)
+                                            TileMetaIcon(overlay = overlay, sizeDp = actionIcon)
                                             if (overlay == TileOverlay.LAYER3) {
                                                 Column {
                                                     Text(overlay.label, fontSize = toolbarFont.body)
@@ -1611,9 +1598,10 @@ internal fun MapCanvas(
 
                             val overflowSpecies = if (TileOverlay.ENEMIES in activeOverlays)
                                 rememberEnemyGraphicsSlots(editorState, currentRoomId)?.overflow.orEmpty() else emptySet()
-                            val compositeForEdit = remember(effectiveRenderData, overflowSpecies, activeOverlays, showLayer1, showGrid, scrollDataForOverlay?.contentHashCode(), scrollVer, displayedLayer2Data, liquidBg2ShimmerPhase, customItems, customEnemyNames, showItemNames, showMetaNames, highlightItems, showEnemyNames, showFlatSlopeSurfaces, editingLibraryLayer2) {
+                            val compositeForEdit = remember(effectiveRenderData, overflowSpecies, activeOverlays, showLayer1, showGrid, scrollDataForOverlay?.contentHashCode(), scrollVer, displayedLayer2Data, liquidBg2ShimmerPhase, customItems, customEnemyNames, showItemNames, showMetaNames, highlightItems, showEnemyNames, showFlatSlopeSurfaces, editingLibraryLayer2, crispMetadata) {
                                 if (editingLibraryLayer2) return@remember null
-                                buildCompositeImage(
+                                val annotations = if (crispMetadata) mutableListOf<RoomAnnotation>() else null
+                                val image = buildCompositeImage(
                                     effectiveRenderData.value,
                                     activeOverlays,
                                     showGrid,
@@ -1631,9 +1619,11 @@ internal fun MapCanvas(
                                     roomId = room?.getRoomIdAsInt(),
                                     overflowEnemySpecies = overflowSpecies,
                                     showLayer1 = showLayer1,
+                                    annotations = annotations,
                                 )
+                                RoomCanvasComposite(image, annotations.orEmpty())
                             }
-                            val editBitmap = remember(compositeForEdit) { compositeForEdit?.toComposeImageBitmap() }
+                            val editBitmap = remember(compositeForEdit) { compositeForEdit?.image?.toComposeImageBitmap() }
 
                             LaunchedEffect(Unit) { mapFocusReq.requestFocus() }
                             val scrollTargetX = editorState?.scrollTargetBlockX ?: -1
@@ -1951,6 +1941,17 @@ internal fun MapCanvas(
                                             }
                                         }
                                     }
+                                    RoomMetadataLayer(
+                                        annotations = compositeForEdit?.annotations.orEmpty(),
+                                        roomWidth = data.width,
+                                        roomHeight = data.height,
+                                        scale = zoomLevel * density,
+                                        scrollX = hScrollState.value,
+                                        scrollY = vScrollState.value,
+                                        viewportWidth = canvasViewW,
+                                        viewportHeight = canvasViewH,
+                                        modifier = contentModifier,
+                                    )
                                     if (doorWarningTiles.isNotEmpty()) {
                                         Canvas(
                                             modifier = Modifier

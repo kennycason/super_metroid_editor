@@ -56,11 +56,13 @@ fun SettingsPopup(
     editorState: EditorState? = null,
     showRoomItemNames: Boolean = true,
     showRoomMetaNames: Boolean = true,
+    crispRoomMetadata: Boolean = true,
     highlightRoomItems: Boolean = true,
     showRoomEnemyNames: Boolean = true,
     showRoomFlatSlopeSurfaces: Boolean = true,
     onShowRoomItemNamesChange: (Boolean) -> Unit = {},
     onShowRoomMetaNamesChange: (Boolean) -> Unit = {},
+    onCrispRoomMetadataChange: (Boolean) -> Unit = {},
     onHighlightRoomItemsChange: (Boolean) -> Unit = {},
     onShowRoomEnemyNamesChange: (Boolean) -> Unit = {},
     onShowRoomFlatSlopeSurfacesChange: (Boolean) -> Unit = {},
@@ -137,11 +139,13 @@ fun SettingsPopup(
                             editorState = editorState,
                             showRoomItemNames = showRoomItemNames,
                             showRoomMetaNames = showRoomMetaNames,
+                            crispRoomMetadata = crispRoomMetadata,
                             highlightRoomItems = highlightRoomItems,
                             showRoomEnemyNames = showRoomEnemyNames,
                             showRoomFlatSlopeSurfaces = showRoomFlatSlopeSurfaces,
                             onShowRoomItemNamesChange = onShowRoomItemNamesChange,
                             onShowRoomMetaNamesChange = onShowRoomMetaNamesChange,
+                            onCrispRoomMetadataChange = onCrispRoomMetadataChange,
                             onHighlightRoomItemsChange = onHighlightRoomItemsChange,
                             onShowRoomEnemyNamesChange = onShowRoomEnemyNamesChange,
                             onShowRoomFlatSlopeSurfacesChange = onShowRoomFlatSlopeSurfacesChange,
@@ -326,11 +330,13 @@ private fun GeneralSettingsTab(
     editorState: EditorState? = null,
     showRoomItemNames: Boolean,
     showRoomMetaNames: Boolean,
+    crispRoomMetadata: Boolean,
     highlightRoomItems: Boolean,
     showRoomEnemyNames: Boolean,
     showRoomFlatSlopeSurfaces: Boolean,
     onShowRoomItemNamesChange: (Boolean) -> Unit,
     onShowRoomMetaNamesChange: (Boolean) -> Unit,
+    onCrispRoomMetadataChange: (Boolean) -> Unit,
     onHighlightRoomItemsChange: (Boolean) -> Unit,
     onShowRoomEnemyNamesChange: (Boolean) -> Unit,
     onShowRoomFlatSlopeSurfacesChange: (Boolean) -> Unit,
@@ -441,6 +447,7 @@ private fun GeneralSettingsTab(
         fontWeight = FontWeight.SemiBold,
         color = MaterialTheme.colorScheme.onSurface
     )
+    RoomMetadataStyleSetting(crispRoomMetadata, onCrispRoomMetadataChange, currentFontSize)
     SettingsCheckboxRow(
         label = "Show item names",
         description = "Draw item name badges under room item icons.",
@@ -537,6 +544,17 @@ internal fun ExperimentalFeaturesSetting(enabled: Boolean, onEnabledChange: (Boo
         checked = enabled,
         onCheckedChange = onEnabledChange,
         fontSize = fs,
+    )
+}
+
+@Composable
+internal fun RoomMetadataStyleSetting(crisp: Boolean, onChange: (Boolean) -> Unit, fontSize: FontSize) {
+    SettingsCheckboxRow(
+        label = "Crisp metadata",
+        description = "Keep room labels and arrows sharp at any zoom. Turn off for bitmap style. PNG exports use bitmap labels.",
+        checked = crisp,
+        onCheckedChange = onChange,
+        fontSize = fontSize,
     )
 }
 

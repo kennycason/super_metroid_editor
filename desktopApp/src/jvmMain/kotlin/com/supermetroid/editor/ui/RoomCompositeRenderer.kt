@@ -64,9 +64,18 @@ internal object EnemySpriteCache {
 
     fun getPreview(enemy: RomParser.EnemyEntry, individualDragonPart: Boolean = false,
         individualKihunterPart: Boolean = false, individualEvirPart: Boolean = false, individualPuuPart: Boolean = false,
-        individualEyePart: Boolean = false, eye: RomParser.EnemyEntry? = null): AnchoredEnemySprite? {
+        individualEyePart: Boolean = false, eye: RomParser.EnemyEntry? = null, individualBangPart: Boolean = false,
+        turtleBabies: List<RomParser.EnemyEntry>? = null, individualMotherTurtle: Boolean = false): AnchoredEnemySprite? {
         val parser = previewParser ?: return null
         val hexId = enemy.id.toString(16).uppercase().padStart(4, '0')
+        if (enemy.id == TurtleFamily.MOTHER && !individualMotherTurtle) {
+            val babies = turtleBabies ?: EnemyFormation.TURTLES.members(enemy).drop(1)
+            TurtleFamily.poses(enemy, babies, parser)?.let { poses ->
+                return cache.getOrPut("turtles:$poses") {
+                    previewParser?.let { EnemySpritemap(it).renderTurtleFamilyInitial(poses) }?.let(::assembledSpriteToImage)
+                }
+            }
+        }
         if (enemy.id == TourianStatueSprites.SPECIES) {
             return cache.getOrPut("g4:objects") {
                 previewParser?.let { TourianStatueSprites(it).renderObjects() }?.let(::assembledSpriteToImage)
@@ -111,6 +120,11 @@ internal object EnemySpriteCache {
                 previewParser?.let { EnemySpritemap(it).renderPuuInitial() }?.let(::assembledSpriteToImage)
             }
         }
+        if (enemy.id == BangChase.SPECIES && enemy.extra2 == BangChase.CORE && !individualBangPart) {
+            return cache.getOrPut("bang:initial") {
+                previewParser?.let { EnemySpritemap(it).renderBangInitial() }?.let(::assembledSpriteToImage)
+            }
+        }
         if (enemy.id == EyeWatcher.SPECIES && EyeWatcher.supportedMount(enemy) && !individualEyePart) {
             val mount = EyeWatcher.mount(enemy)
             val facing = (eye ?: EyeWatcher.eyeFor(enemy)).extra2 and 1
@@ -135,6 +149,10 @@ internal object EnemySpriteCache {
         }
         if (enemy.id == 0xD6BF) {
             val offset = FirefleaFlight.offset(enemy, parser) ?: return sprite
+            return sprite?.copy(originX = sprite.originX - offset.x, originY = sprite.originY - offset.y)
+        }
+        if (enemy.id == PuromiArc.SPECIES) {
+            val offset = PuromiArc.offset(enemy, parser) ?: return sprite
             return sprite?.copy(originX = sprite.originX - offset.x, originY = sprite.originY - offset.y)
         }
         return sprite
@@ -358,6 +376,12 @@ internal fun drawSpeedBoosterOverlay(g2: java.awt.Graphics2D, x: Int, y: Int, si
     g2.drawRect(x, y, size - 1, size - 1)
 }
 
+private fun crispSlopeStroke(g2: java.awt.Graphics2D): java.awt.BasicStroke {
+    val scale = kotlin.math.abs(g2.transform.scaleX).toFloat().coerceAtLeast(0.01f)
+    val pixels = if (16 * scale >= 10f) 2f else 1f
+    return java.awt.BasicStroke(pixels / scale, java.awt.BasicStroke.CAP_BUTT, java.awt.BasicStroke.JOIN_MITER)
+}
+
 /**
  * Draw the actual collision profile for a slope tile, matching SMILE's overlay style.
  *
@@ -366,27 +390,27 @@ internal fun drawSpeedBoosterOverlay(g2: java.awt.Graphics2D, x: Int, y: Int, si
  * BTS bit 7 (0x80) selects ceiling vs floor.
  * Shapes with all-zero heights (passthrough/air slopes) draw an orange square.
  */
-internal fun drawSlopeOverlay(g2: java.awt.Graphics2D, px: Int, py: Int, bts: Int, color: java.awt.Color) {
+internal fun drawSlopeOverlay(g2: java.awt.Graphics2D, px: Int, py: Int, bts: Int, color: java.awt.Color,
+    crisp: Boolean = false) {
     val s = 16
     val shape = bts and 0x1F
     val isCeiling = (bts and 0x80) != 0
     val xFlip = (bts and 0x40) != 0
+    val bg = java.awt.Color(color.red, color.green, color.blue, if (crisp) 40 else 80)
+    val border = java.awt.Color(color.red, color.green, color.blue, if (crisp) 100 else 200)
+    val stroke = if (crisp) crispSlopeStroke(g2) else java.awt.BasicStroke(1.5f)
+    if (crisp) g2.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE)
 
     val heights = SLOPE_HEIGHTS[shape]
     if (heights.all { it == 0 }) {
-        val bg = java.awt.Color(color.red, color.green, color.blue, 80)
-        val border = java.awt.Color(color.red, color.green, color.blue, 200)
         g2.color = bg
         g2.fillRect(px, py, s, s)
         g2.color = border
-        g2.stroke = java.awt.BasicStroke(1.5f)
+        g2.stroke = stroke
         g2.drawRect(px, py, s, s)
         g2.stroke = java.awt.BasicStroke(1f)
         return
     }
-
-    val bg = java.awt.Color(color.red, color.green, color.blue, 80)
-    val border = java.awt.Color(color.red, color.green, color.blue, 200)
 
     val xPts = mutableListOf<Int>()
     val yPts = mutableListOf<Int>()
@@ -419,7 +443,7 @@ internal fun drawSlopeOverlay(g2: java.awt.Graphics2D, px: Int, py: Int, bts: In
     g2.color = bg
     g2.fillPolygon(xPts.toIntArray(), yPts.toIntArray(), xPts.size)
     g2.color = border
-    g2.stroke = java.awt.BasicStroke(1.5f)
+    g2.stroke = stroke
     g2.drawPolygon(xPts.toIntArray(), yPts.toIntArray(), xPts.size)
     g2.stroke = java.awt.BasicStroke(1f)
 }
@@ -428,7 +452,8 @@ internal fun isFlatSurfaceBlock(blockType: Int, bts: Int): Boolean {
     return blockType == 0x8 || (blockType == 0xE && bts == 0x00)
 }
 
-internal fun drawFlatSurfaceOverlay(g2: java.awt.Graphics2D, data: RoomRenderData, color: java.awt.Color) {
+internal fun drawFlatSurfaceOverlay(g2: java.awt.Graphics2D, data: RoomRenderData, color: java.awt.Color,
+    annotations: MutableList<RoomAnnotation>? = null) {
     val blocksWide = data.blocksWide
     val blocksTall = data.blocksTall
     if (blocksWide == 0 || blocksTall == 0 || data.blockTypes.isEmpty()) return
@@ -440,10 +465,20 @@ internal fun drawFlatSurfaceOverlay(g2: java.awt.Graphics2D, data: RoomRenderDat
         return idx < data.blockTypes.size && isFlatSurfaceBlock(data.blockTypes[idx], bts)
     }
 
-    val lineColor = java.awt.Color(color.red, color.green, color.blue, 220)
+    val lineColor = java.awt.Color(color.red, color.green, color.blue, if (annotations != null) 110 else 220)
     val oldStroke = g2.stroke
     g2.color = lineColor
     g2.stroke = java.awt.BasicStroke(1.5f, java.awt.BasicStroke.CAP_SQUARE, java.awt.BasicStroke.JOIN_MITER)
+    // Cache vector edges in screen-sized chunks. Panning only paints visible chunks,
+    // and joining their segments in one path avoids dark overlaps at tile boundaries.
+    val paths = if (annotations != null) mutableMapOf<Pair<Int, Int>, java.awt.geom.Path2D.Float>() else null
+    fun edge(x1: Int, y1: Int, x2: Int, y2: Int) {
+        if (paths == null) g2.drawLine(x1, y1, x2, y2)
+        else paths.getOrPut(minOf(x1, x2) / SCREEN_PX to minOf(y1, y2) / SCREEN_PX) { java.awt.geom.Path2D.Float() }.apply {
+            moveTo(x1.toFloat(), y1.toFloat())
+            lineTo(x2.toFloat(), y2.toFloat())
+        }
+    }
 
     for (by in 0 until blocksTall) {
         for (bx in 0 until blocksWide) {
@@ -454,16 +489,27 @@ internal fun drawFlatSurfaceOverlay(g2: java.awt.Graphics2D, data: RoomRenderDat
             val right = px + 16
             val bottom = py + 16
 
-            if (by > 0 && !hasFlatSurfaceAt(bx, by - 1)) g2.drawLine(px, py, right, py)
-            if (by < blocksTall - 1 && !hasFlatSurfaceAt(bx, by + 1)) g2.drawLine(px, bottom, right, bottom)
-            if (bx > 0 && !hasFlatSurfaceAt(bx - 1, by)) g2.drawLine(px, py, px, bottom)
-            if (bx < blocksWide - 1 && !hasFlatSurfaceAt(bx + 1, by)) g2.drawLine(right, py, right, bottom)
+            if (by > 0 && !hasFlatSurfaceAt(bx, by - 1)) edge(px, py, right, py)
+            if (by < blocksTall - 1 && !hasFlatSurfaceAt(bx, by + 1)) edge(px, bottom, right, bottom)
+            if (bx > 0 && !hasFlatSurfaceAt(bx - 1, by)) edge(px, py, px, bottom)
+            if (bx < blocksWide - 1 && !hasFlatSurfaceAt(bx + 1, by)) edge(right, py, right, bottom)
+        }
+    }
+    if (paths != null && annotations != null) {
+        for (path in paths.values) {
+            paintRoomAnnotation(g2, annotations, path.bounds.apply { grow(2, 2) }) { target ->
+                target.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE)
+                target.color = lineColor
+                target.stroke = crispSlopeStroke(target)
+                target.draw(path)
+            }
         }
     }
 
     g2.stroke = oldStroke
 }
 
+/** Native-resolution image for export, or a canvas base with separately collected display annotations. */
 internal fun buildCompositeImage(
     data: RoomRenderData,
     activeOverlays: Set<TileOverlay>,
@@ -485,6 +531,7 @@ internal fun buildCompositeImage(
     roomId: Int? = null,
     showLayer1: Boolean = true,
     overflowEnemySpecies: Set<Int> = emptySet(),
+    annotations: MutableList<RoomAnnotation>? = null,
 ): BufferedImage {
     val img = BufferedImage(data.width, data.height, BufferedImage.TYPE_INT_ARGB)
 
@@ -581,10 +628,17 @@ internal fun buildCompositeImage(
                 val labelX = screenX * SCREEN_PX + 6
                 val labelY = screenY * SCREEN_PX + 17
                 val width = g2.fontMetrics.stringWidth(label) + 8
-                g2.color = java.awt.Color(0, 0, 0, 140)
-                g2.fillRoundRect(labelX - 3, labelY - 13, width, 17, 5, 5)
-                g2.color = java.awt.Color(255, 255, 255, 190)
-                g2.drawString(label, labelX, labelY)
+                if (annotations != null) {
+                    paintQuietRoomName(g2, annotations, label, labelX + width / 2, screenY * SCREEN_PX + 6,
+                        data.width, data.height, fontSize = 8f)
+                    continue
+                }
+                paintRoomAnnotation(g2, annotations, java.awt.Rectangle(labelX - 4, labelY - 14, width + 2, 19)) { ag ->
+                    ag.color = java.awt.Color(0, 0, 0, 140)
+                    ag.fillRoundRect(labelX - 3, labelY - 13, width, 17, 5, 5)
+                    ag.color = java.awt.Color(255, 255, 255, 190)
+                    ag.drawString(label, labelX, labelY)
+                }
             }
         }
     }
@@ -615,84 +669,78 @@ internal fun buildCompositeImage(
         )
         val flatGraphics = g as java.awt.Graphics2D
         flatGraphics.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
-        drawFlatSurfaceOverlay(flatGraphics, data, flatColor)
+        drawFlatSurfaceOverlay(flatGraphics, data, flatColor, annotations)
     }
 
+    val extensions = BlockExtensionResolver(data)
+    val showUnresolvedExtensions = activeOverlays.any { it in BLOCK_METADATA_OVERLAYS }
     for (by in 0 until blocksTall) {
         for (bx in 0 until blocksWide) {
             val idx = by * blocksWide + bx
             if (idx >= data.blockTypes.size) continue
-
             val blockType = data.blockTypes[idx]
-            val bts = if (idx < btsData.size) btsData[idx].toInt() and 0xFF else 0
+            val bts = btsData.getOrNull(idx)?.toInt()?.and(0xFF) ?: 0
             val px = bx * 16
             val py = by * 16
-
-            val matchingOverlays = mutableListOf<TileOverlay>()
-            if (activeOverlays.contains(TileOverlay.SOLID) && blockType == 0x8) matchingOverlays.add(TileOverlay.SOLID)
-            if (activeOverlays.contains(TileOverlay.SLOPE) && blockType == 0x1) matchingOverlays.add(TileOverlay.SLOPE)
-            if (activeOverlays.contains(TileOverlay.DOOR) && blockType == 0x9) matchingOverlays.add(TileOverlay.DOOR)
-            if (activeOverlays.contains(TileOverlay.SPIKE) && blockType == 0xA) matchingOverlays.add(TileOverlay.SPIKE)
-            if (activeOverlays.contains(TileOverlay.BOMB) && blockType == 0xF) matchingOverlays.add(TileOverlay.BOMB)
-            if (blockType == 0xC) {
-                when (shotBlockCategory(bts)) {
-                    ShotCategory.BEAM -> if (activeOverlays.contains(TileOverlay.SHOT_BEAM)) matchingOverlays.add(TileOverlay.SHOT_BEAM)
-                    ShotCategory.SUPER -> if (activeOverlays.contains(TileOverlay.SHOT_SUPER)) matchingOverlays.add(TileOverlay.SHOT_SUPER)
-                    ShotCategory.PB -> if (activeOverlays.contains(TileOverlay.SHOT_PB)) matchingOverlays.add(TileOverlay.SHOT_PB)
-                    ShotCategory.HIDDEN -> if (activeOverlays.contains(TileOverlay.SHOT_BEAM)) matchingOverlays.add(TileOverlay.SHOT_BEAM)
-                    ShotCategory.DOOR -> {}
-                }
-            }
-            if (blockType == 0xB) {
-                val isSpeedBts = bts == 0x0E || bts == 0x0F
-                if (isSpeedBts && activeOverlays.contains(TileOverlay.SPEED)) matchingOverlays.add(TileOverlay.SPEED)
-                else if (!isSpeedBts && activeOverlays.contains(TileOverlay.CRUMBLE)) matchingOverlays.add(TileOverlay.CRUMBLE)
-            }
-            if (activeOverlays.contains(TileOverlay.GRAPPLE) && blockType == 0xE) matchingOverlays.add(TileOverlay.GRAPPLE)
-            if (activeOverlays.contains(TileOverlay.TREADMILL) && blockType == 0x3) matchingOverlays.add(TileOverlay.TREADMILL)
-            // Items are rendered from their PLM entries below. Do not also draw the generic
-            // bottom-right tile badge: it shows through transparent item-sprite pixels when
-            // the optional item highlight background is disabled.
-
-            // Overlay icons: 1/4 tile size (8×8 in a 16×16 tile), bottom-right quadrant
-            val iconSize = 8
-            var iconX = px + 16 - iconSize
-            val iconY = py + 16 - iconSize
-
+            val isExtension = blockType == 0x5 || blockType == 0xD
+            // Door-cap PLMs own the direct shot-door badge; their extension tiles still need arrows.
+            if (blockType == 0xC && shotBlockCategory(bts) == ShotCategory.DOOR) continue
+            val source = if (isExtension) extensions.sourceIndex(idx) else idx
+            val overlay = source?.let { blockMetadataOverlay(data.blockTypes[it], btsData.getOrNull(it)?.toInt()?.and(0xFF) ?: 0) }
+            if (overlay != null && overlay !in activeOverlays) continue
+            if (overlay == null && (!isExtension || !showUnresolvedExtensions)) continue
+            val color = overlay?.let { java.awt.Color(it.color.toInt(), true) } ?: java.awt.Color(0xB0, 0xB8, 0xC4, 200)
             val g2 = g as java.awt.Graphics2D
             g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+            if (annotations != null && (isExtension || overlay != TileOverlay.SLOPE)) {
+                paintCompactRoomMarker(g2, annotations, px + 15 - ROOM_METADATA_MARKER_SIZE,
+                    py + 15 - ROOM_METADATA_MARKER_SIZE, color,
+                    label = overlay?.let { compactMetadataLabel(it, bts) }.orEmpty(),
+                    arrow = if (isExtension) blockExtensionArrow(blockType, bts, source != null) else null,
+                    speed = !isExtension && overlay == TileOverlay.SPEED)
+                continue
+            }
             g2.font = java.awt.Font("SansSerif", java.awt.Font.BOLD, 7)
-
-            for (overlay in matchingOverlays) {
-                val color = java.awt.Color(
-                    ((overlay.color shr 16) and 0xFF).toInt(),
-                    ((overlay.color shr 8) and 0xFF).toInt(),
-                    (overlay.color and 0xFF).toInt(),
-                    ((overlay.color shr 24) and 0xFF).toInt()
-                )
-
-                if (overlay == TileOverlay.SLOPE) {
-                    drawSlopeOverlay(g2, px, py, bts,
-                        if (idx in slopeWarningTiles) java.awt.Color(255, 55, 70, 220) else color)
-                } else if (overlay == TileOverlay.SPEED) {
-                    drawSpeedBoosterOverlay(g2, iconX, iconY, iconSize, color)
-                    iconX -= (iconSize + 1)
-                } else {
-                    val label = richOverlayLabel(overlay, bts)
-                    val fm = g2.fontMetrics
-                    val labelW = fm.stringWidth(label)
-                    val cellW = maxOf(iconSize, labelW + 2)
-
-                    g2.color = java.awt.Color(0, 0, 0, 200)
-                    g2.fillRect(iconX + iconSize - cellW, iconY, cellW, iconSize)
-                    g2.color = color
-                    g2.stroke = java.awt.BasicStroke(1.5f)
-                    g2.drawRect(iconX + iconSize - cellW + 1, iconY + 1, cellW - 2, iconSize - 2)
-                    g2.stroke = java.awt.BasicStroke(1f)
-                    g2.color = java.awt.Color.WHITE
-                    g2.drawString(label, iconX + iconSize - cellW + (cellW - labelW) / 2,
+            val iconSize = 8
+            val iconX = px + 16 - iconSize
+            val iconY = py + 16 - iconSize
+            if (isExtension) {
+                val arrow = blockExtensionArrow(blockType, bts, source != null)
+                val markerSize = 10
+                val markerX = px + 16 - markerSize
+                val markerY = py + 16 - markerSize
+                paintRoomAnnotation(g2, annotations, java.awt.Rectangle(markerX - 1, markerY - 1, markerSize + 2, markerSize + 2)) { ag ->
+                    ag.color = java.awt.Color(0, 0, 0, 210)
+                    ag.fillRect(markerX, markerY, markerSize, markerSize)
+                    ag.color = color
+                    ag.drawRect(markerX, markerY, markerSize - 1, markerSize - 1)
+                    drawMetadataArrow(ag, markerX + markerSize / 2, markerY + markerSize / 2, arrow)
+                }
+            } else if (overlay == TileOverlay.SLOPE) {
+                val slopeColor = if (idx in slopeWarningTiles) java.awt.Color(255, 55, 70, 220) else color
+                paintRoomAnnotation(g2, annotations, java.awt.Rectangle(px - 2, py - 2, 20, 20)) { target ->
+                    drawSlopeOverlay(target, px, py, bts, slopeColor, crisp = annotations != null)
+                }
+            } else if (overlay == TileOverlay.SPEED) {
+                paintRoomAnnotation(g2, annotations, java.awt.Rectangle(iconX - 1, iconY - 1, iconSize + 2, iconSize + 2)) { ag ->
+                    drawSpeedBoosterOverlay(ag, iconX, iconY, iconSize, color)
+                }
+            } else if (overlay != null) {
+                val label = richOverlayLabel(overlay, bts)
+                val fm = g2.fontMetrics
+                val labelW = fm.stringWidth(label)
+                val cellW = maxOf(iconSize, labelW + 2)
+                val left = iconX + iconSize - cellW
+                paintRoomAnnotation(g2, annotations, java.awt.Rectangle(left - 1, iconY - 1, cellW + 2, iconSize + 2)) { ag ->
+                    ag.color = java.awt.Color(0, 0, 0, 200)
+                    ag.fillRect(left, iconY, cellW, iconSize)
+                    ag.color = color
+                    ag.stroke = java.awt.BasicStroke(1.5f)
+                    ag.drawRect(left + 1, iconY + 1, cellW - 2, iconSize - 2)
+                    ag.stroke = java.awt.BasicStroke(1f)
+                    ag.color = java.awt.Color.WHITE
+                    ag.drawString(label, left + (cellW - labelW) / 2,
                         iconY + (iconSize + fm.ascent - fm.descent) / 2)
-                    iconX -= (cellW + 1)
                 }
             }
         }
@@ -703,9 +751,11 @@ internal fun buildCompositeImage(
         g2.stroke = java.awt.BasicStroke(1.5f)
         g2.font = java.awt.Font("SansSerif", java.awt.Font.BOLD, 9)
         for (warning in data.terrainWarnings.filter { it.kind == com.supermetroid.editor.rom.TerrainWarningKind.RUNTIME_ITEM_TILE }) {
-            g2.color = java.awt.Color(255, 55, 70, 210)
-            g2.drawRect(warning.x * 16, warning.y * 16, 15, 15)
-            g2.drawString("!", warning.x * 16 + 5, warning.y * 16 + 12)
+            paintRoomAnnotation(g2, annotations, java.awt.Rectangle(warning.x * 16 - 1, warning.y * 16 - 1, 18, 18)) { ag ->
+                ag.color = java.awt.Color(255, 55, 70, 210)
+                ag.drawRect(warning.x * 16, warning.y * 16, 15, 15)
+                ag.drawString("!", warning.x * 16 + 5, warning.y * 16 + 12)
+            }
         }
         g2.stroke = java.awt.BasicStroke(1f)
     }
@@ -788,17 +838,29 @@ internal fun buildCompositeImage(
                     )
                 } else {
                     val label = itemDef?.shortLabel?.take(2).orEmpty()
-                    g2.color = java.awt.Color(0, 0, 0, 200)
-                    g2.fillRoundRect(cx - 8, cy - 8, 16, 16, 4, 4)
-                    g2.color = itemColor
-                    g2.drawRoundRect(cx - 8, cy - 8, 16, 16, 4, 4)
-                    g2.color = java.awt.Color.WHITE
                     val labelW = fm.stringWidth(label)
-                    g2.drawString(label, cx - labelW / 2, cy + (fm.ascent - fm.descent) / 2)
+                    paintRoomAnnotation(g2, annotations, java.awt.Rectangle(cx - 9, cy - 9, 19, 19)) { ag ->
+                        ag.color = java.awt.Color(0, 0, 0, 200)
+                        ag.fillRoundRect(cx - 8, cy - 8, 16, 16, 4, 4)
+                        ag.color = itemColor
+                        ag.drawRoundRect(cx - 8, cy - 8, 16, 16, 4, 4)
+                        ag.color = java.awt.Color.WHITE
+                        ag.drawString(label, cx - labelW / 2, cy + (fm.ascent - fm.descent) / 2)
+                    }
                 }
             }
             val shouldDrawName = if (isItem) showItemNames else showMetaNames
             if (shouldDrawName) {
+                if (annotations != null) {
+                    val top = when {
+                        isItem -> cy + 11
+                        gateStep == -1 || plm.id == 0xC83A -> cy + 7
+                        isGate -> cy - 14
+                        else -> cy - 3
+                    }
+                    paintQuietRoomName(g2, annotations, name, cx, top, data.width, data.height)
+                    continue
+                }
                 val textWidth = fm.stringWidth(name)
                 val badgeW = textWidth + 6
                 val badgeH = fm.height + 2
@@ -810,12 +872,14 @@ internal fun buildCompositeImage(
                     else -> cy - badgeH / 2
                 }
                 val by = rawBadgeY.coerceIn(0, maxOf(0, data.height - badgeH))
-                g2.color = java.awt.Color(0, 0, 0, 200)
-                g2.fillRoundRect(bx, by, badgeW, badgeH, 4, 4)
-                g2.color = badgeBorder
-                g2.drawRoundRect(bx, by, badgeW, badgeH, 4, 4)
-                g2.color = java.awt.Color.WHITE
-                g2.drawString(name, bx + 3, by + fm.ascent + 1)
+                paintRoomAnnotation(g2, annotations, java.awt.Rectangle(bx - 1, by - 1, badgeW + 3, badgeH + 3)) { ag ->
+                    ag.color = java.awt.Color(0, 0, 0, 200)
+                    ag.fillRoundRect(bx, by, badgeW, badgeH, 4, 4)
+                    ag.color = badgeBorder
+                    ag.drawRoundRect(bx, by, badgeW, badgeH, 4, 4)
+                    ag.color = java.awt.Color.WHITE
+                    ag.drawString(name, bx + 3, by + fm.ascent + 1)
+                }
             }
         }
         g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_OFF)
@@ -837,45 +901,38 @@ internal fun buildCompositeImage(
             val markerSize = 10
             val markerX = cx - markerSize / 2
             val markerY = cy - markerSize / 2
-            g2.color = java.awt.Color(0, 0, 0, 210)
-            g2.fillRoundRect(markerX, markerY, markerSize, markerSize, 3, 3)
-            g2.color = scrollBadgeColor
-            g2.stroke = java.awt.BasicStroke(1.5f)
-            g2.drawRoundRect(markerX, markerY, markerSize - 1, markerSize - 1, 3, 3)
-            g2.stroke = java.awt.BasicStroke(1f)
             g2.font = java.awt.Font("SansSerif", java.awt.Font.BOLD, 8)
             val markerFm = g2.fontMetrics
-            val markerWidth = markerFm.stringWidth(marker)
-            g2.color = java.awt.Color.WHITE
-            if (plm.id == 0xB647 || plm.id == 0xB643) {
-                // The SansSerif vertical-arrow glyph loses its arrowhead at this tiny size.
-                // Draw a wider filled head so up/down remain distinct at normal map zoom.
-                g2.stroke = java.awt.BasicStroke(1.5f)
-                if (plm.id == 0xB647) {
-                    g2.drawLine(cx, cy + 3, cx, cy - 1)
-                    g2.fillPolygon(
-                        intArrayOf(cx, cx - 3, cx + 3),
-                        intArrayOf(cy - 4, cy, cy),
-                        3,
-                    )
-                } else {
-                    g2.drawLine(cx, cy - 3, cx, cy + 1)
-                    g2.fillPolygon(
-                        intArrayOf(cx, cx - 3, cx + 3),
-                        intArrayOf(cy + 4, cy, cy),
-                        3,
-                    )
+            val arrow = when (plm.id) {
+                0xB63B -> MetadataArrow.RIGHT
+                0xB63F -> MetadataArrow.LEFT
+                0xB647 -> MetadataArrow.UP
+                0xB643 -> MetadataArrow.DOWN
+                else -> null
+            }
+            if (annotations != null) {
+                paintCompactRoomMarker(g2, annotations, plm.x * 16 + 15 - ROOM_METADATA_MARKER_SIZE,
+                    plm.y * 16 + 15 - ROOM_METADATA_MARKER_SIZE, scrollBadgeColor,
+                    label = compactMetadataLabel(TileOverlay.SCROLL_PLMS), arrow = arrow)
+                if (showMetaNames && arrow == null) {
+                    paintQuietRoomName(g2, annotations, name, cx, plm.y * 16 + 17, data.width, data.height)
                 }
-                g2.stroke = java.awt.BasicStroke(1f)
-            } else {
-                g2.drawString(
-                    marker,
-                    cx - markerWidth / 2,
-                    cy + (markerFm.ascent - markerFm.descent) / 2,
-                )
+                continue
+            }
+            paintRoomAnnotation(g2, annotations, java.awt.Rectangle(markerX - 1, markerY - 1, markerSize + 2, markerSize + 2)) { ag ->
+                ag.color = java.awt.Color(0, 0, 0, 210)
+                ag.fillRoundRect(markerX, markerY, markerSize, markerSize, 3, 3)
+                ag.color = scrollBadgeColor
+                ag.stroke = java.awt.BasicStroke(1.5f)
+                ag.drawRoundRect(markerX, markerY, markerSize - 1, markerSize - 1, 3, 3)
+                ag.stroke = java.awt.BasicStroke(1f)
+                ag.color = java.awt.Color.WHITE
+                if (arrow != null) drawMetadataArrow(ag, cx, cy, arrow)
+                else ag.drawString(marker, cx - markerFm.stringWidth(marker) / 2, cy + (markerFm.ascent - markerFm.descent) / 2)
             }
 
-            if (!showMetaNames) continue
+            // Extensions always use their directional marker, even when names are enabled.
+            if (!showMetaNames || arrow != null) continue
             g2.font = labelFont
             val fm = g2.fontMetrics
             val textWidth = fm.stringWidth(name)
@@ -883,12 +940,14 @@ internal fun buildCompositeImage(
             val badgeH = fm.height + 2
             val bx = cx - badgeW / 2
             val by = cy - badgeH / 2
-            g2.color = java.awt.Color(0, 0, 0, 200)
-            g2.fillRoundRect(bx, by, badgeW, badgeH, 4, 4)
-            g2.color = scrollBadgeColor
-            g2.drawRoundRect(bx, by, badgeW, badgeH, 4, 4)
-            g2.color = java.awt.Color.WHITE
-            g2.drawString(name, bx + 3, by + fm.ascent + 1)
+            paintRoomAnnotation(g2, annotations, java.awt.Rectangle(bx - 1, by - 1, badgeW + 3, badgeH + 3)) { ag ->
+                ag.color = java.awt.Color(0, 0, 0, 200)
+                ag.fillRoundRect(bx, by, badgeW, badgeH, 4, 4)
+                ag.color = scrollBadgeColor
+                ag.drawRoundRect(bx, by, badgeW, badgeH, 4, 4)
+                ag.color = java.awt.Color.WHITE
+                ag.drawString(name, bx + 3, by + fm.ascent + 1)
+            }
         }
         g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_OFF)
     }
@@ -909,7 +968,7 @@ internal fun buildCompositeImage(
             val enemy = placement.enemy
             if (enemy.id in hiddenCompanions) continue
             if (hasStatueSpawner && enemy.id == TourianStatueSprites.SPECIES && enemy.extra2 != 0) continue
-            val preview = EnemySpriteCache.getPreview(enemy, placement.individualDragonPart, placement.individualKihunterPart, placement.individualEvirPart, placement.individualPuuPart, placement.individualEyePart, placement.eye)
+            val preview = EnemySpriteCache.getPreview(enemy, placement.individualDragonPart, placement.individualKihunterPart, placement.individualEvirPart, placement.individualPuuPart, placement.individualEyePart, placement.eye, placement.individualBangPart, placement.babies, placement.individualMotherTurtle)
             val (ex, ey) = roomEnemyDisplayPosition(enemy, data.width, data.height, preview)
             if (ex < 0 || ex >= data.width || ey < 0 || ey >= data.height) continue
             val sprite = preview?.image
@@ -939,6 +998,13 @@ internal fun buildCompositeImage(
             if (showEnemyNames && enemy.id != ShipSpritemap.BOTTOM_SPECIES &&
                 (showMetaNames || !RomParser.isMapMetaEnemy(enemy.id))) {
                 val name = placement.name(customEnemyNames[enemy.id] ?: RomParser.enemyName(enemy.id))
+                if (annotations != null) {
+                    val labelCenter = if (enemy.id in RoomBossPreview.SPECIES && preview != null)
+                        ex - preview.originX + preview.image.width / 2 else ex
+                    paintQuietRoomName(g2, annotations, name, labelCenter, ey - (preview?.originY ?: 6) - 9,
+                        data.width, data.height)
+                    continue
+                }
                 val textWidth = fm.stringWidth(name)
                 val badgeW = textWidth + 6
                 val badgeH = fm.height + 2
@@ -946,19 +1012,21 @@ internal fun buildCompositeImage(
                     ex - preview.originX + preview.image.width / 2 else ex
                 val bx = (labelCenter - badgeW / 2).coerceIn(0, maxOf(0, data.width - badgeW - 1))
                 val by = (ey - (preview?.originY ?: 6) - badgeH - 2).coerceIn(0, maxOf(0, data.height - badgeH - 1))
-                g2.color = java.awt.Color(0, 0, 0, 200)
-                g2.fillRoundRect(bx, by, badgeW, badgeH, 4, 4)
-                g2.color = markerColor
-                g2.drawRoundRect(bx, by, badgeW, badgeH, 4, 4)
-                g2.color = java.awt.Color.WHITE
-                g2.drawString(name, bx + 3, by + fm.ascent + 1)
+                paintRoomAnnotation(g2, annotations, java.awt.Rectangle(bx - 1, by - 1, badgeW + 3, badgeH + 3)) { ag ->
+                    ag.color = java.awt.Color(0, 0, 0, 200)
+                    ag.fillRoundRect(bx, by, badgeW, badgeH, 4, 4)
+                    ag.color = markerColor
+                    ag.drawRoundRect(bx, by, badgeW, badgeH, 4, 4)
+                    ag.color = java.awt.Color.WHITE
+                    ag.drawString(name, bx + 3, by + fm.ascent + 1)
+                }
             }
         }
         if (overflowEnemySpecies.isNotEmpty()) {
             for (placement in enemyPlacementRows(data.enemyEntries)) {
                 val enemy = placement.enemy
                 if (enemy.id !in overflowEnemySpecies) continue
-                val preview = EnemySpriteCache.getPreview(enemy, placement.individualDragonPart, placement.individualKihunterPart, placement.individualEvirPart, placement.individualPuuPart, placement.individualEyePart, placement.eye)
+                val preview = EnemySpriteCache.getPreview(enemy, placement.individualDragonPart, placement.individualKihunterPart, placement.individualEvirPart, placement.individualPuuPart, placement.individualEyePart, placement.eye, placement.individualBangPart, placement.babies, placement.individualMotherTurtle)
                 val (ex, ey) = roomEnemyDisplayPosition(enemy, data.width, data.height, preview)
                 val width = preview?.image?.width ?: 14
                 val height = preview?.image?.height ?: 14

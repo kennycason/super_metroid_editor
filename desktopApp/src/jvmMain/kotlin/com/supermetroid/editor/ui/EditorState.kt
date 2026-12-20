@@ -10382,7 +10382,11 @@ class EditorState(
             val enemy = placement.enemy
             near(enemy.x, enemy.y) || (enemy.id == 0xD6BF && currentRomParser?.let { parser ->
                 FirefleaFlight.offset(enemy, parser)?.let { near(enemy.x + it.x, enemy.y + it.y) }
-            } == true)
+            } == true) || (enemy.id == PuromiArc.SPECIES && currentRomParser?.let { parser ->
+                PuromiArc.offset(enemy, parser)?.let { near(enemy.x + it.x, enemy.y + it.y) }
+            } == true) || placement.babies.orEmpty().any { baby ->
+                near(baby.x, baby.y) || currentRomParser?.let { parser -> TurtleFamily.babyPosition(enemy, baby, parser).let { near(it.x, it.y) } } == true
+            }
         }.toList()
     }
 
@@ -10431,6 +10435,8 @@ class EditorState(
     }
 
     internal fun enemyPlacementProblem(enemyId: Int): String? {
+        if (enemyId == TurtleFamily.BABY) return "Baby turtles are included with Kame (Mother Turtle) · choose the family preset"
+        if (enemyId == TurtleFamily.MOTHER && workingEnemies.isNotEmpty()) return "Turtle family needs the first five enemy slots · place it before other enemies"
         if (enemyId == EyeWatcher.SPECIES && workingEnemies.isNotEmpty()) {
             return "Eye needs the first two enemy slots · place it before other enemies"
         }
@@ -10449,7 +10455,10 @@ class EditorState(
         }
         val entry = if (guided) newEnemyPlacement(enemyId, pixelX, pixelY, workingBlocksWide * 16)
             else RomParser.EnemyEntry(enemyId, pixelX, pixelY, initParam ?: 0, properties ?: 0x2800)
-        val placement = EnemyPlacementRow(workingEnemies.size, entry, formation)
+        val babies = if (formation == EnemyFormation.TURTLES) formation.members(entry).drop(1).map {
+            it.copy(x = it.x.coerceIn(0, (workingBlocksWide * 16 - 1).coerceAtLeast(0)))
+        } else null
+        val placement = EnemyPlacementRow(workingEnemies.size, entry, formation, babies = babies)
         applyEnemyPlacementEdit("Add ${placement.name(enemyDisplayName(enemyId))}",
             EnemyPlacementEdit(placement.index, emptyList(), placement.records(entry)))
     }
@@ -10463,9 +10472,10 @@ class EditorState(
         editEnemyPlacement(EnemyPlacementRow(index, old), new)
     }
 
-    internal fun editEnemyPlacement(placement: EnemyPlacementRow, replacement: RomParser.EnemyEntry?, eye: RomParser.EnemyEntry? = placement.eye) {
+    internal fun editEnemyPlacement(placement: EnemyPlacementRow, replacement: RomParser.EnemyEntry?, eye: RomParser.EnemyEntry? = placement.eye,
+        babies: List<RomParser.EnemyEntry>? = null) {
         val edit = EnemyPlacementEdit(placement.index, placement.records(placement.enemy),
-            replacement?.let { placement.records(it, eye) }.orEmpty())
+            replacement?.let { placement.records(it, eye, babies) }.orEmpty())
         val action = if (replacement == null) "Remove" else "Update"
         applyEnemyPlacementEdit("$action ${placement.name(enemyDisplayName(placement.enemy.id))}", edit)
     }

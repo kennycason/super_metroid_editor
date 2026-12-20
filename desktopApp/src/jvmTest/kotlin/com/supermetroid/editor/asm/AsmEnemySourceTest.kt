@@ -5,6 +5,9 @@ import com.supermetroid.editor.rom.*
 import com.supermetroid.editor.ui.EditorState
 import com.supermetroid.editor.ui.EyeWatcher
 import com.supermetroid.editor.ui.KzanMotion
+import com.supermetroid.editor.ui.PuromiArc
+import com.supermetroid.editor.ui.BangChase
+import com.supermetroid.editor.ui.TurtleFamily
 import com.supermetroid.editor.ui.RomExporter
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
@@ -61,11 +64,22 @@ class AsmEnemySourceTest {
             rom[pc + 12] = 0xA8.toByte(); word(pc + 0x12, when (id) { 0xE63F -> 0x87E0; 0xE67F -> 0x88B0; EyeWatcher.SPECIES -> 0x9058; else -> 0xC1C9 })
             word(pc + 54, if (id in listOf(0xE8BF, EyeWatcher.SPECIES)) id else 0xE63F); rom[pc + 56] = 0xAD.toByte()
         }
-        for (id in listOf(KzanMotion.TOP, KzanMotion.BOTTOM)) {
+        for (id in listOf(KzanMotion.TOP, KzanMotion.BOTTOM, PuromiArc.SPECIES)) {
             val pc = 0x100000 + (id and 0x7FFF)
             word(pc, 32); word(pc + 4, 500)
-            rom[pc + 12] = 0xA6.toByte(); word(pc + 0x12, if (id == KzanMotion.TOP) 0x8B2F else 0x8B85)
-            word(pc + 54, KzanMotion.TOP); rom[pc + 56] = 0xAD.toByte()
+            rom[pc + 12] = 0xA6.toByte(); word(pc + 0x12, when (id) { KzanMotion.TOP -> 0x8B2F; KzanMotion.BOTTOM -> 0x8B85; else -> 0x94C4 })
+            word(pc + 54, if (id == PuromiArc.SPECIES) id else KzanMotion.TOP); rom[pc + 56] = 0xAD.toByte()
+        }
+        run {
+            val pc = 0x100000 + (BangChase.SPECIES and 0x7FFF)
+            word(pc, 32); word(pc + 4, 10); rom[pc + 12] = 0xA3.toByte()
+            word(pc + 0x12, 0xBAB3); word(pc + 54, BangChase.SPECIES); rom[pc + 56] = 0xAD.toByte()
+        }
+        for (id in listOf(TurtleFamily.MOTHER, TurtleFamily.BABY)) {
+            val pc = 0x100000 + (id and 0x7FFF)
+            word(pc, 32); word(pc + 4, 20000); rom[pc + 12] = 0xA2.toByte()
+            word(pc + 0x12, if (id == TurtleFamily.MOTHER) 0x8D6C else 0x8D9D)
+            word(pc + 54, TurtleFamily.MOTHER); rom[pc + 56] = 0xAD.toByte()
         }
         val parser = RomParser(rom)
         val project = SmEditProject(File(directory, "base.sfc").apply { writeBytes(rom) }.path)
@@ -143,6 +157,89 @@ class AsmEnemySourceTest {
         editor.removeEnemy(editor.workingEnemies.last())
         assertEquals(count, editor.workingEnemies.size)
         assertEquals(4, editor.workingEnemyGraphics.size, "Do not prune transfer-only or shared owners")
+    }
+
+    @Test fun `source-owned Turtle family retains custom child words and one graphics transfer through group movement and history`() = runBlocking<Unit> {
+        val f = fixture(); val editor = f.editor()
+        editor.workingEnemies.toList().forEach(editor::removeEnemy)
+        editor.addEnemy(TurtleFamily.MOTHER, 128, 400)
+        val original = editor.workingEnemies.toList()
+        val imported = original[1].copy(initParam = 0x1234, extra1 = 0x80, extra3 = 0xBEEF)
+        editor.updateEnemy(original[1], imported)
+        val placed = f.bridge.enemies.sourceText()
+        val family = editor.enemyPlacementsNear(128, 400).single()
+        val mother = family.enemy.copy(x = 144, y = 416, extra2 = 0xBEEF, properties = 0xA000)
+        val babies = requireNotNull(family.babies).map { it.copy(x = it.x + 16, y = it.y + 16) }.toMutableList()
+        babies[1] = babies[1].copy(extra2 = 0)
+        editor.editEnemyPlacement(family, mother, babies = babies)
+        val moved = f.bridge.enemies.sourceText()
+        val room = f.project.rooms.getValue("91F8")
+        val states = AsmEnemySource(moved).resources(room)
+        val stateId = assertNotNull(editor.currentPlmStateId())
+        val state = states.getValue(stateId)
+        assertEquals(listOf(mother) + babies.map { it.copy(properties = it.properties and 0xF7FF) }, state.population.entries)
+        assertEquals(1, state.graphics.entries.count { it.speciesId == TurtleFamily.MOTHER })
+        assertTrue(state.graphics.entries.none { it.speciesId == TurtleFamily.BABY })
+        assertTrue(states.filterKeys { it != stateId }.values.all { it.population.entries.none { e -> e.id == TurtleFamily.MOTHER } })
+        assertTrue(editor.saveProject(f.bridge.catalog.parser))
+        editor.editEnemyPlacement(editor.enemyPlacementsNear(144, 416).single(), null)
+        assertTrue(editor.workingEnemies.isEmpty())
+        assertTrue(editor.undo()); assertEquals(moved, f.bridge.enemies.sourceText())
+        assertTrue(editor.undo()); assertEquals(placed, f.bridge.enemies.sourceText())
+        assertTrue(editor.redo()); assertEquals(moved, f.bridge.enemies.sourceText())
+    }
+
+    @Test fun `source-owned Bang edits its middle core while keeping all three ordered records and one graphics transfer`() = runBlocking<Unit> {
+        val f = fixture()
+        val editor = f.editor()
+        editor.addEnemy(BangChase.SPECIES, 128, 120)
+        val placed = f.bridge.enemies.sourceText()
+        val row = editor.enemyPlacementsNear(128, 120).single()
+        assertEquals(2, row.index)
+        assertEquals(BangChase.CORE, row.enemy.extra2)
+        val changed = row.enemy.copy(x = 144, y = 128, initParam = 0x5678, extra1 = 0x80, extra3 = 0x0404, properties = 0xA180)
+        editor.editEnemyPlacement(row, changed)
+        val moved = f.bridge.enemies.sourceText()
+        val room = f.project.rooms.getValue("91F8")
+        val states = AsmEnemySource(moved).resources(room)
+        val stateId = assertNotNull(editor.currentPlmStateId())
+        val state = states.getValue(stateId)
+        assertEquals(listOf(RomParser.EnemyEntry(BangChase.SPECIES, 144, 128, 0, 0x2000, extra2 = BangChase.ELECTRICITY), changed,
+            RomParser.EnemyEntry(BangChase.SPECIES, 144, 128, 0, 0x2000, extra2 = BangChase.SHELL)), state.population.entries.takeLast(3))
+        assertEquals(1, state.graphics.entries.count { it.speciesId == BangChase.SPECIES })
+        assertTrue(states.filterKeys { it != stateId }.values.all { it.population.entries.none { e -> e.id == BangChase.SPECIES } })
+        assertTrue(editor.saveProject(f.bridge.catalog.parser))
+        editor.editEnemyPlacement(editor.enemyPlacementsNear(144, 128).single(), null)
+        assertTrue(editor.workingEnemies.none { it.id == BangChase.SPECIES })
+        assertTrue(editor.undo()); assertEquals(moved, f.bridge.enemies.sourceText())
+        assertTrue(editor.undo()); assertEquals(placed, f.bridge.enemies.sourceText())
+        assertTrue(editor.redo()); assertEquals(moved, f.bridge.enemies.sourceText())
+    }
+
+    @Test fun `source-owned Puromi saves its arc as one record and keeps other states and history intact`() = runBlocking<Unit> {
+        val f = fixture()
+        val editor = f.editor()
+        editor.addEnemy(PuromiArc.SPECIES, 128, 160)
+        val placed = f.bridge.enemies.sourceText()
+        val row = editor.enemyPlacementsNear(128, 160).single()
+        assertEquals(RomParser.EnemyEntry(PuromiArc.SPECIES, 128, 160, 0, 0x2000, extra2 = 0x4010, extra3 = 0x2001), row.enemy)
+        val changed = row.enemy.copy(x = 144, y = 176, initParam = 0x5678, extra1 = 0x80, extra2 = 0x5030, extra3 = 0x7F00)
+        editor.editEnemyPlacement(row, changed)
+        val moved = f.bridge.enemies.sourceText()
+        val room = f.project.rooms.getValue("91F8")
+        val states = AsmEnemySource(moved).resources(room)
+        val stateId = assertNotNull(editor.currentPlmStateId())
+        val state = states.getValue(stateId)
+        assertEquals(changed, state.population.entries.last())
+        assertEquals(1, state.population.entries.count { it.id == PuromiArc.SPECIES })
+        assertEquals(1, state.graphics.entries.count { it.speciesId == PuromiArc.SPECIES })
+        assertTrue(states.filterKeys { it != stateId }.values.all { it.population.entries.none { e -> e.id == PuromiArc.SPECIES } })
+        assertTrue(editor.saveProject(f.bridge.catalog.parser))
+        editor.editEnemyPlacement(editor.enemyPlacementsNear(144, 176).single(), null)
+        assertTrue(editor.workingEnemies.none { it.id == PuromiArc.SPECIES })
+        assertTrue(editor.undo()); assertEquals(moved, f.bridge.enemies.sourceText())
+        assertTrue(editor.undo()); assertEquals(placed, f.bridge.enemies.sourceText())
+        assertTrue(editor.redo()); assertEquals(moved, f.bridge.enemies.sourceText())
     }
 
     @Test fun `source-owned Kzan keeps its collision follower and one graphics transfer through edits and history`() = runBlocking<Unit> {

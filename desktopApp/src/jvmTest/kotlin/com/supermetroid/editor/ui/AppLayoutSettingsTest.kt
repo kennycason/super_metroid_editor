@@ -6,9 +6,11 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.state.ToggleableState
 import com.supermetroid.editor.ai.AiConversationStore
 import com.supermetroid.editor.ai.AiCredentialStore
 import com.supermetroid.editor.data.AppSettings
@@ -35,6 +37,7 @@ class AppLayoutSettingsTest {
         assertEquals(180f, settings.asmProblemsPaneHeightDp)
         assertEquals("ROOM_INFO", settings.roomSidebarTab)
         assertFalse(settings.experimentalEnabled)
+        assertTrue(settings.roomEditorCrispMetadata)
     }
 
     @Test
@@ -50,6 +53,37 @@ class AppLayoutSettingsTest {
         assertEquals(412f, restored.mainSidebarWidthDp)
         assertEquals(368f, restored.sidebarBottomPaneHeightDp)
         assertEquals(246f, restored.asmProblemsPaneHeightDp)
+    }
+
+    @Test fun `bitmap metadata preference round trips without affecting overlay selection`() {
+        val settings = AppSettings(roomEditorCrispMetadata = false,
+            roomEditorEnabledTileOverlays = listOf("SHOT_SUPER", "SCROLL_PLMS"))
+        val restored = json.decodeFromString<AppSettings>(json.encodeToString(settings))
+        assertFalse(restored.roomEditorCrispMetadata)
+        assertEquals(settings.roomEditorEnabledTileOverlays, restored.roomEditorEnabledTileOverlays)
+    }
+
+    @OptIn(ExperimentalComposeUiApi::class)
+    @Test fun `metadata style control toggles both ways without writing on composition`() = runBlocking<Unit> {
+        val crisp = mutableStateOf(true)
+        var changes = 0
+        withHeadlessComposeScene(Constraints.fixed(420, 180), content = {
+            MaterialTheme {
+                RoomMetadataStyleSetting(crisp.value, { crisp.value = it; changes++ }, FontSize.MEDIUM)
+            }
+        }) { scene, render ->
+            fun walk(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::walk)
+            fun checkbox() = scene.roots.flatMap { walk(it.semanticsOwner.unmergedRootSemanticsNode) }
+                .single { it.config.contains(SemanticsProperties.ToggleableState) }
+            assertEquals(0, changes)
+            for ((state, enabled) in listOf(ToggleableState.Off to false, ToggleableState.On to true)) {
+                assertTrue(checkbox().config[SemanticsActions.OnClick].action!!.invoke())
+                render()
+                assertEquals(enabled, crisp.value)
+                assertEquals(state, checkbox().config[SemanticsProperties.ToggleableState])
+            }
+            assertEquals(2, changes)
+        }
     }
 
     @OptIn(ExperimentalComposeUiApi::class)

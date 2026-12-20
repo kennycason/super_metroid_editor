@@ -117,6 +117,10 @@ internal enum class EnemyMovement(
     EYE,
     KZAN(speed = PlacementSpeed.KZAN),
     POLYP,
+    PUROMI,
+    BANG,
+    TURTLE_FAMILY,
+    BABY_TURTLE,
     REFLEC,
     KIHUNTER,
     FIREFLEA,
@@ -190,6 +194,8 @@ internal data class EnemyPlacementProfile(
     val extendedPose: Boolean = false,
 ) {
     fun initialPoseRecord(entry: EnemyEntry, parser: RomParser): Int? {
+        if (movement == EnemyMovement.TURTLE_FAMILY || movement == EnemyMovement.BABY_TURTLE) return TurtleFamily.initialRecord(entry)
+        if (movement == EnemyMovement.BANG) return BangChase.initialRecord(entry)
         if (movement == EnemyMovement.EYE) return EyeWatcher.initialRecord(entry)
         if (movement == EnemyMovement.PUU) return if (entry.extra2 == 0) 0xA8C173 else 0xA8C199
         if (movement == EnemyMovement.REFLEC) return ReflecFacing.initialRecord(entry, parser)
@@ -270,6 +276,19 @@ private fun fly(aliases: String) = EnemyPlacementProfile(EnemyMovement.FLY,
     "$aliases circling fly swooping flyer", poses = InitialPoseRecords(0xA2B013))
 
 private val placementProfiles = mapOf(
+    TurtleFamily.MOTHER to EnemyPlacementProfile(EnemyMovement.TURTLE_FAMILY,
+        "Mother turtle and four babies. Touch or shoot a baby to wake her; stand on her hovering shell to ride upward. Place on a clear, level floor.",
+        "mother turtle mama turtle tatori maridia rideable family", properties = 0xA800),
+    TurtleFamily.BABY to EnemyPlacementProfile(EnemyMovement.BABY_TURTLE,
+        "Baby turtle. Added with the mother turtle family so its parent link and shared graphics are set up together.",
+        "baby turtle mini turtle tatori family", parameter1 = 0xFFFF, properties = 0xA800),
+    BangChase.SPECIES to EnemyPlacementProfile(EnemyMovement.BANG,
+        "Places electricity, core and shell together. Absorbs shots, grows, then fires a charged beam toward Samus and disappears.",
+        "shot absorber bubble charge beam floating orb", parameter1 = BangChase.CORE, parameter2 = 0x0101, properties = 0x2800),
+    PuromiArc.SPECIES to EnemyPlacementProfile(EnemyMovement.PUROMI,
+        "Repeating fire arc. The game creates the trailing segments automatically. Place its center at the lava or ground surface, with clear space above.",
+        "fire arc fire snake lava snake pillar segmented flame", parameter1 = 0x4010, parameter2 = 0x2001,
+        poses = InitialPoseRecords(0xA69490)),
     KzanMotion.TOP to EnemyPlacementProfile(EnemyMovement.KZAN,
         "Places the spike platform and its lower collision piece together. Drops, pauses below, then slowly rises back to its starting height.",
         "spike platform spiky death falling rising crusher", parameter1 = 64, parameter2 = 0x6810,
@@ -503,6 +522,8 @@ internal fun dragonFireballOffset(parser: RomParser): Int? {
 }
 
 internal fun EnemyPlacementProfile.placementGuide(entry: EnemyEntry, parser: RomParser, roomHeightPx: Int, editor: EditorState? = null): EnemyPlacementGuide? {
+    if (movement == EnemyMovement.TURTLE_FAMILY) return TurtleFamily.preview(entry, parser)
+    if (movement == EnemyMovement.PUROMI) return PuromiArc.preview(entry, parser)
     if (movement == EnemyMovement.KZAN) return KzanMotion.preview(entry)
     if (movement == EnemyMovement.EYE) return EyeWatcher.preview(entry, parser)
     if (movement == EnemyMovement.PUU) return PuuRise.preview(entry)
@@ -605,11 +626,11 @@ internal object GametSwarm {
 
 internal enum class EnemyFormation(val id: Int, val size: Int) {
     GAMET(0xF213, 5), DRAGON(0xD4BF, 2), GERUTA(0xD2FF, 2), HIBASHI(0xE07F, 2),
-    HOLTZ(0xD33F, 2), SQUEEPT(0xD2BF, 2), LAVAMAN(0xE83F, 3), EVIR(EvirFlight.BODY, 3), PUU(PuuRise.SPECIES, 2), EYE(EyeWatcher.SPECIES, 2), KZAN(KzanMotion.TOP, 2),
-    KIHUNTER_GREEN(0xEABF, 2), KIHUNTER_GOLD(0xEB3F, 2), KIHUNTER_RED(0xEBBF, 2);
+    HOLTZ(0xD33F, 2), SQUEEPT(0xD2BF, 2), LAVAMAN(0xE83F, 3), EVIR(EvirFlight.BODY, 3), PUU(PuuRise.SPECIES, 2), EYE(EyeWatcher.SPECIES, 2), KZAN(KzanMotion.TOP, 2), BANG(BangChase.SPECIES, 3),
+    KIHUNTER_GREEN(0xEABF, 2), KIHUNTER_GOLD(0xEB3F, 2), KIHUNTER_RED(0xEBBF, 2), TURTLES(TurtleFamily.MOTHER, 5);
 
     val isFlamePair get() = this == GERUTA || this == HOLTZ || this == SQUEEPT
-    fun label(speciesName: String) = if (this == GAMET) "$speciesName swarm ($size)" else speciesName
+    fun label(speciesName: String) = when (this) { GAMET -> "$speciesName swarm ($size)"; TURTLES -> "$speciesName family ($size)"; else -> speciesName }
     fun validLeader(entry: EnemyEntry) = when (this) {
         GAMET -> GametSwarm.triggerRange(entry) != 0
         DRAGON, LAVAMAN, EVIR -> entry.extra2 == 0
@@ -617,7 +638,8 @@ internal enum class EnemyFormation(val id: Int, val size: Int) {
         HIBASHI -> entry.extra3 == 0
         PUU -> entry.extra2 != 0
         EYE -> EyeWatcher.supportedMount(entry)
-        KIHUNTER_GREEN, KIHUNTER_RED, KIHUNTER_GOLD, KZAN -> true
+        BANG -> entry.extra2 == BangChase.CORE
+        KIHUNTER_GREEN, KIHUNTER_RED, KIHUNTER_GOLD, KZAN, TURTLES -> true
     }
 
     private fun follower(leader: EnemyEntry, role: Int) = when (this) {
@@ -630,6 +652,9 @@ internal enum class EnemyFormation(val id: Int, val size: Int) {
         PUU -> EnemyEntry(id, leader.x, leader.y, initParam = 0, properties = 0x2000 or (leader.properties and 0x0800))
         EYE -> EyeWatcher.eyeFor(leader)
         KZAN -> EnemyEntry(KzanMotion.BOTTOM, leader.x, (leader.y + 8) and 0xFFFF, initParam = 0, properties = 0x0100)
+        BANG -> EnemyEntry(id, leader.x, leader.y, initParam = 0, properties = 0x2000 or (leader.properties and 0x0800),
+            extra2 = if (role == 0) BangChase.ELECTRICITY else BangChase.SHELL)
+        TURTLES -> TurtleFamily.baby(leader, role - 1)
         LAVAMAN -> EnemyEntry(id, leader.x, leader.y, initParam = 0, properties = 0x2400 or (leader.properties and 0x0800), extra2 = role)
         EVIR -> if (role == 1) EnemyEntry(id, leader.x, leader.y, initParam = 0,
             properties = 0x2400 or (leader.properties and 0x0800), extra2 = 1)
@@ -638,12 +663,18 @@ internal enum class EnemyFormation(val id: Int, val size: Int) {
             initParam = 0, properties = 0x2400 or (leader.properties and 0x0800), extra2 = 0x20)
     }
 
-    fun members(leader: EnemyEntry) = listOf(leader) + (1 until size).map { follower(leader, it) }
+    fun members(leader: EnemyEntry) = if (this == BANG) listOf(follower(leader, 0), leader, follower(leader, 2))
+        else listOf(leader) + (1 until size).map { follower(leader, it) }
 
     /** Only collapse records that can be edited together without losing any per-member settings. */
     fun startsAt(entries: List<EnemyEntry>, index: Int): Boolean {
+        if (this == BANG) return entries.size - index >= size && validLeader(entries[index + 1]) &&
+            entries.subList(index, index + size) == members(entries[index + 1])
         val leader = entries[index]
         if (!validLeader(leader) || entries.size - index < size) return false
+        if (this == TURTLES) return entries.subList(index + 1, index + size).all {
+            it.id == TurtleFamily.BABY && kotlin.math.abs(it.x - leader.x) <= 255 && kotlin.math.abs(it.y - leader.y) <= 255
+        }
         if (this == EYE) return entries[index + 1].let {
             it.id == id && !EyeWatcher.isMount(it) && it.x == leader.x && it.y == leader.y
         }
@@ -655,8 +686,9 @@ internal enum class EnemyFormation(val id: Int, val size: Int) {
     }
 }
 
+/** Index starts the serialized group; the editable controller can be later, as with Bang's middle core. */
 internal data class EnemyPlacementRow(val index: Int, val enemy: EnemyEntry, val formation: EnemyFormation? = null,
-    val eye: EnemyEntry? = null) {
+    val eye: EnemyEntry? = null, val babies: List<EnemyEntry>? = null) {
     val individualDragonPart get() = enemy.id == EnemyFormation.DRAGON.id && formation == null
     val individualFlamePart get() = formation == null && EnemyFormation.forSpecies(enemy.id)?.isFlamePair == true
     val individualHibashiPart get() = enemy.id == EnemyFormation.HIBASHI.id && formation == null
@@ -666,6 +698,8 @@ internal data class EnemyPlacementRow(val index: Int, val enemy: EnemyEntry, val
     val individualPuuPart get() = enemy.id == PuuRise.SPECIES && formation == null
     val individualEyePart get() = enemy.id == EyeWatcher.SPECIES && formation == null
     val individualKzanPart get() = enemy.id in setOf(KzanMotion.TOP, KzanMotion.BOTTOM) && formation == null
+    val individualBangPart get() = enemy.id == BangChase.SPECIES && formation == null
+    val individualMotherTurtle get() = enemy.id == TurtleFamily.MOTHER && formation == null
     fun name(speciesName: String) = when {
         individualDragonPart -> if (enemy.extra2 == 0) "$speciesName body" else "$speciesName wings"
         individualFlamePart -> if (enemy.extra2 and 0x8000 == 0) "$speciesName body" else "$speciesName flames"
@@ -676,11 +710,19 @@ internal data class EnemyPlacementRow(val index: Int, val enemy: EnemyEntry, val
         individualPuuPart -> "$speciesName ${if (enemy.extra2 == 0) "body" else "balloon"}"
         individualEyePart -> "$speciesName ${if (EyeWatcher.isMount(enemy)) "mount" else "watcher"}"
         individualKzanPart -> if (enemy.id == KzanMotion.TOP) "$speciesName top" else "Kzan lower collision piece"
+        individualBangPart -> "$speciesName ${BangChase.role(enemy)}"
+        individualMotherTurtle -> "$speciesName mother"
         else -> formation?.label(speciesName) ?: speciesName
     }
-    fun records(entry: EnemyEntry, replacementEye: EnemyEntry? = eye): List<EnemyEntry> =
-        if (formation == EnemyFormation.EYE && replacementEye != null) listOf(entry, replacementEye.copy(x = entry.x, y = entry.y))
-        else formation?.members(entry) ?: listOf(entry)
+    fun records(entry: EnemyEntry, replacementEye: EnemyEntry? = eye, replacementBabies: List<EnemyEntry>? = null): List<EnemyEntry> {
+        if (formation == EnemyFormation.TURTLES && babies != null) {
+            val moved = replacementBabies ?: babies.map { it.copy(x = it.x + entry.x - enemy.x, y = it.y + entry.y - enemy.y) }
+            val activityChanged = (entry.properties xor enemy.properties) and 0x0800 != 0
+            return listOf(entry) + moved.map { if (activityChanged) it.copy(properties = (it.properties and 0xF7FF) or (entry.properties and 0x0800)) else it }
+        }
+        return if (formation == EnemyFormation.EYE && replacementEye != null) listOf(entry, replacementEye.copy(x = entry.x, y = entry.y))
+            else formation?.members(entry) ?: listOf(entry)
+    }
 }
 
 internal fun lavamanRole(role: Int) = when (role) { 0 -> "head"; 1 -> "pillar"; 2 -> "hand"; else -> "custom part" }
@@ -690,7 +732,9 @@ internal fun enemyPlacementRows(entries: List<EnemyEntry>) = sequence {
     while (index < entries.size) {
         val enemy = entries[index]
         val formation = EnemyFormation.forSpecies(enemy.id)?.takeIf { it.startsAt(entries, index) }
-        yield(EnemyPlacementRow(index, enemy, formation, if (formation == EnemyFormation.EYE) entries[index + 1] else null))
+        val anchor = if (formation == EnemyFormation.BANG) entries[index + 1] else enemy
+        yield(EnemyPlacementRow(index, anchor, formation, if (formation == EnemyFormation.EYE) entries[index + 1] else null,
+            if (formation == EnemyFormation.TURTLES) entries.subList(index + 1, index + 5).toList() else null))
         index += formation?.size ?: 1
     }
 }
@@ -865,6 +909,18 @@ internal fun enemyMovementSummary(entry: EnemyEntry, parser: RomParser): String?
     }
     return buildList {
         when (movement) {
+            EnemyMovement.TURTLE_FAMILY -> { add("Mother and four babies"); add("Wakes when a baby is disturbed") }
+            EnemyMovement.BABY_TURTLE -> add(TurtleFamily.starts[entry.extra2]?.let { "Starts ${it.lowercase()}" } ?: customPlacementValue(entry.extra2))
+            EnemyMovement.BANG -> {
+                add(BangChase.movements.getValue(BangChase.movement(entry)))
+                if (BangChase.movement(entry) != 0) add(BangChase.speeds(parser)[BangChase.speed(entry)] ?: customPlacementValue(BangChase.speed(entry)))
+                add(EnemyPlacementFlag.ACTIVITY.choices.getValue(EnemyPlacementFlag.ACTIVITY.indexOf(entry)))
+            }
+            EnemyMovement.PUROMI -> {
+                add(PuromiArc.directions[PuromiArc.direction(entry)] ?: customPlacementValue(PuromiArc.direction(entry)))
+                add("${PuromiArc.radius(entry)} px radius")
+                add("${PuromiArc.pause(entry)}-frame pause")
+            }
             EnemyMovement.KZAN -> {
                 add("${KzanMotion.distance(entry)} px drop")
                 add("${KzanMotion.pauseFrames(entry)}-frame top pause")

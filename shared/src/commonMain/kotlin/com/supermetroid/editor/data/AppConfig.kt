@@ -57,6 +57,8 @@ data class AppSettings(
     val patchFavoritesMigratedToGlobalConfig: Boolean = false,
     val roomEditorShowItemNames: Boolean = true,
     val roomEditorShowMetaNames: Boolean = true,
+    /** Display-resolution annotations in the app; PNG exports retain native bitmap labels. */
+    val roomEditorCrispMetadata: Boolean = true,
     val roomEditorHighlightItems: Boolean = true,
     val roomEditorShowEnemyNames: Boolean = true,
     val roomEditorShowFlatSlopeSurfaces: Boolean = true,

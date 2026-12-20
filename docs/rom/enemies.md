@@ -95,6 +95,15 @@ Click the pencil to edit one placement. **Advanced** exposes the original popula
 Both views edit one draft, and **Save** records one edit in the current room state.
 Each pencil edits its own population slot, including when two enemies share a tile and coordinates.
 
+The December 19, 2026 setup inventory has **90 guided catalog entries**. Of the
+150 picker entries, **24 main nonboss entries** still need guided setup, **13 boss
+or encounter entries** remain deferred, and **23 component headers** are counted
+with their parent rather than as separate setup tasks. The remaining nonboss
+entries are eight ship, shutter, elevator or glass mechanisms; two
+Ceres effects; four Etecoon/Dachora entries; six corpse variants; and Zebetite,
+Tourian Statue, Shaktool and Chozo. Counts refer to species entries, including
+variants, rather than unique creature families.
+
 A room state has **four enemy graphics slots**. More copies of a loaded species share its slot.
 Gripper and regular Ripper use separate slots. When all four are in use, the picker lists their
 owners and crosses out choices that need another slot. Actors that use shared or zero-byte graphics
@@ -147,6 +156,9 @@ the state's Graphics macro.
 | Oum `$D37F` | Drop Y, initial rolling-trigger preview, camera activity | Halfie Climb uses Oums that remain active off-screen. They settle on a floor, start rolling strictly inside 24 px horizontally, and can attack inside a separate 32 px range. |
 | Eye `$E6BF` | Paired mount and watcher, mount position, closed-eye direction, activation preview | Final Missile uses a left-side mount and a right-facing eye in the first two enemy slots. The light activates after Morph Ball is collected and tracks nearby Samus. |
 | Kzan `$DFFF` + `$E03F` | Paired platform and lower collision piece, upper Y, drop distance, starting fall speed, top pause, camera activity | Powered Spiky Death starts with a 104 px drop, 4 px/frame initial speed and a 16-update top pause. It pauses below for 64 updates, then returns at 0.5 px/frame. |
+| Puromi `$E0BF` | Arc center and base Y, travel direction, radius, head travel time, pause, path preview | Pillar Room uses a 64 px radius, right-to-left travel, roughly 160 updates for the head's full arc and a 33-update pause after its trailing segments finish. |
+| Bang `$DB3F` | Linked electricity, core and shell; stationary/chase movement, speed target, acceleration cadence, camera activity | The native debug population uses three records with a stationary core. It grows while absorbing shots, releases a charged beam matching Samus's equipped beam, then removes all three parts. |
+| Kame / mother turtle `$CF3F`, Tatori / baby turtle `$CF7F` | Mother plus four babies, shell base Y, per-baby horizontal offsets and starting crawl, activity, resting-family preview and ride-height guide | Mama Turtle Room places the mother at `(472, 973)` and babies at offsets `−40, 0, 16, 64`, initially left, left, right, right. Her native ride threshold is Y 488. |
 | Metroid `$DD7F` | Check for Samus off-screen, freeze threshold | Tourian's placements start near the camera with a 5-point ice-damage threshold for their first freeze. They pursue Samus and latch on to drain energy. |
 | Mochtroid `$D8FF` | Check for Samus off-screen | The Maridia placements start pursuing near the camera and drain energy on contact. Solid tiles block their flight. |
 | Work Robot `$E8FF` | Inactive pose and preview | The powered Basement uses Neutral. The robot wakes when bit 0 of its area's boss byte is set, which represents Phantoon in Wrecked Ship. |
@@ -447,6 +459,104 @@ A positive range requires Samus strictly inside that distance on both axes, afte
 Morph Ball has been collected. Equal X belongs to the right side. The face turns once
 and keeps that pose for the visit. The side control edits only parameter 2 bit 0;
 imported signed/custom ranges remain available in Advanced without being normalized.
+
+Choose **Kame family (5)** (searchable as **mother turtle** or **mama turtle**)
+to place the mother and four babies together. It must be the first placement in
+the population: her collision routine reads the first enemy slot directly, and
+her init binds exactly the next four slots to her. The picker protects this order
+and directs baby-only additions to the family preset. Existing families later in
+a population show a warning. It uses five of the 32 enemy slots and one graphics
+transfer; native header checks prevent custom AI from inheriting this exception.
+
+**Shell base Y** positions the family. Moving or removing the mother, Save,
+Cancel and undo affect the whole group. **Babies (4)** exposes each baby's signed
+horizontal spawn offset and initial Left, Right or Still crawl. Unrecognized
+velocity words remain custom until explicitly changed. Babies move in animation
+steps, rather than at a constant per-frame crawl speed, and native turns reset
+their step. Their nominal travel radius is read from `$A2:8D50` (48 px in vanilla).
+**Activity** changes off-screen processing on all five records while retaining
+each child's other flag bits and imported init, parameter and extra-property words.
+New baby spawns are kept within the room's horizontal coordinate range.
+
+The resting preview combines the sleeping mother with all four babies, applying
+their first crawl step and the native sleeping-shell shape (`$A2:8E80`). A nearby
+wall or floor can stop that first step in-game. Either the mother or a baby's
+displayed position selects the group. Custom children remain grouped when they
+are four consecutive baby records within 255 px of the mother on each axis;
+incomplete, reordered or more distant custom records retain individual editing.
+
+Disturb a baby to wake the mother, then board her hovering shell to ride upward.
+The inspector reads the fixed ride threshold at `$A2:8D60` and speed at `$A2:8D62`
+(Y 488 and 7 px/update in vanilla); these are ROM settings, not per-placement
+words. The arrow marks the height from the authored position, not a prediction
+of where her horizontal patrol will be when boarded. She rises strictly past the
+threshold, pauses, then falls. Starting above it still permits a family but does
+not produce a long upward ride. Stand briefly on a baby to stop it; step off and
+back on while it is tucked in to launch its spin.
+
+Evidence: `$A2:8D6C..8E09` initializes the family and graphics links;
+`$A2:9083..90E0` controls the boarded rise and peak pause;
+`$A2:9381..9445` controls baby crawl and turn range. New defaults match all five
+records in Mama Turtle Room (`$D055`), with each baby's opaque words preserved.
+
+For **Bang**, the picker places three consecutive records in native order:
+electricity, core, shell. The inspector edits the middle core while move, delete,
+Save and undo replace the whole placement atomically. It reserves three of the
+32 enemy slots and one graphics transfer. The placement preview combines its
+growth-zero core and shell; the electricity is initially invisible. This is the
+unused enemy's debug preset (`$B4:E309`), not an invented room population default.
+
+**Movement** chooses **Stationary** or **Chase Samus**. A nonzero imported init
+word already means Chase and remains unchanged when that choice is reselected.
+Chase exposes **Speed target**, read from `$A3:BA84`, and **Acceleration**, read
+from `$A3:BC6A`. The inspector also reads the paired braking cadence at `$A3:BC6C`.
+The target is approximate: native acceleration can step past it before stopping.
+Movement passes through solid tiles, and shots can knock a moving Bang back.
+The shared activity setting changes off-screen processing on all three parts.
+
+The core absorbs shot damage while growing, fires a charged beam toward Samus
+using her equipped beam type and the accumulated damage after its final growth animation, then deletes
+itself and both visual parts. The growth sequence, discharge and shot knockback
+are native AI behavior rather than editable population settings. Imported core
+properties, extra properties and custom speed/response values are preserved until
+explicitly changed. Exact canonical triples group together; custom, incomplete,
+reordered or separately positioned parts keep individual advanced editing.
+Changing the core's role pointer in Advanced disables grouped Save.
+
+Evidence: init and movement selection `$A3:BAB3..BB24`, neighbor positioning and
+discharge `$A3:BB66..BC49`, acceleration/deceleration `$A3:BD4F..BDB8`, and shot
+absorption `$A3:BEFD..BF7C`. Table labels verify the loaded indexed instructions
+and retain unsupported code shapes as custom values.
+
+For **Puromi**, **Center X** and **Base Y** locate the center of its fire arc,
+not the head's starting position. **Travel** chooses left-to-right or
+right-to-left. **Arc radius** accepts 0–255 px, and the path follows the native
+sine table and integer rounding. Both ends extend below the base, so place the
+base at the lava or ground surface with room above. Solid tiles do not stop it.
+The map sprite is anchored at the native head start, and clicking either that
+displayed head or the authored center selects the placement.
+
+**Arc speed** presents the approximate head travel time from the loaded
+`$A6:8187` angular-speed table, rather than labeling angular units as pixel speed.
+It describes the head's full path; the tail finishes afterward. Zero speed stays
+explicitly **Stationary**. **Arc pause** accepts 1–256 updates after the tail
+finishes; native parameter 2's high byte stores one less than the displayed count.
+Custom direction and speed words remain explicit until a preset is chosen.
+Radius, direction, speed, pause and position edits retain unrelated imported
+init, properties and extra-property words through Save, Cancel and undo.
+
+Puromi uses one enemy record and one graphics transfer. Its init creates four
+enemy-projectile body segments and three visual sprite objects automatically;
+they are not population companions. It waits near the camera between arcs,
+then sets off-screen processing while active and clears it after the tail
+finishes. The inspector explains this native cycle instead of offering an
+activity override that the AI would replace.
+
+Evidence: parameter decoding and body creation at `$A6:94C4..95F5`, direction
+tables at `$A6:95F6..960C`, pause/active state at `$A6:9615..9720`, and end-of-tail
+inactivity at `$A6:97D5..97E8`. The preview checks the native angle-table operands
+and omits unsupported directions, speed indices and code shapes. New defaults
+match Pillar Room (`$B457`): parameter words `$4010`, `$2001`, properties `$2000`.
 
 For **Kzan**, **Upper Y** sets its initial platform center. **Drop distance**
 sets the lower target, 0–255 px below it; the arrow shows that travel.
@@ -758,7 +868,7 @@ the game if it's the wrong type.
 | Shaktool | $F07F | 7, all required | A | |
 | Gamet | $F213 | 5, all required | B | |
 | Dachora | $E5FF | 5 (main + 4 shinespark echoes) | B | Pieces 2-5 not required if last enemy index |
-| Bang | $DB3F | 4 | D | Piece 1=possessed enemy (optional), 2=orange core, 3=respawn bubble (optional), 4=initial bubble |
+| Bang | $DB3F | 3 | D | Native order: electricity, core, shell. The middle core positions both neighbors and removes them after discharge. |
 | Lavaman / Magdollite | $E83F | 3, all required | C | 1=floating head, 2=rising pillar, 3=hand throwing lavaballs |
 | Evir | $E63F, $E67F | 3 | B | 1=falling body, 2=animated legs (optional), 3=spiny projectile (optional, separate type) |
 | Samus's Ship | $D07F, $D0BF | 3, all required | B | 1=main (enter/hover/top GFX/thrusters), 2=bottom GFX, 3=unknown but required |

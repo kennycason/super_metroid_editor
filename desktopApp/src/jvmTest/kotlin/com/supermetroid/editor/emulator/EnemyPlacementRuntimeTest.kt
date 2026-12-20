@@ -20,6 +20,9 @@ import com.supermetroid.editor.ui.NinjaPirateArena
 import com.supermetroid.editor.ui.PuuRise
 import com.supermetroid.editor.ui.EyeWatcher
 import com.supermetroid.editor.ui.KzanMotion
+import com.supermetroid.editor.ui.PuromiArc
+import com.supermetroid.editor.ui.BangChase
+import com.supermetroid.editor.ui.TurtleFamily
 import com.supermetroid.editor.ui.newEnemyPlacement
 import com.supermetroid.editor.ui.dragonFireballOffset
 import com.supermetroid.editor.ui.EditorState
@@ -44,6 +47,296 @@ class EnemyPlacementRuntimeTest {
     @TempDir lateinit var directory: File
 
     private data class Position(val x: Int, val y: Int)
+
+    @Test
+    fun `Turtle family links four babies wakes from a real shot and carries Samus past its native ride threshold`() {
+        var frame = 0
+        var woke = false
+        var boarded = false
+        var reachedPeak = false
+        var fellAfterPeak = false
+        var rideY = 65535
+        val phases = mutableSetOf<Int>()
+        val traces = recordRoom(0xD055, 0xD017, 1, 1, 1600, beforeEntry = { core ->
+            core.writeWram(0x09C2, byteArrayOf(0xE7.toByte(), 3)); core.writeWram(0x09C4, byteArrayOf(0xE7.toByte(), 3))
+        }, observeFrame = { core ->
+            core.writeWram(0x09C2, byteArrayOf(0xE7.toByte(), 3))
+            val function = core.word(0x0FA8)
+            phases += function
+            val x = core.word(0x0F7A); val y = core.word(0x0F7E)
+            repeat(4) { child ->
+                val slot = (child + 1) * 0x40
+                assertEquals(0, core.word(0x0FAA + slot))
+                assertEquals(core.word(0x0F96), core.word(0x0F96 + slot))
+                assertEquals(core.word(0x0F98), core.word(0x0F98 + slot))
+            }
+            if (frame < 120) {
+                assertEquals(1, core.word(0x0FB2)); assertEquals(Position(472, 973), Position(x, y))
+                core.holdSamusAt(320, 800); core.shootRight(false)
+            } else if (core.word(0x0FB2) != 0) {
+                core.holdSamusAt(core.word(0x0F7A + 0x40) - 64, core.word(0x0F7E + 0x40) + 8)
+                core.shootRight(frame % 20 == 0)
+                core.writeWram(0x0911, byteArrayOf(0, 1))
+            } else {
+                woke = true
+                core.shootRight(false)
+                if (!reachedPeak && function in setOf(0x8FEB, 0x9083, 0x90CC)) {
+                    boarded = true
+                    core.holdSamusAt(x, y - core.word(0x0F84) - core.word(0x0B00))
+                } else core.holdSamusAt((x - 100).coerceAtLeast(32), y - 80)
+            }
+            if (function == 0x90CC) { reachedPeak = true; rideY = minOf(rideY, y) }
+            if (reachedPeak && function == 0x90E1) fellAfterPeak = true
+            frame++
+        }) {
+            workingEnemies.toList().forEach(::removeEnemy)
+            addEnemy(TurtleFamily.MOTHER, 472, 973)
+            addEnemy(0xD47F, 128, 800, initParam = 0, properties = 0x2000)
+            assertEquals(6, workingEnemies.size, statusMessage)
+        }
+        assertTrue(woke && boarded && reachedPeak && fellAfterPeak, "Observed mother phases: ${phases.map { it.toString(16) }}")
+        assertTrue(rideY in 481..487, "Native ride rises strictly past Y 488 in 7 px steps: $rideY")
+        assertTrue(traces[1].map { it.x }.distinct().size > 4)
+        assertTrue(traces[5].all { it == Position(128, 800) })
+    }
+
+    @Test
+    fun `Turtle babies follow configured starting crawl directions and stop and spin under real standing contact`() {
+        var frame = 0
+        val phases = mutableSetOf<Int>()
+        var stillX = -1
+        var stood = false
+        var spun = false
+        val traces = recordRoom(0xD055, 0xD017, 1, 1, 700, observeFrame = { core ->
+            val slot = 0x40
+            val x = core.word(0x0F7A + slot); val y = core.word(0x0F7E + slot)
+            val function = core.word(0x0FA8 + slot)
+            phases += function
+            if (function == 0x916E) { stood = true; if (stillX < 0) stillX = x }
+            if (function == 0x91F8 || function == 0x9239) spun = true
+            if (frame in 80..179 || frame in 200..219) core.holdSamusAt(x, y - core.word(0x0F84 + slot) - core.word(0x0B00))
+            else core.holdSamusAt(320, 800)
+            frame++
+        }) {
+            workingEnemies.toList().forEach(::removeEnemy)
+            addEnemy(TurtleFamily.MOTHER, 472, 973)
+            val row = enemyPlacementsNear(472, 973).single()
+            val babies = requireNotNull(row.babies).mapIndexed { i, it -> if (i == 0) it.copy(x = 392, extra2 = 1) else it }
+            editEnemyPlacement(row, row.enemy, babies = babies)
+            assertEquals(5, workingEnemies.size, statusMessage)
+        }
+        assertTrue(traces[1][30].x > 392, "Right-facing baby must take its first crawl steps right")
+        assertTrue(stood && spun, "Baby phases: ${phases.map { it.toString(16) }}; standing X $stillX")
+    }
+
+    @Test
+    fun `Bang stationary triple absorbs real shots grows and releases the equipped charged beam without touching the next actor`() {
+        for (beam in listOf(0, 1)) {
+            var frame = 0
+            var sawDischarge = false
+            var finalIds = emptyList<Int>()
+            var maxStoredDamage = 0
+            val growth = mutableSetOf<Int>()
+            val dischargedTypes = mutableSetOf<Int>()
+            val dischargedDirections = mutableSetOf<Int>()
+            var finalEnergy = 0
+            val traces = recordRoom(0x95FF, 0x948C, 1, 0, 1200, beforeEntry = { core ->
+                core.writeWram(0x09A6, byteArrayOf(beam.toByte(), 0))
+                core.writeWram(0x09A8, byteArrayOf(beam.toByte(), 0))
+                core.writeWram(0x09C2, byteArrayOf(0xE7.toByte(), 3))
+                core.writeWram(0x09C4, byteArrayOf(0xE7.toByte(), 3))
+            }, observeFrame = { core ->
+                core.holdSamusAt(80, 128)
+                val alive = core.word(0x0F78 + 0x40) == BangChase.SPECIES
+                if (alive) {
+                    assertEquals(0xBCC1, core.word(0x0FB2 + 0x40))
+                    growth += core.word(0x8040)
+                    maxStoredDamage = maxOf(maxStoredDamage, core.word(0x0FB0 + 0x40))
+                    for (part in listOf(0, 0x80)) {
+                        assertEquals(176, core.word(0x0F7A + part))
+                        assertEquals(120, core.word(0x0F7E + part))
+                    }
+                }
+                for (slot in 0 until 5) {
+                    val type = core.word(0x0C18 + slot * 2)
+                    if ((type and 0x1F) == (0x10 or beam) && core.word(0x0C2C + slot * 2) > 0) {
+                        sawDischarge = true
+                        dischargedTypes += type
+                        dischargedDirections += core.word(0x0C04 + slot * 2) and 15
+                    }
+                }
+                finalIds = (0..3).map { core.word(0x0F78 + it * 0x40) }
+                finalEnergy = core.word(0x09C2)
+                core.shootRight(alive && frame++ % 150 == 60)
+            }) {
+                for (row in 2..15) for (col in 1 until workingBlocksWide - 1) setTileProperties(col, row, 0, 0)
+                addEnemy(BangChase.SPECIES, 176, 120)
+                addEnemy(0xD47F, 400, 32, initParam = 0, properties = 0x2000)
+                assertEquals(4, workingEnemies.size, statusMessage)
+            }
+            assertTrue(growth.containsAll(setOf(0, 1, 2, 3, 4, 5, 6, 7, 8, 9)), "Growth stages: $growth")
+            assertTrue(maxStoredDamage > 0)
+            assertTrue(sawDischarge, "Bang must release the equipped charged beam ($beam), types $dischargedTypes")
+            assertEquals(setOf(7), dischargedDirections)
+            assertEquals(999 - maxStoredDamage, finalEnergy, "The discharged beam must return the absorbed damage to Samus")
+            assertEquals(listOf(0, 0, 0, 0xD47F), finalIds)
+            assertTrue(traces[3].all { it == Position(400, 32) })
+        }
+    }
+
+    @Test
+    fun `Bang chase settings load the native speed targets and acceleration cadence while keeping its visual parts together`() {
+        val maxima = mutableListOf<Int>()
+        for ((speed, response) in listOf(0 to 0, 7 to 0, 7 to 12)) {
+            var maxSpeed = 0
+            val traces = recordRoom(0x95FF, 0x948C, 1, 0, 90, beforeEntry = { core ->
+                core.writeWram(0x09C2, byteArrayOf(0xE7.toByte(), 3))
+                core.writeWram(0x09C4, byteArrayOf(0xE7.toByte(), 3))
+            }, observeFrame = { core ->
+                core.holdSamusAt(64, 120)
+                assertEquals(0x02FF + speed * 0x100, core.word(0x7856))
+                assertEquals(3 + response, core.word(0x785A))
+                maxSpeed = maxOf(maxSpeed, core.word(0x7854))
+                for (part in listOf(0, 0x80)) {
+                    assertEquals(core.word(0x0F7A + 0x40), core.word(0x0F7A + part))
+                    assertEquals(core.word(0x0F7E + 0x40), core.word(0x0F7E + part))
+                }
+            }) {
+                for (row in 2..15) for (col in 1 until workingBlocksWide - 1) setTileProperties(col, row, if (col == 10) 8 else 0, 0)
+                addEnemy(BangChase.SPECIES, 200, 120)
+                val placement = enemyPlacementsNear(200, 120).single()
+                editEnemyPlacement(placement, placement.enemy.copy(initParam = 0x5678, extra3 = (response shl 8) or speed))
+                addEnemy(0xD47F, 400, 32, initParam = 0, properties = 0x2000)
+                assertEquals(4, workingEnemies.size, statusMessage)
+            }
+            maxima += maxSpeed
+            assertTrue(traces[1].any { it != Position(200, 120) }, "Chase Samus must move the core")
+            if (speed == 7 && response == 0) assertTrue(traces[1].any { it.x < 160 }, "Bang passes through the solid column")
+            assertTrue(traces[3].all { it == Position(400, 32) })
+        }
+        assertTrue(maxima[1] > maxima[0], "A larger target must allow more speed: $maxima")
+        assertTrue(maxima[2] < maxima[1], "A longer acceleration interval must build speed more gradually: $maxima")
+    }
+
+    @Test
+    fun `Bang camera activity decides whether its off-screen core can chase`() {
+        val traces = (0..1).map { activity ->
+            recordRoom(0x95FF, 0x948C, 1, 0, 160, observeFrame = { core ->
+                core.holdSamusAt(128, 64)
+            }) {
+                addEnemy(BangChase.SPECIES, 176, 352)
+                val placement = enemyPlacementsNear(176, 352).single()
+                editEnemyPlacement(placement, EnemyPlacementFlag.ACTIVITY.apply(placement.enemy.copy(initParam = 1), activity))
+                assertEquals(3, workingEnemies.size, statusMessage)
+            }[1]
+        }
+        assertTrue(traces[0].all { it == Position(176, 352) })
+        assertTrue(traces[1].any { abs(it.x - 176) + abs(it.y - 352) > 16 })
+    }
+
+    @Test
+    fun `Puromi head and automatic trailing parts follow the preview in both directions with configured speed radius and pause`() {
+        val parser = TestRomHelper.requireRomParser()
+        val durationBySpeed = mutableMapOf<Int, Int>()
+        for ((direction, speed, radius, pause) in listOf(listOf(1, 16, 64, 33), listOf(0, 16, 64, 1),
+            listOf(1, 32, 80, 33), listOf(0, 16, 80, 256))) {
+            val entry = newEnemyPlacement(PuromiArc.SPECIES, 128, 160, 512).copy(initParam = 0x5678,
+                extra2 = (radius shl 8) or speed, extra3 = ((pause - 1) shl 8) or direction)
+            val guide = assertNotNull(PuromiArc.preview(entry, parser))
+            val path = guide.points.map { Position(it.x, it.y) }.toSet()
+            val phases = mutableListOf<Int>()
+            var separatedParts = false
+            val traces = recordRoom(0x95FF, 0x948C, 1, 0, 1200, observeFrame = { core ->
+                core.holdSamusAt(32, 32)
+                phases += core.word(0x0FA8)
+                assertEquals(speed, core.word(0x0FAC))
+                assertEquals(radius, core.word(0x0FAE))
+                assertEquals(direction, core.word(0x0FB0))
+                assertEquals(pause - 1, core.word(0x0FB2))
+                assertEquals(128, core.word(0x800C)); assertEquals(160, core.word(0x800E))
+                val projectiles = (2..8 step 2).map { core.word(0x7800 + it) }
+                assertEquals(4, projectiles.distinct().size)
+                val points = projectiles.map { index ->
+                    assertEquals(0xBBC7, core.word(0x1997 + index))
+                    Position(core.word(0x1A4B + index), core.word(0x1A93 + index)).also {
+                        assertTrue(it in path, "Body must follow the displayed arc: $it")
+                    }
+                }
+                val sprites = (2..6 step 2).map { core.word(0x7820 + it) }
+                assertEquals(3, sprites.distinct().size)
+                sprites.forEach { index ->
+                    val point = Position(core.word(0xF0F8 + index), core.word(0xF1F8 + index))
+                    assertTrue(point in path, "Visual segment must follow the displayed arc: $point")
+                }
+                if (points.distinct().size == 4) separatedParts = true
+            }) {
+                for (row in 2..15) for (col in 1 until workingBlocksWide - 1) setTileProperties(col, row, if (row == 8) 8 else 0, 0)
+                addEnemy(PuromiArc.SPECIES, 128, 160)
+                workingEnemies.single().let { updateEnemy(it, entry) }
+                addEnemy(0xD47F, 400, 32, initParam = 0, properties = 0x2000)
+                assertEquals(2, workingEnemies.size, statusMessage)
+            }
+            val runs = mutableListOf<Pair<Int, Int>>()
+            phases.forEach { phase ->
+                if (runs.lastOrNull()?.first == phase) runs[runs.lastIndex] = phase to runs.last().second + 1
+                else runs += phase to 1
+            }
+            assertTrue(runs.size >= 5, "Puromi must complete repeated cycles: $runs")
+            assertTrue(runs.drop(1).dropLast(1).filter { it.first == 0x9615 }.all { it.second == pause }, "Pause must count the displayed updates: $runs")
+            durationBySpeed[speed] = runs.first { it.first == 0x9682 }.second
+            assertTrue(traces[0].all { it in path }, "The head must follow its guide")
+            assertEquals(160 - radius * 255 / 256, traces[0].minOf { it.y })
+            val upperTravel = traces[0].zipWithNext().filter { (a, b) -> a.y < 140 && b.y < 140 }.map { (a, b) -> b.x - a.x }
+            assertTrue(upperTravel.any { if (direction == 0) it > 0 else it < 0 })
+            assertTrue(upperTravel.all { if (direction == 0) it >= 0 else it <= 0 })
+            assertTrue(separatedParts, "The game must create its own trailing body")
+            assertTrue(traces[1].all { it == Position(400, 32) }, "The arc must leave the following enemy slot intact")
+        }
+        assertTrue(durationBySpeed.getValue(32) < durationBySpeed.getValue(16))
+    }
+
+    @Test
+    fun `Puromi zero angular speed keeps the head and all trailing projectiles at their starting point`() {
+        var frame = 0
+        val traces = recordRoom(0x95FF, 0x948C, 1, 0, 400, observeFrame = { core ->
+            core.holdSamusAt(32, 32)
+            if (frame++ > 40) assertEquals(0x9682, core.word(0x0FA8))
+            for (part in 2..8 step 2) {
+                val index = core.word(0x7800 + part)
+                assertEquals(Position(187, 184), Position(core.word(0x1A4B + index), core.word(0x1A93 + index)))
+            }
+        }) {
+            addEnemy(PuromiArc.SPECIES, 128, 160)
+            workingEnemies.single().let { updateEnemy(it, it.copy(extra2 = 0x4000)) }
+            assertEquals(1, workingEnemies.size, statusMessage)
+        }
+        assertTrue(traces[0].all { it == Position(187, 184) })
+    }
+
+    @Test
+    fun `Puromi waits off-screen between arcs but completes an already launched arc before clearing its activity override`() {
+        val phases = mutableSetOf<Int>()
+        var frame = 0
+        val traces = recordRoom(0x95FF, 0x948C, 1, 0, 600, observeFrame = { core ->
+            core.holdSamusAt(128, 64)
+            assertEquals(0x9615, core.word(0x0FA8))
+            assertEquals(32, core.word(0x0FAA))
+            phases += core.word(0x0FA8 + 0x40)
+            if (frame++ > 400) {
+                assertEquals(0x9615, core.word(0x0FA8 + 0x40))
+                assertEquals(0, core.word(0x0F86 + 0x40) and 0x0800)
+            }
+        }) {
+            addEnemy(PuromiArc.SPECIES, 64, 352)
+            addEnemy(PuromiArc.SPECIES, 176, 352)
+            workingEnemies.last().let { updateEnemy(it, it.copy(properties = it.properties or 0x0800)) }
+            assertEquals(2, workingEnemies.size, statusMessage)
+        }
+        assertTrue(traces[0].all { it == Position(123, 376) })
+        assertTrue(phases.containsAll(listOf(0x9615, 0x9682)))
+        assertTrue(traces[1].any { it.y < 352 })
+        assertTrue(traces[1].takeLast(100).all { it == Position(117, 376) })
+    }
 
     @Test
     fun `Kzan drops through tiles then pauses and rises while its lower collision piece follows without moving the next actor`() {

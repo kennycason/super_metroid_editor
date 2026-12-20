@@ -477,6 +477,7 @@ fun main() = application {
     var experimentalEnabled by remember { mutableStateOf(appSettings.experimentalEnabled) }
     var showRoomItemNames by remember { mutableStateOf(appSettings.roomEditorShowItemNames) }
     var showRoomMetaNames by remember { mutableStateOf(appSettings.roomEditorShowMetaNames) }
+    var crispRoomMetadata by remember { mutableStateOf(appSettings.roomEditorCrispMetadata) }
     var highlightRoomItems by remember { mutableStateOf(appSettings.roomEditorHighlightItems) }
     var showRoomEnemyNames by remember { mutableStateOf(appSettings.roomEditorShowEnemyNames) }
     var showRoomFlatSlopeSurfaces by remember { mutableStateOf(appSettings.roomEditorShowFlatSlopeSurfaces) }
@@ -1359,6 +1360,7 @@ fun main() = application {
                                     },
                                     showRoomItemNames = showRoomItemNames,
                                     showRoomMetaNames = showRoomMetaNames,
+                                    crispRoomMetadata = crispRoomMetadata,
                                     highlightRoomItems = highlightRoomItems,
                                     showRoomEnemyNames = showRoomEnemyNames,
                                     showRoomFlatSlopeSurfaces = showRoomFlatSlopeSurfaces,
@@ -1369,6 +1371,10 @@ fun main() = application {
                                     onShowRoomMetaNamesChange = { enabled ->
                                         showRoomMetaNames = enabled
                                         AppConfig.update { copy(roomEditorShowMetaNames = enabled) }
+                                    },
+                                    onCrispRoomMetadataChange = { enabled ->
+                                        crispRoomMetadata = enabled
+                                        AppConfig.update { copy(roomEditorCrispMetadata = enabled) }
                                     },
                                     onHighlightRoomItemsChange = { enabled ->
                                         highlightRoomItems = enabled
@@ -1836,6 +1842,7 @@ fun main() = application {
                                             onNavigateToEnemyPlacement = editorEnemyPlacementLink,
                                             showItemNames = showRoomItemNames,
                                             showMetaNames = showRoomMetaNames,
+                                            crispMetadata = crispRoomMetadata,
                                             highlightItems = highlightRoomItems,
                                             showEnemyNames = showRoomEnemyNames,
                                             showFlatSlopeSurfaces = showRoomFlatSlopeSurfaces,

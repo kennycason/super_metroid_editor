@@ -235,6 +235,27 @@ class EnemySpritemap(private val romParser: RomParser) {
         return composeAssembledSprites(listOf(body, balloon))
     }
 
+    /** Native Bang starts at growth zero; its shell draws behind the lower-index core. */
+    fun renderBangInitial(): AssembledSprite? {
+        val core = renderInitialOamRecord(0xDB3F, 0xA3B75E) ?: return null
+        val shell = renderInitialOamRecord(0xDB3F, 0xA3B8AC) ?: return null
+        return composeAssembledSprites(listOf(shell, core))
+    }
+
+    data class TurtleBabyPose(val offsetX: Int, val offsetY: Int, val initialTravel: Int)
+
+    /** The mother's lower slot has OAM priority over her four independently positioned babies. */
+    fun renderTurtleFamilyInitial(babies: List<TurtleBabyPose>): AssembledSprite? {
+        if (babies.size != 4 || babies.any { kotlin.math.abs(it.offsetX) > 512 || kotlin.math.abs(it.offsetY) > 512 }) return null
+        val mother = renderInitialOamRecord(0xCF3F, 0xA28C44) ?: return null
+        val children = babies.map { pose ->
+            renderInitialOamRecord(0xCF7F, if (pose.initialTravel and 0x8000 != 0) 0xA28B82 else 0xA28C74)?.let {
+                it.copy(originX = it.originX - pose.offsetX, originY = it.originY - pose.offsetY)
+            } ?: return null
+        }
+        return composeAssembledSprites(children.asReversed() + mother)
+    }
+
     /** Eye's mount is offset by its init AI; the lower-index mount draws in front. */
     fun renderEyeInitial(mount: Int, facingLeft: Boolean): AssembledSprite? {
         val record = when (mount) { 0 -> 0xA89044; 1 -> 0xA89038; 2 -> 0xA8904A; 3 -> 0xA8903E; else -> return null }

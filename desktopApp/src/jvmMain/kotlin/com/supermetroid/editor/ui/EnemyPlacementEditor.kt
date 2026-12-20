@@ -49,15 +49,20 @@ import com.supermetroid.editor.rom.RomParser.EnemyEntry
 
 @Composable
 internal fun EnemyPlacementEditor(
-    placement: EnemyPlacementRow, name: String, parser: RomParser, editor: EditorState, onSave: (EnemyEntry, EnemyEntry?) -> Unit, onCancel: () -> Unit,
+    placement: EnemyPlacementRow, name: String, parser: RomParser, editor: EditorState, onSave: (EnemyEntry, EnemyEntry?, List<EnemyEntry>?) -> Unit, onCancel: () -> Unit,
     onPlacementGuide: (EnemyPlacementGuide?) -> Unit,
 ) {
     val enemy = placement.enemy
     var draft by remember(enemy) { mutableStateOf(enemy) }
     var eye by remember(placement) { mutableStateOf(placement.eye) }
+    var babies by remember(placement) { mutableStateOf(placement.babies) }
+    fun moveDraft(moved: EnemyEntry) {
+        babies = babies?.map { it.copy(x = it.x + moved.x - draft.x, y = it.y + moved.y - draft.y) }
+        draft = moved
+    }
     val individualGamet = enemy.id == EnemyFormation.GAMET.id && placement.formation == null
     val profile = enemyPlacementProfile(enemy.id).takeUnless {
-        individualGamet || placement.individualDragonPart || placement.individualFlamePart || placement.individualHibashiPart || placement.individualKihunterPart || placement.individualLavamanPart || placement.individualEvirPart || placement.individualPuuPart || placement.individualEyePart || placement.individualKzanPart
+        individualGamet || placement.individualDragonPart || placement.individualFlamePart || placement.individualHibashiPart || placement.individualKihunterPart || placement.individualLavamanPart || placement.individualEvirPart || placement.individualPuuPart || placement.individualEyePart || placement.individualKzanPart || placement.individualBangPart || placement.individualMotherTurtle
     }
     val roomWidth = editor.workingBlocksWide * 16
     val roomHeight = editor.workingBlocksTall * 16
@@ -80,16 +85,18 @@ internal fun EnemyPlacementEditor(
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 EnemyPlacementThumbnail(draft, name, individualDragonPart = placement.individualDragonPart,
                     individualKihunterPart = placement.individualKihunterPart, individualEvirPart = placement.individualEvirPart,
-                    individualPuuPart = placement.individualPuuPart, individualEyePart = placement.individualEyePart, eye = eye)
+                    individualPuuPart = placement.individualPuuPart, individualEyePart = placement.individualEyePart, eye = eye,
+                    individualBangPart = placement.individualBangPart, turtleBabies = babies, individualMotherTurtle = placement.individualMotherTurtle)
                 Column {
                     Text(name, fontSize = font.body, fontWeight = FontWeight.Bold)
                     Text("ID " + hexWord(enemy.id), fontSize = font.statusBar, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            val xLabel = if (profile?.movement == EnemyMovement.FIREFLEA && FirefleaFlight.movement(draft) == 1) "Center X" else "X:"
+            val xLabel = if (profile?.movement == EnemyMovement.PUROMI ||
+                profile?.movement == EnemyMovement.FIREFLEA && FirefleaFlight.movement(draft) == 1) "Center X" else "X:"
             EditableNumberRow(xLabel, draft.x, 0..65535, live = true, labelWidth = tilePropertiesLabelWidth()) { x ->
                 val moved = draft.copy(x = x)
-                draft = patrol?.apply(moved, roomWidth) ?: moved
+                moveDraft(patrol?.apply(moved, roomWidth) ?: moved)
             }
             val yLabel = when {
                 profile?.movement == EnemyMovement.FIREFLEA -> "Center Y"
@@ -104,10 +111,12 @@ internal fun EnemyPlacementEditor(
                 profile?.movement == EnemyMovement.NINJA_PIRATE -> "Standing Y"
                 profile?.movement == EnemyMovement.OUM -> "Drop Y"
                 profile?.movement == EnemyMovement.KZAN -> "Upper Y"
+                profile?.movement == EnemyMovement.PUROMI -> "Base Y"
+                profile?.movement == EnemyMovement.TURTLE_FAMILY -> "Shell base Y"
                 else -> "Y:"
             }
             EditableNumberRow(yLabel, draft.y, 0..65535,
-                live = true, labelWidth = tilePropertiesLabelWidth()) { draft = draft.copy(y = it) }
+                live = true, labelWidth = tilePropertiesLabelWidth()) { moveDraft(draft.copy(y = it)) }
 
             if (individualGamet) {
                 Text("Individual Gamet record. The swarm preset places a leader and four matching followers.",
@@ -152,6 +161,12 @@ internal fun EnemyPlacementEditor(
                 Text("Individual Kzan record. Its lower collision piece follows the preceding top record. The picker places a matching pair together.",
                     fontSize = font.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+            if (placement.individualBangPart) {
+                Text("Individual Bang ${BangChase.role(draft)} record. Its core controls the electricity before it and shell after it. The picker places all three together.",
+                    fontSize = font.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (placement.individualMotherTurtle) Text("Individual mother turtle record. The guided preset keeps the mother first and links four babies after her. Custom records remain separate.",
+                fontSize = font.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (profile != null) {
                 Text(profile.description, fontSize = font.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (profile.movement == EnemyMovement.EYE) {
@@ -169,6 +184,31 @@ internal fun EnemyPlacementEditor(
                         fontSize = font.detail, color = MaterialTheme.colorScheme.error)
                 }
                 EnemyMovementFields(profile, draft, parser) { draft = it }
+                if (profile.movement == EnemyMovement.TURTLE_FAMILY) {
+                    if (placement.index != 0) Text("The mother must occupy the first enemy slot. This family is later in the list.",
+                        fontSize = font.detail, color = MaterialTheme.colorScheme.error)
+                    TurtleFamily.rideHeight(parser)?.let { height ->
+                        val speed = TurtleFamily.rideSpeed(parser)?.let { " She rises $it px/frame while ridden." }.orEmpty()
+                        Text("Ride threshold: Y $height, set by the game.$speed The arrow marks this height, wherever she is boarded; she may rise slightly past it.",
+                            fontSize = font.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (draft.y <= height) Text("This starting position is already above the ride threshold, so boarding will not produce a long upward ride.",
+                            fontSize = font.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    var showBabies by remember(enemy) { mutableStateOf(false) }
+                    TextButton(onClick = { showBabies = !showBabies }, contentPadding = PaddingValues(0.dp)) {
+                        Text(if (showBabies) "▾ Babies (4)" else "▸ Babies (4)", fontSize = font.detail)
+                    }
+                    if (showBabies) babies?.forEachIndexed { index, baby ->
+                        Text("Baby ${index + 1}", fontSize = font.detail, fontWeight = FontWeight.Bold)
+                        EditableNumberRow("Offset X ${index + 1}", baby.x - draft.x, -255..255, suffix = "px", live = true,
+                            labelWidth = tilePropertiesLabelWidth()) { offset ->
+                            babies = babies?.mapIndexed { i, old -> if (i == index) old.copy(x = draft.x + offset) else old }
+                        }
+                        PlacementChoice("Starts ${index + 1}", baby.extra2, TurtleFamily.starts, customPlacementValue(baby.extra2)) { travel ->
+                            babies = babies?.mapIndexed { i, old -> if (i == index) old.copy(extra2 = travel) else old }
+                        }
+                    }
+                }
                 if (profile.movement == EnemyMovement.NINJA_PIRATE) {
                     NinjaPirateFields(draft, parser, roomWidth) { draft = it }
                 }
@@ -220,7 +260,8 @@ internal fun EnemyPlacementEditor(
                 RawWord("Parameter 2", draft.extra3) { patrol = null; draft = draft.copy(extra3 = it) }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                Surface(onClick = { onSave(draft, eye) }, enabled = invalid.isEmpty() && placement.formation?.validLeader(draft) != false,
+                Surface(onClick = { onSave(draft, eye, babies) }, enabled = invalid.isEmpty() && placement.formation?.validLeader(draft) != false &&
+                    babies.orEmpty().all { it.x in 0..65535 && it.y in 0..65535 },
                     shape = MaterialTheme.shapes.small,
                     color = MaterialTheme.colorScheme.primaryContainer) {
                     Text("Save", fontSize = font.detail, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
@@ -243,8 +284,9 @@ internal fun rememberEnemyGraphicsSlots(editor: EditorState?, roomId: Int): Enem
 @Composable
 internal fun EnemyPlacementThumbnail(entry: EnemyEntry, name: String, blocked: Boolean = false, individualDragonPart: Boolean = false,
     individualKihunterPart: Boolean = false, individualEvirPart: Boolean = false, individualPuuPart: Boolean = false,
-    individualEyePart: Boolean = false, eye: EnemyEntry? = null) {
-    val image = EnemySpriteCache.getPreview(entry, individualDragonPart, individualKihunterPart, individualEvirPart, individualPuuPart, individualEyePart, eye)?.image
+    individualEyePart: Boolean = false, eye: EnemyEntry? = null, individualBangPart: Boolean = false,
+    turtleBabies: List<EnemyEntry>? = null, individualMotherTurtle: Boolean = false) {
+    val image = EnemySpriteCache.getPreview(entry, individualDragonPart, individualKihunterPart, individualEvirPart, individualPuuPart, individualEyePart, eye, individualBangPart, turtleBabies, individualMotherTurtle)?.image
     val error = MaterialTheme.colorScheme.error
     val frame = if (blocked) Modifier.drawWithContent {
         drawContent()
@@ -268,6 +310,58 @@ internal fun EnemyPlacementThumbnail(entry: EnemyEntry, name: String, blocked: B
 
 @Composable
 private fun EnemyMovementFields(profile: EnemyPlacementProfile, entry: EnemyEntry, parser: RomParser, update: (EnemyEntry) -> Unit) {
+    if (profile.movement in listOf(EnemyMovement.TURTLE_FAMILY, EnemyMovement.BABY_TURTLE)) {
+        if (profile.movement == EnemyMovement.BABY_TURTLE) {
+            PlacementChoice("Initial crawl", entry.extra2, TurtleFamily.starts, customPlacementValue(entry.extra2)) { update(entry.copy(extra2 = it)) }
+            Text("This baby belongs to the mother's four-baby group. Stand on it to stop it; step off and back on to make it spin.",
+                fontSize = LocalEditorTheme.current.fontSize.value.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        val activity = EnemyPlacementFlag.ACTIVITY
+        PlacementChoice("Activity", activity.indexOf(entry), activity.choices) { update(activity.apply(entry, it)) }
+        TurtleFamily.travelRadius(parser)?.let { radius ->
+            Text("Babies turn around about $radius px from their own spawn point. Crawling uses short animation steps; the game sets their movement pace.",
+                fontSize = LocalEditorTheme.current.fontSize.value.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+    if (profile.movement == EnemyMovement.BANG) {
+        PlacementChoice("Movement", BangChase.movement(entry), BangChase.movements) { update(BangChase.withMovement(entry, it)) }
+        if (BangChase.movement(entry) != 0) {
+            PlacementChoice("Speed target", BangChase.speed(entry), BangChase.speeds(parser), customPlacementValue(BangChase.speed(entry))) {
+                update(BangChase.withSpeed(entry, it))
+            }
+            PlacementChoice("Acceleration", BangChase.response(entry), BangChase.accelerationFrames(parser).mapValues { "Every ${it.value} frames" },
+                customPlacementValue(BangChase.response(entry))) { update(BangChase.withResponse(entry, it)) }
+            BangChase.brakingFrames(parser)[BangChase.response(entry)]?.let { frames ->
+                Text("Braking updates every $frames frames with this setting. The speed target is approximate; the game can accelerate a little past it.",
+                    fontSize = LocalEditorTheme.current.fontSize.value.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        val activity = EnemyPlacementFlag.ACTIVITY
+        PlacementChoice("Activity", activity.indexOf(entry), activity.choices) { update(activity.apply(entry, it)) }
+        Text("Starts small and grows as it absorbs shots. Its released beam uses Samus's equipped beam type and the damage it absorbed. Moving Bangs pass through solid tiles; shots can knock them back.",
+            fontSize = LocalEditorTheme.current.fontSize.value.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (!EnemyFormation.BANG.validLeader(entry)) Text("The grouped record must remain the Bang core. Electricity and shell use their own records.",
+            fontSize = LocalEditorTheme.current.fontSize.value.detail, color = MaterialTheme.colorScheme.error)
+    }
+    if (profile.movement == EnemyMovement.PUROMI) {
+        PlacementChoice("Travel", PuromiArc.direction(entry), PuromiArc.directions, customPlacementValue(PuromiArc.direction(entry))) {
+            update(PuromiArc.withDirection(entry, it))
+        }
+        EditableNumberRow("Arc radius", PuromiArc.radius(entry), 0..255, suffix = "px", live = true, labelWidth = tilePropertiesLabelWidth()) {
+            update(PuromiArc.withRadius(entry, it))
+        }
+        val speeds = PuromiArc.speeds.associateWith { PuromiArc.speedLabel(entry, parser, it) }
+        PlacementChoice("Arc speed", PuromiArc.speed(entry), speeds, PuromiArc.speedLabel(entry, parser, PuromiArc.speed(entry))) {
+            update(PuromiArc.withSpeed(entry, it))
+        }
+        EditableNumberRow("Arc pause", PuromiArc.pause(entry), 1..256, suffix = "frames", live = true, labelWidth = tilePropertiesLabelWidth()) {
+            update(PuromiArc.withPause(entry, it))
+        }
+        Text("The path shows the head's arc, including its ends below the base. Speed describes the head; the trailing segments finish before the next pause. Solid tiles do not stop the arc.",
+            fontSize = LocalEditorTheme.current.fontSize.value.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("Waits near the camera between arcs. Once launched, the whole arc finishes even off-screen.",
+            fontSize = LocalEditorTheme.current.fontSize.value.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
     if (profile.movement == EnemyMovement.KZAN) {
         EditableNumberRow("Drop distance", KzanMotion.distance(entry), 0..255, suffix = "px", live = true, labelWidth = tilePropertiesLabelWidth()) {
             update(KzanMotion.withDistance(entry, it))

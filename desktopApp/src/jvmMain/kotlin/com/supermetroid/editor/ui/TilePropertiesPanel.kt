@@ -1809,7 +1809,7 @@ internal fun TilePropertiesPanel(
                                     )
                                 }
                             }
-                            val summary = if (placement.individualDragonPart || placement.individualKihunterPart || placement.individualEvirPart || placement.individualPuuPart || placement.individualEyePart || placement.individualKzanPart) "Individual record" else enemyMovementSummary(enemy, romParser)
+                            val summary = if (placement.individualDragonPart || placement.individualKihunterPart || placement.individualEvirPart || placement.individualPuuPart || placement.individualEyePart || placement.individualKzanPart || placement.individualBangPart || placement.individualMotherTurtle) "Individual record" else enemyMovementSummary(enemy, romParser)
                             Text(
                                 if (summary != null) "(${enemy.x}, ${enemy.y}) · $summary"
                                 else "pos: (${enemy.x}, ${enemy.y})  prop: 0x${enemy.properties.toString(16).uppercase().padStart(4, '0')}",
@@ -1822,6 +1822,9 @@ internal fun TilePropertiesPanel(
                             }
                             if (placement.formation == EnemyFormation.EYE && placement.index != 0) {
                                 Text("Beam needs the first two enemy slots", fontSize = uiFont.detail, color = MaterialTheme.colorScheme.error)
+                            }
+                            if (placement.formation == EnemyFormation.TURTLES && placement.index != 0) {
+                                Text("Mother turtle needs the first enemy slot", fontSize = uiFont.detail, color = MaterialTheme.colorScheme.error)
                             }
                         }
                         Text(
@@ -1842,8 +1845,8 @@ internal fun TilePropertiesPanel(
                         )
                     }
                 } else key(enemy) {
-                    EnemyPlacementEditor(placement, eName, romParser, editorState, onSave = { updated, eye ->
-                        if (updated != enemy || eye != placement.eye) editorState.editEnemyPlacement(placement, updated, eye)
+                    EnemyPlacementEditor(placement, eName, romParser, editorState, onSave = { updated, eye, babies ->
+                        if (updated != enemy || eye != placement.eye || babies != placement.babies) editorState.editEnemyPlacement(placement, updated, eye, babies)
                         editingEnemy = null
                     }, onCancel = { editingEnemy = null }, onPlacementGuide = onPlacementGuide)
                 }

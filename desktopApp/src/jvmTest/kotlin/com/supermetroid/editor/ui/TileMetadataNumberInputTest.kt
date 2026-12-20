@@ -34,6 +34,351 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalComposeUiApi::class)
 class TileMetadataNumberInputTest {
     @Test
+    fun `Turtle family picker matches Mama Turtle Room and stages baby offsets directions and all imported words together`() = runBlocking<Unit> {
+        val parser = TestRomHelper.requireRomParser()
+        val native = parser.parseEnemyPopulation(assertNotNull(parser.readRoomHeader(0xD055)).enemySetPtr)
+        val editor = EditorState().apply { testMode = true; initTestLevel(16, 64) }
+        var guide: EnemyPlacementGuide? = null
+        withHeadlessComposeScene(Constraints.fixed(720, 1800), content = {
+            MaterialTheme { panel(editor, parser, 6, 52, onPlacementGuide = { guide = it }) }
+        }) { scene, render ->
+            scene.button("+ Add Runtime Object").click(); render()
+            scene.searchEnemies("mother turtle"); render()
+            scene.button("Kame family (5)").click(); render()
+            val placed = native.map { it.copy(x = 104 + it.x - native[0].x, y = 840) }
+            assertEquals(placed, editor.workingEnemies)
+            val mother = placed[0].copy(initParam = 0x5678, properties = 0xA880, extra1 = 0x80, extra2 = 0xBEEF, extra3 = 0xCAFE)
+            val baby = placed[1].copy(initParam = 0x1234, properties = 0xA980, extra1 = 0x40, extra2 = 0xFFF8, extra3 = 0xBEEF)
+            editor.updateEnemy(placed[0], mother); editor.updateEnemy(placed[1], baby); render()
+            val before = listOf(mother, baby) + placed.drop(2)
+            assertEquals(1, scene.nodes().count { it.hasText("✎") })
+            scene.button("✎").click(); render()
+            assertEquals(EnemyTravelArrow(IntOffset(104, 840), IntOffset(104, 488)), guide)
+            assertFalse(scene.nodes().any { it.hasText("Speed target") || it.hasText("Flight speed") })
+            scene.button("▸ Babies (4)").click(); render()
+            scene.setNumber("Offset X 1", "-60"); render()
+            scene.button("Custom · \$FFF8").click(); render()
+            scene.menuItem("Right").click(); render()
+            scene.button("Cancel").click(); render()
+            assertEquals(before, editor.workingEnemies)
+            scene.button("✎").click(); render()
+            scene.button("▸ Babies (4)").click(); render()
+            scene.setNumber("Offset X 1", "-60"); render()
+            scene.button("Custom · \$FFF8").click(); render()
+            scene.menuItem("Right").click(); render()
+            scene.setNumber("X:", "108"); render()
+            scene.setNumber("Shell base Y", "832"); render()
+            scene.button("Even off-screen").click(); render()
+            scene.button("Near the camera").click(); render()
+            scene.button("Save").click(); render()
+            val after = before.map { it.copy(x = it.x + 4, y = 832, properties = it.properties and 0xF7FF) }.toMutableList()
+            after[1] = after[1].copy(x = 48, extra2 = 1)
+            assertEquals(after, editor.workingEnemies)
+            assertNull(guide)
+            assertTrue(editor.undo()); assertEquals(before, editor.workingEnemies)
+            assertTrue(editor.redo()); assertEquals(after, editor.workingEnemies); render()
+            scene.button("✕").click(); render()
+            assertTrue(editor.workingEnemies.isEmpty())
+            assertTrue(editor.undo()); assertEquals(after, editor.workingEnemies)
+        }
+    }
+
+    @Test
+    fun `Turtle family protects its first five slots keeps incomplete records separate and clamps new baby spawns at room edges`() = runBlocking<Unit> {
+        val parser = TestRomHelper.requireRomParser()
+        val editor = fixture().apply { addEnemy(0xD47F, 8, 8) }
+        val before = editor.workingEnemies.toList()
+        editor.addEnemy(TurtleFamily.MOTHER, 104, 120)
+        editor.addEnemy(TurtleFamily.BABY, 104, 120)
+        assertEquals(before, editor.workingEnemies)
+        assertTrue(assertNotNull(editor.enemyPlacementProblem(TurtleFamily.MOTHER)).contains("first five"))
+        assertTrue(assertNotNull(editor.enemyPlacementProblem(TurtleFamily.BABY)).contains("family preset"))
+        val edge = fixture().apply { addEnemy(TurtleFamily.MOTHER, 8, 120) }
+        assertEquals(5, edge.workingEnemies.size)
+        assertTrue(edge.workingEnemies.all { it.x in 0..255 })
+        val row = edge.enemyPlacementsNear(8, 120).single()
+        assertEquals(EnemyFormation.TURTLES, row.formation)
+        val all = edge.workingEnemies.toList()
+        for (entries in listOf(all.take(4), all.reversed(), all.toMutableList().also { it[2] = before.single() },
+            all.toMutableList().also { it[1] = it[1].copy(x = 600) })) {
+            assertTrue(enemyPlacementRows(entries).all { it.formation == null })
+        }
+        val rawBaby = fixture().apply { addEnemy(TurtleFamily.BABY, 104, 120, initParam = 0, properties = 0xA800) }
+        withHeadlessComposeScene(Constraints.fixed(640, 1200), content = { MaterialTheme { panel(rawBaby, parser, 6, 7) } }) { scene, render ->
+            scene.button("✎").click(); render()
+            scene.button("Still").click(); render()
+            scene.button("Left").click(); render()
+            scene.button("Save").click(); render()
+            assertEquals(0xFFFF, rawBaby.workingEnemies.single().extra2)
+        }
+    }
+
+    @Test
+    fun `Turtle ride guidance follows loaded constants and custom family children survive nonvisual edits and stale checks`() {
+        val parser = TestRomHelper.requireRomParser()
+        val editor = EditorState().apply { testMode = true; initTestLevel(16, 64); addEnemy(TurtleFamily.MOTHER, 104, 840) }
+        val family = editor.enemyPlacementsNear(104, 840).single()
+        assertEquals(488, TurtleFamily.rideHeight(parser)); assertEquals(7, TurtleFamily.rideSpeed(parser))
+        assertEquals(48, TurtleFamily.travelRadius(parser))
+        val bytes = parser.getRomData().copyOf()
+        bytes[parser.snesToPc(0xA28D60)] = 0x80.toByte()
+        assertEquals(EnemyTravelArrow(IntOffset(104, 840), IntOffset(104, 384)), TurtleFamily.preview(family.enemy, RomParser(bytes)))
+        bytes[parser.snesToPc(0xA29089)] = 0
+        assertNull(TurtleFamily.preview(family.enemy, RomParser(bytes)))
+        assertNull(TurtleFamily.preview(family.enemy.copy(y = 120), parser))
+        val old = editor.workingEnemies.toList()
+        editor.workingEnemies[1].let { editor.updateEnemy(it, it.copy(extra3 = 0x1234, extra1 = 0x80)) }
+        val changed = editor.workingEnemies.toList()
+        editor.editEnemyPlacement(family, family.enemy.copy(x = 108))
+        assertEquals(changed, editor.workingEnemies)
+        val current = editor.enemyPlacementsNear(104, 840).single()
+        editor.editEnemyPlacement(current, current.enemy.copy(x = 108, extra2 = 0xBEEF))
+        assertEquals(changed.mapIndexed { index, it -> it.copy(x = it.x + 4, extra2 = if (index == 0) 0xBEEF else it.extra2) }, editor.workingEnemies)
+        assertTrue(editor.undo()); assertEquals(changed, editor.workingEnemies)
+        assertTrue(editor.undo()); assertEquals(old, editor.workingEnemies)
+    }
+
+    @Test
+    fun `Bang picker matches the native debug triple and edits its middle core with all parts and history`() = runBlocking<Unit> {
+        val parser = TestRomHelper.requireRomParser()
+        val debug = parser.snesToPc(0xB4E309)
+        val native = (0..2).map { part -> enemyEntryFromFields(List(8) { parser.readUInt16At(debug + part * 16 + it * 2) }).copy(x = 104, y = 120) }
+        val editor = fixture()
+        withHeadlessComposeScene(Constraints.fixed(640, 1200), content = { MaterialTheme { panel(editor, parser, 6, 7) } }) { scene, render ->
+            scene.button("+ Add Runtime Object").click(); render()
+            scene.searchEnemies("shot absorber"); render()
+            scene.button("Bang").click(); render()
+            assertEquals(native, editor.workingEnemies)
+            val original = editor.enemyPlacementsNear(104, 120).single()
+            assertEquals(0, original.index)
+            assertEquals(native[1], original.enemy)
+            val imported = native[1].copy(initParam = 0x5678, properties = 0xA980, extra1 = 0x80, extra3 = 0xFAFF)
+            editor.updateEnemy(editor.workingEnemies[1], imported); render()
+            val before = listOf(native[0], imported, native[2])
+            assertEquals(1, scene.nodes().count { it.hasText("✎") })
+            scene.button("✎").click(); render()
+            scene.button("Custom · $00FF").click(); render()
+            scene.button("≈ 7 px/frame").click(); render()
+            scene.button("Custom · $00FA").click(); render()
+            scene.button("Every 8 frames").click(); render()
+            scene.button("Cancel").click(); render()
+            assertEquals(before, editor.workingEnemies)
+            scene.button("✎").click(); render()
+            scene.button("Chase Samus").click(); render()
+            scene.button("Chase Samus").click(); render()
+            scene.button("Custom · $00FF").click(); render()
+            scene.button("≈ 7 px/frame").click(); render()
+            scene.button("Custom · $00FA").click(); render()
+            scene.button("Every 8 frames").click(); render()
+            scene.button("Even off-screen").click(); render()
+            scene.button("Near the camera").click(); render()
+            scene.setNumber("X:", "108"); render()
+            scene.setNumber("Y:", "112"); render()
+            scene.button("Save").click(); render()
+            val saved = imported.copy(x = 108, y = 112, properties = 0xA180, extra3 = 0x0404)
+            val after = listOf(native[0].copy(x = 108, y = 112, properties = 0x2000), saved,
+                native[2].copy(x = 108, y = 112, properties = 0x2000))
+            assertEquals(after, editor.workingEnemies)
+            assertTrue(editor.undo()); assertEquals(before, editor.workingEnemies)
+            assertTrue(editor.redo()); assertEquals(after, editor.workingEnemies); render()
+            scene.button("✎").click(); render()
+            scene.button("▸ Advanced").click(); render()
+            scene.setNumber("Parameter 1", "BB4A"); render()
+            assertTrue(scene.button("Save").config.contains(SemanticsProperties.Disabled))
+            scene.button("Cancel").click(); render()
+            scene.button("✕").click(); render()
+            assertTrue(editor.workingEnemies.isEmpty())
+            assertTrue(editor.undo()); assertEquals(after, editor.workingEnemies)
+        }
+    }
+
+    @Test
+    fun `Bang reserves three slots and middle-core grouping keeps overlaps stale edits and custom parts safe`() = runBlocking<Unit> {
+        val parser = TestRomHelper.requireRomParser()
+        val crowded = fixture().apply { repeat(30) { addEnemy(0xD47F, 8, 8) } }
+        val before = crowded.workingEnemies.toList()
+        crowded.addEnemy(BangChase.SPECIES, 104, 120)
+        assertEquals(before, crowded.workingEnemies)
+        crowded.removeEnemy(crowded.workingEnemies.last())
+        crowded.addEnemy(BangChase.SPECIES, 104, 120)
+        assertEquals(32, crowded.workingEnemies.size)
+        val triple = crowded.workingEnemies.takeLast(3)
+        val row = enemyPlacementRows(triple).single()
+        assertEquals(EnemyFormation.BANG, row.formation)
+        assertEquals(triple[1], row.enemy)
+        assertEquals(triple, row.records(row.enemy))
+        for (entries in listOf(triple.reversed(), triple.drop(1), triple.dropLast(1),
+            listOf(triple[1], triple[0], triple[2]), listOf(triple[0], triple[1], triple[2].copy(extra3 = 0x1234)))) {
+            assertTrue(enemyPlacementRows(entries).all { it.formation == null })
+        }
+        val overlapping = fixture().apply { repeat(2) { addEnemy(BangChase.SPECIES, 104, 120) }; addEnemy(0xD47F, 104, 120) }
+        val original = overlapping.workingEnemies.toList()
+        val rows = overlapping.enemyPlacementsNear(104, 120)
+        assertEquals(listOf(0, 3, 6), rows.map { it.index })
+        overlapping.editEnemyPlacement(rows[1], rows[1].enemy.copy(x = 108))
+        assertEquals(original.take(3) + original.subList(3, 6).map { it.copy(x = 108) } + original.last(), overlapping.workingEnemies)
+        assertTrue(overlapping.undo()); assertEquals(original, overlapping.workingEnemies)
+        overlapping.workingEnemies[0].let { overlapping.updateEnemy(it, it.copy(extra3 = 0x1234)) }
+        val changed = overlapping.workingEnemies.toList()
+        overlapping.editEnemyPlacement(rows[0], rows[0].enemy.copy(y = 128))
+        assertEquals(changed, overlapping.workingEnemies)
+        val individual = fixture().apply {
+            addEnemy(BangChase.SPECIES, 104, 120)
+            workingEnemies.last().let { updateEnemy(it, it.copy(extra3 = 0x1234)) }
+        }
+        val raw = individual.workingEnemies.toList()
+        withHeadlessComposeScene(Constraints.fixed(640, 1200), content = { MaterialTheme { panel(individual, parser, 6, 7) } }) { scene, render ->
+            assertEquals(3, scene.nodes().count { it.hasText("✎") })
+            scene.button("✎").click(); render()
+            assertFalse(scene.nodes().any { it.hasText("Movement") || it.hasText("Speed target") })
+            scene.setNumber("X:", "108"); render()
+            scene.button("Save").click(); render()
+            assertEquals(listOf(raw[0].copy(x = 108)) + raw.drop(1), individual.workingEnemies)
+        }
+    }
+
+    @Test
+    fun `Bang movement preserves truthy encodings and chase settings read loaded native tables`() {
+        val parser = TestRomHelper.requireRomParser()
+        val entry = newEnemyPlacement(BangChase.SPECIES, 104, 120, 256).copy(initParam = 0x5678, extra3 = 0xFAFF)
+        assertEquals(entry, BangChase.withMovement(entry, 1))
+        assertEquals(0, BangChase.withMovement(entry, 0).initParam)
+        assertEquals(entry.copy(extra3 = 0xFA04), BangChase.withSpeed(entry, 4))
+        assertEquals(entry.copy(extra3 = 0x04FF), BangChase.withResponse(entry, 4))
+        assertEquals("≈ 4 px/frame", BangChase.speeds(parser)[1])
+        assertEquals(5, BangChase.accelerationFrames(parser)[1])
+        assertEquals(2, BangChase.brakingFrames(parser)[1])
+        val bytes = parser.getRomData().copyOf()
+        val target = parser.snesToPc(0xA3BA84) + 4 * 2
+        bytes[target] = 0xFF.toByte(); bytes[target + 1] = 7
+        bytes[parser.snesToPc(0xA3BC6A) + 4 * 4] = 11
+        bytes[parser.snesToPc(0xA3BC6C) + 4 * 4] = 5
+        val changed = RomParser(bytes)
+        assertEquals("≈ 8 px/frame", BangChase.speeds(changed)[4])
+        assertEquals(12, BangChase.accelerationFrames(changed)[4])
+        assertEquals(6, BangChase.brakingFrames(changed)[4])
+        bytes[parser.snesToPc(0xA3BAF1)] = 0
+        bytes[parser.snesToPc(0xA3BB01)] = 0
+        bytes[parser.snesToPc(0xA3BB0C)] = 0
+        assertTrue(BangChase.speeds(RomParser(bytes)).isEmpty())
+        assertTrue(BangChase.accelerationFrames(RomParser(bytes)).isEmpty())
+        assertTrue(BangChase.brakingFrames(RomParser(bytes)).isEmpty())
+    }
+
+    @Test
+    fun `Puromi picker matches Pillar Room and stages its full arc without changing unrelated imported words`() = runBlocking<Unit> {
+        val parser = TestRomHelper.requireRomParser()
+        val native = parser.parseEnemyPopulation(assertNotNull(parser.readRoomHeader(0xB457)).enemySetPtr).first()
+        val editor = fixture()
+        var guide: EnemyPlacementGuide? = null
+        withHeadlessComposeScene(Constraints.fixed(640, 1200), content = {
+            MaterialTheme { panel(editor, parser, 6, 7, onPlacementGuide = { guide = it }) }
+        }) { scene, render ->
+            scene.button("+ Add Runtime Object").click(); render()
+            scene.searchEnemies("fire snake"); render()
+            scene.button("Puromi").click(); render()
+            val placed = editor.workingEnemies.single()
+            assertEquals(native.copy(x = 104, y = 120), placed)
+            val imported = placed.copy(initParam = 0x5678, properties = 0xA980, extra1 = 0x44, extra3 = 0xA501)
+            editor.updateEnemy(placed, imported); render()
+            scene.button("✎").click(); render()
+            val firstGuide = guide as EnemyPathPreview
+            assertEquals(IntOffset(163, 144), firstGuide.points.first())
+            assertEquals(IntOffset(45, 144), firstGuide.points.last())
+            assertEquals(57, firstGuide.points.minOf { it.y })
+            assertFalse(scene.nodes().any { it.hasText("Check for Samus") || it.hasText("Flight speed") })
+            scene.button("Right to left").click(); render()
+            scene.button("Left to right").click(); render()
+            scene.setNumber("Arc radius", "80"); render()
+            scene.button("≈ 160 frames for head").click(); render()
+            scene.button("≈ 80 frames for head").click(); render()
+            scene.setNumber("Arc pause", "40"); render()
+            scene.button("Cancel").click(); render()
+            assertEquals(imported, editor.workingEnemies.single())
+            assertNull(guide)
+            scene.button("✎").click(); render()
+            scene.setNumber("Arc radius", "256"); render()
+            assertTrue(scene.button("Save").config.contains(SemanticsProperties.Disabled))
+            scene.setNumber("Arc radius", "80"); render()
+            scene.setNumber("Arc pause", "0"); render()
+            assertTrue(scene.button("Save").config.contains(SemanticsProperties.Disabled))
+            scene.setNumber("Arc pause", "40"); render()
+            scene.button("Right to left").click(); render()
+            scene.button("Left to right").click(); render()
+            scene.button("≈ 160 frames for head").click(); render()
+            scene.button("≈ 80 frames for head").click(); render()
+            scene.setNumber("Center X", "108"); render()
+            scene.setNumber("Base Y", "112"); render()
+            val moved = guide as EnemyPathPreview
+            assertEquals(IntOffset(35, 142), moved.points.first())
+            assertEquals(IntOffset(181, 142), moved.points.last())
+            scene.button("Save").click(); render()
+            val saved = imported.copy(x = 108, y = 112, extra2 = 0x5020, extra3 = 0x2700)
+            assertEquals(saved, editor.workingEnemies.single())
+            assertNull(guide)
+            assertTrue(editor.undo()); assertEquals(imported, editor.workingEnemies.single())
+            assertTrue(editor.redo()); assertEquals(saved, editor.workingEnemies.single())
+        }
+    }
+
+    @Test
+    fun `Puromi custom direction and speed stay intact until a supported value is explicitly selected`() = runBlocking<Unit> {
+        val parser = TestRomHelper.requireRomParser()
+        val editor = fixture().apply {
+            addEnemy(PuromiArc.SPECIES, 104, 120)
+            workingEnemies.single().let { updateEnemy(it, it.copy(extra2 = 0x40FF, extra3 = 0xA57F)) }
+        }
+        val imported = editor.workingEnemies.single()
+        var guide: EnemyPlacementGuide? = null
+        withHeadlessComposeScene(Constraints.fixed(640, 1200), content = {
+            MaterialTheme { panel(editor, parser, 6, 7, onPlacementGuide = { guide = it }) }
+        }) { scene, render ->
+            scene.button("✎").click(); render()
+            assertNull(guide)
+            scene.button("Save").click(); render()
+            assertEquals(imported, editor.workingEnemies.single())
+            scene.button("✎").click(); render()
+            scene.button("Custom · $007F").click(); render()
+            scene.button("Right to left").click(); render()
+            assertNull(guide)
+            scene.button("Custom · $00FF").click(); render()
+            scene.button("Stationary").click(); render()
+            assertNull(guide)
+            scene.setNumber("Arc pause", "256"); render()
+            scene.button("Save").click(); render()
+            val saved = imported.copy(extra2 = 0x4000, extra3 = 0xFF01)
+            assertEquals(saved, editor.workingEnemies.single())
+            assertTrue(editor.undo()); assertEquals(imported, editor.workingEnemies.single())
+        }
+    }
+
+    @Test
+    fun `Puromi guide follows loaded native angles and sine rounding and displayed heads remain selectable`() {
+        val parser = TestRomHelper.requireRomParser()
+        val entry = newEnemyPlacement(PuromiArc.SPECIES, 104, 120, 256)
+        assertEquals(IntOffset(59, 24), PuromiArc.offset(entry, parser))
+        assertEquals("≈ 160 frames for head", PuromiArc.speedLabel(entry, parser, 16))
+        assertEquals("Stationary", PuromiArc.speedLabel(entry, parser, 0))
+        assertNull(PuromiArc.preview(entry.copy(extra2 = 0x0010), parser))
+        assertNull(PuromiArc.preview(entry.copy(extra2 = 0x4000), parser))
+        assertNull(PuromiArc.preview(entry.copy(extra3 = 0x2002), parser))
+        val bytes = parser.getRomData().copyOf()
+        bytes[parser.snesToPc(0xA0B143) + 0x30] = 0x80.toByte()
+        assertEquals(IntOffset(32, 24), PuromiArc.offset(entry, RomParser(bytes)))
+        bytes[parser.snesToPc(0xA695FA)] = 0
+        bytes[parser.snesToPc(0xA695FB)] = 1
+        assertEquals(IntOffset(63, 0), PuromiArc.offset(entry, RomParser(bytes)))
+        bytes[parser.snesToPc(0xA69500)] = 0
+        assertNull(PuromiArc.preview(entry, RomParser(bytes)))
+        assertNull(PuromiArc.offset(entry, RomParser(bytes)))
+        val room = assertNotNull(parser.readRoomHeader(0xB457))
+        val editor = EditorState().apply { testMode = true; loadRoom(room.roomId, parser, room) }
+        val native = editor.workingEnemies.first()
+        assertEquals(native, editor.enemyPlacementsNear(native.x + 59, native.y + 24).single().enemy)
+        assertEquals(native, editor.enemyPlacementsNear(native.x, native.y).single().enemy)
+    }
+
+    @Test
     fun `Kzan picker matches Spiky Death and stages distance speed and top pause with both pieces and history`() = runBlocking<Unit> {
         val parser = TestRomHelper.requireRomParser()
         val native = parser.parseRoomStatesWithData(0xCB8B).map { parser.parseEnemyPopulation(it.enemySetPtr) }
@@ -3454,6 +3799,9 @@ class TileMetadataNumberInputTest {
         assertTrue(described(label).config[SemanticsActions.SetText].action!!.invoke(AnnotatedString(value)))
     }
     private fun ComposeScene.button(label: String) = nodes().first {
+        it.config.contains(SemanticsActions.OnClick) && walk(it).any { child -> child.hasText(label) }
+    }
+    private fun ComposeScene.menuItem(label: String) = walk(roots.last().semanticsOwner.unmergedRootSemanticsNode).first {
         it.config.contains(SemanticsActions.OnClick) && walk(it).any { child -> child.hasText(label) }
     }
     private fun SemanticsNode.click() { assertTrue(config[SemanticsActions.OnClick].action!!.invoke()) }

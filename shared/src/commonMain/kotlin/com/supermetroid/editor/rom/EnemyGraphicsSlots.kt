@@ -56,5 +56,12 @@ fun RomParser.inheritedEnemyGraphicsSpecies(population: List<RomParser.EnemyEntr
     val kzanBottoms = population.indices.filter { population[it].id == 0xE03F }
     if (kzanBottoms.isNotEmpty() && nativeInit(0xDFFF, 0x8B2F, 0xA6) && nativeInit(0xE03F, 0x8B85, 0xA6) &&
         kzanBottoms.all { it > 0 && population[it - 1].id == 0xDFFF }) inherited += 0xE03F
+    // The mother copies graphics and parent indices to exactly the next four slots ($A2:8DD8).
+    val turtleBabies = population.indices.filter { population[it].id == 0xCF7F }
+    if (turtleBabies.isNotEmpty() && nativeInit(0xCF3F, 0x8D6C, 0xA2) && nativeInit(0xCF7F, 0x8D9D, 0xA2)) {
+        val linked = population.indices.filter { i -> population[i].id == 0xCF3F && i + 4 < population.size &&
+            (1..4).all { population[i + it].id == 0xCF7F } }.flatMap { i -> (1..4).map { i + it } }.toSet()
+        if (turtleBabies.all { it in linked }) inherited += 0xCF7F
+    }
     return inherited
 }
