@@ -12,6 +12,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
 import com.supermetroid.editor.data.RoomInfo
@@ -19,6 +20,7 @@ import com.supermetroid.editor.rom.TestRomHelper
 import com.supermetroid.editor.rom.readEditableLibraryBackground
 import kotlinx.coroutines.runBlocking
 import java.awt.Canvas
+import java.awt.event.InputEvent
 import java.awt.event.MouseEvent
 import java.awt.event.KeyEvent as AwtKeyEvent
 import kotlin.test.Test
@@ -29,6 +31,46 @@ import kotlin.test.assertTrue
 
 @OptIn(ExperimentalComposeUiApi::class)
 class MapCanvasToolShortcutTest {
+    @Test
+    fun `typing hex in tile properties keeps focus and does not activate canvas tools`() = runBlocking<Unit> {
+        val parser = TestRomHelper.requireRomParser()
+        val editor = EditorState().apply { testMode = true }
+        val room = RoomInfo("0x92B3", "gauntletEntrance", "Gauntlet Entrance")
+        withHeadlessComposeScene(Constraints.fixed(1000, 720), content = {
+            MaterialTheme { MapCanvas(room, parser, editorState = editor) }
+        }) { scene, render ->
+            val canvas = awaitComposeValue(render, "Expected room canvas") { scene.described(room.name) }
+            editor.setCurrentLayoutEditScope(LayoutEditScope.ALL_SHARING_STATES)
+            val at = canvas.boundsInRoot.topLeft + Offset(24f, 24f)
+            scene.rightClick(at); render()
+            fun field() = requireNotNull(scene.described("BTS"))
+            val tool = editor.activeTool
+            selectComposeText(TextRange(0), render, ::field)
+            scene.sendPointerEvent(PointerEventType.Move, at + Offset(10f, 10f))
+            render()
+            assertTrue(field().config[SemanticsProperties.Focused])
+            val command = if (System.getProperty("os.name").contains("Mac", true)) InputEvent.META_DOWN_MASK else InputEvent.CTRL_DOWN_MASK
+            scene.pressKey(AwtKeyEvent.VK_A, command)
+            render()
+            for (char in "FE") {
+                val code = AwtKeyEvent.getExtendedKeyCodeForChar(char.code)
+                scene.pressKey(code)
+                scene.sendKeyEvent(KeyEvent(AwtKeyEvent(Canvas(), AwtKeyEvent.KEY_TYPED, 0L, 0, AwtKeyEvent.VK_UNDEFINED, char)))
+                scene.sendKeyEvent(KeyEvent(AwtKeyEvent(Canvas(), AwtKeyEvent.KEY_RELEASED, 0L, 0, code, char)))
+                render()
+                assertEquals(tool, editor.activeTool)
+                assertTrue(field().config[SemanticsProperties.Focused])
+            }
+            assertEquals("\$FE", field().config[SemanticsProperties.EditableText].text)
+            scene.pressKey(AwtKeyEvent.VK_ENTER)
+            render()
+            assertEquals("\$FE", field().config[SemanticsProperties.EditableText].text)
+            scene.rightClick(at); render()
+            assertTrue(scene.pressKey(AwtKeyEvent.VK_F))
+            assertEquals(EditorTool.FILL, editor.activeTool)
+        }
+    }
+
     @Test
     fun `E selects Erase after selecting a region and switching tools without editing tiles`() = runBlocking<Unit> {
         val parser = TestRomHelper.requireRomParser()
@@ -163,16 +205,11 @@ class MapCanvasToolShortcutTest {
             MaterialTheme { MapCanvas(room, parser, editorState = editor) }
         }) { scene, render ->
             val canvas = awaitComposeValue(render, "Expected room canvas") { scene.described(room.name) }
-            fun open(at: Offset) {
-                scene.sendPointerEvent(PointerEventType.Press, at, button = PointerButton.Secondary,
-                    nativeEvent = MouseEvent(Canvas(), MouseEvent.MOUSE_PRESSED, 0L, 0, 0, 0, 1, false, MouseEvent.BUTTON3))
-                scene.sendPointerEvent(PointerEventType.Release, at, button = PointerButton.Secondary)
-            }
             fun header() = scene.nodes().first { node ->
                 node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == "⠿" }
             }.boundsInRoot.center
             val at = canvas.boundsInRoot.topLeft + Offset(24f, 24f)
-            open(at); render()
+            scene.rightClick(at); render()
             val original = header()
             assertTrue(original.x > 450)
             val to = original + Offset(-170f, 110f)
@@ -183,9 +220,15 @@ class MapCanvasToolShortcutTest {
             scene.sendPointerEvent(PointerEventType.Release, to, button = PointerButton.Primary); render()
             assertTrue(header().x < original.x - 140 && header().y > original.y + 80)
             assertTrue(editor.undoStack.isEmpty())
-            open(at + Offset(16f, 0f)); render()
+            scene.rightClick(at + Offset(16f, 0f)); render()
             assertEquals(original, header())
         }
+    }
+
+    private fun ComposeScene.rightClick(at: Offset) {
+        sendPointerEvent(PointerEventType.Press, at, button = PointerButton.Secondary,
+            nativeEvent = MouseEvent(Canvas(), MouseEvent.MOUSE_PRESSED, 0L, 0, 0, 0, 1, false, MouseEvent.BUTTON3))
+        sendPointerEvent(PointerEventType.Release, at, button = PointerButton.Secondary)
     }
 
     private fun ComposeScene.nodes(): Sequence<SemanticsNode> {
@@ -198,6 +241,6 @@ class MapCanvasToolShortcutTest {
     }
     private fun ComposeScene.toolButton(label: String) = generateSequence(requireNotNull(described(label))) { it.parent }
         .first { it.config.contains(SemanticsActions.OnClick) && it.config.contains(SemanticsProperties.Selected) }
-    private fun ComposeScene.pressKey(code: Int) = sendKeyEvent(KeyEvent(
-        AwtKeyEvent(Canvas(), AwtKeyEvent.KEY_PRESSED, 0L, 0, code, AwtKeyEvent.CHAR_UNDEFINED)))
+    private fun ComposeScene.pressKey(code: Int, modifiers: Int = 0) = sendKeyEvent(KeyEvent(
+        AwtKeyEvent(Canvas(), AwtKeyEvent.KEY_PRESSED, 0L, modifiers, code, AwtKeyEvent.CHAR_UNDEFINED)))
 }

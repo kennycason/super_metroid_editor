@@ -12,6 +12,7 @@ import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.unit.Constraints
 import com.supermetroid.editor.data.ProjectRoomStateCondition
 import com.supermetroid.editor.data.ProjectRoomStateConditionKind.BEAM_COLLECTED
@@ -30,6 +31,101 @@ import kotlin.test.assertTrue
 
 @OptIn(ExperimentalComposeUiApi::class)
 class RoomStateNumberInputTest {
+    @Test
+    fun `HEX and BIN prefixes are automatic while replacing digits and pasting literals`() = runBlocking<Unit> {
+        val changes = mutableListOf<Int>()
+        withHeadlessComposeScene(Constraints.fixed(320, 120), content = {
+            MaterialTheme {
+                var value by remember { mutableStateOf(11) }
+                EditableNumberField("Byte", value, 0..255) {
+                    value = it
+                    changes += it
+                }
+            }
+        }) { scene, render ->
+            scene.clickRadix("Byte HEX"); render()
+            assertEquals("\$0B", scene.numberText("Byte"))
+            assertTrue(changes.isEmpty())
+            selectComposeText(TextRange(0), render) { scene.described("Byte") }
+            suspend fun insert(digits: String) {
+                assertTrue(scene.described("Byte").config[SemanticsActions.InsertTextAtCursor].action!!.invoke(AnnotatedString(digits)))
+                render()
+            }
+            scene.setNumber("Byte", ""); render()
+            assertEquals("$", scene.numberText("Byte"))
+            scene.clickRadix("Byte BIN"); render()
+            assertEquals("%", scene.numberText("Byte"))
+            scene.clickRadix("Byte HEX"); render()
+            assertEquals("$", scene.numberText("Byte"))
+            insert("F")
+            assertEquals("\$F", scene.numberText("Byte"))
+            insert("F")
+            assertEquals("\$FF", scene.numberText("Byte"))
+            assertEquals(listOf(15, 255), changes)
+
+            scene.clickRadix("Byte BIN"); render()
+            assertEquals("%11111111", scene.numberText("Byte"))
+            scene.setNumber("Byte", ""); render()
+            assertEquals("%", scene.numberText("Byte"))
+            insert("1")
+            insert("0")
+            assertEquals("%10", scene.numberText("Byte"))
+            insert("2")
+            assertTrue(scene.hasText("Enter a number from %0 to %11111111."))
+            assertEquals(listOf(15, 255, 1, 2), changes)
+            for (literal in listOf("%101", "0b101", "\$05", "0x05")) {
+                scene.setNumber("Byte", literal); render()
+                assertEquals(literal, scene.numberText("Byte"))
+            }
+            scene.clickRadix("Byte DEC"); render()
+            assertEquals("5", scene.numberText("Byte"))
+            assertEquals(listOf(15, 255, 1, 2, 5), changes)
+        }
+    }
+
+    @Test
+    fun `padded hex words keep their B digit and pasted binary literals still override HEX`() = runBlocking<Unit> {
+        val changes = mutableListOf<Int>()
+        withHeadlessComposeScene(Constraints.fixed(500, 120), content = {
+            MaterialTheme { EditableHexRow("Word", 0x0B10, byteCount = 2) { changes += it } }
+        }) { scene, render ->
+            scene.button("\$0B10").click(); render()
+            scene.clickRadix("Word DEC"); render()
+            assertEquals(0x0B10.toString(), scene.numberText("Word"))
+            scene.clickRadix("Word HEX"); render()
+            fun field() = scene.described("Word")
+            assertTrue(field().config[SemanticsActions.SetSelection].action!!.invoke(3, 4, true)); render()
+            assertTrue(field().config[SemanticsActions.InsertTextAtCursor].action!!.invoke(AnnotatedString("1"))); render()
+            assertEquals("\$0B11", scene.numberText("Word"))
+            assertTrue(field().config[SemanticsActions.SetSelection].action!!.invoke(0, 4, true)); render()
+            assertTrue(field().config[SemanticsActions.InsertTextAtCursor].action!!.invoke(AnnotatedString("0B1010"))); render()
+            assertEquals("0B1010", scene.numberText("Word"))
+            assertTrue(changes.isEmpty())
+            scene.button("OK").click(); render()
+            assertEquals(listOf(10), changes)
+        }
+    }
+
+    @Test
+    fun `signed digits keep the sign before the automatic prefix until OK`() = runBlocking<Unit> {
+        val changes = mutableListOf<Int>()
+        withHeadlessComposeScene(Constraints.fixed(500, 120), content = {
+            MaterialTheme { EditableIntRow("Offset", 0, -128, 127) { changes += it } }
+        }) { scene, render ->
+            scene.clickRadix("Offset HEX"); render()
+            scene.button("\$00").click(); render()
+            scene.setNumber("Offset", "-1f"); render()
+            assertEquals("-\$1f", scene.numberText("Offset"))
+            scene.clickRadix("Offset BIN"); render()
+            assertEquals("-%11111", scene.numberText("Offset"))
+            scene.setNumber("Offset", "-10"); render()
+            assertEquals("-%10", scene.numberText("Offset"))
+            assertTrue(changes.isEmpty())
+            scene.button("OK").click(); render()
+            assertEquals(listOf(-2), changes)
+        }
+    }
+
     @Test
     fun `shared property row converts an edited draft without committing it`() = runBlocking {
         val changes = mutableListOf<Int>()

@@ -46,7 +46,12 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.OffsetMapping
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.input.TransformedText
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
@@ -105,26 +110,30 @@ internal enum class NumberRadix(val base: Int, val prefix: String) {
     BIN(2, "%"),
 }
 
+private fun String.signLength() = if (startsWith('-') || startsWith('+')) 1 else 0
+
+private fun explicitNumberPrefix(digits: String): Pair<NumberRadix, Int>? = when {
+    digits.startsWith('$') -> NumberRadix.HEX to 1
+    digits.startsWith("0x", ignoreCase = true) -> NumberRadix.HEX to 2
+    digits.startsWith('%') -> NumberRadix.BIN to 1
+    digits.startsWith("0b", ignoreCase = true) -> NumberRadix.BIN to 2
+    else -> null
+}
+
 internal fun parseFlexibleInt(text: String, radix: NumberRadix = NumberRadix.DEC): Int? {
     val input = text.trim()
-    val sign = input.take(1).takeIf { it == "-" || it == "+" }.orEmpty()
+    val sign = input.take(input.signLength())
     val digits = input.drop(sign.length)
-    val (inputRadix, prefixLength) = when {
-        digits.startsWith('$') -> NumberRadix.HEX to 1
-        digits.startsWith("0x", ignoreCase = true) -> NumberRadix.HEX to 2
-        digits.startsWith('%') -> NumberRadix.BIN to 1
-        digits.startsWith("0b", ignoreCase = true) -> NumberRadix.BIN to 2
-        else -> radix to 0
-    }
+    val (inputRadix, prefixLength) = explicitNumberPrefix(digits) ?: (radix to 0)
     return (sign + digits.drop(prefixLength)).toIntOrNull(inputRadix.base)
 }
 
 internal fun parseNumberInput(text: String, radix: NumberRadix, decimalPlaces: Int = 0): Int? {
     val input = text.trim()
-    val unsigned = input.removePrefix("-").removePrefix("+")
-    if (decimalPlaces == 0 || radix != NumberRadix.DEC ||
-        unsigned.startsWith('$') || unsigned.startsWith('%') || unsigned.startsWith("0x", true) || unsigned.startsWith("0b", true)
-    ) return parseFlexibleInt(input, radix)
+    val unsigned = input.drop(input.signLength())
+    if (decimalPlaces == 0 || radix != NumberRadix.DEC || explicitNumberPrefix(unsigned) != null) {
+        return parseFlexibleInt(input, radix)
+    }
     if (!input.matches(Regex("[+-]?(?:[0-9]+|[0-9]*\\.[0-9]{1,$decimalPlaces})"))) return null
     val parts = unsigned.split('.')
     val scale = (1..decimalPlaces).fold(1L) { n, _ -> n * 10 }
@@ -146,6 +155,29 @@ private fun formatNumber(value: Int, radix: NumberRadix, hexDigits: Int, decimal
     val magnitude = kotlin.math.abs(value.toLong()).toString(radix.base)
     val digits = if (radix == NumberRadix.HEX) magnitude.uppercase().padStart(hexDigits, '0') else magnitude
     return "$sign${radix.prefix}$digits"
+}
+
+/** Keep the marker in the literal used for parsing, but outside the editable digits. */
+private class NumberPrefixTransformation(private val prefix: String) : VisualTransformation {
+    override fun filter(text: AnnotatedString): TransformedText {
+        val sign = text.text.signLength()
+        val shown = text.text.replaceRange(sign, sign, prefix)
+        return TransformedText(AnnotatedString(shown), object : OffsetMapping {
+            override fun originalToTransformed(offset: Int) = if (offset < sign) offset else offset + 1
+            override fun transformedToOriginal(offset: Int) = if (offset <= sign) offset else offset - 1
+        })
+    }
+}
+
+private fun NumberRadix.editLiteral(input: String, keepHexDigits: Boolean, signed: Boolean): String {
+    if (this == NumberRadix.DEC || input != input.trim() || (!signed && input.startsWith('-'))) return input
+    val sign = input.signLength()
+    val digits = input.drop(sign)
+    // 0B is a valid hex byte. Only interpret a complete binary literal as a base override.
+    val hexDigits = this == NumberRadix.HEX && digits.startsWith("0b", ignoreCase = true) &&
+        (keepHexDigits || digits.length == 2 || digits.drop(2).any { it != '0' && it != '1' })
+    if (!hexDigits && explicitNumberPrefix(digits) != null) return input
+    return input.replaceRange(sign, sign, prefix)
 }
 
 private data class NumberDraft(val text: String, val modelValue: Int, val radix: NumberRadix)
@@ -223,10 +255,12 @@ internal fun EditableNumberRow(
 
     val changeRadix: (NumberRadix) -> Unit = { selected ->
         if (radix != selected) {
-            radix = selected
             if (activeDraft != null && parsed != null) {
                 draft = NumberDraft(format(parsed, selected), value, selected)
+            } else if (activeDraft?.text == radix.prefix) {
+                draft = NumberDraft(selected.prefix, value, selected)
             }
+            radix = selected
         }
     }
     Column(modifier.fillMaxWidth().padding(vertical = 1.dp)) {
@@ -240,11 +274,25 @@ internal fun EditableNumberRow(
             if (live || editing) {
                 if (!live) LaunchedEffect(Unit) { focus.requestFocus() }
                 val textColor = if (invalid) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
+                val sign = text.signLength()
+                val showPrefix = radix != NumberRadix.DEC && displayOverride == null && text.startsWith(radix.prefix, sign)
+                val digits = if (showPrefix) text.removeRange(sign, sign + 1) else text
+                var fieldState by remember(label, radix) { mutableStateOf(TextFieldValue()) }
+                val fieldValue = fieldState.copy(text = digits)
                 BasicTextField(
-                    value = text,
-                    onValueChange = { newText ->
-                        val number = parseNumberInput(newText, radix, decimalPlaces)?.takeIf { it in range }
-                        draft = NumberDraft(newText, if (live && number != null) number else value, radix)
+                    value = fieldValue,
+                    visualTransformation = if (showPrefix) remember(radix) { NumberPrefixTransformation(radix.prefix) }
+                        else VisualTransformation.None,
+                    onValueChange = { next ->
+                        fieldState = next
+                        if (next.text == digits) return@BasicTextField
+                        // Editing the last digit of $0B10 keeps the B. Replacing the entire
+                        // value with 0B11 instead pastes an explicitly binary literal.
+                        val keepHexDigits = showPrefix && fieldValue.selection.min >= sign + 2 &&
+                            digits.startsWith("0b", sign, ignoreCase = true)
+                        val literal = radix.editLiteral(next.text, keepHexDigits, signed = range.first < 0)
+                        val number = parseNumberInput(literal, radix, decimalPlaces)?.takeIf { it in range }
+                        draft = NumberDraft(literal, if (live && number != null) number else value, radix)
                         if (live && number != null && (number != value || valueMixed)) onValueChange(number)
                     },
                     enabled = enabled,

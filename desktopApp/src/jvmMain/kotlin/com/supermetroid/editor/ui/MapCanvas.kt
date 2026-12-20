@@ -7,6 +7,7 @@ import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -80,6 +81,7 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
@@ -532,6 +534,7 @@ internal fun MapCanvas(
         ?.takeIf { context -> context.roomId == selectedRoomId }
 
     val mapFocusReq = remember { FocusRequester() }
+    var tilePanelHasFocus by remember { mutableStateOf(false) }
     val libraryPicker = remember(libraryBrush, editorState, mapFocusReq) {
         if (libraryBrush != null && editorState != null) {
             LibraryBackgroundPicker(libraryBrush) {
@@ -607,7 +610,9 @@ internal fun MapCanvas(
             .focusRequester(mapFocusReq)
             .focusable()
             .onPreviewKeyEvent { keyEvent ->
-                if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                // The floating inspector is a child of the canvas. Its fields need F, E, minus,
+                // Backspace and clipboard shortcuts before the map can act on them.
+                if (tilePanelHasFocus || keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 when (keyEvent.key) {
                     Key.Equals -> {
                         zoomState.value = (zoomLevel * EditorColors.ZOOM_FACTOR).coerceIn(ROOM_MIN_ZOOM, ROOM_MAX_ZOOM)
@@ -1738,7 +1743,7 @@ internal fun MapCanvas(
                                         }
                                     }
                                     .onPointerEvent(PointerEventType.Move) { event ->
-                                        mapFocusReq.requestFocus()
+                                        if (!tilePanelHasFocus) mapFocusReq.requestFocus()
                                         if (event.changes.first().isConsumed || event.isCanvasPanning()) return@onPointerEvent
                                         val pos = event.changes.first().position
                                         if (editorState != null && !librarySelected) {
@@ -1759,7 +1764,7 @@ internal fun MapCanvas(
                                         }
                                     }
                                     .onPointerEvent(PointerEventType.Enter) { event ->
-                                        mapFocusReq.requestFocus()
+                                        if (!tilePanelHasFocus) mapFocusReq.requestFocus()
                                         if (editorState != null && !librarySelected) {
                                             val pos = event.changes.firstOrNull()?.position ?: return@onPointerEvent
                                             val (bx, by) = pointerToBlock(pos.x, pos.y)
@@ -2510,6 +2515,8 @@ internal fun MapCanvas(
                                             (y + delta.y).coerceIn(0f, maxY))
                                     },
                                     modifier = Modifier
+                                        .onFocusChanged { tilePanelHasFocus = it.hasFocus }
+                                        .focusGroup()
                                         .align(if (propsPanelOnLeft) Alignment.TopStart else Alignment.TopEnd)
                                         .offset { IntOffset((panelX - baseX).roundToInt(), panelY.roundToInt()) }
                                         .heightIn(max = ((canvasViewH - panelY) / density).dp)
