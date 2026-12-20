@@ -135,6 +135,10 @@ the state's Graphics macro.
 | Atomic `$E9FF` | Chase speed, spin animation | The powered Basement placement chases at 0.5 px/frame on each axis. The four spin animations share the same pursuit behavior. |
 | Zoa `$DA7F` | Launch range preview, check for Samus off-screen, respawn after defeat | The Butterfly Room Zoas start hidden, activate within 128 px horizontally, rise to Samus's height and fly toward the side she occupied at launch. |
 | Geruta `$D2FF` | Paired body and flames, swoop range preview, check for Samus off-screen | Cathedral uses two consecutive records per Geruta. It can swoop within 192 px horizontally, then climbs back to the ceiling. |
+| Holtz `$D33F` | Paired body and flames, swoop range preview, check for Samus off-screen | Acid Statue Room uses consecutive body/flame records. It can swoop within 112 px horizontally and aims toward Samus at launch. |
+| Squeept `$D2BF` | Paired body and flames, launch Y, highest-jump preview | Rising Tide uses a launch point at Y 240. Native random jumps rise 59–151 px, then return to the launch point after falling. |
+| Alcoon `$E9BF` | Hiding Y, place under nearby floor, landing and emergence-area preview, camera activity | Crateria Power Bomb Room starts with buried Alcoons. They emerge when Samus is within 80 px horizontally and 32 px of their predicted landing height. |
+| Lavaman (Magdollite) `$E83F` | Linked head, pillar and hand, head Y, attack range and preview, arm speed, camera activity | Magdollite Tunnel uses a 96 px attack range and 3.625 px/frame arm speed. All three records occupy the same authored position. |
 | Metroid `$DD7F` | Check for Samus off-screen, freeze threshold | Tourian's placements start near the camera with a 5-point ice-damage threshold for their first freeze. They pursue Samus and latch on to drain energy. |
 | Mochtroid `$D8FF` | Check for Samus off-screen | The Maridia placements start pursuing near the camera and drain energy on contact. Solid tiles block their flight. |
 | Work Robot `$E8FF` | Inactive pose and preview | The powered Basement uses Neutral. The robot wakes when bit 0 of its area's boss byte is set, which represents Phantoon in Wrecked Ship. |
@@ -148,6 +152,7 @@ the state's Graphics macro.
 | Kihunter green `$EABF`, gold `$EB3F`, red `$EBBF` | Paired body and wings, starting form, swoop activation preview | Crateria Kihunter Room and Red Kihunter Shaft use winged enemies. Attic includes both forms. New placements start winged. |
 | Fireflea `$D6BF` | Circle or vertical flight, direction, travel radius, pace, starting point, path preview | Green Brinstar Firefleas uses a clockwise 24 px orbit at 256 frames per orbit. Other native placements move vertically. |
 | Koma (face block) `$EA7F` | Trigger range, activation side, activation area preview | Morph Ball Room uses a 64 px range with left- and right-activated faces. Other rooms use range zero for decorative faces. |
+| Mellow `$D0FF`, Mella `$D13F`, Menu / Memu `$D17F` | Swoop range preview, check for Samus off-screen | Circle in alternating directions, swoop when Samus is fewer than 112 px away horizontally, then retreat. Flight passes through solid tiles. |
 | Walking Space Pirates (Mk.III, `$F653`–`$F793`) | Initial travel, patrol radius, reaction to nearby shots | Patrol on level ground and aim at Samus when she is within 16 pixels of their height. |
 | Wall Space Pirates (`$F353`, `$F413`, `$F453`, `$F493`) | Starting wall, wall spacing, jump pace | Climb the selected wall. When Samus comes within 32 pixels of their height, they fire and jump toward the opposite wall. |
 | Fune `$E6FF`, Namihe `$E73F` | Mount, attack style, shot pause or vertical range, fireball speed | Fire away from the selected wall. Fune defaults to an 80-frame pause between attack animations. Namihe starts its attack when Samus is fewer than 128 pixels above or below it. |
@@ -435,6 +440,95 @@ Morph Ball has been collected. Equal X belongs to the right side. The face turns
 and keeps that pose for the visit. The side control edits only parameter 2 bit 0;
 imported signed/custom ranges remain available in Advanced without being normalized.
 
+Choose **Lavaman (Magdollite)** once to place its head, growing pillar and throwing
+hand as one editable placement. **Head Y** sets the resting head position, normally
+at a liquid surface with open space above. **Attack range** is the horizontal
+distance from the head: Samus must be strictly inside it, at any height, and the
+hand must be ready to attack again. Zero disables attacks. The shaded band shows
+this proximity check, not the lava projectile's reach. The head faces Samus,
+submerges, grows its arm toward her height (up to its native height limit), throws
+three lava projectiles and retracts before resurfacing.
+
+**Arm speed** reads the loaded ROM's linear speed table at `$A8:8187`. It changes
+the high byte of parameter 2 while **Attack range** changes only the low byte.
+New placements match Magdollite Tunnel: `$3A60`, or 3.625 px/frame and a 96 px
+range. The speed menu offers moving presets; an imported stationary speed warns
+that the arm cannot rise toward Samus above it. The native pillar reads its growth
+and retraction velocities from the head, so its own parameter 2 remains zero. **Check for Samus**
+updates the off-screen flag on all three records. Add, move, Save, delete and undo
+operate on the triple together and reserve three population slots. Only exact
+consecutive companion records are grouped; custom, interrupted or incomplete
+records stay individually editable in Advanced, with their role named explicitly.
+Unrelated imported words are retained, and a grouped head cannot be saved as a
+pillar or hand by changing its role in Advanced.
+
+For **Alcoon**, **Hiding Y** sets its resting point inside the ground. Native
+initialization first simulates its upward jump without terrain collision, then
+falls with collision to determine its landing center. Its emergence check uses
+that landing Y, not its hiding Y. In vanilla, Samus must be strictly within 80 px
+horizontally and 32 px vertically of the landing center. Equal boundary distances
+keep it waiting. It jumps out, lands, walks and spits fireballs, then hides again
+once it reaches 112 px from its starting X. Movement and firing pace are set by
+the game; the population's initialization and parameter words are retained without
+presenting them as speed inputs.
+
+The inspector previews the landing and emergence area for a clear air shaft ending
+on ordinary flat solid blocks. Its arrow connects the hiding point to the landing
+center. The probe reads the active ROM's jump constants, hitbox radii and trigger
+values, and updates when the draft position or room terrain changes. Slopes,
+extension blocks, other collision types, insufficient headroom, unavailable layout
+data or unrecognized movement code omit the preview. These cases keep manual
+placement available. **Place under floor** offers a nearby position only when the
+entire hiding hitbox fits inside solid ground and the probe lands on that floor.
+It changes the draft only; Cancel, Save and undo behave like the other placement
+controls. New defaults match Crateria Power Bomb Room, with camera activity set
+to **Even off-screen**. Imported flags and parameter words stay intact when another
+field is edited.
+
+Choose **Holtz** once to place its body and flames together. Its shaded swoop band
+reads the loaded ROM at `$A2:C779`; exactly 112 px stays idle in vanilla, while an
+enemy inside the range can still wait for its native random decision. It aims
+horizontally toward Samus when it launches, reverses at walls, and climbs until
+it reaches a ceiling. Visible flames follow 12 px below the body. The native AI
+does not use the initialization word as a facing setting, so that old control is
+removed; imported initialization words are preserved. **Check for Samus** updates
+the off-screen flag on both records. New defaults match Acid Statue Room, including
+the flame record's initialization word 6.
+
+Choose **Squeept** once to place its body and flame record. **Launch Y** is the
+return point, normally at a liquid surface with clear room above. The game chooses
+one of four upward velocities on each jump; it has no per-placement speed or
+height field. The guide reads the active velocity table at `$A2:BE86` and matching
+gravity in all three movement phases. Vanilla rises are 150–151, 115–116, 92–93,
+or 59–60 px because the game retains its subpixel fraction between jumps. The
+arrow marks the highest possible rise. A changed movement shape hides the guide.
+Squeept ignores solid tiles while moving vertically. It resets when falling into
+the last 16 px of a 256 px room screen, then jumps again from its placed position.
+New defaults match Rising Tide, including the flame record's initialization word 2.
+
+Both pairs reserve consecutive slots and use one graphics transfer per species.
+Moving, deleting, saving and undoing includes both records. Grouping requires an
+exact recognized follower, so custom, missing or interrupted parts keep individual
+editors and their original words, as with Geruta. Advanced cannot change a grouped
+body into a flame without its own individual record.
+
+**Mellow**, **Mella** and **Menu** (also searchable as **Memu**) share the fly AI at
+`$A2:B06B`. New placements match Flyway, Ice Beam Gate and Pants Room respectively:
+instructions enabled, activity near the camera, and zero initialization/parameter words.
+Their native AI ignores those three placement words. Flight speed, the small alternating
+idle circles and retreat timing are set by the game, so the guided inspector exposes
+the activity flag and a read-only swoop range instead of a speed input.
+
+While circling, each fly can attack from any height when Samus is strictly inside
+the horizontal range. The shaded band starts at the placed X and moves with the fly
+in gameplay. Both circle directions have separate checks at `$A2:B159` and `$A2:B187`;
+the guide reads the loaded ROM and appears only when both recognized checks agree.
+Exactly 112 px stays idle in vanilla. After a swoop reaches Samus's height at launch,
+the fly reverses vertical travel to retreat. Both idle and attack movement ignore
+solid terrain. Advanced retains imported parameter words unchanged when another
+field is edited. The picker and room preview use the shared first animation record
+at `$A2:B013` with each species' own graphics and palette.
+
 To add another species, trace its exact bank-A0 header to the initialization and movement routines, then
 compare the decoded values against actual bank-A1 placements. Register its defaults and first visible animation
 records in `EnemyPlacementProfile.kt`. The picker, inspector, summary and room preview share that profile.
@@ -456,7 +550,6 @@ walls, etc.). The following species encode static facing in the population data:
 | Ripper ($D43F/$D47F) | Parameter 2 (extra3) | non-zero | Left | Right |
 | Waver ($D63F) | Parameter 1 (extra2) | bit 0 | Left | Right |
 | Skultera ($D6FF) | Parameter 1 (extra2) | high byte nonzero | Right | Left |
-| Holtz ($D33F) | Init parameter | non-zero | Right | Left |
 
 All 18 Space Pirate variants test bit 0 of parameter 1 at `$0FB4,x` (`Enemy.init0`).
 Wall initialization at `$B2:EF9F` chooses `$ED36` (left wall, facing right)

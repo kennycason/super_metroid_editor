@@ -56,7 +56,7 @@ internal fun EnemyPlacementEditor(
     var draft by remember(enemy) { mutableStateOf(enemy) }
     val individualGamet = enemy.id == EnemyFormation.GAMET.id && placement.formation == null
     val profile = enemyPlacementProfile(enemy.id).takeUnless {
-        individualGamet || placement.individualDragonPart || placement.individualGerutaPart || placement.individualHibashiPart || placement.individualKihunterPart
+        individualGamet || placement.individualDragonPart || placement.individualFlamePart || placement.individualHibashiPart || placement.individualKihunterPart || placement.individualLavamanPart
     }
     val roomWidth = editor.workingBlocksWide * 16
     val roomHeight = editor.workingBlocksTall * 16
@@ -66,7 +66,7 @@ internal fun EnemyPlacementEditor(
     var advanced by remember(enemy) { mutableStateOf(profile == null) }
     val invalid = remember(enemy) { mutableStateMapOf<Any, Unit>() }
     val font = LocalEditorTheme.current.fontSize.value
-    val preview = remember(profile, draft, parser, roomHeight) { profile?.placementGuide(draft, parser, roomHeight) }
+    val preview = remember(profile, draft, parser, roomHeight, editor.editVersion) { profile?.placementGuide(draft, parser, roomHeight, editor) }
     if (preview != null) {
         val publish by rememberUpdatedState(onPlacementGuide)
         DisposableEffect(preview) {
@@ -94,6 +94,9 @@ internal fun EnemyPlacementEditor(
                 placement.formation == EnemyFormation.DRAGON || profile?.movement == EnemyMovement.RIDEABLE_PLATFORM -> "Resting Y"
                 profile?.movement == EnemyMovement.BOULDER && BoulderMotion.of(draft) != BoulderMotion.ROLL -> "Bounce Y"
                 profile?.movement == EnemyMovement.HIBASHI -> "Base Y"
+                profile?.movement == EnemyMovement.SQUEEPT -> "Launch Y"
+                profile?.movement == EnemyMovement.ALCOON -> "Hiding Y"
+                profile?.movement == EnemyMovement.LAVAMAN -> "Head Y"
                 else -> "Y:"
             }
             EditableNumberRow(yLabel, draft.y, 0..65535,
@@ -108,9 +111,9 @@ internal fun EnemyPlacementEditor(
                 Text("Individual Dragon $role record. The body moves the next enemy slot as its wings. The picker places both together.",
                     fontSize = font.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            if (placement.individualGerutaPart) {
-                val role = if (EnemyFormation.GERUTA.validLeader(draft)) "body" else "flame"
-                Text("Individual Geruta $role record. Flames follow the preceding enemy slot. The picker places both together.",
+            if (placement.individualFlamePart) {
+                val role = if (draft.extra2 and 0x8000 == 0) "body" else "flame"
+                Text("Individual ${RomParser.enemyName(draft.id)} $role record. Flames follow the preceding enemy slot. The picker places both together.",
                     fontSize = font.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (placement.individualHibashiPart) {
@@ -122,9 +125,16 @@ internal fun EnemyPlacementEditor(
                 Text("Individual Kihunter record. Wings follow the preceding enemy. The picker places a matching body and wings together.",
                     fontSize = font.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+            if (placement.individualLavamanPart) {
+                Text("Individual Lavaman ${lavamanRole(draft.extra2)} record. Its head, pillar and hand require three consecutive slots. The picker places them together.",
+                    fontSize = font.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             if (profile != null) {
                 Text(profile.description, fontSize = font.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 EnemyMovementFields(profile, draft, parser) { draft = it }
+                if (profile.movement == EnemyMovement.ALCOON) {
+                    AlcoonFields(draft, parser, editor, preview as? EnemyTriggerArea) { draft = it }
+                }
                 if (preview is RinkaLaunchSites) {
                     val arena = editor.workingEnemies.firstOrNull()?.id == MotherBrainSpritemap.BODY_SPECIES_ID
                     RinkaFields(draft, enemy.extra2, preview, arena, roomWidth, roomHeight) { draft = it }
@@ -217,6 +227,19 @@ internal fun EnemyPlacementThumbnail(entry: EnemyEntry, name: String, blocked: B
 
 @Composable
 private fun EnemyMovementFields(profile: EnemyPlacementProfile, entry: EnemyEntry, parser: RomParser, update: (EnemyEntry) -> Unit) {
+    if (profile.movement == EnemyMovement.LAVAMAN) {
+        EditableNumberRow("Attack range", entry.extra3 and 0xFF, 0..255, suffix = "px", live = true, labelWidth = tilePropertiesLabelWidth()) {
+            update(entry.copy(extra3 = (entry.extra3 and 0xFF00) or it))
+        }
+        val activity = EnemyPlacementFlag.ACTIVITY
+        PlacementChoice(activity.label, activity.indexOf(entry), activity.choices) { update(activity.apply(entry, it)) }
+        Text("Place the resting head at the liquid surface with room above for the pillar. The shaded area shows its horizontal attack range, at any height. Zero disables attacks.",
+            fontSize = LocalEditorTheme.current.fontSize.value.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (entry.extra3 ushr 8 == 0) Text("A stationary arm cannot rise toward Samus above it. Choose a moving arm speed.",
+            fontSize = LocalEditorTheme.current.fontSize.value.detail, color = MaterialTheme.colorScheme.error)
+        if (!EnemyFormation.LAVAMAN.validLeader(entry)) Text("Set Parameter 1 to zero for the head. The pillar and hand have their own records.",
+            fontSize = LocalEditorTheme.current.fontSize.value.detail, color = MaterialTheme.colorScheme.error)
+    }
     if (profile.movement == EnemyMovement.FIREFLEA) {
         PlacementChoice("Movement", FirefleaFlight.movement(entry), FirefleaFlight.movements) { update(FirefleaFlight.withMovement(entry, it)) }
         val circular = FirefleaFlight.movement(entry) == 1
@@ -313,9 +336,17 @@ private fun EnemyMovementFields(profile: EnemyPlacementProfile, entry: EnemyEntr
             update(entry.copy(extra2 = it))
         }
     }
-    if (profile.movement == EnemyMovement.GERUTA && !EnemyFormation.GERUTA.validLeader(entry)) {
+    if (EnemyFormation.forSpecies(entry.id)?.let { it.isFlamePair && !it.validLeader(entry) } == true) {
         Text("Parameter 1 selects flames. Use a value below $8000 for the body.",
             fontSize = LocalEditorTheme.current.fontSize.value.detail, color = MaterialTheme.colorScheme.error)
+    }
+    if (profile.movement == EnemyMovement.SQUEEPT) {
+        val jumps = remember(parser) { SqueeptLeap.jumps(parser) }
+        Text(if (jumps != null) "Jump rise: ${jumps.minOf { it.minRise }}–${jumps.maxOf { it.maxRise }} px. The game chooses the height each time; the arrow shows the highest jump."
+            else "The game chooses the jump height each time.",
+            fontSize = LocalEditorTheme.current.fontSize.value.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("Place its launch point at the liquid surface with room above it. It resets after falling near the bottom of a room screen.",
+            fontSize = LocalEditorTheme.current.fontSize.value.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
     if (profile.movement == EnemyMovement.DRAGON) {
         if (!EnemyFormation.DRAGON.validLeader(entry)) {
@@ -417,6 +448,10 @@ private fun EnemyMovementFields(profile: EnemyPlacementProfile, entry: EnemyEntr
         }
     }
     if (profile.movement == EnemyMovement.WALL_SPITTER) WallSpitterFields(entry, parser, update)
+    if (profile.movement == EnemyMovement.FLY) {
+        Text("Speed and retreat timing are set by the game.",
+            fontSize = LocalEditorTheme.current.fontSize.value.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
     profile.movement.horizontalTrigger?.let { trigger ->
         for (flag in trigger.flags) {
             PlacementChoice(flag.label, flag.indexOf(entry), flag.choices) { update(flag.apply(entry, it)) }
@@ -426,6 +461,8 @@ private fun EnemyMovementFields(profile: EnemyPlacementProfile, entry: EnemyEntr
                 range == 0 -> "${trigger.title} disabled in this ROM."
                 trigger == HorizontalAttackTrigger.LUNGE -> "When choosing its next move, it lunges if Samus is less than $range px away horizontally."
                 trigger == HorizontalAttackTrigger.GERUTA_SWOOP -> "Can start a swoop when Samus is less than $range px away horizontally, at any height."
+                trigger == HorizontalAttackTrigger.HOLTZ_SWOOP -> "Can start a swoop when Samus is less than $range px away horizontally, at any height. It aims toward her when it launches."
+                trigger == HorizontalAttackTrigger.FLY_SWOOP -> "While circling, it can swoop when Samus is less than $range px away horizontally, at any height. The shaded area moves with it."
                 else -> "Samus triggers the ${trigger.title.lowercase()} from less than $range px to either side, at any height."
             }
             Text(hint, fontSize = LocalEditorTheme.current.fontSize.value.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -461,6 +498,34 @@ private fun EnemyMovementFields(profile: EnemyPlacementProfile, entry: EnemyEntr
         }
         val label = if (boyon) "Trigger range" else "Long hop range"
         EnemyTriggerRangeField(label, entry.extra3, profile.parameter2) { update(entry.copy(extra3 = it)) }
+    }
+}
+
+@Composable
+private fun AlcoonFields(entry: EnemyEntry, parser: RomParser, editor: EditorState, preview: EnemyTriggerArea?, update: (EnemyEntry) -> Unit) {
+    val font = LocalEditorTheme.current.fontSize.value
+    val activity = EnemyPlacementFlag.ACTIVITY
+    PlacementChoice(activity.label, activity.indexOf(entry), activity.choices) { update(activity.apply(entry, it)) }
+    val setup = AlcoonBurrow.setup(parser)
+    if (setup != null) {
+        Text(if (setup.horizontalRange == 0 || setup.verticalRange == 0) "Emergence is disabled in this ROM."
+            else "Emerges with Samus less than ${setup.horizontalRange} px away horizontally and ${setup.verticalRange} px above or below its landing height.",
+            fontSize = font.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("Returns to hide at ${setup.hideDistance} px from its starting X. Movement and firing pace are set by the game.",
+            fontSize = font.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    val landing = preview?.travel?.end ?: setup?.let { AlcoonBurrow.landing(editor, entry, it) }
+    Text(if (landing != null) "Flat landing preview: (${landing.x}, ${landing.y})." +
+        if (preview != null) " The shaded area shows where Samus can trigger emergence." else ""
+        else "No flat landing preview here. Check for a clear path above its hiding spot and a solid floor to land on.",
+        fontSize = font.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    if (AlcoonBurrow.buried(editor, entry, parser) == false) {
+        Text("Place the hiding spot inside solid ground.", fontSize = font.detail, color = MaterialTheme.colorScheme.error)
+        AlcoonBurrow.nearbyHidingSpot(editor, entry, parser)?.let { position ->
+            TextButton(onClick = { update(entry.copy(x = position.x, y = position.y)) }, contentPadding = PaddingValues(0.dp)) {
+                Text("Place under floor at (${position.x}, ${position.y})", fontSize = font.detail)
+            }
+        }
     }
 }
 

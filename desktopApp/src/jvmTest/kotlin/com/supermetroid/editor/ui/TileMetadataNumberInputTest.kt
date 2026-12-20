@@ -34,6 +34,366 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalComposeUiApi::class)
 class TileMetadataNumberInputTest {
     @Test
+    fun `Lavaman picker groups its native parts and stages packed range and speed edits with history`() = runBlocking<Unit> {
+        val parser = TestRomHelper.requireRomParser()
+        val native = parser.parseEnemyPopulation(assertNotNull(parser.readRoomHeader(0xAEB4)).enemySetPtr).take(3)
+        val editor = fixture()
+        var guide: EnemyPlacementGuide? = null
+        withHeadlessComposeScene(Constraints.fixed(640, 1100), content = {
+            MaterialTheme { panel(editor, parser, 6, 7, onPlacementGuide = { guide = it }) }
+        }) { scene, render ->
+            scene.button("+ Add Runtime Object").click(); render()
+            scene.searchEnemies("lavaman"); render()
+            scene.button(RomParser.enemyName(0xE83F)).click(); render()
+            val original = native.map { it.copy(x = 104, y = 120) }
+            assertEquals(original, editor.workingEnemies)
+            val imported = original.first().copy(initParam = 0x1234, extra1 = 0x80, extra3 = 0xF860)
+            editor.updateEnemy(original.first(), imported); render()
+            val before = listOf(imported) + original.drop(1)
+            assertEquals(1, scene.nodes().count { it.hasText("✎") })
+            scene.button("✎").click(); render()
+            assertEquals(EnemyTriggerArea(IntRect(9, 0, 200, 256)), guide)
+            assertTrue(scene.nodes().any { it.hasText("Custom · $00F8") })
+            scene.setNumber("Attack range", "48"); render()
+            scene.setNumber("Head Y", "112"); render()
+            scene.button("Cancel").click(); render()
+            assertEquals(before, editor.workingEnemies)
+            assertNull(guide)
+            scene.button("✎").click(); render()
+            scene.setNumber("Attack range", "256"); render()
+            assertTrue(scene.button("Save").config.contains(SemanticsProperties.Disabled))
+            scene.setNumber("Attack range", "0"); render()
+            assertNull(guide)
+            scene.setNumber("Attack range", "48"); render()
+            scene.setNumber("X:", "108"); render()
+            scene.setNumber("Head Y", "112"); render()
+            assertEquals(EnemyTriggerArea(IntRect(61, 0, 156, 256)), guide)
+            scene.button("Save").click(); render()
+            val moved = before.map { it.copy(x = 108, y = 112) }.toMutableList()
+            moved[0] = moved[0].copy(extra3 = 0xF830)
+            assertEquals(moved, editor.workingEnemies, "Range edits must preserve an imported speed byte")
+            scene.button("✎").click(); render()
+            scene.button("Custom · $00F8").click(); render()
+            scene.button("2 px/frame").click(); render()
+            scene.button("Even off-screen").click(); render()
+            scene.button("Near the camera").click(); render()
+            scene.button("Save").click(); render()
+            val changed = moved.map { it.copy(properties = it.properties and 0x0800.inv()) }.toMutableList()
+            changed[0] = changed[0].copy(extra3 = 0x2030)
+            assertEquals(changed, editor.workingEnemies, "Speed edits must preserve the range and all unrelated words")
+            assertTrue(editor.undo()); assertEquals(moved, editor.workingEnemies)
+            assertTrue(editor.redo()); assertEquals(changed, editor.workingEnemies); render()
+            scene.button("✎").click(); render()
+            scene.button("▸ Advanced").click(); render()
+            scene.setNumber("Parameter 1", "1"); render()
+            assertTrue(scene.button("Save").config.contains(SemanticsProperties.Disabled))
+            assertNull(guide)
+            scene.button("Cancel").click(); render()
+            scene.button("✕").click(); render()
+            assertTrue(editor.workingEnemies.isEmpty())
+            assertTrue(editor.undo()); assertEquals(changed, editor.workingEnemies)
+        }
+    }
+
+    @Test
+    fun `Lavaman reserves three slots and keeps customized or interrupted components independent`() = runBlocking<Unit> {
+        val parser = TestRomHelper.requireRomParser()
+        val editor = fixture().apply { repeat(30) { addEnemy(0xD47F, 8, 8) } }
+        val before = editor.workingEnemies.toList()
+        editor.addEnemy(0xE83F, 104, 120)
+        assertEquals(before, editor.workingEnemies)
+        editor.removeEnemy(editor.workingEnemies.last())
+        editor.addEnemy(0xE83F, 104, 120)
+        assertEquals(32, editor.workingEnemies.size)
+        val parts = editor.workingEnemies.takeLast(3)
+        assertEquals(EnemyFormation.LAVAMAN, enemyPlacementRows(parts).single().formation)
+        assertTrue(editor.undo()); assertEquals(before.dropLast(1), editor.workingEnemies)
+        assertTrue(editor.redo()); assertEquals(parts, editor.workingEnemies.takeLast(3))
+        for (records in listOf(parts.take(2), parts.reversed(), listOf(parts[0], before[0]) + parts.drop(1),
+            listOf(parts[0], parts[1].copy(extra3 = 0xCAFE), parts[2]))) {
+            assertTrue(enemyPlacementRows(records).all { it.formation == null })
+        }
+        val custom = fixture().apply {
+            parts.forEach { part ->
+                addEnemy(part.id, part.x, part.y, initParam = part.initParam, properties = part.properties)
+                updateEnemy(workingEnemies.last(), part.copy(extra3 = if (part.extra2 == 1) 0xCAFE else part.extra3))
+            }
+        }
+        withHeadlessComposeScene(Constraints.fixed(640, 1100), content = { MaterialTheme { panel(custom, parser, 6, 7) } }) { scene, render ->
+            assertEquals(3, scene.nodes().count { it.hasText("✎") })
+            scene.button("✎").click(); render()
+            assertFalse(scene.nodes().any { it.hasText("Attack range") })
+            scene.setNumber("X:", "108"); render()
+            scene.button("Save").click(); render()
+            assertEquals(parts[0].copy(x = 108), custom.workingEnemies[0])
+            assertEquals(parts[1].copy(extra3 = 0xCAFE), custom.workingEnemies[1])
+            assertEquals(parts[2], custom.workingEnemies[2])
+        }
+        val speed = PlacementSpeed.LAVAMAN
+        assertEquals("3.625 px/frame", speed.display(parser, 58, false))
+        val bytes = parser.getRomData().copyOf()
+        val address = parser.snesToPc(0xA88187) + 58 * 8
+        bytes[address] = 2; bytes[address + 2] = 0; bytes[address + 3] = 0
+        assertEquals("2 px/frame", speed.display(RomParser(bytes), 58, false))
+    }
+
+    @Test
+    fun `Alcoon pencil previews its landing and stages a buried position without changing imported words`() = runBlocking<Unit> {
+        val parser = TestRomHelper.requireRomParser()
+        val editor = fixture().apply {
+            for (row in 10..15) for (col in 0..15) setTileProperties(col, row, 8, 0)
+        }
+        val selectedY = mutableStateOf(7)
+        var guide: EnemyPlacementGuide? = null
+        withHeadlessComposeScene(Constraints.fixed(640, 1100), content = {
+            MaterialTheme { panel(editor, parser, 6, selectedY.value, onPlacementGuide = { guide = it }) }
+        }) { scene, render ->
+            scene.button("+ Add Runtime Object").click(); render()
+            scene.searchEnemies("burrowing fireball"); render()
+            scene.button("Alcoon").click(); render()
+            val placed = editor.workingEnemies.single()
+            val native = parser.parseEnemyPopulation(assertNotNull(parser.readRoomHeader(0x93AA)).enemySetPtr).first { it.id == 0xE9BF }
+            assertEquals(native.copy(x = 104, y = 120), placed)
+            val imported = placed.copy(initParam = 0x1234, properties = 0xA980, extra1 = 0x80, extra2 = 0xBEEF, extra3 = 0xCAFE)
+            editor.updateEnemy(placed, imported); render()
+            scene.button("✎").click(); render()
+            assertNull(guide)
+            scene.button("Place under floor at (104, 184)").click(); render()
+            val expected = EnemyTriggerArea(IntRect(25, 105, 184, 168), EnemyTravelArrow(IntOffset(104, 184), IntOffset(104, 136)))
+            assertEquals(expected, guide)
+            assertEquals(imported, editor.workingEnemies.single(), "The helper changes only the inspector draft")
+            scene.button("Cancel").click(); render()
+            assertEquals(imported, editor.workingEnemies.single())
+            assertNull(guide)
+            scene.button("✎").click(); render()
+            scene.button("Place under floor at (104, 184)").click(); render()
+            editor.setTileProperties(6, 9, 8, 0); render()
+            assertEquals(EnemyTriggerArea(IntRect(25, 89, 184, 152), EnemyTravelArrow(IntOffset(104, 184), IntOffset(104, 120))), guide)
+            assertTrue(editor.undo()); render()
+            assertEquals(expected, guide, "Terrain changes must invalidate the landing guide")
+            scene.button("Even off-screen").click(); render()
+            scene.button("Near the camera").click(); render()
+            scene.setNumber("X:", "108"); render()
+            scene.button("Save").click(); render()
+            val saved = imported.copy(x = 108, y = 184, properties = 0xA180)
+            assertEquals(saved, editor.workingEnemies.single())
+            assertNull(guide)
+            selectedY.value = 11; render()
+            scene.button("✎").click(); render()
+            scene.described("Hiding Y HEX").click(); render()
+            assertEquals(saved, editor.workingEnemies.single(), "Switching number base is not an edit")
+            scene.button("Cancel").click(); render()
+            assertTrue(editor.undo()); assertEquals(imported, editor.workingEnemies.single())
+            assertTrue(editor.redo()); assertEquals(saved, editor.workingEnemies.single())
+        }
+    }
+
+    @Test
+    fun `Alcoon probes only supported flat terrain and its trigger values follow the loaded ROM`() {
+        val bytes = TestRomHelper.requireRomParser().copyRomData()
+        val parser = RomParser(bytes)
+        val setup = assertNotNull(AlcoonBurrow.setup(parser))
+        assertEquals(AlcoonSetup(80, 32, 112, 150, 8, 24), setup)
+        val editor = fixture().apply { for (row in 10..15) for (col in 0..15) setTileProperties(col, row, 8, 0) }
+        val entry = newEnemyPlacement(0xE9BF, 104, 184, 256)
+        val profile = assertNotNull(enemyPlacementProfile(entry.id))
+        assertEquals(IntOffset(104, 136), AlcoonBurrow.landing(editor, entry, setup))
+        assertEquals(true, AlcoonBurrow.buried(editor, entry, parser))
+        assertEquals(IntOffset(104, 184), AlcoonBurrow.nearbyHidingSpot(editor, entry.copy(y = 120), parser))
+        for (type in listOf(1, 5, 13)) {
+            editor.setTileProperties(6, 9, type, 0)
+            assertNull(profile.placementGuide(entry, parser, 256, editor), "Unsupported terrain type $type must not get a guessed landing")
+        }
+        editor.setTileProperties(6, 9, 0, 0)
+        editor.setTileProperties(6, 11, 13, 0)
+        assertNull(AlcoonBurrow.buried(editor, entry, parser), "Custom collision must not be reported as exposed air")
+        editor.setTileProperties(6, 11, 8, 0)
+        assertNull(AlcoonBurrow.landing(editor, entry.copy(x = 0), setup))
+        assertNull(AlcoonBurrow.landing(editor, entry.copy(y = 120), setup))
+        bytes[parser.snesToPc(0xA8DCC7)] = 96
+        bytes[parser.snesToPc(0xA8DD80)] = 48
+        bytes[parser.snesToPc(0xA8DCCB)] = 0x90.toByte()
+        assertEquals(EnemyTriggerArea(IntRect(9, 89, 200, 184), EnemyTravelArrow(IntOffset(104, 184), IntOffset(104, 136))),
+            profile.placementGuide(entry, RomParser(bytes), 256, editor))
+        bytes[parser.snesToPc(0xA8DCC7)] = 0
+        assertNull(profile.placementGuide(entry, RomParser(bytes), 256, editor))
+        bytes[parser.snesToPc(0xA8DD92)] = 0
+        assertNull(AlcoonBurrow.setup(RomParser(bytes)))
+        val empty = fixture()
+        assertNull(AlcoonBurrow.nearbyHidingSpot(empty, entry, parser))
+        assertNull(AlcoonBurrow.landing(empty, entry, setup))
+    }
+
+    @Test
+    fun `Holtz and Squeept picker pairs preserve imported body words through guided edits and history`() = runBlocking<Unit> {
+        val parser = TestRomHelper.requireRomParser()
+        for ((id, roomId) in listOf(0xD33F to 0xB1E5, 0xD2BF to 0xAFA3)) {
+            val native = parser.parseEnemyPopulation(assertNotNull(parser.readRoomHeader(roomId)).enemySetPtr)
+            val at = native.indexOfFirst { it.id == id && it.extra2 and 0x8000 == 0 }
+            assertTrue(at >= 0)
+            val editor = fixture()
+            var guide: EnemyPlacementGuide? = null
+            withHeadlessComposeScene(Constraints.fixed(640, 1000), content = {
+                MaterialTheme { panel(editor, parser, 6, 7, onPlacementGuide = { guide = it }) }
+            }) { scene, render ->
+                scene.button("+ Add Runtime Object").click(); render()
+                scene.searchEnemies(RomParser.enemyName(id)); render()
+                scene.button(RomParser.enemyName(id)).click(); render()
+                val original = native.subList(at, at + 2).map { it.copy(x = 104, y = 120) }
+                assertEquals(original, editor.workingEnemies)
+                val imported = original.first().copy(initParam = 0x1234, extra1 = 0x80, extra2 = 0x3456, extra3 = 0xBEEF)
+                editor.updateEnemy(original.first(), imported); render()
+                val before = listOf(imported, original.last())
+                assertEquals(1, scene.nodes().count { it.hasText("✎") })
+                scene.button("✎").click(); render()
+                assertFalse(scene.nodes().any { it.hasText("Facing") })
+                val yLabel = if (id == 0xD33F) "Y:" else "Launch Y"
+                val expectedGuide = if (id == 0xD33F) EnemyTriggerArea(IntRect(-7, 0, 216, 256))
+                    else EnemyTravelArrow(IntOffset(104, 120), IntOffset(104, -31))
+                assertEquals(expectedGuide, guide)
+                scene.setNumber(yLabel, "112"); render()
+                scene.button("Cancel").click(); render()
+                assertEquals(before, editor.workingEnemies)
+                assertNull(guide)
+                scene.button("✎").click(); render()
+                scene.setNumber(yLabel, "112"); render()
+                scene.setNumber("X:", "108"); render()
+                if (id == 0xD33F) {
+                    scene.button("Near the camera").click(); render()
+                    scene.button("Even off-screen").click(); render()
+                }
+                scene.button("Save").click(); render()
+                val moved = before.map { it.copy(x = 108, y = 112, properties = it.properties or if (id == 0xD33F) 0x0800 else 0) }
+                assertEquals(moved, editor.workingEnemies)
+                assertNull(guide)
+                assertTrue(editor.undo()); assertEquals(before, editor.workingEnemies)
+                assertTrue(editor.redo()); assertEquals(moved, editor.workingEnemies); render()
+                scene.button("✎").click(); render()
+                scene.button("▸ Advanced").click(); render()
+                scene.setNumber("Parameter 1", "8000"); render()
+                assertTrue(scene.button("Save").config.contains(SemanticsProperties.Disabled))
+                assertNull(guide)
+                scene.button("Cancel").click(); render()
+                scene.button("✕").click(); render()
+                assertTrue(editor.workingEnemies.isEmpty())
+                assertTrue(editor.undo()); assertEquals(moved, editor.workingEnemies)
+            }
+        }
+    }
+
+    @Test
+    fun `flame pairs reserve consecutive slots and retain individual custom or interrupted parts`() = runBlocking<Unit> {
+        val parser = TestRomHelper.requireRomParser()
+        for (id in listOf(0xD33F, 0xD2BF)) {
+            val editor = fixture().apply { repeat(31) { addEnemy(0xD47F, 8, 8) } }
+            val before = editor.workingEnemies.toList()
+            editor.addEnemy(id, 104, 120)
+            assertEquals(before, editor.workingEnemies)
+            editor.removeEnemy(editor.workingEnemies.last())
+            editor.addEnemy(id, 104, 120)
+            val (body, flames) = editor.workingEnemies.takeLast(2)
+            for (records in listOf(listOf(body), listOf(body, before.first(), flames), listOf(body, flames.copy(extra3 = 0xCAFE)))) {
+                assertEquals(records, enemyPlacementRows(records).map { it.enemy }.toList())
+            }
+            val custom = flames.copy(extra2 = 0x8010, extra3 = 0xCAFE)
+            editor.updateEnemy(flames, custom)
+            withHeadlessComposeScene(Constraints.fixed(640, 1000), content = { MaterialTheme { panel(editor, parser, 6, 7) } }) { scene, render ->
+                assertEquals(2, scene.nodes().count { it.hasText("✎") })
+                scene.button("✎").click(); render()
+                assertFalse(scene.nodes().any { it.hasText("Facing") })
+                scene.setNumber("X:", "108"); render()
+                scene.button("Save").click(); render()
+                assertEquals(listOf(body.copy(x = 108), custom), editor.workingEnemies.takeLast(2))
+            }
+        }
+    }
+
+    @Test
+    fun `Squeept jump guides read the active gravity and velocity table and omit unsupported code shapes`() {
+        val bytes = TestRomHelper.requireRomParser().copyRomData()
+        val parser = RomParser(bytes)
+        assertEquals(listOf(151, 116, 93, 60), SqueeptLeap.jumps(parser)?.map { it.maxRise })
+        assertEquals(listOf(150, 115, 92, 59), SqueeptLeap.jumps(parser)?.map { it.minRise })
+        val entry = newEnemyPlacement(0xD2BF, 104, 240, 256)
+        val profile = assertNotNull(enemyPlacementProfile(entry.id))
+        assertEquals(EnemyTravelArrow(IntOffset(104, 240), IntOffset(104, 89)), profile.placementGuide(entry, parser, 512))
+        assertNull(profile.placementGuide(entry.copy(extra2 = 0x8000), parser, 512))
+        val gravity = listOf(0xA2BF64, 0xA2BFA2, 0xA2BFEA).map(parser::snesToPc)
+        bytes[gravity.first()] = 64
+        assertNull(SqueeptLeap.jumps(RomParser(bytes)))
+        for (address in gravity) bytes[address] = 64
+        assertTrue(assertNotNull(SqueeptLeap.jumps(RomParser(bytes))).maxOf { it.maxRise } < 151)
+        bytes[parser.snesToPc(0xA2BF21)] = 0
+        assertNull(SqueeptLeap.jumps(RomParser(bytes)))
+        assertNull(enemyFacingFieldInfo(0xD33F), "Holtz's native AI does not use its init word as facing")
+    }
+
+    @Test
+    fun `fly picker defaults and pencils preserve imported parameters while editing off-screen activity`() = runBlocking<Unit> {
+        val parser = TestRomHelper.requireRomParser()
+        for ((id, roomId, query) in listOf(Triple(0xD0FF, 0x9879, "mellow"), Triple(0xD13F, 0xA815, "mella"),
+            Triple(0xD17F, 0xD646, "memu"))) {
+            val editor = fixture()
+            var guide: EnemyPlacementGuide? = null
+            withHeadlessComposeScene(Constraints.fixed(640, 1000), content = {
+                MaterialTheme { panel(editor, parser, 6, 7, onPlacementGuide = { guide = it }) }
+            }) { scene, render ->
+                scene.button("+ Add Runtime Object").click(); render()
+                scene.searchEnemies(query); render()
+                scene.button(RomParser.enemyName(id)).click(); render()
+                val placed = editor.workingEnemies.single()
+                val native = parser.parseEnemyPopulation(assertNotNull(parser.readRoomHeader(roomId)).enemySetPtr).first { it.id == id }
+                assertEquals(native.copy(x = 104, y = 120), placed)
+                assertEquals("Swoop < 112 px · Near the camera", enemyMovementSummary(placed, parser))
+                val imported = placed.copy(initParam = 0x1234, properties = 0xA180, extra1 = 0x80, extra2 = 0xBEEF, extra3 = 0xCAFE)
+                editor.updateEnemy(placed, imported); render()
+                scene.button("✎").click(); render()
+                assertEquals(EnemyTriggerArea(IntRect(-7, 0, 216, 256)), guide)
+                assertFalse(scene.nodes().any { it.hasText("Flight speed") })
+                scene.button("Near the camera").click(); render()
+                scene.button("Even off-screen").click(); render()
+                scene.setNumber("X:", "108"); render()
+                assertEquals(EnemyTriggerArea(IntRect(-3, 0, 220, 256)), guide)
+                assertEquals(imported, editor.workingEnemies.single())
+                scene.button("Cancel").click(); render()
+                assertEquals(imported, editor.workingEnemies.single())
+                assertNull(guide)
+                scene.button("✎").click(); render()
+                scene.button("Near the camera").click(); render()
+                scene.button("Even off-screen").click(); render()
+                scene.setNumber("X:", "108"); render()
+                scene.button("Save").click(); render()
+                val saved = imported.copy(x = 108, properties = 0xA980)
+                assertEquals(saved, editor.workingEnemies.single())
+                assertNull(guide)
+                assertTrue(editor.undo()); assertEquals(imported, editor.workingEnemies.single())
+                assertTrue(editor.redo()); assertEquals(saved, editor.workingEnemies.single())
+            }
+        }
+    }
+
+    @Test
+    fun `fly swoop guides require matching recognized range checks for both circling directions`() {
+        val bytes = TestRomHelper.requireRomParser().copyRomData()
+        val parser = RomParser(bytes)
+        val trigger = HorizontalAttackTrigger.FLY_SWOOP
+        val entry = newEnemyPlacement(0xD0FF, 104, 120, 256)
+        val profile = assertNotNull(enemyPlacementProfile(entry.id))
+        val clockwise = parser.snesToPc(0xA2B15A)
+        val anticlockwise = parser.snesToPc(0xA2B188)
+        assertEquals(112, trigger.range(parser))
+        bytes[clockwise] = 48
+        assertNull(trigger.range(RomParser(bytes)), "A single band cannot represent two different native ranges")
+        bytes[anticlockwise] = 48
+        assertEquals(EnemyTriggerArea(IntRect(57, 0, 152, 256)), profile.placementGuide(entry, RomParser(bytes), 256))
+        bytes[clockwise] = 0; bytes[anticlockwise] = 0
+        assertNull(profile.placementGuide(entry, RomParser(bytes), 256))
+        bytes[clockwise] = 48; bytes[anticlockwise] = 48
+        bytes[anticlockwise + 3] = 0
+        assertNull(trigger.range(RomParser(bytes)), "Custom range-call targets must not produce a native guide")
+    }
+
+    @Test
     fun `BTS bases preserve history and invalid drafts stay visible until replaced or selection changes`() = runBlocking<Unit> {
         val parser = TestRomHelper.requireRomParser()
         val editor = fixture()

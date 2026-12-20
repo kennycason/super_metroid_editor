@@ -20,6 +20,7 @@ internal enum class PlacementSpeed(
     GEEGA("Horizontal speed", 0xB38187, listOf(0, 8, 16, 24, 32, 36, 48, 64)),
     GAMET("Dash speed", 0xB38187),
     ATOMIC("Chase speed", 0xA88187),
+    LAVAMAN("Arm speed", 0xA88187, listOf(8, 16, 24, 32, 48, 58, 64)),
     PLATFORM("Horizontal speed", 0xA38187),
     CACATAC("Patrol speed", 0xA28187, listOf(0, 2, 3, 4, 8, 16, 24, 32, 48, 64)),
     OWTCH("Patrol speed", 0xA28187, listOf(0, 2, 4, 8, 16, 28, 32, 48, 64));
@@ -29,7 +30,7 @@ internal enum class PlacementSpeed(
         GRIPPER -> entry.initParam and 0xFF
         STOKE, GEEGA, ATOMIC -> entry.extra3
         SKULTERA -> entry.extra2 and 0xFF
-        GAMET, CACATAC -> entry.extra3 ushr 8
+        GAMET, CACATAC, LAVAMAN -> entry.extra3 ushr 8
         OWTCH, PLATFORM -> entry.extra3 and 0xFF
     }
 
@@ -38,7 +39,7 @@ internal enum class PlacementSpeed(
         GRIPPER -> entry.copy(initParam = (entry.initParam and 0xFF00) or index)
         STOKE, GEEGA, ATOMIC -> entry.copy(extra3 = index)
         SKULTERA -> entry.copy(extra2 = (entry.extra2 and 0xFF00) or index)
-        GAMET, CACATAC -> entry.copy(extra3 = (index shl 8) or (entry.extra3 and 0xFF))
+        GAMET, CACATAC, LAVAMAN -> entry.copy(extra3 = (index shl 8) or (entry.extra3 and 0xFF))
         OWTCH, PLATFORM -> entry.copy(extra3 = (entry.extra3 and 0xFF00) or index)
     }
 
@@ -136,12 +137,17 @@ internal enum class EnemyMovement(
     SBUG,
     SPARK,
     RINKA,
+    FLY(horizontalTrigger = HorizontalAttackTrigger.FLY_SWOOP),
     BEETOM(horizontalTrigger = HorizontalAttackTrigger.LUNGE),
     REO(horizontalTrigger = HorizontalAttackTrigger.SWOOP),
     SKREE(horizontalTrigger = HorizontalAttackTrigger.DIVE),
     METAREE(horizontalTrigger = HorizontalAttackTrigger.METAL_DIVE),
     ZOA(horizontalTrigger = HorizontalAttackTrigger.RISE),
     GERUTA(horizontalTrigger = HorizontalAttackTrigger.GERUTA_SWOOP),
+    HOLTZ(horizontalTrigger = HorizontalAttackTrigger.HOLTZ_SWOOP),
+    SQUEEPT,
+    ALCOON,
+    LAVAMAN(speed = PlacementSpeed.LAVAMAN),
     BOULDER,
     WALKING_PIRATE(PlacementOrientation.TRAVEL_BIT_0, piratePatrol = PiratePatrol.WALKING),
     WALL_PIRATE(PlacementOrientation.WALL_PIRATE, piratePatrol = PiratePatrol.WALL),
@@ -172,6 +178,12 @@ internal data class EnemyPlacementProfile(
     val extraProperties: Int = 0,
 ) {
     fun initialPoseRecord(entry: EnemyEntry, parser: RomParser): Int? {
+        if (movement == EnemyMovement.LAVAMAN) return when (entry.extra2) {
+            0 -> 0xA8AC9C
+            1 -> 0xA8ADDC
+            2 -> 0xA8AE0C
+            else -> null
+        }
         if (movement == EnemyMovement.YARD) return YardCrawl.initialPoseRecord(parser, entry.initParam)
         if (movement == EnemyMovement.SBUG) {
             val heading = entry.extra2 ushr 8
@@ -194,7 +206,7 @@ internal data class EnemyPlacementProfile(
             EnemyMovement.ZEB, EnemyMovement.RINKA -> entry.extra2 != 0
             EnemyMovement.OWTCH -> entry.extra2 and 1 != 0
             EnemyMovement.BOULDER -> entry.extra2 ushr 8 != 0
-            EnemyMovement.GERUTA -> entry.extra2 and 0x8000 != 0
+            EnemyMovement.GERUTA, EnemyMovement.HOLTZ, EnemyMovement.SQUEEPT -> entry.extra2 and 0x8000 != 0
             EnemyMovement.HIBASHI -> entry.extra3 != 0
             EnemyMovement.RIDEABLE_PLATFORM -> entry.extra2 == 1
             else -> movement.orientation?.indexOf(entry) == 1
@@ -237,7 +249,26 @@ private fun kihunter(color: String, parameter: Int = 0) = EnemyPlacementProfile(
     "Places body and wings together. Winged Kihunters fly and swoop at Samus below them. Wingless Kihunters fall, hop and spit acid.",
     "$color ki hunter bee hachi", parameter1 = parameter, properties = 0x2800)
 
+private fun fly(aliases: String) = EnemyPlacementProfile(EnemyMovement.FLY,
+    "Circles in open air, swoops toward Samus and retreats. Passes through solid tiles.",
+    "$aliases circling fly swooping flyer", poses = InitialPoseRecords(0xA2B013))
+
 private val placementProfiles = mapOf(
+    EnemyFormation.LAVAMAN.id to EnemyPlacementProfile(EnemyMovement.LAVAMAN,
+        "Places head, pillar and throwing hand together. Faces Samus, grows an arm toward her height, throws lava and retracts.",
+        "lavaman magdollite norfair lava pillar hand", parameter2 = 0x3A60, properties = 0x2800),
+    0xE9BF to EnemyPlacementProfile(EnemyMovement.ALCOON,
+        "Waits inside the ground, jumps out when Samus nears its landing area, then walks and spits fireballs before hiding again.",
+        "norfair crateria burrowing fireball walker", properties = 0x2800, poses = InitialPoseRecords(0xA8DBE9)),
+    EnemyFormation.HOLTZ.id to EnemyPlacementProfile(EnemyMovement.HOLTZ,
+        "Places body and flames together. Swoops toward Samus, then climbs back to a ceiling. Place with room to dive below it.",
+        "norfair swooping flyer flames", poses = InitialPoseRecords(0xA2C61C, 0xA2C6B0)),
+    EnemyFormation.SQUEEPT.id to EnemyPlacementProfile(EnemyMovement.SQUEEPT,
+        "Places body and flames together. Jumps straight up, falls through solid tiles, then returns to its launch point.",
+        "norfair lava jumper flames", poses = InitialPoseRecords(0xA2BE3C, 0xA2BE62)),
+    0xD0FF to fly("mellow"),
+    0xD13F to fly("mella"),
+    0xD17F to fly("memu menu"),
     0xD6BF to EnemyPlacementProfile(EnemyMovement.FIREFLEA, "Flies in a circle or up and down around its center. Passes through solid tiles.",
         "firefly light bug orbit", parameter1 = 2, parameter2 = 0x0210, poses = InitialPoseRecords(0xA38C2F)),
     0xEA7F to EnemyPlacementProfile(EnemyMovement.FACE_BLOCK, "Stone face block. Turns once toward Samus after Morph Ball is collected.",
@@ -381,22 +412,30 @@ internal fun rinkaVents(parser: RomParser): List<IntOffset> {
 internal enum class HorizontalAttackTrigger(
     val title: String, private val address: Int, private val routine: Int = 0,
     val flags: List<EnemyPlacementFlag> = listOf(EnemyPlacementFlag.ACTIVITY),
+    private val alternateAddress: Int? = null,
 ) {
     LUNGE("Lunge", 0xA8B817, 0xAF0B, listOf(EnemyPlacementFlag.DEFEAT)),
     SWOOP("Swoop", 0xA2BBED, 0xBB9B),
     DIVE("Dive", 0xA3C6E5),
     METAL_DIVE("Dive", 0xA38997),
     RISE("Launch", 0xA3B485, 0xAF0B, listOf(EnemyPlacementFlag.ACTIVITY, EnemyPlacementFlag.DEFEAT)),
-    GERUTA_SWOOP("Swoop", 0xA2C2EF, 0xBB9B);
+    GERUTA_SWOOP("Swoop", 0xA2C2EF, 0xBB9B),
+    FLY_SWOOP("Swoop", 0xA2B159, 0xBB9B, alternateAddress = 0xA2B187),
+    HOLTZ_SWOOP("Swoop", 0xA2C779, 0xBB9B);
 
     fun range(parser: RomParser): Int? {
-        val pc = parser.snesToPc(address)
-        if (pc + 7 > parser.getRomData().size) return null
-        // The ceiling divers compare absolute X distance inline. The others load it and call bank A0.
-        val matches = if (routine == 0) parser.readByteAt(pc) == 0xC9 && parser.readByteAt(pc + 3) == 0xB0
-            else parser.readByteAt(pc) == 0xA9 && parser.readByteAt(pc + 3) == 0x22 &&
-                parser.readUInt16At(pc + 4) == routine && parser.readByteAt(pc + 6) == 0xA0
-        return if (matches) parser.readUInt16At(pc + 1).takeIf { it in enemyTriggerRange } else null
+        fun readRange(site: Int): Int? {
+            val pc = parser.snesToPc(site)
+            if (pc + 7 > parser.getRomData().size) return null
+            // The ceiling divers compare absolute X distance inline. The others load it and call bank A0.
+            val matches = if (routine == 0) parser.readByteAt(pc) == 0xC9 && parser.readByteAt(pc + 3) == 0xB0
+                else parser.readByteAt(pc) == 0xA9 && parser.readByteAt(pc + 3) == 0x22 &&
+                    parser.readUInt16At(pc + 4) == routine && parser.readByteAt(pc + 6) == 0xA0
+            return if (matches) parser.readUInt16At(pc + 1).takeIf { it in enemyTriggerRange } else null
+        }
+        val range = readRange(address) ?: return null
+        // Flies check separately in each orbit direction. A single band must describe both.
+        return range.takeIf { alternateAddress == null || readRange(alternateAddress) == range }
     }
 }
 
@@ -415,12 +454,22 @@ internal fun dragonFireballOffset(parser: RomParser): Int? {
     return (((distance + 65535) ushr 16) + mouth).takeIf { it in 1L..65535L }?.toInt()
 }
 
-internal fun EnemyPlacementProfile.placementGuide(entry: EnemyEntry, parser: RomParser, roomHeightPx: Int): EnemyPlacementGuide? {
+internal fun EnemyPlacementProfile.placementGuide(entry: EnemyEntry, parser: RomParser, roomHeightPx: Int, editor: EditorState? = null): EnemyPlacementGuide? {
+    if (movement == EnemyMovement.LAVAMAN) {
+        val range = entry.extra3 and 0xFF
+        if (entry.extra2 != 0 || range == 0 || roomHeightPx <= 0) return null
+        return EnemyTriggerArea(IntRect(entry.x - range + 1, 0, entry.x + range, roomHeightPx))
+    }
+    if (movement == EnemyMovement.ALCOON) return editor?.let { AlcoonBurrow.preview(it, entry, parser) }
     if (movement == EnemyMovement.FIREFLEA) return FirefleaFlight.preview(entry, parser)
     if (movement == EnemyMovement.FACE_BLOCK) return FaceBlockTrigger.preview(entry)
     if (movement == EnemyMovement.KIHUNTER) return KihunterPlacement.swoopArea(entry, parser, roomHeightPx)
     if (movement == EnemyMovement.HIBASHI) return HibashiPillar.damageArea(entry, parser)
-    if (movement == EnemyMovement.GERUTA && !EnemyFormation.GERUTA.validLeader(entry)) return null
+    if (EnemyFormation.forSpecies(entry.id)?.let { it.isFlamePair && !it.validLeader(entry) } == true) return null
+    if (movement == EnemyMovement.SQUEEPT) {
+        val rise = SqueeptLeap.jumps(parser)?.maxOf { it.maxRise } ?: return null
+        return EnemyTravelArrow(IntOffset(entry.x, entry.y), IntOffset(entry.x, entry.y - rise))
+    }
     if (movement == EnemyMovement.DRAGON) {
         if (entry.extra2 != 0) return null
         val offset = dragonFireballOffset(parser) ?: return null
@@ -501,34 +550,38 @@ internal object GametSwarm {
 
 internal enum class EnemyFormation(val id: Int, val size: Int) {
     GAMET(0xF213, 5), DRAGON(0xD4BF, 2), GERUTA(0xD2FF, 2), HIBASHI(0xE07F, 2),
+    HOLTZ(0xD33F, 2), SQUEEPT(0xD2BF, 2), LAVAMAN(0xE83F, 3),
     KIHUNTER_GREEN(0xEABF, 2), KIHUNTER_GOLD(0xEB3F, 2), KIHUNTER_RED(0xEBBF, 2);
 
+    val isFlamePair get() = this == GERUTA || this == HOLTZ || this == SQUEEPT
     fun label(speciesName: String) = if (this == GAMET) "$speciesName swarm ($size)" else speciesName
     fun validLeader(entry: EnemyEntry) = when (this) {
         GAMET -> GametSwarm.triggerRange(entry) != 0
-        DRAGON -> entry.extra2 == 0
-        GERUTA -> entry.extra2 and 0x8000 == 0
+        DRAGON, LAVAMAN -> entry.extra2 == 0
+        GERUTA, HOLTZ, SQUEEPT -> entry.extra2 and 0x8000 == 0
         HIBASHI -> entry.extra3 == 0
         KIHUNTER_GREEN, KIHUNTER_RED, KIHUNTER_GOLD -> true
     }
 
-    private fun follower(leader: EnemyEntry) = when (this) {
+    private fun follower(leader: EnemyEntry, role: Int) = when (this) {
         GAMET -> GametSwarm.withRange(leader, 0)
         DRAGON -> EnemyEntry(id, leader.x, leader.y, initParam = 2, properties = 0x2400, extra2 = 1)
         GERUTA -> EnemyEntry(id, leader.x, leader.y, initParam = 5, properties = 0x2400 or (leader.properties and 0x0800), extra2 = 0x8000)
+        HOLTZ -> EnemyEntry(id, leader.x, leader.y, initParam = 6, properties = 0x2400 or (leader.properties and 0x0800), extra2 = 0x8000)
+        SQUEEPT -> EnemyEntry(id, leader.x, leader.y, initParam = 2, properties = 0x2400 or (leader.properties and 0x0800), extra2 = 0x8000)
         HIBASHI -> EnemyEntry(id, leader.x, leader.y, initParam = 0, properties = 0x2100 or (leader.properties and 0x0800), extra3 = 1)
+        LAVAMAN -> EnemyEntry(id, leader.x, leader.y, initParam = 0, properties = 0x2400 or (leader.properties and 0x0800), extra2 = role)
         KIHUNTER_GREEN, KIHUNTER_RED, KIHUNTER_GOLD -> EnemyEntry(id + 0x40, leader.x, leader.y,
             initParam = 0, properties = 0x2400 or (leader.properties and 0x0800), extra2 = 0x20)
     }
 
-    fun members(leader: EnemyEntry) = listOf(leader) + List(size - 1) { follower(leader) }
+    fun members(leader: EnemyEntry) = listOf(leader) + (1 until size).map { follower(leader, it) }
 
     /** Only collapse records that can be edited together without losing any per-member settings. */
     fun startsAt(entries: List<EnemyEntry>, index: Int): Boolean {
         val leader = entries[index]
         if (!validLeader(leader) || entries.size - index < size) return false
-        val expected = follower(leader)
-        return (1 until size).all { entries[index + it] == expected }
+        return (1 until size).all { entries[index + it] == follower(leader, it) }
     }
 
     companion object {
@@ -538,18 +591,22 @@ internal enum class EnemyFormation(val id: Int, val size: Int) {
 
 internal data class EnemyPlacementRow(val index: Int, val enemy: EnemyEntry, val formation: EnemyFormation? = null) {
     val individualDragonPart get() = enemy.id == EnemyFormation.DRAGON.id && formation == null
-    val individualGerutaPart get() = enemy.id == EnemyFormation.GERUTA.id && formation == null
+    val individualFlamePart get() = formation == null && EnemyFormation.forSpecies(enemy.id)?.isFlamePair == true
     val individualHibashiPart get() = enemy.id == EnemyFormation.HIBASHI.id && formation == null
     val individualKihunterPart get() = (enemy.id in KihunterPlacement.bodies || enemy.id in KihunterPlacement.wings) && formation == null
+    val individualLavamanPart get() = enemy.id == EnemyFormation.LAVAMAN.id && formation == null
     fun name(speciesName: String) = when {
         individualDragonPart -> if (enemy.extra2 == 0) "$speciesName body" else "$speciesName wings"
-        individualGerutaPart -> if (EnemyFormation.GERUTA.validLeader(enemy)) "$speciesName body" else "$speciesName flames"
+        individualFlamePart -> if (enemy.extra2 and 0x8000 == 0) "$speciesName body" else "$speciesName flames"
         individualHibashiPart -> if (enemy.extra3 == 0) "$speciesName flame" else "$speciesName hitbox"
         individualKihunterPart && enemy.id in KihunterPlacement.bodies -> "$speciesName body"
+        individualLavamanPart -> "$speciesName ${lavamanRole(enemy.extra2)}"
         else -> formation?.label(speciesName) ?: speciesName
     }
     fun records(entry: EnemyEntry) = formation?.members(entry) ?: listOf(entry)
 }
+
+internal fun lavamanRole(role: Int) = when (role) { 0 -> "head"; 1 -> "pillar"; 2 -> "hand"; else -> "custom part" }
 
 internal fun enemyPlacementRows(entries: List<EnemyEntry>) = sequence {
     var index = 0
@@ -708,10 +765,14 @@ internal object SkulteraPath {
 internal fun enemyMovementSummary(entry: EnemyEntry, parser: RomParser): String? {
     val profile = enemyPlacementProfile(entry.id) ?: return null
     val movement = profile.movement
+    if (movement == EnemyMovement.LAVAMAN && entry.extra2 != 0) return "${lavamanRole(entry.extra2).replaceFirstChar { it.uppercase() }} · Linked enemy part"
     if (movement == EnemyMovement.HIBASHI && entry.extra3 != 0) return "Damage hitbox · Follows previous flame"
-    if (movement == EnemyMovement.GERUTA && !EnemyFormation.GERUTA.validLeader(entry)) return "Flames · Follows previous Geruta"
+    if (EnemyFormation.forSpecies(entry.id)?.let { it.isFlamePair && !it.validLeader(entry) } == true) {
+        return "Flames · Follows previous ${RomParser.enemyName(entry.id)}"
+    }
     return buildList {
         when (movement) {
+            EnemyMovement.LAVAMAN -> add(if (entry.extra3 and 0xFF == 0) "Attack disabled" else "Attack < ${entry.extra3 and 0xFF} px")
             EnemyMovement.FIREFLEA -> {
                 add(FirefleaFlight.movements.getValue(FirefleaFlight.movement(entry)))
                 add(FirefleaFlight.directions(entry).getValue(FirefleaFlight.direction(entry)))
@@ -725,6 +786,14 @@ internal fun enemyMovementSummary(entry: EnemyEntry, parser: RomParser): String?
                 }
             }
             EnemyMovement.KIHUNTER -> add(if (KihunterPlacement.form(entry) == 0) "Winged · Swoops at Samus below" else "Wingless · Hops and spits acid")
+            EnemyMovement.SQUEEPT -> {
+                SqueeptLeap.jumps(parser)?.let { add("Rises ${it.minOf { jump -> jump.minRise }}–${it.maxOf { jump -> jump.maxRise }} px") }
+                add("Returns to launch point")
+            }
+            EnemyMovement.ALCOON -> {
+                add("Buried · Emerges near landing point")
+                add(EnemyPlacementFlag.ACTIVITY.choices.getValue(EnemyPlacementFlag.ACTIVITY.indexOf(entry)))
+            }
             EnemyMovement.YARD -> add(YardCrawl.paths[entry.initParam] ?: customPlacementValue(entry.initParam))
             EnemyMovement.HIBASHI -> add("${enemyCountdownSteps(entry.extra2)}-frame pause between bursts")
             EnemyMovement.KAGO -> add("${enemyCountdownSteps(entry.extra2)} hits to break")
@@ -897,25 +966,22 @@ internal fun setCrawlerSurface(entry: EnemyEntry, surface: CrawlerSurface): Enem
 
 /** Existing facing controls for species whose room records specify an initial side. */
 internal enum class EnemyFacingField(private val parameter1Mask: Int, private val rightWhenSet: Boolean) {
-    INIT_WORD(0, false),
     WALL_PIRATE(1, false),
     GROUND_PIRATE(1, true);
 
     fun isFacingRight(entry: EnemyEntry): Boolean {
-        val set = if (this == INIT_WORD) entry.initParam != 0 else (entry.extra2 and parameter1Mask) != 0
+        val set = (entry.extra2 and parameter1Mask) != 0
         return set == rightWhenSet
     }
 
     fun applyFacing(entry: EnemyEntry, right: Boolean): EnemyEntry {
         if (right == isFacingRight(entry)) return entry
-        if (this == INIT_WORD) return entry.copy(initParam = if (right) 0 else 1)
         val value = if (right == rightWhenSet) entry.extra2 or parameter1Mask else entry.extra2 and parameter1Mask.inv()
         return entry.copy(extra2 = value)
     }
 }
 
 internal fun enemyFacingFieldInfo(id: Int): EnemyFacingField? = when {
-    id == 0xD33F -> EnemyFacingField.INIT_WORD
     PirateSpritemap.supports(id) -> if (id <= 0xF493) EnemyFacingField.WALL_PIRATE else EnemyFacingField.GROUND_PIRATE
     else -> null
 }

@@ -129,6 +129,10 @@ class EnemyFacingTest {
             0xD83F to (0xA3A021 to 0xA3A021),
             0xE7FF to (0xA8ABDA to 0xA8ABDA), 0xE07F to (0xA69082 to 0xA69082),
             0xEA7F to (0xA8E92C to 0xA8E92C),
+            0xD0FF to (0xA2B1E8 to 0xA2B1E8), 0xD13F to (0xA2B1E8 to 0xA2B1E8),
+            0xD17F to (0xA2B1E8 to 0xA2B1E8),
+            0xD33F to (0xA2C8BD to 0xA2CA07), 0xD2BF to (0xA2C02C to 0xA2C0AD),
+            0xE9BF to (0xA8DFA2 to 0xA8DFA2),
         )
         EnemySpriteCache.setRomParser(parser)
         try {
@@ -158,6 +162,10 @@ class EnemyFacingTest {
             assertEquals(fleaBody.originX to fleaBody.originY, verticalFlea.originX to verticalFlea.originY)
             check(dragon, 0xA2E80C, individualDragonPart = true)
             check(dragon.copy(extra2 = 0xFE01), 0xA2E8B4, individualDragonPart = true)
+            val lavaman = newEnemyPlacement(0xE83F, 128, 184, 512)
+            for ((role, map) in listOf(0xA8B448, 0xA8B59A, 0xA8B4B5).withIndex()) {
+                check(lavaman.copy(extra2 = role), map)
+            }
             val yardMaps = listOf(0xD684, 0xD760, 0xD7F0, 0xD5F4, 0xD7A8, 0xD63C, 0xD5AC, 0xD718)
             for ((path, map) in yardMaps.withIndex()) {
                 check(newEnemyPlacement(0xDBBF, 128, 128, 256).copy(initParam = path), 0xA30000 or map)

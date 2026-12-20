@@ -13,6 +13,8 @@ import com.supermetroid.editor.ui.MultiviolaFlight
 import com.supermetroid.editor.ui.HibashiPillar
 import com.supermetroid.editor.ui.KihunterPlacement
 import com.supermetroid.editor.ui.FirefleaFlight
+import com.supermetroid.editor.ui.SqueeptLeap
+import com.supermetroid.editor.ui.AlcoonBurrow
 import com.supermetroid.editor.ui.newEnemyPlacement
 import com.supermetroid.editor.ui.dragonFireballOffset
 import com.supermetroid.editor.ui.EditorState
@@ -37,6 +39,109 @@ class EnemyPlacementRuntimeTest {
     @TempDir lateinit var directory: File
 
     private data class Position(val x: Int, val y: Int)
+
+    @Test
+    fun `Lavaman native triples respect attack boundaries grow at the selected speed throw and retract`() {
+        for (speed in listOf(16, 58)) {
+            var frame = 0
+            var returned = 0
+            var previousHead = 0xB11A
+            var previousArm = 0
+            var previousHeight = 0
+            var measuredGrowth = 0
+            val headPhases = mutableSetOf<Int>()
+            val armPhases = mutableSetOf<Int>()
+            val handDirections = mutableSetOf<Int>()
+            var fired = false
+            val (head, pillar, hand, neighbor) = recordRoom(0x95FF, 0x948C, 1, 0, 1600, observeFrame = { core ->
+                val headFunction = core.word(0x0FB2)
+                val armFunction = core.word(0x0FB2 + 0x40)
+                val height = core.word(0x0FB0 + 0x40)
+                headPhases += headFunction
+                armPhases += armFunction
+                if (frame in 1..60) assertEquals(0xB11A, headFunction, "Exactly 96 px on either side keeps Lavaman idle")
+                if (previousHead != 0xB11A && headFunction == 0xB11A) returned++
+                when {
+                    frame < 30 -> core.holdSamusAt(112, 96)
+                    frame < 60 -> core.holdSamusAt(304, 96)
+                    returned == 0 -> core.holdSamusAt(129, 96)
+                    else -> core.holdSamusAt(240, 96)
+                }
+                if (armFunction == 0xB204 && previousArm == armFunction) {
+                    val growth = (previousHeight - height) and 0xFFFF
+                    assertTrue(growth in (speed / 16)..((speed + 15) / 16), "Speed $speed grew $growth px")
+                    measuredGrowth++
+                }
+                if (core.word(0x0FB2 + 0x80) == 0xB31F) {
+                    handDirections += core.word(0x0FAA + 0x80)
+                }
+                if (!fired) fired = (0 until 18).any { core.word(0x1997 + 2 * it) == 0xE0E0 }
+                previousHead = headFunction
+                previousArm = armFunction
+                previousHeight = height
+                frame++
+            }) {
+                for (row in 2..15) for (col in 1 until workingBlocksWide - 1) setTileProperties(col, row, 0, 0)
+                // Keep the hand on the native first screen: off-screen lava is deleted immediately.
+                addEnemy(0xE83F, 208, 216)
+                assertEquals(3, workingEnemies.size, statusMessage)
+                val placement = enemyPlacementsNear(208, 216).single()
+                editEnemyPlacement(placement, PlacementSpeed.LAVAMAN.apply(placement.enemy, speed))
+                addEnemy(0xD47F, 64, 48, initParam = 0, properties = 0x2000)
+                assertEquals(4, workingEnemies.size, statusMessage)
+            }
+            assertTrue(headPhases.containsAll(listOf(0xB175, 0xB193, 0xB1B8, 0xB11A)), "Head phases: $headPhases")
+            assertTrue(armPhases.containsAll(listOf(0xB1DD, 0xB204, 0xB291, 0xB295)), "Pillar phases: $armPhases")
+            assertTrue(measuredGrowth > 15)
+            assertEquals(setOf(0, 1), handDirections, "Throws toward Samus on both sides")
+            assertTrue(fired, "The hand must spawn its native lava projectiles")
+            assertTrue(returned >= 2, "All three parts must complete repeated attacks")
+            assertTrue(head.all { it.x == 208 } && head.any { it.y > 216 })
+            assertTrue(pillar.distinct().size > 20 && hand.distinct().size > 20)
+            assertTrue(neighbor.all { it == Position(64, 48) }, "No writes into the following actor")
+        }
+    }
+
+    @Test
+    fun `Alcoon emergence checks both landing-area boundaries then walks fires and hides again`() {
+        val parser = TestRomHelper.requireRomParser()
+        val phases = mutableSetOf<Int>()
+        var predictedLanding = 0
+        var frame = 0
+        var fired = false
+        var returned = false
+        var leftHidingSpot = false
+        val (body, neighbor) = recordRoom(0x95FF, 0x948C, 1, 0, 3600, observeFrame = { core ->
+            val function = core.word(0x0FA8)
+            phases += function
+            assertEquals(predictedLanding, core.word(0x7806), "The guide must match the native initialization probe")
+            if (frame in 1..60) assertEquals(0xDD71, function, "Alcoon must wait at either exact trigger boundary")
+            when {
+                frame < 30 -> core.holdSamusAt(192, 168) // Exactly 80 px horizontally.
+                frame < 60 -> core.holdSamusAt(193, 136) // Exactly 32 px above the landing center.
+                function == 0xDD71 && !leftHidingSpot -> core.holdSamusAt(193, 137)
+                else -> core.holdSamusAt(193, 32)
+            }
+            if (function != 0xDD71) leftHidingSpot = true
+            if (leftHidingSpot && function == 0xDD71 && core.word(0x0F7A) == 272 && core.word(0x0F7E) == 216) returned = true
+            if (!fired) fired = (0 until 18).any { core.word(0x1997 + 2 * it) == 0x9E90 }
+            frame++
+        }) {
+            for (row in 2..15) for (col in 1 until workingBlocksWide - 1) setTileProperties(col, row, if (row >= 12) 8 else 0, 0)
+            addEnemy(0xE9BF, 272, 216)
+            assertEquals(1, workingEnemies.size, statusMessage)
+            val entry = workingEnemies.single()
+            predictedLanding = assertNotNull(AlcoonBurrow.landing(this, entry, assertNotNull(AlcoonBurrow.setup(parser)))).y
+            assertEquals(168, predictedLanding)
+            addEnemy(0xD47F, 64, 48, initParam = 0, properties = 0x2000)
+        }
+        assertTrue(phases.containsAll(listOf(0xDDC6, 0xDE05, 0xDE4B, 0xDECC, 0xDECD, 0xDEEC)), "Alcoon phases: ${phases.map { it.toString(16) }}")
+        assertTrue(body.minOf { it.y } < 80, "Alcoon Y span ${body.minOf { it.y }}..${body.maxOf { it.y }}")
+        assertTrue(body.any { abs(it.x - 272) >= 112 }, "Alcoon X span ${body.minOf { it.x }}..${body.maxOf { it.x }}")
+        assertTrue(fired, "The emerged Alcoon must spit its native fireballs")
+        assertTrue(returned, "It must return to its original buried point")
+        assertTrue(neighbor.all { it == Position(64, 48) })
+    }
 
     private fun hasStokeProjectile(core: LibretroCore): Boolean {
         val ids = core.readWram(0x1997, 18 * 2)
@@ -372,6 +477,53 @@ class EnemyPlacementRuntimeTest {
             workingEnemies.last().let { updateEnemy(it, EnemyPlacementFlag.DEFEAT.apply(EnemyPlacementFlag.ENTRY.apply(it, 0), 0)) }
             addEnemy(0xF193, 160, 128)
             workingEnemies.last().let { updateEnemy(it, EnemyPlacementFlag.ENTRY.apply(it, 0)) }
+        }
+    }
+
+    @Test
+    fun `the three fly variants remain active together with their native placement defaults`() {
+        recordRoom(0x95FF, 0x948C, 1, 0, 80, observeFrame = { core ->
+            core.holdSamusAt(48, 32)
+            for ((slot, id) in listOf(0xD0FF, 0xD13F, 0xD17F).withIndex()) {
+                assertEquals(id, core.word(0x0F78 + slot * 0x40))
+                assertTrue(core.word(0x0FB2 + slot * 0x40) in setOf(0xB14E, 0xB17C, 0xB1AA, 0xB1D2))
+            }
+        }) {
+            assertTrue(workingEnemies.isEmpty())
+            for (id in listOf(0xD0FF, 0xD13F, 0xD17F)) {
+                addEnemy(id, 192, 120)
+                assertEquals(id, workingEnemies.last().id, statusMessage)
+            }
+            assertEquals(3, workingEnemies.size)
+        }
+    }
+
+    @Test
+    fun `all three fly defaults circle at the exact trigger boundary then swoop and retreat`() {
+        val idleFunctions = setOf(0xB14E, 0xB17C)
+        for (id in listOf(0xD0FF, 0xD13F, 0xD17F)) {
+            val seenIdle = mutableSetOf<Int>()
+            val phases = mutableSetOf<Int>()
+            var frame = 0
+            val trace = recordPreBowling(180, observeFrame = { core ->
+                val function = core.word(0x0FB2)
+                phases += function
+                if (frame in 1..40) {
+                    assertTrue(function in idleFunctions, "${id.toString(16)} frame $frame state=${function.toString(16)}")
+                    seenIdle += function
+                }
+                // Observe each completed move, then place Samus at the boundary for the next AI check.
+                if (frame < 40) core.holdSamusAt(core.word(0x0F7A) - 112, 32)
+                if (frame == 40) core.holdSamusAt(core.word(0x0F7A) - 111, 32)
+                frame++
+            }) {
+                removeEnemy(workingEnemies.single())
+                addEnemy(id, 192, 120)
+            }.single()
+            assertEquals(idleFunctions, seenIdle)
+            assertTrue(trace.take(40).distinct().size > 8, "Idle circles should animate movement")
+            assertTrue(phases.containsAll(setOf(0xB1AA, 0xB1D2)), "${id.toString(16)} must both attack and retreat")
+            assertTrue(trace.drop(40).minOf { it.y } < 80, "The swoop passes through the solid ceiling")
         }
     }
 
@@ -968,6 +1120,87 @@ class EnemyPlacementRuntimeTest {
         assertTrue(trace.drop(flightStart).zipWithNext().any { (a, b) -> b.x < a.x && b.y == a.y },
             "Keeps flying left after Samus moves to its right")
         assertEquals(Position(240, 144), trace.last(), "Returns to its placed point")
+    }
+
+    @Test
+    fun `Holtz body and flames swoop toward Samus inside the trigger and recover at a ceiling`() {
+        val states = mutableListOf<Int>()
+        var frame = 0
+        var flameFrames = 0
+        val (body, flames, neighbor) = recordRoom(0x95FF, 0x948C, 1, 0, 650, observeFrame = { core ->
+            states += core.word(0x0FB2)
+            core.holdSamusAt(if (frame++ < 30) 160 else 161, 240)
+            if (core.word(0x0F86 + 0x40) and 0x0100 == 0) {
+                assertEquals(core.word(0x0F7A), core.word(0x0F7A + 0x40))
+                assertEquals(core.word(0x0F7E) + 12, core.word(0x0F7E + 0x40))
+                flameFrames++
+            }
+        }) {
+            for (y in 2..12) for (x in 3..23) {
+                setTileProperties(x, y, if (y == 2 || y == 12 || x == 3 || x == 23) 8 else 0, 0)
+            }
+            addEnemy(0xD33F, 272, 64)
+            assertEquals(2, workingEnemies.size, statusMessage)
+            val pair = enemyPlacementsNear(272, 64).single()
+            editEnemyPlacement(pair, EnemyPlacementFlag.ACTIVITY.apply(pair.enemy, 1))
+            addEnemy(0xD47F, 64, 48, initParam = 0, properties = 0x2000)
+        }
+        assertTrue(states.take(31).all { it == 0xC771 }, "Exactly 112 px away keeps Holtz idle")
+        assertTrue(states.containsAll(listOf(0xC7BB, 0xC7D6, 0xC82D, 0xC888)), "Holtz must complete its swoop: ${states.toSet()}")
+        assertTrue(states.dropWhile { it != 0xC888 }.any { it == 0xC771 }, "Recovers after reaching the ceiling")
+        assertTrue(body.any { it.x < 272 && it.y > 64 })
+        assertTrue(flameFrames > 50 && flames.distinct().size > 20)
+        assertTrue(neighbor.all { it == Position(64, 48) })
+    }
+
+    @Test
+    fun `Squeept native random jump heights match its guide and return to the launch point through solid tiles`() {
+        val parser = TestRomHelper.requireRomParser()
+        val jumps = assertNotNull(SqueeptLeap.jumps(parser))
+        val byVelocity = jumps.associateBy { it.velocityWord }
+        val measured = mutableSetOf<Int>()
+        val velocities = mutableSetOf<Int>()
+        var previousFunction = 0
+        var expectedRise: Int? = null
+        var minimumY = 240
+        var flameFrames = 0
+        val (body, flames, neighbor) = recordRoom(0x95FF, 0x948C, 1, 0, 1400, observeFrame = { core ->
+            core.holdSamusAt(48, 32)
+            val function = core.word(0x0FB2)
+            val y = core.word(0x0F7E)
+            if (function == 0xBF3E && previousFunction == 0xBF1A) {
+                val jump = assertNotNull(byVelocity[core.word(0x0FAC)])
+                velocities += jump.velocityWord
+                expectedRise = jump.riseAtSubpixel(core.word(0x0F80))
+                minimumY = y
+                assertEquals(240, y, "Each jump starts from the placed launch point")
+            }
+            if (expectedRise != null) {
+                minimumY = minOf(minimumY, y)
+                if (function == 0xBF1A) {
+                    assertEquals(expectedRise, 240 - minimumY)
+                    measured += 240 - minimumY
+                    expectedRise = null
+                }
+            }
+            previousFunction = function
+            if (core.word(0x0F86 + 0x40) and 0x0100 == 0) {
+                assertEquals(160, core.word(0x0F7A + 0x40))
+                assertEquals(y, core.word(0x0F7E + 0x40))
+                flameFrames++
+            }
+        }) {
+            for (x in 8..12) setTileProperties(x, 8, 8, 0)
+            addEnemy(0xD2BF, 160, 240)
+            assertEquals(2, workingEnemies.size, statusMessage)
+            addEnemy(0xD47F, 64, 48, initParam = 0, properties = 0x2000)
+        }
+        assertEquals(byVelocity.keys, velocities, "All four native random launches were observed")
+        assertTrue(measured.all { it in jumps.minOf { jump -> jump.minRise }..jumps.maxOf { jump -> jump.maxRise } })
+        assertTrue(body.all { it.x == 160 })
+        assertTrue(body.minOf { it.y } < 128, "The higher jumps pass through the solid row")
+        assertTrue(flameFrames > 50 && flames.distinct().size > 20, "Flames follow the rising body")
+        assertTrue(neighbor.all { it == Position(64, 48) })
     }
 
     @Test
