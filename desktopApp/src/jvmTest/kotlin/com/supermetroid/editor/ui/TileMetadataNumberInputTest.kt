@@ -16,6 +16,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
 import com.supermetroid.editor.data.EnemyChange
+import com.supermetroid.editor.data.RoomInfo
 import com.supermetroid.editor.data.SmEditProject
 import com.supermetroid.editor.rom.RomParser
 import com.supermetroid.editor.rom.TestRomHelper
@@ -1679,7 +1680,7 @@ class TileMetadataNumberInputTest {
                         assertTrue(node.boundsInRoot.height >= layout.single().size.height - 1, text)
                     }
                     search("D57F")
-                    val shutter = "Door Shutter 2 (variant)"
+                    val shutter = "Horizontal Shutter"
                     scene.described("$shutter preview")
                     fits(shutter)
                     val actualWidth = scene.button(shutter).boundsInRoot.width
@@ -3770,6 +3771,163 @@ class TileMetadataNumberInputTest {
             assertEquals("Floor", enemyMovementSummary(floor, parser))
             assertEquals("Ceiling", enemyMovementSummary(ceiling, parser))
             assertEquals(ceiling, orientation.apply(floor, 1))
+        }
+    }
+
+    @Test
+    fun `shutter picker edits stops direction and trigger on one undoable draft`() = runBlocking<Unit> {
+        val parser = TestRomHelper.requireRomParser()
+        val editor = fixture()
+        var guide: EnemyPlacementGuide? = null
+        withHeadlessComposeScene(Constraints.fixed(720, 1800), content = {
+            MaterialTheme { panel(editor, parser, 6, 7, onPlacementGuide = { guide = it }) }
+        }) { scene, render ->
+            scene.button("+ Add Runtime Object").click(); render()
+            scene.searchEnemies("horizontal shutter"); render()
+            scene.button("Horizontal Shutter").click(); render()
+            val before = editor.workingEnemies.single()
+            scene.button("✎").click(); render()
+            assertEquals(EnemyTravelArrow(IntOffset(104, 120), IntOffset(40, 120)), guide)
+            scene.button("Each shot").click(); render()
+            scene.menuItem("Samus nearby").click(); render()
+            scene.setNumber("Trigger range", "64"); render()
+            scene.button("Left").click(); render()
+            scene.menuItem("Right").click(); render()
+            scene.button("Hold here").click(); render()
+            scene.menuItem("Reverse").click(); render()
+            scene.setNumber("Travel", "96"); render()
+            assertEquals(EnemyTriggerArea(IntRect(41, 0, 168, 256), EnemyTravelArrow(IntOffset(104, 120), IntOffset(200, 120))), guide)
+            scene.button("▸ Advanced").click(); render()
+            assertFalse(scene.nodes().any { it.hasText("Extended spritemap") })
+            assertEquals(before, editor.workingEnemies.single())
+            scene.button("Save").click(); render()
+            assertEquals(before.copy(initParam = 0x0108, extra1 = 0xFF00, extra2 = 0x6001, extra3 = 64), editor.workingEnemies.single())
+            assertNull(guide)
+            assertTrue(editor.undo())
+            assertEquals(before, editor.workingEnemies.single())
+        }
+    }
+
+    @Test
+    fun `Dachora picker carries facing and activity to all echoes with cancel save and undo`() = runBlocking<Unit> {
+        val parser = TestRomHelper.requireRomParser()
+        val editor = fixture()
+        withHeadlessComposeScene(Constraints.fixed(720, 1400), content = {
+            MaterialTheme { panel(editor, parser, 6, 7) }
+        }) { scene, render ->
+            scene.button("+ Add Runtime Object").click(); render()
+            scene.searchEnemies("shinespark"); render()
+            scene.button("Dachora").click(); render()
+            val before = editor.workingEnemies.toList()
+            assertEquals(5, before.size)
+            assertEquals(1, scene.nodes().count { it.hasText("✎") })
+            for (action in listOf("Cancel", "Save")) {
+                scene.button("✎").click(); render()
+                scene.button("Right").click(); render()
+                scene.menuItem("Left").click(); render()
+                scene.button("Even off-screen").click(); render()
+                scene.menuItem("Near the camera").click(); render()
+                scene.setNumber("X:", "112"); render()
+                assertEquals(before, editor.workingEnemies)
+                scene.button(action).click(); render()
+                if (action == "Cancel") assertEquals(before, editor.workingEnemies)
+            }
+            assertEquals(before.map { it.copy(x = 112, extra2 = it.extra2 and 0x8000, properties = it.properties and 0xF7FF) },
+                editor.workingEnemies)
+            assertTrue(editor.undo()); assertEquals(before, editor.workingEnemies)
+            assertTrue(editor.redo()); render()
+            scene.button("✕").click(); render()
+            assertTrue(editor.workingEnemies.isEmpty())
+            assertTrue(editor.undo()); assertEquals(5, editor.workingEnemies.size)
+        }
+    }
+
+    @Test
+    fun `Etecoon delay and run-up edit separate bytes and elevator guide previews incoming ride`() = runBlocking<Unit> {
+        val parser = TestRomHelper.requireRomParser()
+        val editor = fixture().apply { addEnemy(0xE5BF, 104, 120) }
+        var guide: EnemyPlacementGuide? = null
+        withHeadlessComposeScene(Constraints.fixed(720, 1400), content = {
+            MaterialTheme { panel(editor, parser, 6, 7, onPlacementGuide = { guide = it }) }
+        }) { scene, render ->
+            scene.button("✎").click(); render()
+            scene.setNumber("Start delay", "42"); render()
+            scene.button("Left").click(); render()
+            scene.menuItem("Hop in center").click(); render()
+            scene.button("Save").click(); render()
+            assertEquals(0x2A02, editor.workingEnemies.single().extra3)
+            editor.removeEnemy(editor.workingEnemies.single())
+            editor.addEnemy(0xD73F, 104, 120); render()
+            scene.button("✎").click(); render()
+            assertEquals(EnemyTravelArrow(IntOffset(104, 320), IntOffset(104, 120)), guide)
+            scene.button("Down").click(); render()
+            scene.menuItem("Up").click(); render()
+            assertEquals("24", scene.numberText("Arrival Y"))
+            scene.setNumber("Arrival Y", "36"); render()
+            assertEquals(EnemyTravelArrow(IntOffset(104, 36), IntOffset(104, 120)), guide)
+            scene.button("Save").click(); render()
+            assertEquals(36, editor.workingEnemies.single().extra3)
+        }
+    }
+
+    @Test
+    fun `searching a Kraid component opens one encounter without adding an actor`() = runBlocking<Unit> {
+        val parser = TestRomHelper.requireRomParser()
+        val editor = fixture()
+        val target = RoomInfo("0xA59F", "kraid", "Kraid's Room")
+        var opened: RoomInfo? = null
+        val settings = mutableListOf<BossDestination>()
+        withHeadlessComposeScene(Constraints.fixed(720, 1400), content = {
+            MaterialTheme {
+                TilePropertiesPanel(6, 7, 0, 0, 0, editorState = editor, romParser = parser, rooms = listOf(target),
+                    roomHeader = null, roomId = editor.currentRoomId, emulatorConnected = false, onMoveSamusHere = null,
+                    onDismiss = {}, onRoomSelected = { opened = it }, onNavigateToBoss = { settings += it })
+            }
+        }) { scene, render ->
+            scene.button("+ Add Runtime Object").click(); render()
+            scene.searchEnemies("E47F"); render()
+            assertFalse(scene.nodes().any { it.hasText("Kraid Nail (bad trajectory)") })
+            scene.menuItem("Kraid encounter").click(); render()
+            assertTrue(scene.nodes().any { it.hasText("Uses a dedicated room") })
+            scene.button("HP & damage").click()
+            scene.button("Behavior").click()
+            assertEquals(listOf(BossDestination.KRAID_STATS, BossDestination.KRAID_BEHAVIOR), settings)
+            scene.button("Open Kraid’s Room").click()
+            assertEquals(target, opened)
+            assertTrue(editor.workingEnemies.isEmpty())
+            scene.button("Kraid encounter").click(); render()
+            assertFalse(scene.nodes().any { it.hasText("Kraid encounter") })
+        }
+    }
+
+    @Test
+    fun `Kraid opens from any tile switches guide restores missing parts and cleans up on close`() = runBlocking<Unit> {
+        val parser = TestRomHelper.requireRomParser()
+        val editor = EditorState().apply {
+            testMode = true
+            loadRoom(0xA59F, parser, assertNotNull(parser.readRoomHeader(0xA59F)))
+            switchRoomState(1, parser)
+        }
+        var guide: EnemyPlacementGuide? = null
+        withHeadlessComposeScene(Constraints.fixed(720, 1700), content = {
+            MaterialTheme { panel(editor, parser, 6, 7, onPlacementGuide = { guide = it }) }
+        }) { scene, render ->
+            assertNull(guide)
+            scene.button("Kraid encounter").click(); render()
+            assertEquals(9, (guide as KraidArenaGuide).tiles.size)
+            scene.button("Rise").click(); render()
+            scene.menuItem("After defeat").click(); render()
+            assertEquals(37, (guide as KraidArenaGuide).tiles.size)
+            assertFalse(editor.dirty)
+            editor.removeEnemy(editor.workingEnemies.last()); render()
+            scene.button("Restore missing parts (1)").click(); render()
+            assertEquals(KraidEncounter.order, editor.workingEnemies.map { it.id })
+            scene.button("▸ Advanced records").click(); render()
+            scene.button("Cancel").click(); render()
+            scene.button("Kraid encounter").click(); render()
+            assertNull(guide)
+            assertTrue(editor.undo())
+            assertEquals(7, editor.workingEnemies.size)
         }
     }
 

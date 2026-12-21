@@ -3,7 +3,9 @@ package com.supermetroid.editor.asm
 import com.supermetroid.editor.data.*
 import com.supermetroid.editor.rom.*
 import com.supermetroid.editor.ui.EditorState
+import com.supermetroid.editor.ui.EnemyFormation
 import com.supermetroid.editor.ui.EyeWatcher
+import com.supermetroid.editor.ui.KraidEncounter
 import com.supermetroid.editor.ui.KzanMotion
 import com.supermetroid.editor.ui.PuromiArc
 import com.supermetroid.editor.ui.BangChase
@@ -74,6 +76,11 @@ class AsmEnemySourceTest {
             val pc = 0x100000 + (BangChase.SPECIES and 0x7FFF)
             word(pc, 32); word(pc + 4, 10); rom[pc + 12] = 0xA3.toByte()
             word(pc + 0x12, 0xBAB3); word(pc + 54, BangChase.SPECIES); rom[pc + 56] = 0xAD.toByte()
+        }
+        for ((id, init) in mapOf(0xD07F to 0xA2A644, 0xD0BF to 0xA2A6D2, 0xE5FF to 0xA7F4DD, 0xF07F to 0xAADE43)) {
+            val pc = 0x100000 + (id and 0x7FFF)
+            word(pc, 32); word(pc + 4, 100); rom[pc + 12] = (init ushr 16).toByte()
+            word(pc + 0x12, init); word(pc + 54, id); rom[pc + 56] = 0xAD.toByte()
         }
         for (id in listOf(TurtleFamily.MOTHER, TurtleFamily.BABY)) {
             val pc = 0x100000 + (id and 0x7FFF)
@@ -157,6 +164,72 @@ class AsmEnemySourceTest {
         editor.removeEnemy(editor.workingEnemies.last())
         assertEquals(count, editor.workingEnemies.size)
         assertEquals(4, editor.workingEnemyGraphics.size, "Do not prune transfer-only or shared owners")
+    }
+
+    @Test fun `ship Shaktool and Dachora write complete state-local source groups with the right transfer owners`() = runBlocking<Unit> {
+        val f = fixture()
+        val editor = f.editor()
+        editor.workingEnemies.toList().forEach(editor::removeEnemy)
+        val empty = f.bridge.enemies.sourceText()
+        for (group in listOf(EnemyFormation.SHIP, EnemyFormation.SHAKTOOL, EnemyFormation.DACHORA)) {
+            editor.addEnemy(group.id, 128, 120)
+            assertEquals(group.size, editor.workingEnemies.size, editor.statusMessage)
+            val row = editor.enemyPlacementsNear(if (group == EnemyFormation.SHIP) 200 else 128, 120).single()
+            assertEquals(group, row.formation)
+            val placed = f.bridge.enemies.sourceText()
+            val changed = row.enemy.copy(x = 144, y = 128, extra2 = if (group == EnemyFormation.SHAKTOOL) 0x8000 else 0)
+            editor.editEnemyPlacement(row, changed)
+            val moved = f.bridge.enemies.sourceText()
+            val states = AsmEnemySource(moved).resources(f.project.rooms.getValue("91F8"))
+            val stateId = assertNotNull(editor.currentPlmStateId())
+            val selected = states.getValue(stateId)
+            assertEquals(group.members(changed), selected.population.entries)
+            val owners = if (group == EnemyFormation.SHIP) listOf(0xD07F, 0xD0BF) else listOf(group.id)
+            assertEquals(owners, selected.graphics.entries.map { it.speciesId }.filter { it in owners })
+            assertTrue(states.filterKeys { it != stateId }.values.all { it.population.entries.none { e -> e.id in owners } })
+            editor.editEnemyPlacement(editor.enemyPlacementsNear(144, 128).single(), null)
+            assertTrue(editor.workingEnemies.isEmpty())
+            assertTrue(editor.undo()); assertEquals(moved, f.bridge.enemies.sourceText())
+            assertTrue(editor.undo()); assertEquals(placed, f.bridge.enemies.sourceText())
+            assertTrue(editor.undo()); assertEquals(empty, f.bridge.enemies.sourceText())
+        }
+    }
+
+    @Test fun `Kraid repair keeps the single transfer and leaves the defeated source state untouched`() = runBlocking<Unit> {
+        val parser = TestRomHelper.requireRomParser()
+        val f = fixture()
+        File(f.project.romPath).writeBytes(parser.getRomData())
+        val catalog = AsmPlmSourceCatalog(f.bridge.catalog.originalText, "", emptyMap(), parser, emptyMap())
+        val bridge = AsmPlmSourceBridge(catalog, f.workspace) { f.project }
+        val editor = EditorState().apply {
+            testMode = true
+            initForProject(f.path, f.project)
+            asmPlmSourceBridge = bridge
+            loadRoom(KraidEncounter.ROOM, parser, assertNotNull(parser.readRoomHeader(KraidEncounter.ROOM)))
+            switchRoomState(1, parser)
+        }
+        val native = editor.workingEnemies.toList()
+        val before = bridge.enemies.sourceText()
+        assertTrue(KraidEncounter.inspect(editor, parser).issues.isEmpty())
+        assertEquals(before, bridge.enemies.sourceText())
+        editor.removeEnemy(native.last())
+        assertEquals(native.dropLast(1), editor.workingEnemies, editor.statusMessage)
+        val damaged = bridge.enemies.sourceText()
+        val room = f.project.rooms.getValue("A59F")
+        val peer = room.states.single { it.sourceStateIndex == 0 }.id
+        val previous = AsmEnemySource(damaged).resources(room).getValue(peer)
+        val plan = KraidEncounter.inspect(editor, parser)
+        assertEquals(listOf(native.last()), plan.missingTail, plan.issues.toString())
+        editor.restoreKraidParts(plan)
+        val repaired = bridge.enemies.sourceText()
+        val states = AsmEnemySource(repaired).resources(room)
+        val fight = states.getValue(assertNotNull(editor.currentPlmStateId()))
+        assertEquals(native, fight.population.entries)
+        assertEquals(0, fight.population.killCount)
+        assertEquals(listOf(RomParser.EnemyGfxEntry(KraidEncounter.BODY, 7)), fight.graphics.entries)
+        assertEquals(previous, states.getValue(peer))
+        assertTrue(editor.undo()); assertEquals(damaged, bridge.enemies.sourceText())
+        assertTrue(editor.redo()); assertEquals(repaired, bridge.enemies.sourceText())
     }
 
     @Test fun `source-owned Turtle family retains custom child words and one graphics transfer through group movement and history`() = runBlocking<Unit> {

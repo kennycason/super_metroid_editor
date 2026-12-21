@@ -20,6 +20,18 @@ import com.supermetroid.editor.rom.RomParser
 
 private var bossSubTab = mutableStateOf(0)
 
+internal enum class BossDestination { KRAID_STATS, KRAID_BEHAVIOR }
+
+internal fun selectBossPage(destination: BossDestination) {
+    bossSubTab.value = when (destination) {
+        BossDestination.KRAID_STATS -> {
+            selectBossStats("kraid_hp")
+            0
+        }
+        BossDestination.KRAID_BEHAVIOR -> 3
+    }
+}
+
 @Composable
 fun BossTabSidebar(
     editorState: EditorState,

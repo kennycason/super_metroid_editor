@@ -23,6 +23,9 @@ import com.supermetroid.editor.ui.KzanMotion
 import com.supermetroid.editor.ui.PuromiArc
 import com.supermetroid.editor.ui.BangChase
 import com.supermetroid.editor.ui.TurtleFamily
+import com.supermetroid.editor.ui.KraidEncounter
+import com.supermetroid.editor.ui.RoomActor
+import com.supermetroid.editor.ui.enemyPlacementRows
 import com.supermetroid.editor.ui.newEnemyPlacement
 import com.supermetroid.editor.ui.dragonFireballOffset
 import com.supermetroid.editor.ui.EditorState
@@ -45,6 +48,192 @@ import org.junit.jupiter.api.io.TempDir
 
 class EnemyPlacementRuntimeTest {
     @TempDir lateinit var directory: File
+
+    @Test
+    fun `growing shutters extend once in both directions inside their trigger and after a delay`() {
+        var frame = 0
+        val traces = recordRoom(0x95FF, 0x948C, 1, 0, 260, observeFrame = { core ->
+            core.holdSamusAt(if (frame++ < 100) 192 else 193, 32)
+        }) {
+            addEnemy(0xD4FF, 272, 96)
+            updateEnemy(workingEnemies.last(), workingEnemies.last().copy(extra2 = 80))
+            addEnemy(0xD4FF, 352, 192)
+            updateEnemy(workingEnemies.last(), workingEnemies.last().copy(initParam = 0, extra1 = 1, extra2 = 32))
+        }
+        assertTrue(traces[0].take(100).all { it.y == 96 })
+        assertEquals(136, traces[0].last().y)
+        assertEquals(152, traces[1].last().y)
+    }
+
+    @Test
+    fun `vertical horizontal and destructible shutters and Kamer honor their endpoints and holds`() {
+        for (ids in listOf(listOf(0xD53F, 0xD57F), listOf(0xD5BF, 0xD5FF))) {
+            val traces = recordRoom(0x95FF, 0x948C, 1, 0, 340, observeFrame = { it.holdSamusAt(64, 32) }) {
+                for ((index, id) in ids.withIndex()) {
+                    addEnemy(id, 144 + 160 * index, 144)
+                    val entry = workingEnemies.last()
+                    updateEnemy(entry, entry.copy(initParam = 16 or (index shl 8), extra1 = if (index == 0) 0xFFFF else 0x0101,
+                        extra2 = 0x4002))
+                }
+                assertEquals(2, workingEnemies.size, statusMessage)
+            }
+            assertTrue(traces[0].takeLast(150).all { it == Position(144, 80) })
+            val travel = traces[1].map { if (ids.last() == 0xD57F) it.x - 304 else it.y - 144 }
+            assertEquals(0, travel.min())
+            assertEquals(64, travel.max())
+            assertTrue(travel.zipWithNext().count { (a, b) -> a == 64 && b == 63 } >= 2)
+        }
+    }
+
+    @Test
+    fun `Shaktool links the six following slots and keeps its neighboring actor separate`() {
+        for (curl in listOf(0, 0x8000)) {
+            val traces = recordRoom(0x95FF, 0x948C, 1, 0, 90, observeFrame = { core ->
+                core.holdSamusAt(32, 32)
+            }) {
+                addEnemy(0xF07F, 200, 144)
+                val row = enemyPlacementRows(workingEnemies).single()
+                editEnemyPlacement(row, row.enemy.copy(extra2 = curl))
+                addEnemy(0xD53F, 320, 128)
+                assertEquals(8, workingEnemies.size, statusMessage)
+            }
+            for (i in 1..6) {
+                assertTrue(traces[i].zip(traces[i - 1]).all { (a, b) ->
+                    (a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y) in 90..200
+                }, "Detached link $i for curl $curl")
+            }
+            assertTrue(traces[3].distinct().size > 4, "The head must move")
+            assertTrue(traces.last().all { it == Position(320, 128) })
+        }
+    }
+
+    @Test
+    fun `Etecoon delay counts down while Dachora starts with four hidden echoes`() {
+        val delays = mutableListOf<Int>()
+        val traces = recordRoom(0x95FF, 0x948C, 1, 0, 90, observeFrame = { core ->
+            core.holdSamusAt(64, 32)
+            delays += core.word(0x0FB6 + 5 * 0x40)
+            for (i in 1..4) {
+                assertEquals(0x0100, core.word(0x0F86 + i * 0x40) and 0x0100)
+            }
+        }) {
+            addEnemy(0xE5FF, 304, 120)
+            addEnemy(0xE5BF, 200, 128)
+            val animal = workingEnemies.last()
+            updateEnemy(animal, animal.copy(extra3 = 0xF002))
+            assertEquals(6, workingEnemies.size, statusMessage)
+        }
+        assertTrue(delays.first() > delays.last() && delays.all { it and 255 == 2 }, delays.toString())
+        assertTrue(delays.zipWithNext().all { (a, b) -> a - b == 256 || a == 2 && b == 2 })
+        assertTrue(traces.first().all { it.x == 304 })
+    }
+
+    @Test
+    fun `Ceres steam cycles through the selected directional maps and hidden frames`() {
+        val maps = List(4) { mutableSetOf<Int>() }
+        val visible = List(4) { mutableListOf<Boolean>() }
+        recordRoom(0x95FF, 0x948C, 1, 0, 200, observeFrame = { core ->
+            core.holdSamusAt(64, 32)
+            maps.forEachIndexed { i, values ->
+                values += core.word(0x0F8E + i * 0x40)
+                visible[i] += core.word(0x0F86 + i * 0x40) and 0x0500 == 0
+            }
+        }) {
+            for (i in 0..3) {
+                addEnemy(0xE1FF, 96 + i * 32, 128)
+                val entry = workingEnemies.last()
+                updateEnemy(entry, entry.copy(extra2 = i, properties = entry.properties or 0x800))
+            }
+        }
+        for ((i, pose) in listOf(0xF160, 0xF1A6, 0xF1EC, 0xF232).withIndex()) {
+            assertTrue(pose in maps[i] && maps[i].size == 7, "Direction $i used ${maps[i].map { it.toString(16) }}")
+            assertTrue(visible[i].windowed(64).any { it.none { shown -> shown } })
+            assertTrue(visible[i].windowed(21).any { it.all { shown -> shown } })
+        }
+    }
+
+    @Test
+    fun `Tourian corpse poses use the selected maps and the living Sidehopper uses the scripted start`() {
+        val maps = mutableMapOf<Int, Int>()
+        val poses = listOf(RoomActor.ZOOMER to 4, RoomActor.RIPPER to 2, RoomActor.SKREE to 2)
+        val traces = recordRoom(0xDCB1, 0xDC65, 1, 0, 8, observeFrame = { core ->
+            for (i in 0..10) maps[i] = core.word(0x0F8E + i * 0x40)
+        }) {
+            for ((kind, pose) in poses) {
+                val e = workingEnemies.first { it.id == kind.id }
+                updateEnemy(e, kind.select(e.copy(properties = e.properties or 0x0800), pose))
+            }
+        }
+        assertEquals(Position(488, 184), traces[1].first())
+        assertEquals(0xED91, maps[3])
+        assertEquals(0xEDA9, maps[6])
+        assertEquals(0xEDCB, maps[8])
+    }
+
+    @Test
+    fun `Ceres door switches its closed facing when the role changes`() {
+        val poses = mutableSetOf<Int>()
+        recordRoom(0xDF8D, 0xDF45, 0, 0, 120, stateIndex = 1, observeFrame = { core ->
+            core.holdSamusAt(144, 128)
+            poses += core.word(0x0F8E)
+        }) {
+            val door = workingEnemies.first()
+            assertEquals(0xE23F, door.id)
+            updateEnemy(door, RoomActor.CERES_DOOR.select(door, 1))
+        }
+        assertTrue(0xF95F in poses, "Closed door poses ${poses.map { it.toString(16) }}")
+    }
+
+    @Test
+    fun `restored Kraid parts survive a build and the boss rises from below the arena`() {
+        val parser = TestRomHelper.requireRomParser()
+        var frame = 0
+        var expected = emptySet<Int>()
+        var before = emptyList<Int>()
+        var after = emptyList<Int>()
+        val positions = recordRoom(0xA59F, 0xA56B, 1, 0, 1600, stateIndex = 1, observeFrame = { core ->
+            fun ceiling() = List(32) { x -> core.word(0x10002 + (18 * 32 + x) * 2) }
+            core.writeWram(0x09C2, byteArrayOf(0xE7.toByte(), 3))
+            when (++frame) {
+                900 -> {
+                    before = ceiling()
+                    // Drive the native second phase by lowering HP below 7/8 after the intro.
+                    core.writeWram(0x0F8C, byteArrayOf(0xEE.toByte(), 2))
+                }
+                1600 -> after = ceiling()
+            }
+        }) {
+            val original = workingEnemies.toList()
+            original.asReversed().forEach { removeEnemy(it) }
+            val review = KraidEncounter.inspect(this, parser)
+            expected = review.rise.mapTo(mutableSetOf()) { it.x }
+            assertEquals(original, review.missingTail, review.issues.toString())
+            restoreKraidParts(review)
+            assertEquals(original, workingEnemies)
+        }
+        val body = positions.first()
+        assertEquals(Position(176, 592), body.first())
+        assertTrue(body.take(900).any { it.y in 450..462 })
+        assertTrue(body.any { it.y in 294..296 }, "Kraid reached Y ${body.minOf { it.y }}")
+        assertEquals(expected, before.indices.filter { before[it] != after[it] }.toSet())
+    }
+
+    @Test
+    fun `Kraid defeated entry clears both strips at the tile guide coordinates`() {
+        val parser = TestRomHelper.requireRomParser()
+        var blocks = emptyList<Int>()
+        var observed = emptyList<Int>()
+        recordRoom(0xA59F, 0xA56B, 1, 0, 120, stateIndex = 0,
+            beforeEntry = { core -> core.writeWram(0xD829, byteArrayOf(1)) },
+            deletedOnEntry = (1..5).toSet(),
+            observeFrame = { core -> observed = blocks.map { core.word(0x10002 + 2 * it) } }) {
+            val review = KraidEncounter.inspect(this, parser)
+            blocks = review.cleared.map { it.y * 32 + it.x }
+        }
+        val expected = listOf(0x13C) + List(14) { if (it % 2 == 0) 0x131 else 0x130 } +
+            List(22) { if (it % 2 == 0) 0x111 else 0x110 }
+        assertEquals(expected, observed)
+    }
 
     private data class Position(val x: Int, val y: Int)
 
@@ -2676,6 +2865,7 @@ class EnemyPlacementRuntimeTest {
         roomId: Int, sourceRoom: Int, doorIndex: Int, killCount: Int, frameCount: Int,
         beforeEntry: (LibretroCore) -> Unit = {},
         deletedOnEntry: Set<Int> = emptySet(),
+        stateIndex: Int? = null,
         observeFrame: (LibretroCore) -> Unit, place: EditorState.() -> Unit,
     ): List<List<Position>> {
         val parser = TestRomHelper.requireRomParser()
@@ -2689,6 +2879,7 @@ class EnemyPlacementRuntimeTest {
             initForProject(file, project)
             loadRoom(room.roomId, parser, room)
         }
+        stateIndex?.let { editor.switchRoomState(it, parser) }
         editor.place()
         val entries = editor.workingEnemies.toList()
         assertTrue(editor.saveProject(parser))
@@ -2697,7 +2888,7 @@ class EnemyPlacementRuntimeTest {
         val bytes = assertNotNull(ProjectFileService.buildRom(reopened, parser, messages::add, messages::add),
             messages.joinToString("\n")).resultRom
         val built = RomParser(bytes)
-        val pointer = assertNotNull(built.readRoomHeader(room.roomId)).enemySetPtr
+        val pointer = built.parseRoomStatesWithData(room.roomId)[editor.currentStateIndex].enemySetPtr
         assertEquals(entries, built.parseEnemyPopulation(pointer))
         val expected = SourceEnemyPopulation(roomId.toString(16), entries, killCount).bytes()
         val pc = built.snesToPc(0xA10000 or pointer)

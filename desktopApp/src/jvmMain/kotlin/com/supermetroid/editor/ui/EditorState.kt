@@ -124,6 +124,7 @@ import com.supermetroid.editor.rom.PaletteEffects
 import com.supermetroid.editor.rom.RomConstants
 import com.supermetroid.editor.rom.RomParser
 import com.supermetroid.editor.rom.EnemyGraphicsSlots
+import com.supermetroid.editor.rom.EnemySpritemap
 import com.supermetroid.editor.rom.applyEnemyChanges
 import com.supermetroid.editor.rom.enemyGraphicsSizeWord
 import com.supermetroid.editor.rom.inheritedEnemyGraphicsSpecies
@@ -10380,12 +10381,20 @@ class EditorState(
         fun near(x: Int, y: Int) = kotlin.math.abs(x - pixelX) < radius && kotlin.math.abs(y - pixelY) < radius
         return enemyPlacementRows(workingEnemies).filter { placement ->
             val enemy = placement.enemy
-            near(enemy.x, enemy.y) || (enemy.id == 0xD6BF && currentRomParser?.let { parser ->
-                FirefleaFlight.offset(enemy, parser)?.let { near(enemy.x + it.x, enemy.y + it.y) }
-            } == true) || (enemy.id == PuromiArc.SPECIES && currentRomParser?.let { parser ->
-                PuromiArc.offset(enemy, parser)?.let { near(enemy.x + it.x, enemy.y + it.y) }
-            } == true) || placement.babies.orEmpty().any { baby ->
-                near(baby.x, baby.y) || currentRomParser?.let { parser -> TurtleFamily.babyPosition(enemy, baby, parser).let { near(it.x, it.y) } } == true
+            if (near(enemy.x, enemy.y) || placement.babies.orEmpty().any { near(it.x, it.y) }) return@filter true
+            if (placement.formation == EnemyFormation.SHIP)
+                return@filter kotlin.math.abs(pixelX - enemy.x) < 96 && kotlin.math.abs(pixelY - enemy.y) < 40
+            val parser = currentRomParser ?: return@filter false
+            when {
+                placement.formation == EnemyFormation.SHAKTOOL -> EnemySpritemap(parser).shaktoolPieces()?.any {
+                    near(enemy.x + it.offsetX, enemy.y + it.offsetY)
+                } == true
+                placement.babies != null -> placement.babies.any { baby ->
+                    TurtleFamily.babyPosition(enemy, baby, parser).let { near(it.x, it.y) }
+                }
+                enemy.id == 0xD6BF -> FirefleaFlight.offset(enemy, parser)?.let { near(enemy.x + it.x, enemy.y + it.y) } == true
+                enemy.id == PuromiArc.SPECIES -> PuromiArc.offset(enemy, parser)?.let { near(enemy.x + it.x, enemy.y + it.y) } == true
+                else -> RoomActor.byId[enemy.id]?.forcedStart(enemy, parser)?.let { near(it.x, it.y) } == true
             }
         }.toList()
     }
@@ -10434,7 +10443,14 @@ class EditorState(
         }
     }
 
-    internal fun enemyPlacementProblem(enemyId: Int): String? {
+    internal fun enemyPlacementProblem(enemyId: Int, slots: EnemyGraphicsSlots? = null): String? {
+        if (enemyId in KraidEncounter.order) return "Kraid needs eight fixed slots. Open the Kraid encounter to review the arena."
+        if (enemyId == RoomActor.SHIP_BOTTOM) return "The hull and pad are included with Samus' Ship"
+        if (enemyId == RoomActor.SHIP.id) {
+            if (workingEnemies.isNotEmpty()) return "Samus' Ship needs the first three enemy slots · place it first"
+            if (slots?.fitsTogether(enemyId, RoomActor.SHIP_BOTTOM) == false) return "Need graphics space for both the ship and its lower hull"
+        }
+        if (enemyId == RoomActor.DUST_STATUE.id && workingEnemies.isNotEmpty()) return "The crumbling statue needs the first enemy slot"
         if (enemyId == TurtleFamily.BABY) return "Baby turtles are included with Kame (Mother Turtle) · choose the family preset"
         if (enemyId == TurtleFamily.MOTHER && workingEnemies.isNotEmpty()) return "Turtle family needs the first five enemy slots · place it before other enemies"
         if (enemyId == EyeWatcher.SPECIES && workingEnemies.isNotEmpty()) {
@@ -10446,14 +10462,14 @@ class EditorState(
     fun addEnemy(enemyId: Int, pixelX: Int, pixelY: Int, initParam: Int? = null, properties: Int? = null) {
         val guided = initParam == null && properties == null
         val formation = if (guided) EnemyFormation.forSpecies(enemyId) else null
-        val placementProblem = if (guided) enemyPlacementProblem(enemyId) else enemyPopulationSpaceProblem(1)
-        placementProblem?.let { postStatus(it); return }
         val slots = enemyGraphicsSlots()
+        val placementProblem = if (guided) enemyPlacementProblem(enemyId, slots) else enemyPopulationSpaceProblem(1)
+        placementProblem?.let { postStatus(it); return }
         if (slots != null && slots.blocks(enemyId)) {
             postStatus(slots.fullMessage(enemyId, ::enemyDisplayName))
             return
         }
-        val entry = if (guided) newEnemyPlacement(enemyId, pixelX, pixelY, workingBlocksWide * 16)
+        val entry = if (guided) newEnemyPlacement(enemyId, pixelX, pixelY, workingBlocksWide * 16, currentRoomId)
             else RomParser.EnemyEntry(enemyId, pixelX, pixelY, initParam ?: 0, properties ?: 0x2800)
         val babies = if (formation == EnemyFormation.TURTLES) formation.members(entry).drop(1).map {
             it.copy(x = it.x.coerceIn(0, (workingBlocksWide * 16 - 1).coerceAtLeast(0)))
@@ -10461,6 +10477,42 @@ class EditorState(
         val placement = EnemyPlacementRow(workingEnemies.size, entry, formation, babies = babies)
         applyEnemyPlacementEdit("Add ${placement.name(enemyDisplayName(enemyId))}",
             EnemyPlacementEdit(placement.index, emptyList(), placement.records(entry)))
+    }
+
+    private fun stillReviewingKraid(expected: KraidInspection): Boolean {
+        val parser = currentRomParser ?: return false
+        // Resolving a layout scope may have created the room's first state manifest.
+        val live = if (currentRoomId == KraidEncounter.ROOM) KraidEncounter.inspect(this, parser) else null
+        if (live != null && (expected.stateId == null || expected.stateId == live.stateId) &&
+            live == expected.copy(stateId = live.stateId)) return true
+        postStatus("The arena changed. Review Kraid again before restoring.")
+        return false
+    }
+
+    internal fun restoreKraidParts(expected: KraidInspection) {
+        if (expected.missingTail.isEmpty() || !stillReviewingKraid(expected)) return
+        val name = "Restore Kraid parts"
+        if (usesRoomAsmAuthoring || hasManagedEnemies()) {
+            editSourceEnemies(name) { entries ->
+                require(entries == expected.actors && workingEnemyGraphics == listOf(KraidEncounter.graphics)) {
+                    "Kraid’s records changed. Review the arena again."
+                }
+                entries + expected.missingTail
+            }
+        } else {
+            applyEnemyPlacementEdit(name, EnemyPlacementEdit(expected.actors.size, emptyList(), expected.missingTail))
+        }
+    }
+
+    internal fun restoreKraidCollision(expected: KraidInspection) {
+        if (expected.differences.isEmpty() || !stillReviewingKraid(expected)) return
+        if (pendingEdits.isNotEmpty() || pendingSourcePattern != null || floatingSelection != null) {
+            postStatus("Finish the current stroke or selection before restoring collision.")
+            return
+        }
+        if (!allowOrQueueLayoutEdit { restoreKraidCollision(expected) }) return
+        expected.differences.forEach { applyTileEdit(it, useNew = true) }
+        pushEditOperation(EditOperation("Restore Kraid collision", expected.differences))
     }
 
     fun removeEnemy(enemy: RomParser.EnemyEntry) = editSingleEnemy(enemy, null)

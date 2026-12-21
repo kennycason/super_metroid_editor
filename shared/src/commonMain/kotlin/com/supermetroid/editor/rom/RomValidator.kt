@@ -590,6 +590,15 @@ object RomValidator {
         return issues
     }
 
+    private val kraidConflictingFx = mapOf(
+        0x02 to "Lava",
+        0x04 to "Acid",
+        0x08 to "Spores",
+        0x0A to "Rain",
+    )
+
+    fun kraidFxConflict(fxType: Int): String? = kraidConflictingFx[fxType]
+
     /**
      * Kraid's live BG2 map occupies VRAM starting at $4000. These native FX
      * types animate tiles by DMAing $40 bytes to $4280, exactly overlapping
@@ -599,12 +608,6 @@ object RomValidator {
     fun checkProjectBossFxConflicts(project: SmEditProject): List<Issue> {
         val kraidRoomId = KraidSpritemap.KRAID_ROOM_SNES and 0xFFFF
         val edits = project.rooms[project.roomKey(kraidRoomId)] ?: return emptyList()
-        val conflictingFx = mapOf(
-            0x02 to "Lava",
-            0x04 to "Acid",
-            0x08 to "Spores",
-            0x0A to "Rain",
-        )
         val livingStates = edits.effectiveStates.filter { state ->
             state.baseSourceStateIndex() == 1 ||
                 state.effectiveCondition.kind ==
@@ -613,18 +616,18 @@ object RomValidator {
         val conflicts = linkedMapOf<String, Int>()
 
         if (livingStates.isEmpty()) {
-            edits.fxChange?.fxType?.takeIf(conflictingFx::containsKey)?.let {
+            edits.fxChange?.fxType?.takeIf(kraidConflictingFx::containsKey)?.let {
                 conflicts["room-wide default"] = it
             }
         } else {
             for (state in livingStates) {
                 val defaultType = state.fxChange?.fxType ?: edits.fxChange?.fxType
-                defaultType?.takeIf(conflictingFx::containsKey)?.let {
+                defaultType?.takeIf(kraidConflictingFx::containsKey)?.let {
                     conflicts["state '${state.id}' default"] = it
                 }
                 for ((door, change) in state.doorFxChanges) {
                     val doorType = change.fxType ?: defaultType
-                    doorType?.takeIf(conflictingFx::containsKey)?.let {
+                    doorType?.takeIf(kraidConflictingFx::containsKey)?.let {
                         conflicts["state '${state.id}' door \$$door"] = it
                     }
                 }
@@ -638,7 +641,7 @@ object RomValidator {
                 "Boss FX",
                 kraidRoomId,
                 "Kraid's Room",
-                "$scope uses ${conflictingFx.getValue(fxType)} FX (type \$$typeHex). Its animated-tile " +
+                "$scope uses ${kraidConflictingFx.getValue(fxType)} FX (type \$$typeHex). Its animated-tile " +
                     "DMA writes VRAM \$4280, overlapping row 20 of Kraid's live BG2 body. " +
                     "Use No FX (type \$00) for Kraid's living state.",
             )

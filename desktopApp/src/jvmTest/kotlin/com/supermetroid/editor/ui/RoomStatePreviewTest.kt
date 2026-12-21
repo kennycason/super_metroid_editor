@@ -660,7 +660,8 @@ class RoomStatePreviewTest {
         editor.loadRoom(roomId, parser, room)
 
         editor.switchRoomState(0, parser)
-        editor.addEnemy(0xD07F, 32, 48)
+        // This state-scope fixture needs individual records. The guided ship preset inserts a whole group.
+        editor.addEnemy(0xD07F, 32, 48, initParam = 0)
         editor.setScroll(0, 0, if (editor.workingScrolls[0] == 0) 1 else 0, room.width)
 
         val roomEdits = editor.project.rooms.getValue("CD13")
@@ -671,7 +672,7 @@ class RoomStatePreviewTest {
         assertEquals(1, firstState.scrollChanges.size)
 
         editor.switchRoomState(1, parser)
-        editor.addEnemy(0xD0BF, 64, 80)
+        editor.addEnemy(0xD0BF, 64, 80, initParam = 0)
 
         val defaultState = roomEdits.states.single { it.sourceStateIndex == 1 }
         assertEquals(1, firstState.enemyChanges.size)

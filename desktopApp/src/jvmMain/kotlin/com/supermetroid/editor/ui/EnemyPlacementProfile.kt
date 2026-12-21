@@ -15,6 +15,7 @@ internal enum class PlacementSpeed(
     YARD("Crawl speed", 0xA3CCA2, listOf(31, 0, 1, 2, 3, 4, 7, 11, 15, 19, 23, 27)),
     RIPPER("Flight speed", 0xA28187),
     GRIPPER("Flight speed", 0xA28187),
+    SHUTTER("Move speed", 0xA28187),
     STOKE("Walk speed", 0xA28187, listOf(0, 1, 8, 16, 24, 32, 48, 64)),
     SKULTERA("Swim speed", 0xA38187),
     GEEGA("Horizontal speed", 0xB38187, listOf(0, 8, 16, 24, 32, 36, 48, 64)),
@@ -29,7 +30,7 @@ internal enum class PlacementSpeed(
 
     fun indexOf(entry: EnemyEntry) = when (this) {
         CRAWLER, YARD, RIPPER -> entry.extra2
-        GRIPPER -> entry.initParam and 0xFF
+        GRIPPER, SHUTTER -> entry.initParam and 0xFF
         STOKE, GEEGA, ATOMIC -> entry.extra3
         SKULTERA, KZAN -> entry.extra2 and 0xFF
         GAMET, CACATAC, LAVAMAN -> entry.extra3 ushr 8
@@ -38,7 +39,7 @@ internal enum class PlacementSpeed(
 
     fun apply(entry: EnemyEntry, index: Int): EnemyEntry = when (this) {
         CRAWLER, YARD, RIPPER -> entry.copy(extra2 = index)
-        GRIPPER -> entry.copy(initParam = (entry.initParam and 0xFF00) or index)
+        GRIPPER, SHUTTER -> entry.copy(initParam = (entry.initParam and 0xFF00) or index)
         STOKE, GEEGA, ATOMIC -> entry.copy(extra3 = index)
         SKULTERA, KZAN -> entry.copy(extra2 = (entry.extra2 and 0xFF00) or index)
         GAMET, CACATAC, LAVAMAN -> entry.copy(extra3 = (index shl 8) or (entry.extra3 and 0xFF))
@@ -110,6 +111,8 @@ internal enum class EnemyMovement(
     val patrolRadius: PatrolRadius? = null, val horizontalTrigger: HorizontalAttackTrigger? = null,
 ) {
     CRAWLER(speed = PlacementSpeed.CRAWLER),
+    SHUTTER,
+    ROOM_ACTOR,
     YARD(speed = PlacementSpeed.YARD),
     HIBASHI,
     KAGO,
@@ -194,6 +197,7 @@ internal data class EnemyPlacementProfile(
     val extendedPose: Boolean = false,
 ) {
     fun initialPoseRecord(entry: EnemyEntry, parser: RomParser): Int? {
+        if (movement == EnemyMovement.ROOM_ACTOR) return RoomActor.byId[entry.id]?.record(entry, parser)
         if (movement == EnemyMovement.TURTLE_FAMILY || movement == EnemyMovement.BABY_TURTLE) return TurtleFamily.initialRecord(entry)
         if (movement == EnemyMovement.BANG) return BangChase.initialRecord(entry)
         if (movement == EnemyMovement.EYE) return EyeWatcher.initialRecord(entry)
@@ -451,7 +455,7 @@ private val placementProfiles = mapOf(
     0xF713 to walkingPirate("Gold", 16),
     0xF753 to walkingPirate("Magenta", 48),
     0xF793 to walkingPirate("Silver", 16, flinches = false),
-)
+) + ShutterPlacement.profiles + RoomActor.byId.mapValues { it.value.profile() }
 
 internal fun enemyPlacementProfile(id: Int): EnemyPlacementProfile? = placementProfiles[id]
 
@@ -522,6 +526,8 @@ internal fun dragonFireballOffset(parser: RomParser): Int? {
 }
 
 internal fun EnemyPlacementProfile.placementGuide(entry: EnemyEntry, parser: RomParser, roomHeightPx: Int, editor: EditorState? = null): EnemyPlacementGuide? {
+    if (movement == EnemyMovement.SHUTTER) return ShutterPlacement.guide(entry, roomHeightPx)
+    if (movement == EnemyMovement.ROOM_ACTOR) return RoomActor.byId[entry.id]?.guide(entry, parser, (editor?.workingBlocksWide ?: 0) * 16)
     if (movement == EnemyMovement.TURTLE_FAMILY) return TurtleFamily.preview(entry, parser)
     if (movement == EnemyMovement.PUROMI) return PuromiArc.preview(entry, parser)
     if (movement == EnemyMovement.KZAN) return KzanMotion.preview(entry)
@@ -611,10 +617,11 @@ internal fun matchesEnemyPlacement(id: Int, name: String, query: String): Boolea
         enemyPlacementProfile(id)?.aliases?.contains(term, ignoreCase = true) == true
 }
 
-internal fun newEnemyPlacement(id: Int, x: Int, y: Int, roomWidthPx: Int): EnemyEntry {
+internal fun newEnemyPlacement(id: Int, x: Int, y: Int, roomWidthPx: Int, roomId: Int? = null): EnemyEntry {
     val profile = enemyPlacementProfile(id) ?: return EnemyEntry(id, x, y, initParam = 0, properties = 0x2800)
     val entry = EnemyEntry(id, x, y, profile.init, profile.properties, extra1 = profile.extraProperties,
         extra2 = profile.parameter1, extra3 = profile.parameter2)
+    if (id == RoomActor.CHOZO.id && roomId == 0xB1E5) return RoomActor.CHOZO.select(entry, 2)
     if (profile.movement != EnemyMovement.BOUNDED_PATROL) return entry
     return GripperPatrol.SHORT.apply(entry, roomWidthPx)
 }
@@ -625,6 +632,7 @@ internal object GametSwarm {
 }
 
 internal enum class EnemyFormation(val id: Int, val size: Int) {
+    DACHORA(0xE5FF, 5), SHAKTOOL(0xF07F, 7), SHIP(0xD07F, 3),
     GAMET(0xF213, 5), DRAGON(0xD4BF, 2), GERUTA(0xD2FF, 2), HIBASHI(0xE07F, 2),
     HOLTZ(0xD33F, 2), SQUEEPT(0xD2BF, 2), LAVAMAN(0xE83F, 3), EVIR(EvirFlight.BODY, 3), PUU(PuuRise.SPECIES, 2), EYE(EyeWatcher.SPECIES, 2), KZAN(KzanMotion.TOP, 2), BANG(BangChase.SPECIES, 3),
     KIHUNTER_GREEN(0xEABF, 2), KIHUNTER_GOLD(0xEB3F, 2), KIHUNTER_RED(0xEBBF, 2), TURTLES(TurtleFamily.MOTHER, 5);
@@ -632,6 +640,9 @@ internal enum class EnemyFormation(val id: Int, val size: Int) {
     val isFlamePair get() = this == GERUTA || this == HOLTZ || this == SQUEEPT
     fun label(speciesName: String) = when (this) { GAMET -> "$speciesName swarm ($size)"; TURTLES -> "$speciesName family ($size)"; else -> speciesName }
     fun validLeader(entry: EnemyEntry) = when (this) {
+        DACHORA -> entry.extra2 in 0..1
+        SHAKTOOL -> entry.extra3 == 0
+        SHIP -> true
         GAMET -> GametSwarm.triggerRange(entry) != 0
         DRAGON, LAVAMAN, EVIR -> entry.extra2 == 0
         GERUTA, HOLTZ, SQUEEPT -> entry.extra2 and 0x8000 == 0
@@ -643,6 +654,11 @@ internal enum class EnemyFormation(val id: Int, val size: Int) {
     }
 
     private fun follower(leader: EnemyEntry, role: Int) = when (this) {
+        DACHORA -> EnemyEntry(id, leader.x, leader.y, initParam = 0,
+            properties = 0x0500 or (leader.properties and 0x0800), extra2 = 0x8000 or leader.extra2)
+        SHAKTOOL -> EnemyEntry(id, leader.x, leader.y, initParam = 0, properties = 0x2000,
+            extra2 = leader.extra2 and 0x8000, extra3 = role * 2)
+        SHIP -> EnemyEntry(RoomActor.SHIP_BOTTOM, leader.x, leader.y, initParam = 0, properties = 0x2400, extra3 = role - 1)
         GAMET -> GametSwarm.withRange(leader, 0)
         DRAGON -> EnemyEntry(id, leader.x, leader.y, initParam = 2, properties = 0x2400, extra2 = 1)
         GERUTA -> EnemyEntry(id, leader.x, leader.y, initParam = 5, properties = 0x2400 or (leader.properties and 0x0800), extra2 = 0x8000)
@@ -700,6 +716,10 @@ internal data class EnemyPlacementRow(val index: Int, val enemy: EnemyEntry, val
     val individualKzanPart get() = enemy.id in setOf(KzanMotion.TOP, KzanMotion.BOTTOM) && formation == null
     val individualBangPart get() = enemy.id == BangChase.SPECIES && formation == null
     val individualMotherTurtle get() = enemy.id == TurtleFamily.MOTHER && formation == null
+    val individualActorPart get() = formation == null && when (enemy.id) {
+        RoomActor.DACHORA.id, RoomActor.SHAKTOOL.id, RoomActor.SHIP.id, RoomActor.SHIP_BOTTOM -> true
+        else -> false
+    }
     fun name(speciesName: String) = when {
         individualDragonPart -> if (enemy.extra2 == 0) "$speciesName body" else "$speciesName wings"
         individualFlamePart -> if (enemy.extra2 and 0x8000 == 0) "$speciesName body" else "$speciesName flames"
@@ -712,6 +732,12 @@ internal data class EnemyPlacementRow(val index: Int, val enemy: EnemyEntry, val
         individualKzanPart -> if (enemy.id == KzanMotion.TOP) "$speciesName top" else "Kzan lower collision piece"
         individualBangPart -> "$speciesName ${BangChase.role(enemy)}"
         individualMotherTurtle -> "$speciesName mother"
+        individualActorPart -> when (enemy.id) {
+            RoomActor.DACHORA.id -> if (enemy.extra2 and 0x8000 != 0) "$speciesName echo" else "$speciesName leader"
+            RoomActor.SHIP.id -> "$speciesName upper hull"
+            RoomActor.SHIP_BOTTOM -> if (enemy.extra3 == 0) "Ship lower hull" else "Ship entrance pad"
+            else -> "$speciesName piece"
+        }
         else -> formation?.label(speciesName) ?: speciesName
     }
     fun records(entry: EnemyEntry, replacementEye: EnemyEntry? = eye, replacementBabies: List<EnemyEntry>? = null): List<EnemyEntry> {
@@ -900,6 +926,8 @@ internal object SkulteraPath {
 internal fun enemyMovementSummary(entry: EnemyEntry, parser: RomParser): String? {
     val profile = enemyPlacementProfile(entry.id) ?: return null
     val movement = profile.movement
+    if (movement == EnemyMovement.SHUTTER) return ShutterPlacement.summary(entry, parser)
+    if (movement == EnemyMovement.ROOM_ACTOR) return RoomActor.byId[entry.id]?.summary(entry)
     if (movement == EnemyMovement.PUU && entry.extra2 == 0) return "Body · Controls preceding balloon"
     if (movement == EnemyMovement.EVIR && entry.extra2 != 0) return "Arms · Follows previous Evir body"
     if (movement == EnemyMovement.LAVAMAN && entry.extra2 != 0) return "${lavamanRole(entry.extra2).replaceFirstChar { it.uppercase() }} · Linked enemy part"

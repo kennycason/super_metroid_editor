@@ -62,7 +62,7 @@ internal fun EnemyPlacementEditor(
     }
     val individualGamet = enemy.id == EnemyFormation.GAMET.id && placement.formation == null
     val profile = enemyPlacementProfile(enemy.id).takeUnless {
-        individualGamet || placement.individualDragonPart || placement.individualFlamePart || placement.individualHibashiPart || placement.individualKihunterPart || placement.individualLavamanPart || placement.individualEvirPart || placement.individualPuuPart || placement.individualEyePart || placement.individualKzanPart || placement.individualBangPart || placement.individualMotherTurtle
+        placement.individualActorPart || individualGamet || placement.individualDragonPart || placement.individualFlamePart || placement.individualHibashiPart || placement.individualKihunterPart || placement.individualLavamanPart || placement.individualEvirPart || placement.individualPuuPart || placement.individualEyePart || placement.individualKzanPart || placement.individualBangPart || placement.individualMotherTurtle
     }
     val roomWidth = editor.workingBlocksWide * 16
     val roomHeight = editor.workingBlocksTall * 16
@@ -83,10 +83,7 @@ internal fun EnemyPlacementEditor(
     CompositionLocalProvider(LocalInvalidNumberInputs provides invalid) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                EnemyPlacementThumbnail(draft, name, individualDragonPart = placement.individualDragonPart,
-                    individualKihunterPart = placement.individualKihunterPart, individualEvirPart = placement.individualEvirPart,
-                    individualPuuPart = placement.individualPuuPart, individualEyePart = placement.individualEyePart, eye = eye,
-                    individualBangPart = placement.individualBangPart, turtleBabies = babies, individualMotherTurtle = placement.individualMotherTurtle)
+                EnemyPlacementThumbnail(placement.copy(enemy = draft, eye = eye, babies = babies), name)
                 Column {
                     Text(name, fontSize = font.body, fontWeight = FontWeight.Bold)
                     Text("ID " + hexWord(enemy.id), fontSize = font.statusBar, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -100,7 +97,7 @@ internal fun EnemyPlacementEditor(
             }
             val yLabel = when {
                 profile?.movement == EnemyMovement.FIREFLEA -> "Center Y"
-                placement.formation == EnemyFormation.DRAGON || profile?.movement in listOf(EnemyMovement.RIDEABLE_PLATFORM, EnemyMovement.PUU) -> "Resting Y"
+                enemy.id == RoomActor.ELEVATOR.id || placement.formation == EnemyFormation.DRAGON || profile?.movement in listOf(EnemyMovement.RIDEABLE_PLATFORM, EnemyMovement.PUU) -> "Resting Y"
                 profile?.movement == EnemyMovement.BOULDER && BoulderMotion.of(draft) != BoulderMotion.ROLL -> "Bounce Y"
                 profile?.movement == EnemyMovement.HIBASHI -> "Base Y"
                 profile?.movement == EnemyMovement.SQUEEPT -> "Launch Y"
@@ -118,6 +115,8 @@ internal fun EnemyPlacementEditor(
             EditableNumberRow(yLabel, draft.y, 0..65535,
                 live = true, labelWidth = tilePropertiesLabelWidth()) { moveDraft(draft.copy(y = it)) }
 
+            if (placement.individualActorPart) Text("Individual record. The picker places the full group. Editing this part leaves adjacent records unchanged.",
+                fontSize = font.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (individualGamet) {
                 Text("Individual Gamet record. The swarm preset places a leader and four matching followers.",
                     fontSize = font.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -183,7 +182,12 @@ internal fun EnemyPlacementEditor(
                     if (placement.index != 0) Text("Eye's beam requires its mount and watcher in the first two enemy slots. This pair is later in the list.",
                         fontSize = font.detail, color = MaterialTheme.colorScheme.error)
                 }
-                EnemyMovementFields(profile, draft, parser) { draft = it }
+                val actor = RoomActor.byId[draft.id]
+                if (actor != null) {
+                    RoomActorFields(actor, draft, parser, editor, placement.index) { draft = it }
+                    if (placement.formation == EnemyFormation.SHAKTOOL && draft.extra3 != 0)
+                        Text("Set Parameter 2 to zero for the first saw.", fontSize = font.detail, color = MaterialTheme.colorScheme.error)
+                } else EnemyMovementFields(profile, draft, parser) { draft = it }
                 if (profile.movement == EnemyMovement.TURTLE_FAMILY) {
                     if (placement.index != 0) Text("The mother must occupy the first enemy slot. This family is later in the list.",
                         fontSize = font.detail, color = MaterialTheme.colorScheme.error)
@@ -282,11 +286,9 @@ internal fun rememberEnemyGraphicsSlots(editor: EditorState?, roomId: Int): Enem
     }
 
 @Composable
-internal fun EnemyPlacementThumbnail(entry: EnemyEntry, name: String, blocked: Boolean = false, individualDragonPart: Boolean = false,
-    individualKihunterPart: Boolean = false, individualEvirPart: Boolean = false, individualPuuPart: Boolean = false,
-    individualEyePart: Boolean = false, eye: EnemyEntry? = null, individualBangPart: Boolean = false,
-    turtleBabies: List<EnemyEntry>? = null, individualMotherTurtle: Boolean = false) {
-    val image = EnemySpriteCache.getPreview(entry, individualDragonPart, individualKihunterPart, individualEvirPart, individualPuuPart, individualEyePart, eye, individualBangPart, turtleBabies, individualMotherTurtle)?.image
+internal fun EnemyPlacementThumbnail(placement: EnemyPlacementRow, name: String, blocked: Boolean = false) {
+    val entry = placement.enemy
+    val image = EnemySpriteCache.getPreview(placement)?.image
     val error = MaterialTheme.colorScheme.error
     val frame = if (blocked) Modifier.drawWithContent {
         drawContent()
@@ -310,6 +312,7 @@ internal fun EnemyPlacementThumbnail(entry: EnemyEntry, name: String, blocked: B
 
 @Composable
 private fun EnemyMovementFields(profile: EnemyPlacementProfile, entry: EnemyEntry, parser: RomParser, update: (EnemyEntry) -> Unit) {
+    if (profile.movement == EnemyMovement.SHUTTER) return ShutterFields(entry, parser, update)
     if (profile.movement in listOf(EnemyMovement.TURTLE_FAMILY, EnemyMovement.BABY_TURTLE)) {
         if (profile.movement == EnemyMovement.BABY_TURTLE) {
             PlacementChoice("Initial crawl", entry.extra2, TurtleFamily.starts, customPlacementValue(entry.extra2)) { update(entry.copy(extra2 = it)) }
@@ -779,7 +782,7 @@ private fun WorkRobotFields(entry: EnemyEntry, active: Boolean, update: (EnemyEn
                 if (it != pose) update(entry.copy(extra2 = it))
             }
         }
-        if (active) EnemyPlacementThumbnail(entry.copy(id = 0xE93F), "Inactive robot")
+        if (active) EnemyPlacementThumbnail(EnemyPlacementRow(0, entry.copy(id = 0xE93F)), "Inactive robot")
     }
     if (pose == 3) Text("This value reads past the native pose table. Choose Neutral, Lean left or Lean right.",
         fontSize = LocalEditorTheme.current.fontSize.value.detail, color = MaterialTheme.colorScheme.error)
@@ -920,7 +923,7 @@ private fun SparkFields(entry: EnemyEntry, defaultInterval: Int, update: (EnemyE
 }
 
 @Composable
-private fun EnemyTriggerRangeField(label: String, value: Int, default: Int, update: (Int) -> Unit) {
+internal fun EnemyTriggerRangeField(label: String, value: Int, default: Int, update: (Int) -> Unit) {
     if (value in enemyTriggerRange) {
         EditableNumberRow(label, value, enemyTriggerRange, suffix = "px", live = true,
             labelWidth = tilePropertiesLabelWidth(), onValueChange = update)
@@ -1003,7 +1006,7 @@ private fun hexWord(word: Int) = "$" + word.toString(16).uppercase().padStart(4,
 
 
 @Composable
-private fun PlacementChoice(label: String, value: Int, choices: Map<Int, String>, custom: String = "", select: (Int) -> Unit) {
+internal fun PlacementChoice(label: String, value: Int, choices: Map<Int, String>, custom: String = "", select: (Int) -> Unit) {
     var open by remember { mutableStateOf(false) }
     val canChoose = choices.isNotEmpty() && (choices.size > 1 || value !in choices)
     TilePickerField(label, choices[value] ?: custom, label, canChoose, { open = true }) {
@@ -1032,6 +1035,8 @@ private fun EnemyFlags(entry: EnemyEntry, update: (EnemyEntry) -> Unit) {
             update(entry.copy(properties = if (checked) entry.properties or bit else entry.properties and bit.inv()))
         }
     }
+    // Shutter AI consumes the extra word as movement data and clears it on initialization.
+    if (entry.id in ShutterPlacement.profiles) return
     Flag("Extended spritemap", entry.extra1 and 4 != 0) { checked ->
         update(entry.copy(extra1 = if (checked) entry.extra1 or 4 else entry.extra1 and 4.inv()))
     }

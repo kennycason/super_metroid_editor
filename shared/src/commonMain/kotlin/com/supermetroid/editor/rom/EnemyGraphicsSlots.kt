@@ -14,6 +14,10 @@ class EnemyGraphicsSlots(
     val occupied = required.take(LIMIT)
     val overflow = required.drop(LIMIT).toSet() - occupied.toSet()
 
+    /** A formation can require more than one distinct transfer, e.g. both halves of the ship. */
+    fun fitsTogether(vararg species: Int): Boolean =
+        required.size + species.distinct().count { it !in covered && it !in required && hasTransfer(it) } <= LIMIT
+
     fun blocks(species: Int): Boolean = species in overflow ||
         (occupied.size == LIMIT && species !in covered && species !in occupied && hasTransfer(species))
 

@@ -126,6 +126,8 @@ internal fun TilePropertiesPanel(
     onNavigateToScrollCommands: ((RomParser.PlmEntry) -> Unit)? = null,
     onNavigateToSaveSpawn: ((RomParser.PlmEntry) -> Unit)? = null,
     onNavigateToEnemyPlacement: ((RomParser.EnemyEntry) -> Unit)? = null,
+    onRoomSelected: ((RoomInfo) -> Unit)? = null,
+    onNavigateToBoss: ((BossDestination) -> Unit)? = null,
     onDismiss: () -> Unit,
     onDrag: (Offset) -> Unit = {},
     onPlacementGuide: (EnemyPlacementGuide?) -> Unit = {},
@@ -1762,7 +1764,23 @@ internal fun TilePropertiesPanel(
 
             val tileCenterX = blockX * 16 + 8
             val tileCenterY = blockY * 16 + 8
-            val enemiesHere = editorState.enemyPlacementsNear(tileCenterX, tileCenterY)
+            var editingEnemy by remember(roomId, editorState.currentStateId, editorState.currentStateIndex, blockX, blockY) {
+                mutableStateOf<RomParser.EnemyEntry?>(null, referentialEqualityPolicy())
+            }
+            var showKraid by remember(roomId, editorState.currentStateId, editorState.currentStateIndex, blockX, blockY) { mutableStateOf(false) }
+            val hasKraid = KraidEncounter.isArena(editorState)
+            if (hasKraid || showKraid) {
+                val arena = rooms.firstOrNull { it.getRoomIdAsInt() == KraidEncounter.ROOM }
+                KraidEncounterPanel(editorState, romParser, showKraid,
+                    onExpand = { editingEnemy = null; showKraid = it },
+                    onOpenArena = if (arena == null || onRoomSelected == null || roomId == KraidEncounter.ROOM) null
+                        else ({ onDismiss(); onRoomSelected(arena) }),
+                    onNavigateToBoss = onNavigateToBoss, onNavigateToSource = enemyPlacementLink, onPlacementGuide = onPlacementGuide)
+            }
+            // Keep misplaced or extra parts accessible through the existing raw edit / remove actions.
+            val enemiesHere = editorState.enemyPlacementsNear(tileCenterX, tileCenterY).filterNot {
+                roomId == KraidEncounter.ROOM && KraidEncounter.order.getOrNull(it.index) == it.enemy.id
+            }
             if (graphicsSlots != null && graphicsSlots.overflow.isNotEmpty()) {
                 for (species in graphicsSlots.overflow) {
                     // A retained transfer can overflow even when no visible actor owns it.
@@ -1772,11 +1790,8 @@ internal fun TilePropertiesPanel(
                     }
                 }
             }
-            if (enemiesHere.isEmpty()) {
+            if (enemiesHere.isEmpty() && !hasKraid && !showKraid) {
                 Text("None", fontSize = LocalEditorTheme.current.fontSize.value.detail, color = MaterialTheme.colorScheme.outline)
-            }
-            var editingEnemy by remember(roomId, editorState.currentStateId, blockX, blockY) {
-                mutableStateOf<RomParser.EnemyEntry?>(null, referentialEqualityPolicy())
             }
             for (placement in enemiesHere) {
                 val enemy = placement.enemy
@@ -1809,7 +1824,7 @@ internal fun TilePropertiesPanel(
                                     )
                                 }
                             }
-                            val summary = if (placement.individualDragonPart || placement.individualKihunterPart || placement.individualEvirPart || placement.individualPuuPart || placement.individualEyePart || placement.individualKzanPart || placement.individualBangPart || placement.individualMotherTurtle) "Individual record" else enemyMovementSummary(enemy, romParser)
+                            val summary = if (placement.individualActorPart || placement.individualDragonPart || placement.individualKihunterPart || placement.individualEvirPart || placement.individualPuuPart || placement.individualEyePart || placement.individualKzanPart || placement.individualBangPart || placement.individualMotherTurtle) "Individual record" else enemyMovementSummary(enemy, romParser)
                             Text(
                                 if (summary != null) "(${enemy.x}, ${enemy.y}) · $summary"
                                 else "pos: (${enemy.x}, ${enemy.y})  prop: 0x${enemy.properties.toString(16).uppercase().padStart(4, '0')}",
@@ -1830,7 +1845,7 @@ internal fun TilePropertiesPanel(
                         Text(
                             "✎",
                             modifier = Modifier
-                                .clickable { editingEnemy = enemy }
+                                .clickable { showKraid = false; editingEnemy = enemy }
                                 .padding(horizontal = 4.dp),
                             fontSize = LocalEditorTheme.current.fontSize.value.heading,
                             color = MaterialTheme.colorScheme.primary
@@ -1874,6 +1889,11 @@ internal fun TilePropertiesPanel(
                 EnemyPlacementMenu(editorState, graphicsSlots, addEnemyExpanded, enemySearch, { enemySearch = it },
                     onDismiss = { addEnemyExpanded = false }) { id ->
                     addEnemyExpanded = false
+                    showKraid = id == KraidEncounter.BODY
+                    if (showKraid) {
+                        editingEnemy = null
+                        return@EnemyPlacementMenu
+                    }
                     val profile = enemyPlacementProfile(id)
                     val center = if (profile == null) 0 else 8
                     val x = blockX * 16 + center
@@ -1936,7 +1956,16 @@ private fun EnemyPlacementMenu(
     if (!expanded) return
     val font = LocalEditorTheme.current.fontSize.value
     val catalog = remember(editor, editor.asmVisualSourceRevision) { editor.enemyPlacementCatalog() }
-    val rows = remember(catalog, search) { catalog.filter { (id, name) -> matchesEnemyPlacement(id, name, search) } }
+    val rows = remember(catalog, search) {
+        catalog.filter { (id, name) ->
+            when (id) {
+                KraidEncounter.BODY -> "Kraid encounter boss".contains(search.trim(), ignoreCase = true) ||
+                    KraidEncounter.order.any { matchesEnemyPlacement(it, RomParser.enemyName(it), search) }
+                in KraidEncounter.order -> false
+                else -> matchesEnemyPlacement(id, name, search)
+            }
+        }
+    }
     Popup(EnemyMenuPosition, onDismissRequest = onDismiss, properties = PopupProperties(focusable = true)) {
         Surface(modifier = Modifier.width(440.dp), shape = MaterialTheme.shapes.small, tonalElevation = 3.dp, shadowElevation = 3.dp) {
             val focusManager = LocalFocusManager.current
@@ -1964,16 +1993,19 @@ private fun EnemyPlacementMenu(
                     LazyColumn(Modifier.fillMaxWidth().heightIn(max = 360.dp)) {
                         items(rows, key = { it.first }) { (id, name) ->
                             val formation = EnemyFormation.forSpecies(id)
-                            val spaceProblem = editor.enemyPlacementProblem(id)
-                            val blocked = spaceProblem != null || slots?.blocks(id) == true
-                            val description = spaceProblem ?: if (blocked) "Needs another graphics slot" else enemyPlacementProfile(id)?.description
+                            val spaceProblem = editor.enemyPlacementProblem(id, slots)
+                            val encounter = id == KraidEncounter.BODY
+                            val blocked = !encounter && (spaceProblem != null || slots?.blocks(id) == true)
+                            val description = if (encounter) "Review the arena and eight linked parts without placing."
+                                else spaceProblem ?: if (blocked) "Needs another graphics slot" else enemyPlacementProfile(id)?.description
                             val hex = id.toString(16).uppercase().padStart(4, '0')
                             DropdownMenuItem(onClick = { select(id) }, enabled = !blocked, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                                 text = {
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        EnemyPlacementThumbnail(newEnemyPlacement(id, 0, 0, 256), name, blocked)
+                                        val entry = newEnemyPlacement(id, 0, 0, 256, editor.currentRoomId)
+                                        EnemyPlacementThumbnail(EnemyPlacementRow(0, entry, formation), name, blocked)
                                         Column(Modifier.weight(1f).padding(vertical = 4.dp)) {
-                                            Text(formation?.label(name) ?: name, fontSize = font.body)
+                                            Text(if (encounter) "Kraid encounter" else formation?.label(name) ?: name, fontSize = font.body)
                                             Text(if (description == null) hex else "$hex · $description", fontSize = font.statusBar,
                                                 color = if (blocked) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
                                         }

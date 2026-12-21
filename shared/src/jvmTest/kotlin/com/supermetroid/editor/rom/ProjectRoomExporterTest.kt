@@ -19,6 +19,31 @@ import kotlin.test.assertTrue
 
 class ProjectRoomExporterTest {
     @Test
+    fun `native animal init preserves authored flags while custom AI retains the legacy instruction default`() {
+        for (custom in listOf(false, true)) {
+            val rom = TestRomHelper.requireRomBytes().copyOf()
+            val parser = RomParser(rom)
+            val project = SmEditProject(romPath = "base.smc")
+            val room = project.getOrCreateRoom(0xDE23)
+            val population = listOf(
+                RomParser.EnemyEntry(0xE5BF, 48, 128, 0, 0x0C00, extra3 = 0x1202),
+                RomParser.EnemyEntry(0xE5FF, 128, 120, 0, 0x0C00, extra2 = 1),
+            ) + List(4) { RomParser.EnemyEntry(0xE5FF, 128, 120, 0, 0x0D00, extra2 = 0x8001) }
+            if (custom) {
+                rom[parser.snesToPc(0xA0E5BF) + 12] = 0xA8.toByte()
+                rom[parser.snesToPc(0xA0E5FF) + 0x12] = 0
+            }
+            population.forEach { e -> room.enemyChanges += EnemyChange("add", e.id, e.x, e.y,
+                initParam = e.initParam, properties = e.properties, extra2 = e.extra2, extra3 = e.extra3) }
+            ProjectRoomExporter(project, parser, rom).exportRooms()
+            val header = requireNotNull(parser.readRoomHeader(room.roomId))
+            val expected = if (custom) population.map { it.copy(properties = it.properties or 0x2000) } else population
+            assertEquals(expected, parser.parseEnemyPopulation(header.enemySetPtr))
+            assertEquals(listOf(0xE5BF, 0xE5FF), parser.parseEnemyGfxSet(header.enemyGfxPtr).map { it.speciesId })
+        }
+    }
+
+    @Test
     fun `Turtle family inherits all four baby graphics in source completion and legacy export`() {
         val rom = TestRomHelper.requireRomBytes().copyOf()
         val parser = RomParser(rom)

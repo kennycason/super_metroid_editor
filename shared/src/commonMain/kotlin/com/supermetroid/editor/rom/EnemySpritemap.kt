@@ -256,6 +256,36 @@ class EnemySpritemap(private val romParser: RomParser) {
         return composeAssembledSprites(children.asReversed() + mother)
     }
 
+    data class ShaktoolPiece(val offsetX: Int, val offsetY: Int, val record: Int, val layer: Int)
+
+    /** $AA:DE43 / DC2A. Carry the fractional part of each link into the next one. */
+    fun shaktoolPieces(): List<ShaktoolPiece>? {
+        fun word(address: Int): Int? {
+            val pc = romParser.snesToPc(address)
+            return if (pc + 2 <= romParser.getRomData().size) romParser.readUInt16At(pc) else null
+        }
+        var x = 0
+        var y = 0
+        return (0..12 step 2).map { role ->
+            if (role != 0) {
+                val index = ((word(0xAADEB1 + role) ?: return null) ushr 8) * 2
+                x += word(0xAAE0BD + index)?.toShort()?.toInt() ?: return null
+                y += word(0xAAE03D + index)?.toShort()?.toInt() ?: return null
+            }
+            ShaktoolPiece(x shr 8, y shr 8, initialListRecordAt(romParser, 0xAADEBF + role) ?: return null,
+                word(0xAADECD + role) ?: return null)
+        }
+    }
+
+    fun renderShaktoolInitial(): AssembledSprite? {
+        val pieces = shaktoolPieces() ?: return null
+        val layers = pieces.asReversed().sortedByDescending { it.layer }.map { piece ->
+            val sprite = renderInitialOamRecord(0xF07F, piece.record) ?: return null
+            sprite.copy(originX = sprite.originX - piece.offsetX, originY = sprite.originY - piece.offsetY)
+        }
+        return composeAssembledSprites(layers)
+    }
+
     /** Eye's mount is offset by its init AI; the lower-index mount draws in front. */
     fun renderEyeInitial(mount: Int, facingLeft: Boolean): AssembledSprite? {
         val record = when (mount) { 0 -> 0xA89044; 1 -> 0xA89038; 2 -> 0xA8904A; 3 -> 0xA8903E; else -> return null }

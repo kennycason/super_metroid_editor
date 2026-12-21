@@ -62,12 +62,27 @@ internal object EnemySpriteCache {
         }
     }
 
+    fun scriptedStart(enemy: RomParser.EnemyEntry) = previewParser?.let { RoomActor.byId[enemy.id]?.forcedStart(enemy, it) }
+
+    fun getPreview(row: EnemyPlacementRow) = getPreview(
+        row.enemy, row.individualDragonPart, row.individualKihunterPart, row.individualEvirPart,
+        row.individualPuuPart, row.individualEyePart, row.eye, row.individualBangPart,
+        row.babies, row.individualMotherTurtle, row.formation,
+    )
+
     fun getPreview(enemy: RomParser.EnemyEntry, individualDragonPart: Boolean = false,
         individualKihunterPart: Boolean = false, individualEvirPart: Boolean = false, individualPuuPart: Boolean = false,
         individualEyePart: Boolean = false, eye: RomParser.EnemyEntry? = null, individualBangPart: Boolean = false,
-        turtleBabies: List<RomParser.EnemyEntry>? = null, individualMotherTurtle: Boolean = false): AnchoredEnemySprite? {
+        turtleBabies: List<RomParser.EnemyEntry>? = null, individualMotherTurtle: Boolean = false,
+        formation: EnemyFormation? = null): AnchoredEnemySprite? {
         val parser = previewParser ?: return null
         val hexId = enemy.id.toString(16).uppercase().padStart(4, '0')
+        if (formation == EnemyFormation.SHAKTOOL) return cache.getOrPut("shaktool:group") {
+            EnemySpritemap(parser).renderShaktoolInitial()?.let(::assembledSpriteToImage)
+        }
+        if (formation == EnemyFormation.SHIP) return cache.getOrPut("ship:landed") {
+            ShipSpritemap(parser).renderLanded()?.let(::assembledSpriteToImage)
+        }
         if (enemy.id == TurtleFamily.MOTHER && !individualMotherTurtle) {
             val babies = turtleBabies ?: EnemyFormation.TURTLES.members(enemy).drop(1)
             TurtleFamily.poses(enemy, babies, parser)?.let { poses ->
@@ -329,6 +344,9 @@ internal fun roomEnemyPreviewEntries(enemies: List<RomParser.EnemyEntry>, roomId
 
 /** Only the preview moves; stored population coordinates and export data are untouched. */
 internal fun roomEnemyDisplayPosition(enemy: RomParser.EnemyEntry, width: Int, height: Int, preview: AnchoredEnemySprite?): Pair<Int, Int> {
+    EnemySpriteCache.scriptedStart(enemy)?.let {
+        if (it.x in 0 until width && it.y in 0 until height) return it.x to it.y
+    }
     if (enemy.id !in RoomBossPreview.SPECIES || preview == null) return enemy.x to enemy.y
     val image = preview.image
     val left = enemy.x - preview.originX
@@ -968,7 +986,7 @@ internal fun buildCompositeImage(
             val enemy = placement.enemy
             if (enemy.id in hiddenCompanions) continue
             if (hasStatueSpawner && enemy.id == TourianStatueSprites.SPECIES && enemy.extra2 != 0) continue
-            val preview = EnemySpriteCache.getPreview(enemy, placement.individualDragonPart, placement.individualKihunterPart, placement.individualEvirPart, placement.individualPuuPart, placement.individualEyePart, placement.eye, placement.individualBangPart, placement.babies, placement.individualMotherTurtle)
+            val preview = EnemySpriteCache.getPreview(placement)
             val (ex, ey) = roomEnemyDisplayPosition(enemy, data.width, data.height, preview)
             if (ex < 0 || ex >= data.width || ey < 0 || ey >= data.height) continue
             val sprite = preview?.image
@@ -1025,8 +1043,8 @@ internal fun buildCompositeImage(
         if (overflowEnemySpecies.isNotEmpty()) {
             for (placement in enemyPlacementRows(data.enemyEntries)) {
                 val enemy = placement.enemy
-                if (enemy.id !in overflowEnemySpecies) continue
-                val preview = EnemySpriteCache.getPreview(enemy, placement.individualDragonPart, placement.individualKihunterPart, placement.individualEvirPart, placement.individualPuuPart, placement.individualEyePart, placement.eye, placement.individualBangPart, placement.babies, placement.individualMotherTurtle)
+                if (enemy.id !in overflowEnemySpecies && !(placement.formation == EnemyFormation.SHIP && RoomActor.SHIP_BOTTOM in overflowEnemySpecies)) continue
+                val preview = EnemySpriteCache.getPreview(placement)
                 val (ex, ey) = roomEnemyDisplayPosition(enemy, data.width, data.height, preview)
                 val width = preview?.image?.width ?: 14
                 val height = preview?.image?.height ?: 14

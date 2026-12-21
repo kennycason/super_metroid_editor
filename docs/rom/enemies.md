@@ -95,14 +95,10 @@ Click the pencil to edit one placement. **Advanced** exposes the original popula
 Both views edit one draft, and **Save** records one edit in the current room state.
 Each pencil edits its own population slot, including when two enemies share a tile and coordinates.
 
-The December 19, 2026 setup inventory has **90 guided catalog entries**. Of the
-150 picker entries, **24 main nonboss entries** still need guided setup, **13 boss
-or encounter entries** remain deferred, and **23 component headers** are counted
-with their parent rather than as separate setup tasks. The remaining nonboss
-entries are eight ship, shutter, elevator or glass mechanisms; two
-Ceres effects; four Etecoon/Dachora entries; six corpse variants; and Zebetite,
-Tourian Statue, Shaktool and Chozo. Counts refer to species entries, including
-variants, rather than unique creature families.
+Of the **150 native catalog headers**, 114 have guided placement profiles.
+Kraid has a separate [encounter inspector](#kraid-encounter). The remaining
+headers cover 12 other bosses or encounters and 23 components counted with
+their parents. The picker groups all eight Kraid headers into one row.
 
 A room state has **four enemy graphics slots**. More copies of a loaded species share its slot.
 Gripper and regular Ripper use separate slots. When all four are in use, the picker lists their
@@ -813,6 +809,104 @@ solid terrain. Advanced retains imported parameter words unchanged when another
 field is edited. The picker and room preview use the shared first animation record
 at `$A2:B013` with each species' own graphics and palette.
 
+#### Shutters, platforms and elevators
+
+Search **shutter** to see all five bank-A2 mechanisms. The arrow shows the
+intended travel of the center. The shaded band marks a horizontal proximity
+trigger, independent of Samus's height.
+
+| Entry | Placement | Native example |
+|---|---|---|
+| Growing Shutter `$D4FF` | Extends once from 16 to 64 px. Choose up or down, a growth speed and either a delay or a proximity trigger. | Early Supers |
+| Vertical Shutter `$D53F` | Starts upward. Choose **Each shot** and **Hold here** at both ends to alternate positions on successive hits. | X-Ray Scope |
+| Horizontal Shutter `$D57F` | Uses the same settings with left and right stops. | Unused in original populations. The preset mirrors the vertical shutter. |
+| Breakable Shutter `$D5BF` | Starts on a timer. Pair opposite directions for a closing gate. | Tourian Escape 1 |
+| Kamer `$D5FF` | Carries Samus vertically. The default has two short pauses and starts when she approaches. | Double Chamber |
+| Elevator `$D73F` | Set **Departure** and **Resting Y**. **Arrival Y** is the absolute starting height for incoming rides. Add the elevator door and activation tiles separately. | Green Brinstar Elevator |
+
+The growing shutter reads its own speed table at `$A2:EA56`. The other four use
+`$A2:8187`. Their extra properties word holds the two end stops. Each byte
+represents a pause of `16 × value + 1` updates, with `$FF` holding the stop.
+The moving shutters and Kamer interpret a zero start timer as 65,536 updates.
+Choose **Immediately** to skip the timer. Elevator direction changes swap
+the common 320 and 24 px arrival heights while preserving custom heights.
+
+#### Animals and linked placements
+
+- **Etecoon** (`$E5BF`) uses the low byte of parameter 2 for the wall-jump
+  run-up and the high byte for an initial frame delay. The Green Brinstar
+  group uses one of each run-up. The wake-up band spans the room.
+- **Dachora** (`$E5FF`) places a leader and four hidden echoes. Facing and
+  camera activity follow the leader. The trigger area uses the loaded
+  ROM's distance checks. Both teachers depend on their original terrain.
+- **Shaktool** (`$F07F`) places seven consecutive records. The first saw
+  anchors the group. The editor uses the native angles and fractional
+  offsets from `$AA:DC2A` and `$AA:DE43` to draw the complete arm. The
+  curl setting changes the direction bit on all seven records.
+- **Samus' Ship** (`$D07F` with two `$D0BF` parts) requires the first three
+  enemy slots and graphics for both hulls. The landed preview includes
+  the pad. The ship's events still depend on the Landing Site scripts.
+- **Escape Etecoons** (`$F2D3`) use three rescue roles. The game replaces
+  their coordinates with the chosen role's start. The overlay shows the
+  script position. **Escape Dachora** (`$F313`) also needs the rescue scene.
+
+Editing a complete group moves, saves, deletes and undoes all parts together.
+An incomplete or modified set of followers stays individually editable.
+**Use original position** changes only the draft and appears when the
+original coordinates fit the room.
+
+#### Scripted mechanisms and scenery
+
+- **Steam** (`$E1FF`) supports four fixed directions and two rotating Ceres
+  elevator variants. **Ceres Door FX** (`$E23F`) uses the Ceres graphics
+  layout. The two regular door roles show a proximity rectangle.
+- **Sidehopper Corpse** (`$ED7F`, `$EDBF`) starts drained by default. The
+  living encounter forces its own start. **Zoomer**, **Ripper** and **Skree**
+  corpses (`$EDFF`, `$EE3F`, `$EE7F`) have three, two and three poses
+  respectively. They share the Sidehopper Corpse graphics. The living
+  Sidehopper also uses the large graphics block. **Dust Torizo**
+  (`$ED3F`) is the crumbling statue and uses slot zero and a fixed sand heap.
+- **Glass Tunnel** (`$F0BF`) loads palettes. The break also needs the tunnel's
+  block and scripts. **Chozo** (`$F0FF`) selects Bowling Alley or Acid Statue.
+  The script places the hand at a fixed tile. **Tourian Statue** (`$EFFF`)
+  has separate base, Ridley and Phantoon records.
+- **Zebetite** (`$E27F`) uses a single controller and events 3–5. The editor
+  outlines four sites from the ROM, with split hitboxes at sites two and
+  four. The game creates the lower halves. The guide leaves event state,
+  room graphics and encounter scripts unchanged.
+
+#### Kraid encounter
+
+Reuse **Kraid’s Room** (`$8F:A59F`) in Brinstar. Reconnect its doors and keep
+the left entrance for the fight. The defeated state must be checked before
+the default fight state. Cloning a single state omits the other one, and
+another copy in the same area shares the main boss flag. Moving Kraid into
+a different area can make him share a flag with that area's boss.
+
+Open **Kraid encounter** under **Runtime Objects** on any tile in the
+arena. Elsewhere, search for Kraid or a part ID to open the review and jump
+to the original room. Opening the review makes no edits. The AI writes its
+own starting coordinates at `$A7:AA4E` and uses the first eight slots in
+order. **Advanced records** exposes the stored words. **HP & damage** and
+**Behavior** open project-wide Boss settings.
+
+The review checks the state order and the selected state's actors, graphics,
+room setup, background, initial scrolls, grey door caps and conflicting FX.
+Switch states to check each one. Test door connections and progression in game.
+
+- **Rise** outlines the nine ceiling tiles that break as Kraid grows.
+  **After defeat** outlines all 37 ceiling and spike tiles cleared on re-entry.
+  The guides follow the boss script in the loaded ROM.
+- **Restore collision** restores type and BTS on the amber tiles from the
+  base arena, preserving tile art and flips. The usual layout sharing choice
+  applies. The script still replaces those tiles in game.
+- **Restore missing parts** appends missing trailing records from the base
+  population when all preceding records match and the setup checks pass.
+  It leaves custom records and unrelated actors in place. Each restore is
+  one undoable edit. Unrecognized script signatures disable both repairs.
+
+#### Extending guided placement
+
 To add another species, trace its exact bank-A0 header to the initialization and movement routines, then
 compare the decoded values against actual bank-A1 placements. Register its defaults and first visible animation
 records in `EnemyPlacementProfile.kt`. The picker, inspector, summary and room preview share that profile.
@@ -865,13 +959,13 @@ the game if it's the wrong type.
 
 | Enemy | ID(s) | Pieces | Type | Notes |
 |-------|-------|--------|------|-------|
-| Shaktool | $F07F | 7, all required | A | |
+| Shaktool | $F07F | 7, all required | A | Saw, two links, head, two links, saw. Parameter 2 runs from 0 to 12 in steps of 2. |
 | Gamet | $F213 | 5, all required | B | |
 | Dachora | $E5FF | 5 (main + 4 shinespark echoes) | B | Pieces 2-5 not required if last enemy index |
 | Bang | $DB3F | 3 | D | Native order: electricity, core, shell. The middle core positions both neighbors and removes them after discharge. |
 | Lavaman / Magdollite | $E83F | 3, all required | C | 1=floating head, 2=rising pillar, 3=hand throwing lavaballs |
 | Evir | $E63F, $E67F | 3 | B | 1=falling body, 2=animated legs (optional), 3=spiny projectile (optional, separate type) |
-| Samus's Ship | $D07F, $D0BF | 3, all required | B | 1=main (enter/hover/top GFX/thrusters), 2=bottom GFX, 3=unknown but required |
+| Samus's Ship | $D07F, $D0BF | 3, all required | B | The first three slots hold the upper hull, lower hull and entrance pad. |
 | Dragon | $D4BF | 2, both required | A | 1=main enemy, 2=animated wings |
 | Hibashi | $E07F | 2, both required | D | 1=graphics and sound, 2=hitbox movement |
 | Puu | $E8BF | 2, both required | A | 1=grapplable bottom, 2=main rising body |
@@ -897,8 +991,9 @@ from water instead of lava) when combined with shared palette values.
 - Certain enemies (Wrecked Ship ghosts, bosses) must be **enemy index $00** (first in the list).
 - Possessor piece indexes must be **adjacent** in the enemy list.
 - Incorrect enemy data values for possessors can easily crash the game.
-- Enemies that should NOT be in the Room Enemies list: elevators, escape steam,
-  Zebetites, Kihunter wings, Evir projectile, Kzan duplicate.
+- Elevators, escape steam and Zebetites have population records in `$A1` and
+  use shared graphics. They need no separate `$B4` graphics entry. The same
+  applies to linked Kihunter wings, the Evir projectile and Kzan's lower piece.
 
 ## Enemy Name Mapping
 

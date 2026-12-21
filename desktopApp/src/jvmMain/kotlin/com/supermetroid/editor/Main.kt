@@ -1840,6 +1840,12 @@ fun main() = application {
                                             onNavigateToScrollCommands = editorScrollCommandsLink,
                                             onNavigateToSaveSpawn = editorSaveSpawnLink,
                                             onNavigateToEnemyPlacement = editorEnemyPlacementLink,
+                                            onNavigateToBoss = { destination ->
+                                                navigate {
+                                                    com.supermetroid.editor.ui.selectBossPage(destination)
+                                                    leftTab = TAB_BOSS
+                                                }
+                                            },
                                             showItemNames = showRoomItemNames,
                                             showMetaNames = showRoomMetaNames,
                                             crispMetadata = crispRoomMetadata,

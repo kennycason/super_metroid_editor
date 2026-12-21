@@ -455,6 +455,7 @@ internal fun MapCanvas(
     onNavigateToScrollCommands: ((RomParser.PlmEntry) -> Unit)? = null,
     onNavigateToSaveSpawn: ((RomParser.PlmEntry) -> Unit)? = null,
     onNavigateToEnemyPlacement: ((RomParser.EnemyEntry) -> Unit)? = null,
+    onNavigateToBoss: ((BossDestination) -> Unit)? = null,
     roomKeyboardNavigationEnabled: Boolean = true,
     showItemNames: Boolean = true,
     showMetaNames: Boolean = true,
@@ -2174,6 +2175,13 @@ internal fun MapCanvas(
                                                     guide.travel?.let(::drawTravel)
                                                 }
                                                 is EnemyDamageArea -> drawArea(guide.bounds, Color(0xFFFFB74D))
+                                                is KraidArenaGuide -> guide.tiles.forEach { tile ->
+                                                    val x = tile.x * 16
+                                                    val y = tile.y * 16
+                                                    drawArea(androidx.compose.ui.unit.IntRect(x, y, x + 16, y + 16),
+                                                        if (tile in guide.changed) Color(0xFFFFB74D) else Color.Cyan)
+                                                }
+                                                is ZebetiteSites -> guide.sites.forEach { drawArea(it, Color.Cyan) }
                                                 is EnemyTravelArrow -> drawTravel(guide)
                                                 is RinkaLaunchSites -> {
                                                     val radius = 6 * scaleX
@@ -2508,6 +2516,8 @@ internal fun MapCanvas(
                                     onNavigateToEnemyPlacement = onNavigateToEnemyPlacement,
                                     onDismiss = { propsExpanded = false; mapFocusReq.requestFocus() },
                                     onPlacementGuide = { placementGuide = it },
+                                    onRoomSelected = onRoomSelected,
+                                    onNavigateToBoss = onNavigateToBoss,
                                     onDrag = { delta ->
                                         val x = (baseX + propsPanelDragOffset.x).coerceIn(0f, maxX)
                                         val y = propsPanelDragOffset.y.coerceIn(0f, maxY)

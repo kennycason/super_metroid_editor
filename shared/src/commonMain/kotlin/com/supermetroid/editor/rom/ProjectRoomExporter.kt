@@ -1644,18 +1644,26 @@ class ProjectRoomExporter(
         }
 
         val originalSpeciesIds = originalEnemies.map { it.id }.toSet()
-        // Kzan's native lower collision follower never starts a sprite instruction list.
-        // Keep its authored flags rather than applying the legacy animation default for new species.
-        val kzanBottomHeader = romParser.snesToPc(0xA0E03F)
-        val hasNativeKzanBottom = romParser.enemyGraphicsSizeWord(0xE03F) != null &&
-            romParser.readByteAt(kzanBottomHeader + 12) == 0xA6 && romParser.readUInt16At(kzanBottomHeader + 0x12) == 0x8B85
+        // Kzan's lower follower has no instruction list. Etecoon and Dachora enable their
+        // own lists at runtime. Preserve their native flags even when new to this room.
+        fun managesInstructions(id: Int): Boolean {
+            val init = when (id) {
+                0xE03F -> 0xA68B85
+                0xE5BF -> 0xA7E912
+                0xE5FF -> 0xA7F4DD
+                else -> return false
+            }
+            val header = romParser.snesToPc(0xA00000 or id)
+            return romParser.enemyGraphicsSizeWord(id) != null && romParser.readByteAt(header + 12) == init ushr 16 &&
+                romParser.readUInt16At(header + 0x12) == (init and 0xFFFF)
+        }
         var offset = writePc
         for (enemy in modified) {
             writeU16(romData, offset, enemy.id)
             writeU16(romData, offset + 2, enemy.x)
             writeU16(romData, offset + 4, enemy.y)
             writeU16(romData, offset + 6, enemy.initParam)
-            val props = if (enemy in originalSet || enemy.id in originalSpeciesIds || (enemy.id == 0xE03F && hasNativeKzanBottom)) {
+            val props = if (enemy in originalSet || enemy.id in originalSpeciesIds || managesInstructions(enemy.id)) {
                 enemy.properties
             } else {
                 enemy.properties or 0x2000

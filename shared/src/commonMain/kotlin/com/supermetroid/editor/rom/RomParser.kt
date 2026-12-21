@@ -2153,11 +2153,11 @@ class RomParser(
             0xD47F to "Ripper",
             // ── Dragons / Shutters ──
             0xD4BF to "Dragon",
-            0xD4FF to "Door Shutter",
-            0xD53F to "Door Shutter 2",
-            0xD57F to "Door Shutter 2 (variant)",
-            0xD5BF to "Door Shutter 2 (variant 2)",
-            0xD5FF to "Door Shutter 2 (variant 3)",
+            0xD4FF to "Growing Shutter",
+            0xD53F to "Vertical Shutter",
+            0xD57F to "Horizontal Shutter",
+            0xD5BF to "Breakable Shutter",
+            0xD5FF to "Kamer (Moving Platform)",
             // ── Common enemies ──
             0xD63F to "Waver",
             0xD67F to "Metaree",
@@ -2306,11 +2306,8 @@ class RomParser(
         private val MAP_META_ENEMY_IDS = setOf(
             0xD07F, // Samus' Ship
             0xD0BF, // Samus' Ship (firing)
-            0xD4FF, // Door Shutter
-            0xD53F, // Door Shutter 2
-            0xD57F, // Door Shutter 2 (variant)
-            0xD5BF, // Door Shutter 2 (variant 2)
-            0xD5FF, // Door Shutter 2 (variant 3)
+            0xD4FF, 0xD53F, 0xD57F, 0xD5BF, // Shutters
+            0xD5FF, // Kamer
             0xD73F, // Elevator
             0xD83F, // Suspensor Platform
             0xF0BF, // Shattered Glass
