@@ -31,6 +31,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -145,7 +146,7 @@ internal fun RoomPropertiesPanel(
     // Track project-backed changes so authored state count/order is reflected immediately.
     @Suppress("UNUSED_VARIABLE") val headerEditVersion = editorState.editVersion
     val roomEdits = editorState.project.rooms[editorState.project.roomKey(room.roomId)]
-    val roomInfos = remember(romParser, editorState.editVersion) {
+    val roomInfos = remember(romParser, editorState.editVersion, room.name) {
         (romParser.roomCatalog.rooms + editorState.projectRoomInfos()).distinctBy { it.getRoomIdAsInt() }
     }
     val itemPickupOptions = rememberItemPickupConditionOptions(editorState, romParser)
@@ -394,6 +395,11 @@ internal fun RoomPropertiesPanel(
         editorState.roomPropertiesPreviewProblem?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = ROOM_INFO_BODY_FONT_SIZE) }
         // ── Room Header (all 11 bytes editable) ──
         SectionHeader("Room Header")
+        editorState.project.newRoomForPreviewId(room.roomId)?.let { projectRoom ->
+            key(projectRoom.id) {
+                RoomNameRow(projectRoom.name) { editorState.renameProjectRoom(projectRoom.id, it) }
+            }
+        }
         PropertyRow(
             "Room ID",
             "0x${room.roomId.toString(16).uppercase().padStart(4, '0')}",

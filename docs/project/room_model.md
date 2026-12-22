@@ -634,6 +634,11 @@ the visible layout, scrolls, PLMs, enemies, enemy GFX, FX, state properties, and
 outgoing connections into independently allocated DoorDefs. It intentionally clones the selected
 state as the new room's default; additional conditions use the normal state editor.
 
+To rename a room you created, cloned or imported, select it and edit **Rooms → Info → Room Header → Room Name**
+above **Room ID**. The room list and search update as you type. Press **Enter** to finish or **Esc** to
+restore the name from the start of the edit. Save the project to keep the change. The room keeps its
+handle, ID and door connections. Original ROM rooms have no editable name field.
+
 `ProjectNewRoom.id` is stable project identity. Its workspace preview address is rebuilt from an
 untouched copy of the input ROM so the normal parser, renderer, and editing tools operate on the
 same native structure they use for existing rooms. Saving preserves the semantic model; building

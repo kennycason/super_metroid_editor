@@ -2,6 +2,7 @@ package com.supermetroid.editor.ui
 
 import com.supermetroid.editor.data.ProjectRoomStateConditionKind
 import com.supermetroid.editor.data.ProjectDoorDefinition
+import com.supermetroid.editor.data.SmEditProject
 import com.supermetroid.editor.data.SmEditProjectFormat
 import com.supermetroid.editor.data.TILE_EDIT_LAYER_2
 import com.supermetroid.editor.data.TileEdit
@@ -14,6 +15,8 @@ import com.supermetroid.editor.rom.TestRomHelper
 import com.supermetroid.editor.rom.projectRoomStateCondition
 import com.supermetroid.editor.rom.embeddedLayer2StartOffset
 import com.supermetroid.editor.rom.readEditableLibraryBackground
+import org.junit.jupiter.api.io.TempDir
+import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -24,6 +27,44 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 class NewRoomCreationTest {
+    @Test
+    fun `renaming a project room updates its catalog and exports without replacing its identity or canvas`(@TempDir dir: File) {
+        val base = TestRomHelper.requireRomParser()
+        val file = File(dir, "rename.smedit")
+        val editor = EditorState().apply {
+            testMode = true
+            initForProject(file, SmEditProject("base.smc"))
+        }
+        val room = editor.createNewRoom(NewRoomCreationRequest("Secret Room 1", false, area = 0,
+            mapX = 4, mapY = 4, width = 1, height = 1, tileset = 6), base)
+        val parser = editor.prepareWorkspaceParser(base)
+        val id = room.previewRoomId
+        editor.loadRoom(id, parser, requireNotNull(parser.readRoomHeader(id)))
+        val terrain = editor.readBlockWord(0, 0)
+        editor.applyBulkEdits("Paint", listOf(TileEdit(0, 0, terrain, 0x8112)))
+        assertTrue(editor.saveProject())
+        val before = ProjectFileService.loadProject(file).newRooms.single()
+        val build = editor.currentBuildStamp
+        val name = "Baby Croc's Cavern"
+        assertFalse(editor.renameProjectRoom("rom:91F8", name))
+        assertFalse(editor.renameProjectRoom(room.id, "  "))
+        assertFalse(editor.renameProjectRoom(room.id, "Secret Room 1 "))
+        assertFalse(editor.renameProjectRoom(room.id, "Two\nlines"))
+        assertFalse(editor.dirty)
+        assertTrue(editor.renameProjectRoom(room.id, "  $name  "))
+        assertTrue(editor.dirty)
+        assertEquals(build, editor.currentBuildStamp)
+        assertEquals(name, parser.roomCatalog.rooms.single { it.getRoomIdAsInt() == id }.name)
+        assertTrue(base.roomCatalog.rooms.none { it.handle == room.handle })
+        assertTrue(editor.saveProject())
+        assertEquals(before.copy(name = name), ProjectFileService.loadProject(file).newRooms.single())
+        assertEquals(name, RoomJson.decode(editor.exportRoomToJson(id, parser)).roomName)
+        assertEquals(0x8112, editor.readBlockWord(0, 0))
+        assertTrue(editor.undo())
+        assertEquals(terrain, editor.readBlockWord(0, 0))
+        assertEquals(name, editor.prepareWorkspaceParser().roomCatalog.rooms.single { it.handle == room.handle }.name)
+    }
+
     @Test
     fun `new rooms export each combination of embedded and library backgrounds`() {
         val source = TestRomHelper.requireRomParser()

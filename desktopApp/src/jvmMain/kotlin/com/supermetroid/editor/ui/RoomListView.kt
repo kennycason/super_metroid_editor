@@ -130,14 +130,16 @@ fun RoomListView(
     val listState = rememberLazyListState()
     val editVersion = editorState?.editVersion ?: 0
 
-    val roomAreas = remember(romParser, rooms, editorState, editVersion, editorState?.romVersion) {
+    // A name edit only changes the labels and filtering. Keep focus and reuse the ROM scans.
+    val roomKeys = remember(rooms) { rooms.map { it.id to it.handle } }
+    val roomAreas = remember(romParser, roomKeys, editorState, editVersion, editorState?.romVersion) {
         if (romParser == null) emptyMap() else collectRoomAreas(rooms, romParser, editorState)
     }
     val query = searchQuery.trim()
     val pickupQuery = query.lowercase().filterNot { it.isWhitespace() || it == '-' }
     val exactPickup = exactPickupForRoomSearch(pickupQuery)
     val matchingItems = if (query.isEmpty() || romParser == null) emptyMap() else {
-        val locations = remember(rooms, romParser, editorState, editVersion, editorState?.romVersion,
+        val locations = remember(roomKeys, romParser, editorState, editVersion, editorState?.romVersion,
             editorState?.patchVersion, editorState?.asmNavigationEnabled, editorState?.asmPlmSourceBridge, editorState?.asmVisualSourceRevision) {
             collectItemLocations(rooms, romParser, editorState, editorState?.enabledCustomItems().orEmpty(), roomAreas)
         }
@@ -207,8 +209,7 @@ fun RoomListView(
         filteredSortedRooms.indexOfFirst { it.getRoomIdAsInt() == selectedRoomId }
     }
     val roomListFocusRequester = remember { FocusRequester() }
-    // Initial list navigation follows the room catalog, so clearing a search keeps text focus.
-    LaunchedEffect(rooms) {
+    LaunchedEffect(roomKeys) {
         if (rooms.isNotEmpty() && searchQuery.isBlank()) {
             requestVerticalSelectionFocus(roomListFocusRequester)
         }

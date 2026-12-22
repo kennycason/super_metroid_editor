@@ -52,6 +52,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -356,8 +357,10 @@ fun main() = application {
     val scope = rememberCoroutineScope()
     var romParser by remember { mutableStateOf<RomParser?>(null) }
     var romFileName by remember { mutableStateOf<String?>(null) }
-    var selectedRoom by remember { mutableStateOf<RoomInfo?>(null) }
-    var rooms by remember { mutableStateOf<List<RoomInfo>>(emptyList()) }
+    // Observe workspace name edits without replacing the parser or keeping a stale selected RoomInfo.
+    val rooms by remember { derivedStateOf { romParser?.roomCatalog?.rooms?.toList().orEmpty() } }
+    var selectedRoomHandle by remember { mutableStateOf<String?>(null) }
+    val selectedRoom by remember { derivedStateOf { rooms.firstOrNull { it.handle == selectedRoomHandle } } }
     var romLoadInFlight by remember { mutableStateOf(false) }
     var romLoadMessage by remember { mutableStateOf<String?>(null) }
     var romLoadMessageIsError by remember { mutableStateOf(false) }
@@ -452,8 +455,7 @@ fun main() = application {
                 romParser = parser
                 RomPreferences.clearLastProjectPath()
             }
-            rooms = romParser!!.roomCatalog.rooms
-            selectedRoom = pickDefaultRoom(rooms, base.absolutePath)
+            selectedRoomHandle = pickDefaultRoom(rooms, base.absolutePath)?.handle
             romFileName = open?.file?.nameWithoutExtension ?: base.nameWithoutExtension
             romLoadMessage = catalog.loadNotice(base.name)
             romLoadMessageIsError = false
@@ -565,13 +567,12 @@ fun main() = application {
                         editorState = editorState,
                         workspace = workspaceAccess,
                         workspaceRebuilt = { rebuilt ->
-                            val selectedHandle = selectedRoom?.handle
                             val selectedId = selectedRoom?.getRoomIdAsInt()
                             romParser = rebuilt
-                            rooms = rebuilt.roomCatalog.rooms
-                            selectedRoom = selectedHandle?.let { handle -> rooms.firstOrNull { it.handle == handle } }
-                                ?: selectedId?.let { roomId -> rooms.firstOrNull { it.getRoomIdAsInt() == roomId } }
-                                ?: rooms.firstOrNull()
+                            if (selectedRoom == null) {
+                                selectedRoomHandle = (rooms.firstOrNull { it.getRoomIdAsInt() == selectedId }
+                                    ?: rooms.firstOrNull())?.handle
+                            }
                         },
                         parser = { romParser },
                         asmWorkspaceState = asmWorkspaceState,
@@ -668,9 +669,9 @@ fun main() = application {
             fun restoreNavigationLocation(location: EditorNavigationLocation) {
                 val parser = romParser
                 if (location.tab == TAB_ROOMS || location.tab == TAB_ITEMS) {
-                    selectedRoom = location.roomId?.let { roomId ->
-                        rooms.firstOrNull { it.getRoomIdAsInt() == roomId }
-                    } ?: selectedRoom
+                    selectedRoomHandle = location.roomId?.let { roomId ->
+                        rooms.firstOrNull { it.getRoomIdAsInt() == roomId }?.handle
+                    } ?: selectedRoomHandle
                 }
                 if (location.tab == TAB_TILES) {
                     tilesetSubTab = location.tilesetSubTab
@@ -713,7 +714,7 @@ fun main() = application {
 
             fun selectRoomFromNavigation(room: RoomInfo) {
                 navigate {
-                    selectedRoom = room
+                    selectedRoomHandle = room.handle
                     RomPreferences.getLastRomPath()?.let { saveLastRoom(it, room) }
                 }
             }
@@ -836,7 +837,7 @@ fun main() = application {
                             if (target.layoutId != null || target.stateId != null)
                                 editorState.requestLayoutNavigation(roomId, target.layoutId, target.stateId)
                             rooms.firstOrNull { it.getRoomIdAsInt() == roomId }?.let { room ->
-                                selectedRoom = room
+                                selectedRoomHandle = room.handle
                                 RomPreferences.getLastRomPath()?.let { saveLastRoom(it, room) }
                                 leftTab = TAB_ROOMS
                             }
@@ -1614,8 +1615,7 @@ fun main() = application {
                                                     val parser = checkNotNull(romParser) { "Open a ROM first" }
                                                     val (created, workspace) = editorState.createNewRoomWorkspace(request, parser)
                                                     romParser = workspace
-                                                    rooms = workspace.roomCatalog.rooms
-                                                    selectedRoom = editorState.projectRoomInfos().first { it.handle == created.handle }
+                                                    selectedRoomHandle = created.handle
                                                 }.exceptionOrNull()?.message
                                             },
                                             onDeleteRoom = { roomId ->
@@ -1625,18 +1625,12 @@ fun main() = application {
                                                     editorState.deleteProjectRoom(roomId, parser)
                                                     val workspace = editorState.prepareWorkspaceParser()
                                                     romParser = workspace
-                                                    rooms = workspace.roomCatalog.rooms
-                                                    selectedRoom = rooms.getOrNull(oldIndex.coerceAtMost(rooms.lastIndex))
-                                                        ?: rooms.firstOrNull()
+                                                    selectedRoomHandle = (rooms.getOrNull(oldIndex.coerceAtMost(rooms.lastIndex))
+                                                        ?: rooms.firstOrNull())?.handle
                                                 }.exceptionOrNull()?.message
                                             },
                                             onWorkspaceChanged = {
-                                                val selectedHandle = selectedRoom?.handle
-                                                val workspace = editorState.prepareWorkspaceParser()
-                                                romParser = workspace
-                                                rooms = workspace.roomCatalog.rooms
-                                                selectedRoom = rooms.firstOrNull { it.handle == selectedHandle }
-                                                    ?: selectedRoom
+                                                romParser = editorState.prepareWorkspaceParser()
                                             },
                                             tilesetHeightDp = tilesetHeightDp,
                                             onTilesetHeightChange = { tilesetHeightDp = it },
@@ -1825,12 +1819,7 @@ fun main() = application {
                                             } else null,
                                             onRoomSelected = ::selectRoomFromNavigation,
                                             onWorkspaceChanged = {
-                                                val selectedHandle = selectedRoom?.handle
-                                                val workspace = editorState.prepareWorkspaceParser()
-                                                romParser = workspace
-                                                rooms = workspace.roomCatalog.rooms
-                                                selectedRoom = rooms.firstOrNull { it.handle == selectedHandle }
-                                                    ?: selectedRoom
+                                                romParser = editorState.prepareWorkspaceParser()
                                             },
                                             onNavigateToAsm = editorAsmAddressLink,
                                             onNavigateToDoorArrival = editorState.projectAsmNavigation<(Int, Boolean, Int?) -> Unit> { index, create, identity -> roomAsmNavigation.openArrival(index, create, identity) },
@@ -2162,7 +2151,7 @@ fun main() = application {
                         )
 
                         FollowLiveRoom(emulatorWorkspaceState, editorState, romParser, rooms) { room ->
-                            selectedRoom = room
+                            selectedRoomHandle = room.handle
                             RomPreferences.getLastRomPath()?.let { saveLastRoom(it, room) }
                         }
                     }
@@ -2204,7 +2193,7 @@ fun main() = application {
                                             )
                                         } else {
                                             navigate {
-                                                selectedRoom = room
+                                                selectedRoomHandle = room.handle
                                                 RomPreferences.getLastRomPath()?.let { saveLastRoom(it, room) }
                                                 leftTab = TAB_ROOMS
                                             }

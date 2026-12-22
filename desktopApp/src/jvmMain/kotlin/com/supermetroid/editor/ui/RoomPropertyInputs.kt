@@ -80,6 +80,49 @@ internal fun PropertyRow(
 }
 
 @Composable
+internal fun RoomNameRow(name: String, onRename: (String) -> Unit) {
+    val focus = LocalFocusManager.current
+    var original by remember { mutableStateOf(name) }
+    var draft by remember { mutableStateOf<String?>(null) }
+    val blank = draft?.isBlank() == true
+    Row(Modifier.fillMaxWidth().padding(vertical = 1.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("Room Name", fontSize = ROOM_INFO_BODY_FONT_SIZE, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.width(100.dp))
+        BasicTextField(
+            value = draft ?: name,
+            onValueChange = { input ->
+                val text = input.lineSequence().joinToString(" ")
+                draft = text
+                // Save shortcuts see the current name even while typing. Never persist an empty label.
+                onRename(text.ifBlank { original })
+            },
+            singleLine = true,
+            textStyle = TextStyle(fontSize = ROOM_INFO_BODY_FONT_SIZE, color = MaterialTheme.colorScheme.onSurface),
+            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+            modifier = Modifier.weight(1f)
+                .onFocusChanged { if (it.isFocused) original = name else draft = null }
+                .onPreviewKeyEvent { event ->
+                    if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                    when (event.key) {
+                        Key.Escape -> onRename(original)
+                        Key.Enter, Key.NumPadEnter -> Unit
+                        else -> return@onPreviewKeyEvent false
+                    }
+                    focus.clearFocus()
+                    true
+                }
+                .semantics { contentDescription = "Room Name" }
+                .background(MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.shapes.extraSmall)
+                .padding(horizontal = 4.dp, vertical = 3.dp),
+        )
+    }
+    if (blank) {
+        Text("Enter a room name.", fontSize = ROOM_INFO_CAPTION_FONT_SIZE, color = MaterialTheme.colorScheme.error,
+            modifier = Modifier.padding(start = 100.dp))
+    }
+}
+
+@Composable
 internal fun EditableHexRow(
     label: String,
     value: Int,

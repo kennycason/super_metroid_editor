@@ -4,6 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.toMutableStateList
 import com.supermetroid.editor.asm.AsmPlmSourceBridge
 import com.supermetroid.editor.asm.AsmPlmAuthority
 import com.supermetroid.editor.asm.AsmPlmStamp
@@ -536,6 +537,8 @@ class EditorState(
     private var sourceRomData: ByteArray? = null
     private var sourceRoomCatalog: RomRoomCatalog? = null
     private var projectRoomWorkspaceParser: RomParser? = null
+    // Only the workspace owns editable display names. Keep each parser's list separate.
+    private var workspaceRooms: MutableList<RoomInfo>? = null
     internal fun matchesRoomSourceContext(base: RomParser): Boolean = currentRomParser === base ||
         currentRomParser != null && currentRomParser === projectRoomWorkspaceParser && sourceRomData?.contentEquals(base.getRomData()) == true
 
@@ -6863,6 +6866,7 @@ class EditorState(
         sourceRomData = null
         sourceRoomCatalog = null
         projectRoomWorkspaceParser = null
+        workspaceRooms = null
         projectFilePath = file.absolutePath
         project = loaded
         invalidateAsmTilesetState()
@@ -6888,6 +6892,7 @@ class EditorState(
         sourceRomData = null
         sourceRoomCatalog = null
         projectRoomWorkspaceParser = null
+        workspaceRooms = null
         projectFilePath = ""
         project = SmEditProject(romPath = romPath)
         invalidateAsmTilesetState()
@@ -6978,8 +6983,10 @@ class EditorState(
             project.rooms.putAll(remapped)
         }
         val workspaceCatalog = sourceRoomCatalog?.let { catalog ->
+            val rooms = (catalog.rooms + projectRoomInfos()).distinctBy { it.getRoomIdAsInt() }.toMutableStateList()
+            workspaceRooms = rooms
             catalog.copy(
-                rooms = (catalog.rooms + projectRoomInfos()).distinctBy { it.getRoomIdAsInt() },
+                rooms = rooms,
                 discoveredRoomCount = catalog.discoveredRoomCount + project.newRooms.size,
             )
         }
@@ -6993,6 +7000,21 @@ class EditorState(
             name = room.name,
             comment = "Project-owned ${room.origin.name.lowercase()} room",
         )
+    }
+
+    /** Update display metadata without reloading the canvas or changing door and source identities. */
+    internal fun renameProjectRoom(projectRoomId: String, input: String): Boolean {
+        val room = project.newRooms.firstOrNull { it.id == projectRoomId } ?: return false
+        val name = input.trim()
+        if (name.isEmpty() || '\n' in name || '\r' in name || name == room.name) return false
+        room.name = name
+        workspaceRooms?.let { rooms ->
+            val index = rooms.indexOfFirst { it.handle == room.handle && it.getRoomIdAsInt() == room.previewRoomId }
+            if (index >= 0) rooms[index] = rooms[index].copy(name = name)
+        }
+        _roomEditOrder[room.previewRoomId] = ++_editCounter
+        saves.recordDirty(true, affectsBuild = false)
+        return true
     }
 
     /** Every visual map consumer sees authored ASM first, with legacy project overlays applied until migration. */
