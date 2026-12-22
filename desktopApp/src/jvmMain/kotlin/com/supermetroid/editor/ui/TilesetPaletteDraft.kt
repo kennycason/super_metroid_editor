@@ -34,13 +34,16 @@ internal class TilesetPaletteDraft(val graphics: TileGraphics) {
         }
     }
 
-    fun apply(editor: EditorState): Boolean {
+    fun apply(editor: EditorState, roomDraft: RoomTilePixelDraft? = null): Boolean {
         if (!hasChanges) return true
         val id = graphics.getCachedTilesetId()
-        if (editor.editorTilesetId != id || editor.editorTileGraphics !== graphics) return false
+        if (roomDraft == null) {
+            if (editor.editorTilesetId != id || editor.editorTileGraphics !== graphics) return false
+        } else if (roomDraft.graphics !== graphics || !roomDraft.matches(editor)) return false
         val colors = IntArray(8 * 16) { colorAt(it / 16, it % 16) }
         val status = editor.tilesetPaletteEditingStatus(id)
         if (!editor.saveTilesetPaletteFromColors(id, colors)) return false
+        if (roomDraft != null) editor.applyCustomPaletteToTileGraphics(graphics, id)
         clear()
         for (affectedId in status.affectedTilesetIds.ifEmpty { listOf(id) }) {
             editor.clearPaletteEffect("tileset:$affectedId")

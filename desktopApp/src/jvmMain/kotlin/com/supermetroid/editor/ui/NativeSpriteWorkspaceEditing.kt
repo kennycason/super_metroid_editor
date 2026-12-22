@@ -279,16 +279,38 @@ internal fun NativeSpritePixelEditing(
     val references = remember(sheet, editor.spriteVersion, editor.paletteVersion, editor.asmVisualSourceRevision) {
         renderPreview(editor.nativeSprites.previewParser(parser))?.bitmaps().orEmpty()
     }
+    val indices = remember(sheet) { IntArray(sheet.indices.size) { sheet.indices[it].coerceAtLeast(0) } }
+    val writableRows = remember(parser, sheet, editor.asmVisualSourceRevision) {
+        val owned = NativeSpriteAssets.paletteRows(parser)
+        val base = sheet.paletteAddress
+        if (base == null) emptyMap() else (0 until sheet.palette.size / 16).associateWith { base + it * 32 }
+            .filterValues { it in owned && editor.nativeSpritePaletteEditingStatus(it).editable }
+    }
     Column(modifier.fillMaxSize()) {
         error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(8.dp)) }
         SpritePixelEditor(
-            label = "${sheet.source.name} · source ${sheet.source.key}", initialPixels = sheet.pixels,
+            label = "${sheet.source.name} · source ${sheet.source.key}", initialPixels = indices,
             imageWidth = sheet.width, imageHeight = sheet.height, fixedPalette = sheet.palette,
             referenceFrames = references,
             liveReferenceFrames = if (sheet.source.compressed) null else { pixels, _, _ ->
-                runCatching { renderPreview(editor.nativeSprites.previewWithPixels(parser, sheet, pixels))?.bitmaps().orEmpty() }.getOrDefault(emptyList())
+                runCatching { renderPreview(editor.nativeSprites.previewWithPixels(parser, sheet, pixels, indexed = true))?.bitmaps().orEmpty() }.getOrDefault(emptyList())
             },
-            onApply = { pixels -> error = runCatching { editor.nativeSprites.applyPixels(parser, sheet, pixels) }.exceptionOrNull()?.message },
+            onApplyIndices = { pixels ->
+                val result = runCatching { editor.nativeSprites.applyPixels(parser, sheet, pixels, indexed = true) }
+                error = result.exceptionOrNull()?.message
+                result.getOrDefault(false)
+            },
+            canEditColor = { index -> index % 16 != 0 && index / 16 in writableRows },
+            onApplyPalette = if (writableRows.isEmpty()) null else { before, after ->
+                val changedRows = after.indices.filter { before[it] != after[it] }.map { it / 16 }.distinct()
+                changedRows.all { row ->
+                    val address = writableRows[row] ?: return@all false
+                    val colors = after.copyOfRange(row * 16, row * 16 + 16)
+                    colors[0] = 0
+                    editor.nativeSprites.palette(parser, address).contentEquals(colors) ||
+                        editor.nativeSprites.savePalette(parser, address, colors)
+                }
+            },
             onClose = onClose, modifier = Modifier.weight(1f),
         )
     }

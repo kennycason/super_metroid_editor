@@ -22,6 +22,7 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
+import com.supermetroid.editor.data.RoomInfo
 import com.supermetroid.editor.data.SmEditProject
 import com.supermetroid.editor.rom.MapRenderer
 import com.supermetroid.editor.rom.RomParser
@@ -30,6 +31,8 @@ import com.supermetroid.editor.rom.SpritePalettes
 import com.supermetroid.editor.rom.TestRomHelper
 import com.supermetroid.editor.rom.TileGraphics
 import kotlinx.coroutines.runBlocking
+import org.jetbrains.skia.Bitmap
+import org.jetbrains.skia.Surface
 import org.junit.jupiter.api.io.TempDir
 import java.awt.Canvas
 import java.awt.event.InputEvent
@@ -89,11 +92,16 @@ class TilePixelEditorTest {
             click(textNode(scene, "F / G   Fill")); render()
             shortcut(AwtKeyEvent.VK_F, "Fill (F)")
             pointerClick(describedNode(scene, "Pixel palette 0 color 15"))
+            assertEquals(null, findTextNode(scene, "RGB"))
+            assertTrue(describedNode(scene, "Pixel palette 0 color 15").config[SemanticsProperties.Selected])
+            rightClick(scene, "Pixel palette 0 color 0"); render()
+            assertEquals(null, findTextNode(scene, "RGB"))
+            rightClick(scene, "Pixel palette 0 color 15"); render()
             click(textNode(scene, "RGB")); render()
             click(describedNode(scene, "Apply palette color")); render()
             assertEquals(null, findTextNode(scene, "RGB"), "The color picker did not close after Apply")
             shortcut(AwtKeyEvent.VK_I, "Eyedropper")
-            pointerClick(describedNode(scene, "Pixel palette 0 color 15"))
+            rightClick(scene, "Pixel palette 0 color 15"); render()
             click(textNode(scene, "Cancel")); render()
             shortcut(AwtKeyEvent.VK_F, "Fill (F)")
             assertTrue(describedNode(scene, "Tileset grid").config[SemanticsActions.RequestFocus].action!!.invoke())
@@ -198,6 +206,7 @@ class TilePixelEditorTest {
             scene.sendPointerEvent(PointerEventType.Release, end, button = PointerButton.Primary); render()
             val afterWindow = describedNode(scene, "Tile pixel editor window").boundsInRoot
             assertTrue(afterWindow.left < beforeWindow.left - 60, "The title bar did not move the window")
+            verifyPopupZoom(scene, render)
             val pixel = (0 until 256).first { graphics.readMetatilePixel(259, it % 16, it / 16) != 1 }
             val old = graphics.readMetatilePixel(259, pixel % 16, pixel / 16)
             fun paint() {
@@ -414,7 +423,10 @@ class TilePixelEditorTest {
                     canvas.top + (pixel / 16 + 0.5f) * canvas.height / 16,
                 ))
                 render()
-                click(describedNode(scene, "Pixel palette $row color $column"))
+                click(describedNode(scene, "Select palette $row color 0")); render()
+                assertEquals(null, findTextNode(scene, "RGB"))
+                assertTrue(describedNode(scene, "Pixel palette $row color 0").config[SemanticsProperties.Selected])
+                rightClick(scene, "Select palette $row color $column")
                 render()
                 click(textNode(scene, "RGB"))
                 render()
@@ -513,6 +525,208 @@ class TilePixelEditorTest {
             assertTrue(builtGraphics.loadTileset(room.tileset))
             assertEquals(popupColor, builtGraphics.getSnesBgr555(row, column))
         }
+    }
+
+    @Test
+    fun `room popup edits the visible corner of flipped artwork and applies and restores without changing layout`() = runBlocking<Unit> {
+        val parser = TestRomHelper.requireRomParser()
+        val room = RoomInfo("0x99BD", "greenPiratesShaft", "Green Pirates Shaft")
+        val rom = File(temporary, "base.sfc").apply { writeBytes(parser.getRomData()) }
+        val file = File(temporary, "RoomPixels.smedit")
+        val editor = EditorState().apply { testMode = true; initForProject(file, SmEditProject(rom.path)) }
+        val tilesets = TilesetEditorState()
+        withHeadlessComposeScene(Constraints.fixed(1150, 800), content = {
+            MaterialTheme(colorScheme = EditorTheme.DARK.colorScheme) {
+                MapCanvas(room, parser, editorState = editor, onTilePixelsApplied = { tilesets.refreshGrid(editor.editorTileGraphics) })
+            }
+        }) { scene, render ->
+            awaitComposeValue(render, "Room failed to load") {
+                nodes(scene).firstOrNull { room.name in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() }
+            }
+            val id = editor.currentTilesetId
+            assertTrue(editor.loadEditorTileset(id, parser))
+            editor.selectEditorMetatile(696)
+            assertTrue(tilesets.copyTile(editor))
+            editor.selectEditorMetatile(921)
+            assertTrue(tilesets.pasteTile(editor))
+            editor.selectEditorMetatile(697)
+            editor.setCurrentLayoutEditScope(LayoutEditScope.ALL_SHARING_STATES)
+            editor.setBrushForTest(TileBrush.single(921).copy(hFlip = true, vFlip = true))
+            editor.beginStroke(); assertTrue(editor.paintAt(1, 1)); assertTrue(editor.endStroke())
+            render()
+            val layout = assertNotNull(editor.workingLevelData).copyOf()
+            val before = assertNotNull(editor.tileGraphics).getRawVarGfx()
+            val words = assertNotNull(editor.tileGraphics?.getMetatileWords(921))
+            val old = assertNotNull(editor.tileGraphics).readMetatilePixel(921, 15, 15)
+            val paint = if (old == 1) 0 else 1
+            val image = describedNode(scene, room.name)
+            val size = image.size.width.toFloat() / editor.workingBlocksWide
+            val at = image.positionInRoot + Offset(1.5f, 1.5f) * size
+            suspend fun inspect(point: Offset) {
+                scene.sendPointerEvent(PointerEventType.Press, point, button = PointerButton.Secondary)
+                scene.sendPointerEvent(PointerEventType.Release, point, button = PointerButton.Secondary)
+                render()
+            }
+            inspect(at)
+            textNode(scene, "+ Add Enemy & Objects")
+            click(textNode(scene, "Edit Tile Pixels")); render()
+            assertEquals(null, findTextNode(scene, "+ Add Enemy & Objects"))
+            val window = describedNode(scene, "Tile pixel editor window").boundsInRoot
+            assertTrue(window.width < 400 && window.left > at.x, window.toString())
+            val handle = describedNode(scene, "Move tile pixel editor").boundsInRoot.center
+            val end = handle + Offset(-112f, 48f)
+            scene.sendPointerEvent(PointerEventType.Move, handle); render()
+            scene.sendPointerEvent(PointerEventType.Press, handle, button = PointerButton.Primary); render()
+            scene.sendPointerEvent(PointerEventType.Move, handle + Offset(-20f, 8f)); render()
+            scene.sendPointerEvent(PointerEventType.Move, end); render()
+            scene.sendPointerEvent(PointerEventType.Release, end, button = PointerButton.Primary); render()
+            assertTrue(describedNode(scene, "Tile pixel editor window").boundsInRoot.left < window.left - 60f)
+            verifyPopupZoom(scene, render)
+            val canvas = describedNode(scene, "Metatile pixel canvas").boundsInRoot
+            val pos = canvas.topLeft + Offset(6f, 6f)
+            fun stroke() {
+                scene.sendPointerEvent(PointerEventType.Press, pos, button = PointerButton.Primary)
+                scene.sendPointerEvent(PointerEventType.Release, pos, button = PointerButton.Primary)
+            }
+            fun key(code: Int, modifiers: Int = 0) {
+                assertTrue(scene.sendKeyEvent(KeyEvent(AwtKeyEvent(Canvas(), AwtKeyEvent.KEY_PRESSED, 0L, modifiers, code, code.toChar()))))
+            }
+            key(if (paint == 0) AwtKeyEvent.VK_E else AwtKeyEvent.VK_P); render()
+            stroke(); render()
+            assertContentEquals(before, editor.tileGraphics?.getRawVarGfx(), "An unapplied stroke leaked into the room")
+            inspect(at + Offset(size, 0f))
+            assertEquals(null, findTextNode(scene, "Edit Tile Pixels"), "Opening another tile should protect the draft")
+            click(textNode(scene, "Apply")); render()
+            val saved = assertNotNull(editor.tileGraphics?.getRawVarGfx())
+            assertFalse(saved.contentEquals(before))
+            assertEquals(paint, editor.tileGraphics?.readMetatilePixel(921, 15, 15))
+            assertEquals(paint, editor.editorTileGraphics?.readMetatilePixel(921, 15, 15))
+            assertEquals(697, editor.editorSelectedMetatile)
+            assertTrue(editor.saveProject(parser))
+            val header = assertNotNull(parser.readRoomHeader(room.getRoomIdAsInt()))
+            val reopened = EditorState().apply {
+                testMode = true
+                initForProject(file, ProjectFileService.loadProject(file))
+                loadRoom(header.roomId, parser, header)
+            }
+            assertContentEquals(saved, reopened.tileGraphics?.getRawVarGfx())
+            val built = assertNotNull(RomExporter(reopened.project, parser).build())
+            val exported = TileGraphics(RomParser(built.resultRom))
+            assertTrue(exported.loadTileset(id))
+            assertContentEquals(saved, exported.getRawVarGfx())
+            assertContentEquals(words, exported.getMetatileWords(921))
+            val base = TileGraphics(parser).apply { assertTrue(loadTileset(id)) }
+            click(textNode(scene, "Restore")); render()
+            key(AwtKeyEvent.VK_Z, InputEvent.META_DOWN_MASK); render()
+            assertContentEquals(saved, editor.tileGraphics?.getRawVarGfx())
+            key(AwtKeyEvent.VK_Y, InputEvent.META_DOWN_MASK); render()
+            click(textNode(scene, "Apply")); render()
+            val expected = assertNotNull(before).copyOf()
+            val native = assertNotNull(base.getRawVarGfx())
+            for (word in words) {
+                val start = (word and 0x3FF) * 32
+                native.copyInto(expected, start, start, start + 32)
+            }
+            assertContentEquals(expected, editor.tileGraphics?.getRawVarGfx())
+            assertContentEquals(words, editor.tileGraphics?.getMetatileWords(921))
+            assertContentEquals(layout, editor.workingLevelData)
+            val rows = nodes(scene).filter { node -> node.config.getOrNull(SemanticsProperties.ContentDescription)?.any { it.startsWith("Pixel palette") } == true }
+            assertEquals(16, rows.size)
+            key(AwtKeyEvent.VK_P); render()
+            stroke(); render()
+            click(describedNode(scene, "Close tile pixel editor")); render()
+            assertContentEquals(expected, editor.tileGraphics?.getRawVarGfx())
+        }
+    }
+
+    @Test
+    fun `at 2000 percent a stroke previews only on the selected tile until Apply updates all uses`() = runBlocking<Unit> {
+        val parser = TestRomHelper.requireRomParser()
+        val room = RoomInfo("0x99BD", "greenPiratesShaft", "Green Pirates Shaft")
+        val editor = EditorState().apply { testMode = true }
+        withHeadlessComposeScene(Constraints.fixed(1150, 800), content = {
+            MaterialTheme(colorScheme = EditorTheme.DARK.colorScheme) { MapCanvas(room, parser, editorState = editor) }
+        }, afterTest = { surface ->
+            val output = File(TestRomHelper.outputDir(), "room-tile-pixel-popup.png")
+            surface.makeImageSnapshot().use { image -> image.encodeToData()!!.use { output.writeBytes(it.bytes) } }
+        }) { scene, render ->
+            awaitComposeValue(render, "Room failed to load") {
+                nodes(scene).firstOrNull { room.name in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() }
+            }
+            val slider = describedNode(scene, "Room zoom")
+            val initial = slider.config[SemanticsProperties.ProgressBarRangeInfo].current
+            assertTrue(slider.config[SemanticsActions.SetProgress].action!!.invoke(20f))
+            render()
+            val origin = describedNode(scene, room.name).boundsInRoot.topLeft + Offset(320f, 0f)
+            val at = origin + Offset(160f, 160f)
+            scene.sendPointerEvent(PointerEventType.Press, at, button = PointerButton.Secondary)
+            scene.sendPointerEvent(PointerEventType.Release, at, button = PointerButton.Secondary)
+            render()
+            click(textNode(scene, "Edit Tile Pixels")); render()
+            val tile = editor.readBlockWord(1, 0) and 0x3FF
+            assertEquals(tile, editor.readBlockWord(0, 1) and 0x3FF)
+            val graphics = assertNotNull(editor.tileGraphics)
+            val row = graphics.getMetatilePixelPaletteRow(tile, 0, 0)
+            val color = graphics.getSnesBgr555(row, 1)
+            val ink = SpritePalettes.bgr555ToArgb(color)
+            // Sample the same interior pixel on two adjacent copies, away from the grid and outline.
+            fun roomColors() = Surface.makeRasterN32Premul(1150, 800).use { frame ->
+                scene.render(frame.canvas, System.nanoTime())
+                frame.makeImageSnapshot().use { image ->
+                    Bitmap.makeFromImage(image).use { bitmap ->
+                        List(2) { i -> bitmap.getColor(origin.x.toInt() + 110 - 320 * i, origin.y.toInt() + 110 + 320 * i) }
+                    }
+                }
+            }
+            val original = roomColors()
+            assertNotEquals(ink, original.first())
+            val canvas = describedNode(scene, "Metatile pixel canvas").boundsInRoot
+            val pixel = canvas.topLeft + Offset(5.5f, 5.5f) * (canvas.width / 16)
+            scene.sendPointerEvent(PointerEventType.Press, pixel, button = PointerButton.Primary)
+            render()
+            assertEquals(listOf(ink, original.last()), roomColors())
+            assertFalse(editor.dirty)
+            scene.sendPointerEvent(PointerEventType.Release, pixel, button = PointerButton.Primary)
+            render()
+            click(textNode(scene, "Apply")); render()
+            assertEquals(listOf(ink, ink), roomColors())
+            val expected = editor.tileGraphics?.getRawVarGfx()
+            click(describedNode(scene, "Pixel palette $row color 2")); render()
+            assertEquals(null, findTextNode(scene, "RGB"))
+            assertTrue(describedNode(scene, "Pixel palette $row color 2").config[SemanticsProperties.Selected])
+            rightClick(scene, "Pixel palette $row color 1"); render()
+            val point = describedNode(scene, "Saturation and brightness").boundsInWindow.center
+            scene.sendPointerEvent(PointerEventType.Press, point, button = PointerButton.Primary)
+            scene.sendPointerEvent(PointerEventType.Release, point, button = PointerButton.Primary)
+            render()
+            click(describedNode(scene, "Apply palette color")); render()
+            assertEquals(color, editor.tileGraphics?.getSnesBgr555(row, 1))
+            click(textNode(scene, "Apply")); render()
+            assertNotEquals(color, editor.tileGraphics?.getSnesBgr555(row, 1))
+            assertContentEquals(expected, editor.tileGraphics?.getRawVarGfx())
+            scene.sendPointerEvent(PointerEventType.Move, pixel)
+            render()
+            slider.config[SemanticsActions.SetProgress].action!!.invoke(initial)
+        }
+    }
+
+    private fun rightClick(scene: ComposeScene, description: String) {
+        val at = describedNode(scene, description).boundsInWindow.center
+        scene.sendPointerEvent(PointerEventType.Press, at, button = PointerButton.Secondary)
+        scene.sendPointerEvent(PointerEventType.Release, at, button = PointerButton.Secondary)
+    }
+
+    private suspend fun verifyPopupZoom(scene: ComposeScene, render: suspend () -> Unit) {
+        fun window() = describedNode(scene, "Tile pixel editor window").boundsInRoot
+        val before = window()
+        val beforeCanvas = describedNode(scene, "Metatile pixel canvas").boundsInRoot.width
+        click(textNode(scene, "+")); render()
+        assertTrue(window().width > before.width && window().height > before.height)
+        val enlarged = describedNode(scene, "Metatile pixel canvas").boundsInRoot
+        assertEquals(beforeCanvas + 64f, enlarged.width)
+        assertEquals(enlarged.width, enlarged.height)
+        click(textNode(scene, "−")); render()
+        assertEquals(before, window())
     }
 
     private fun descendants(node: SemanticsNode): List<SemanticsNode> =

@@ -54,6 +54,16 @@ correct source-backed edit model is tracked as parity milestone P0.6.
 
 ## Pixel selection and paste
 
+Click a swatch to choose a drawing color. In ordinary enemy sheets and native
+sprite sources, right-click a writable swatch to edit that palette entry.
+**Apply** in the picker previews the change in the sheet. **Apply** in the
+pixel editor saves the edits. Palette changes affect all pixels using the
+same slot, including other artwork sharing the palette. Close the editor to
+discard unapplied changes.
+
+Transparent, borrowed and fixed palette entries remain available for drawing.
+In a dedicated palette editor, clicking an editable color opens its controls.
+
 In the sprite pixel editor, choose **Select (S)** and drag a rectangle. **Copy**,
 **Cut** and **Paste** are in the toolbar and support Cmd/Ctrl+C, X and V.
 Paste opens a movable preview. Drag it, use arrow keys, or flip and rotate it

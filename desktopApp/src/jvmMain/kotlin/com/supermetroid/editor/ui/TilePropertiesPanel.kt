@@ -131,6 +131,7 @@ internal fun TilePropertiesPanel(
     onDismiss: () -> Unit,
     onDrag: (Offset) -> Unit = {},
     onPlacementGuide: (EnemyPlacementGuide?) -> Unit = {},
+    onEditTilePixels: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val asmLink = editorState.projectAsmNavigation(onNavigateToAsm)
@@ -1882,7 +1883,7 @@ internal fun TilePropertiesPanel(
                         modifier = Modifier.padding(horizontal = 8.dp).fillMaxHeight(),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text("+ Add Runtime Object", fontSize = LocalEditorTheme.current.fontSize.value.body,
+                        Text("+ Add Enemy & Objects", fontSize = LocalEditorTheme.current.fontSize.value.body,
                             color = MaterialTheme.colorScheme.onTertiaryContainer)
                     }
                 }
@@ -1905,6 +1906,19 @@ internal fun TilePropertiesPanel(
                     if (needsFloor && editorState.workingEnemies.size > count) {
                         if (floor == null) editingEnemy = editorState.workingEnemies.last()
                         else editorState.postStatus("Placed Stoke on the floor at (${floor.x}, ${floor.y}).")
+                    }
+                }
+            }
+
+            if (selectionTileCount == 1 && onEditTilePixels != null) {
+                Spacer(Modifier.height(4.dp))
+                Surface(
+                    modifier = Modifier.fillMaxWidth().height(28.dp).clickable(onClick = onEditTilePixels),
+                    shape = MaterialTheme.shapes.small,
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                ) {
+                    Row(Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Edit Tile Pixels", fontSize = uiFont.body, color = MaterialTheme.colorScheme.onSecondaryContainer)
                     }
                 }
             }

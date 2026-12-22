@@ -15,7 +15,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableIntState
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -43,19 +44,27 @@ import kotlin.math.roundToInt
 @Composable
 internal fun FloatingTilePixelEditor(
     availableWidth: Dp, availableHeight: Dp, metatile: Int, onActivate: () -> Unit, onClose: () -> Unit,
-    content: @Composable () -> Unit,
+    compact: Boolean = false, openOnLeft: Boolean = false, modifier: Modifier = Modifier,
+    content: @Composable (MutableIntState) -> Unit,
 ) {
     val density = LocalDensity.current
-    val width = minOf(640.dp, availableWidth)
-    val height = minOf(480.dp, availableHeight)
+    // Reserve the existing toolbar and palette space. Each zoom step adds 4 dp per pixel.
+    val initialZoom = if (compact) 16 else 20
+    val zoom = remember { mutableIntStateOf(initialZoom) }
+    val growth = (16 * (zoom.intValue - initialZoom)).dp
+    val baseWidth = if (compact) 348.dp else 640.dp
+    val width = minOf(baseWidth + maxOf(0.dp, growth), availableWidth)
+    val height = minOf(if (compact) 472.dp + growth else maxOf(400.dp, 480.dp + growth), availableHeight)
     val maxX = with(density) { (availableWidth - width).toPx().coerceAtLeast(0f) }
     val maxY = with(density) { (availableHeight - height).toPx().coerceAtLeast(0f) }
-    var position by remember { mutableStateOf(Offset((maxX - 8).coerceAtLeast(0f), minOf(8f, maxY))) }
-    LaunchedEffect(maxX, maxY) {
-        position = Offset(position.x.coerceIn(0f, maxX), position.y.coerceIn(0f, maxY))
+    // Keep the preferred side or dragged location when zooming back out.
+    var dragged by remember { mutableStateOf<Offset?>(null) }
+    fun position(): Offset {
+        val preferred = dragged ?: Offset(if (openOnLeft) 8f else maxX - 8f, 8f)
+        return Offset(preferred.x.coerceIn(0f, maxX), preferred.y.coerceIn(0f, maxY))
     }
     Surface(
-        modifier = Modifier.offset { IntOffset(position.x.roundToInt(), position.y.roundToInt()) }
+        modifier = modifier.offset { position().let { IntOffset(it.x.roundToInt(), it.y.roundToInt()) } }
             .width(width).height(height).semantics { contentDescription = "Tile pixel editor window" }
             .onPointerEvent(PointerEventType.Press, PointerEventPass.Initial) { onActivate() },
         shape = MaterialTheme.shapes.medium, shadowElevation = 12.dp, tonalElevation = 4.dp,
@@ -67,14 +76,14 @@ internal fun FloatingTilePixelEditor(
                 .pointerInput(maxX, maxY) {
                     detectDragGestures { change, delta ->
                         change.consume()
-                        position = Offset((position.x + delta.x).coerceIn(0f, maxX), (position.y + delta.y).coerceIn(0f, maxY))
+                        dragged = position() + delta
                     }
                 }.padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("⠿  Tile #$metatile · Pixels", fontSize = LocalEditorTheme.current.fontSize.value.body)
                 Spacer(Modifier.weight(1f))
                 TextButton(onClick = onClose, modifier = Modifier.semantics { contentDescription = "Close tile pixel editor" }) { Text("✕") }
             }
-            content()
+            content(zoom)
         }
     }
 }

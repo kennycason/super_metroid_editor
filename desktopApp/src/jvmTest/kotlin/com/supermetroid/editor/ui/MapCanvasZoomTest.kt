@@ -8,6 +8,15 @@ import kotlin.test.assertTrue
 
 class MapCanvasZoomTest {
     @Test
+    fun `manual zoom keeps quarter steps then reaches twenty times independently of auto fit`() {
+        val levels = (0..31).map { roomZoomFromSlider(it.toFloat()) }
+        assertEquals((1..16).map { it * 0.25f } + (5..20).map { it.toFloat() }, levels)
+        levels.forEachIndexed { i, zoom -> assertEquals(i.toFloat(), roomZoomSliderStep(zoom)) }
+        assertEquals(ROOM_MAX_ZOOM, levels.last())
+        assertEquals(4f, defaultRoomZoomForViewport(5120, 4096, 1f, 256, 256))
+    }
+
+    @Test
     fun `a wide room fills the viewport height at display density`() {
         val zoom = defaultRoomZoomForViewport(
             viewportWidthPx = 1600,

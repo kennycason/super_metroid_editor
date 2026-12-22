@@ -90,7 +90,7 @@ invented transfer entries. See [enemy source authoring](../asm/reference_workspa
 ### Editing enemy movement in a room
 
 In **Rooms → Edit Tile Metadata → Runtime Objects**, search by name, alias or header ID.
-**Add Runtime Object** shows each enemy's room sprite. Actors without available graphics use the room placement marker.
+**Add Enemy & Objects** shows each enemy's room sprite. Actors without available graphics use the room placement marker.
 Click the pencil to edit one placement. **Advanced** exposes the original population words.
 Both views edit one draft, and **Save** records one edit in the current room state.
 Each pencil edits its own population slot, including when two enemies share a tile and coordinates.
@@ -251,7 +251,7 @@ again. **After defeat** controls whether a killed flyer can return during the sa
 New Zeb and Zebbo placements use their own rising animations (`$B3:883B`). If a placement uses
 the other species' animation, its pencil offers **Use Zeb animation** or **Use Zebbo animation**.
 
-Search **swarm** in **Add Runtime Object** and place **Gamet swarm (5)** at a pipe mouth.
+Search **swarm** in **Add Enemy & Objects** and place **Gamet swarm (5)** at a pipe mouth.
 Open its pencil to see where Samus can trigger the swarm. Her center must be at or above the
 pipe and closer horizontally than the selected range. The Purple Farming Room defaults are
 48 px of trigger range and 3 px/frame of dash speed. Moving, editing, or removing this row

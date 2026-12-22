@@ -13,6 +13,30 @@ import java.util.Base64
 
 class EnemySpriteEditorStateTest {
     @Test
+    fun `a palette slot survives the enemy editor including equal colors and undo`() {
+        val parser = TestRomHelper.requireRomParser()
+        val project = TilesetGfxData()
+        val editor = EnemySpriteEditorState({ project }, {})
+        val raw = requireNotNull(editor.loadEnemyTileData(parser, 0xD93F))
+        val graphics = EnemySpriteGraphics(parser).apply { loadFromRaw(listOf(raw)) }
+        val colors = List(16) { if (it == 0) 0 else 0xFFFFFFFF.toInt() }
+        val width = 128
+        val height = (graphics.getTileCount() + 15) / 16 * 8
+        val indices = graphics.sheetIndices(width, height)
+        val state = SpritePixelEditorState(width, height, indices, colors, indexed = true)
+        val slot = if (indices[0] == 2) 3 else 2
+        state.selectColor(slot)
+        state.drawPixel(0, 0)
+        state.commitPending()
+        state.undo()
+        assertTrue(state.pixels.contentEquals(indices))
+        state.redo()
+        assertTrue(editor.applyEnemyTileSheetEdits(parser, 0xD93F, state.pixels, width, height, indexed = true))
+        graphics.loadFromRaw(listOf(requireNotNull(editor.loadEnemyTileData(parser, 0xD93F))))
+        assertTrue(graphics.sheetIndices(width, height).contentEquals(indices.copyOf().apply { this[0] = slot }))
+    }
+
+    @Test
     fun `catalog sprites resolve project palette region overrides`() {
         val parser = TestRomHelper.loadRomParser() ?: return
         val gfx = TilesetGfxData()

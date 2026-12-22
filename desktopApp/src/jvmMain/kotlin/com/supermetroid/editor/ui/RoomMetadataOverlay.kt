@@ -7,6 +7,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.graphics.drawscope.scale
 import com.supermetroid.editor.rom.RoomRenderData
 import java.awt.Graphics2D
 import java.awt.Rectangle
@@ -198,6 +199,7 @@ internal fun RoomMetadataLayer(
     viewportWidth: Int,
     viewportHeight: Int,
     modifier: Modifier = Modifier,
+    displayScale: Int = 1,
 ) {
     if (annotations.isEmpty() || viewportWidth <= 0 || viewportHeight <= 0) return
     val bitmap = remember(annotations, roomWidth, roomHeight, scale, scrollX, scrollY, viewportWidth, viewportHeight) {
@@ -205,7 +207,10 @@ internal fun RoomMetadataLayer(
             viewportWidth, viewportHeight).toComposeImageBitmap()
     }
     Canvas(modifier) {
-        drawImage(bitmap, dstOffset = IntOffset(scrollX, scrollY), filterQuality = FilterQuality.None)
+        // The bitmap is already rasterized at physical viewport resolution.
+        scale(1f / displayScale, pivot = androidx.compose.ui.geometry.Offset.Zero) {
+            drawImage(bitmap, dstOffset = IntOffset(scrollX, scrollY), filterQuality = FilterQuality.None)
+        }
     }
 }
 

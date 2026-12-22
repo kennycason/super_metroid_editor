@@ -78,6 +78,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
+import com.supermetroid.editor.rom.EnemySpriteGraphics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
@@ -120,13 +122,19 @@ fun SpritePixelEditor(
     referenceFrames: List<ImageBitmap> = emptyList(),
     /** Optional live reference renderer for editors where raw pixels assemble into a separate preview. */
     liveReferenceFrames: ((pixels: IntArray, width: Int, height: Int) -> List<ImageBitmap>)? = null,
-    onApply: (pixels: IntArray) -> Unit,
+    onApply: ((pixels: IntArray) -> Unit)? = null,
     onClose: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** For indexed sheets initialPixels and the reference renderer also use palette slots. */
+    onApplyIndices: ((indices: IntArray) -> Boolean)? = null,
+    canEditColor: (Int) -> Boolean = { true },
+    onApplyPalette: ((before: IntArray, after: IntArray) -> Boolean)? = null,
 ) {
     val density = LocalDensity.current.density
 
-    val state = remember(label) {
+    val indexed = onApplyIndices != null
+    require((onApply != null) != indexed && (!indexed || fixedPalette != null))
+    val state = remember(label, indexed) {
         val palette = if (fixedPalette != null) fixedPalette.toList()
         else {
             val unique = linkedSetOf<Int>()
@@ -137,8 +145,15 @@ fun SpritePixelEditor(
             }
             unique.take(256).toList()
         }
-        SpritePixelEditorState(imageWidth, imageHeight, initialPixels, palette)
+        SpritePixelEditorState(imageWidth, imageHeight, initialPixels, palette, indexed)
     }
+    var colors by remember(state) { mutableStateOf(state.palette.toIntArray()) }
+    var savedColors by remember(state) { mutableStateOf(colors) }
+    var savedPixels by remember(state) { mutableStateOf(initialPixels) }
+    var pickerIndex by remember(state) { mutableStateOf(-1) }
+    var beforePicker by remember(state) { mutableStateOf(colors) }
+    fun displayColor(value: Int) = if (indexed) colors[value] else value
+    fun editable(index: Int) = indexed && index > 0 && onApplyPalette != null && canEditColor(index)
 
     var zoomLevel by remember { mutableStateOf(8) }
     var showGrid by remember { mutableStateOf(true) }
@@ -212,8 +227,8 @@ fun SpritePixelEditor(
         return changed
     }
 
-    LaunchedEffect(Unit) {
-        focusRequester.requestFocus()
+    LaunchedEffect(pickerIndex) {
+        if (pickerIndex < 0) focusRequester.requestFocus()
     }
 
     Box(modifier = modifier.fillMaxSize().background(Color(0xFF1A1A2E))) {
@@ -393,7 +408,16 @@ fun SpritePixelEditor(
                         stopDrawing()
                         state.commitFloatingSelection()
                         state.commitPending()
-                        onApply(state.pixels)
+                        if (onApplyIndices != null) {
+                            if (!state.pixels.contentEquals(savedPixels)) {
+                                if (!onApplyIndices(state.pixels)) return@clickable
+                                savedPixels = state.pixels.copyOf()
+                            }
+                        } else requireNotNull(onApply)(state.pixels)
+                        if (!colors.contentEquals(savedColors) && onApplyPalette?.invoke(savedColors, colors) == true) {
+                            savedColors = colors
+                            refreshVersion()
+                        }
                     },
                     shape = MaterialTheme.shapes.small,
                     color = MaterialTheme.colorScheme.primary
@@ -579,7 +603,7 @@ fun SpritePixelEditor(
                     // Draw pixels
                     for (py in 0 until imageHeight) {
                         for (px in 0 until imageWidth) {
-                            val argb = state.pixels[py * imageWidth + px]
+                            val argb = displayColor(state.pixels[py * imageWidth + px])
                             val alpha = (argb ushr 24) and 0xFF
                             if (alpha > 0) {
                                 drawRect(Color(argb),
@@ -634,7 +658,7 @@ fun SpritePixelEditor(
                                 val imgX = floating.x + col
                                 val imgY = floating.y + row
                                 if (imgX !in 0 until imageWidth || imgY !in 0 until imageHeight) continue
-                                val argb = floating.pixels[row * floating.width + col]
+                                val argb = displayColor(floating.pixels[row * floating.width + col])
                                 val alpha = (argb ushr 24) and 0xFF
                                 val color = if (alpha == 0) {
                                     if ((imgX + imgY) % 2 == 0) Color(0xFF666666) else Color(0xFF999999)
@@ -675,7 +699,7 @@ fun SpritePixelEditor(
                             for (col in 0 until state.clipboardWidth) {
                                 val imgX = hoverX + col; val imgY = hoverY + row
                                 if (imgX >= imageWidth || imgY >= imageHeight) continue
-                                val argb = clip[row * state.clipboardWidth + col]
+                                val argb = displayColor(clip[row * state.clipboardWidth + col])
                                 val alpha = (argb ushr 24) and 0xFF
                                 if (alpha == 0) continue
                                 // Draw with 50% opacity preview
@@ -725,17 +749,30 @@ fun SpritePixelEditor(
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                     maxItemsInEachRow = 8
                 ) {
-                    state.palette.forEach { argb ->
+                    colors.forEachIndexed { index, argb ->
                         val alpha = (argb ushr 24) and 0xFF
-                        val isSelected = argb == state.selectedColorArgb
+                        val isSelected = if (indexed) index == state.selectedIndex else argb == state.selectedColorArgb
                         Box(
                             modifier = Modifier
                                 .size(14.dp)
                                 .clip(RoundedCornerShape(2.dp))
-                                .clickable {
-                                    focusRequester.requestFocus()
-                                    state.selectedColorArgb = argb
+                                .semantics {
+                                    contentDescription = "Sprite palette color $index"
+                                    selected = isSelected
                                 }
+                                .pixelSwatch(
+                                    onSelect = {
+                                        focusRequester.requestFocus()
+                                        state.selectColor(index)
+                                        refreshVersion()
+                                    },
+                                    onEdit = if (editable(index)) {
+                                        {
+                                            beforePicker = colors
+                                            pickerIndex = index
+                                        }
+                                    } else null,
+                                )
                                 .border(
                                     if (isSelected) 2.dp else 0.5.dp,
                                     if (isSelected) Color.White else Color(0x60FFFFFF),
@@ -746,23 +783,27 @@ fun SpritePixelEditor(
                     }
                 }
 
+                if (onApplyPalette != null) {
+                    Text("Right-click to edit", fontSize = LocalEditorTheme.current.fontSize.value.detail, color = Color(0xFFAAAAAA))
+                }
+                val selectedArgb = if (indexed) colors[state.selectedIndex] else state.selectedColorArgb
                 Spacer(Modifier.height(2.dp))
                 Text("Selected", fontSize = LocalEditorTheme.current.fontSize.value.detail, color = Color(0xFF888888))
                 Box(
                     modifier = Modifier.fillMaxWidth().height(24.dp)
                         .clip(RoundedCornerShape(4.dp))
                         .background(
-                            if ((state.selectedColorArgb ushr 24) and 0xFF == 0) Color(0xFF666666)
-                            else Color(state.selectedColorArgb)
+                            if ((selectedArgb ushr 24) and 0xFF == 0) Color(0xFF666666)
+                            else Color(selectedArgb)
                         )
                         .border(1.dp, Color(0x60FFFFFF), RoundedCornerShape(4.dp))
                 )
-                val selAlpha = (state.selectedColorArgb ushr 24) and 0xFF
+                val selAlpha = (selectedArgb ushr 24) and 0xFF
                 if (selAlpha == 0) Text("Transparent", fontSize = LocalEditorTheme.current.fontSize.value.detail, color = Color(0xFF888888))
                 else {
-                    val r = (state.selectedColorArgb shr 16) and 0xFF
-                    val g = (state.selectedColorArgb shr 8) and 0xFF
-                    val b = state.selectedColorArgb and 0xFF
+                    val r = (selectedArgb shr 16) and 0xFF
+                    val g = (selectedArgb shr 8) and 0xFF
+                    val b = selectedArgb and 0xFF
                     Text("#%02X%02X%02X".format(r, g, b), fontSize = LocalEditorTheme.current.fontSize.value.detail, color = Color(0xFFAAAAAA))
                 }
 
@@ -824,6 +865,19 @@ fun SpritePixelEditor(
 
             }
         }
+        }
+        if (pickerIndex >= 0) {
+            val index = pickerIndex
+            TilesetColorPopup(
+                title = "Sprite palette · Color $index",
+                color = EnemySpriteGraphics.argbToSnesColor(colors[index]),
+                onColorChange = { bgr ->
+                    colors = colors.copyOf().apply { this[index] = EnemySpriteGraphics.snesColorToArgb(bgr) }
+                },
+                onDismiss = { colors = beforePicker; pickerIndex = -1 },
+                onApply = { pickerIndex = -1 },
+                canApply = editable(index),
+            )
         }
         if (referencePreviewImage != null && showReferencePopup) {
             FloatingReferenceImage(

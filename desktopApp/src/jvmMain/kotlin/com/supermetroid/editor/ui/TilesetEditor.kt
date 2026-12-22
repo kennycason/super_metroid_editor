@@ -120,6 +120,7 @@ class TilesetEditorState {
     var errorMessage by mutableStateOf<String?>(null)
     var highlightPalette by mutableStateOf(-1)
     internal var paletteDraft by mutableStateOf<TilesetPaletteDraft?>(null)
+    internal var pixelSwatchAction by mutableStateOf<PixelSwatchAction?>(null)
     internal var loadedFor: Pair<RomParser, Int>? = null
     internal var copiedTile by mutableStateOf<MetatileClipboard?>(null)
         private set
@@ -172,6 +173,7 @@ class TilesetEditorState {
         errorMessage = null
         highlightPalette = -1
         paletteDraft = null
+        pixelSwatchAction = null
         loadedFor = null
         copiedTile = null
         pasteUndo.clear()
@@ -288,7 +290,9 @@ fun TilesetListPanel(
             }
 
             // Palette bar at the bottom
-            val palettes = popupDraft?.previewPalettes(editorState.paletteVersion) ?: tilesetEditorState.palettes
+            val pixelSwatches = tilesetEditorState.pixelSwatchAction
+            val palettes = tilesetEditorState.paletteDraft?.takeIf { it.graphics === graphics }
+                ?.previewPalettes(editorState.paletteVersion) ?: tilesetEditorState.palettes
             if (palettes != null) {
                 Divider()
                 Text(
@@ -305,6 +309,7 @@ fun TilesetListPanel(
                             tilesetEditorState.highlightPalette =
                                 if (tilesetEditorState.highlightPalette == idx) -1 else idx
                         },
+                        pixelSwatches = pixelSwatches,
                         onColorClick = if (paletteEditable) { row, column -> selectedSwatch = row to column } else null,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                     )
@@ -948,8 +953,8 @@ fun TilesetCanvas(
                 }
                 if (showPixelEditor && graphics != null && selectedMeta >= 0) {
                     FloatingTilePixelEditor(maxWidth, maxHeight, selectedMeta,
-                        onActivate = { pixelEditorFocus.requestFocus() }, onClose = { showPixelEditor = false }) {
-                        TilePixelEditor(graphics, editorState, tilesetEditorState, onClose = { showPixelEditor = false },
+                        onActivate = { pixelEditorFocus.requestFocus() }, onClose = { showPixelEditor = false }) { zoom ->
+                        TilePixelEditor(graphics, editorState, tilesetEditorState, onClose = { showPixelEditor = false }, zoom = zoom,
                             modifier = Modifier.focusRequester(pixelEditorFocus))
                     }
                 }
@@ -1639,6 +1644,7 @@ private fun PaletteBar(
     highlightPalette: Int,
     onToggle: (Int) -> Unit,
     onColorClick: ((Int, Int) -> Unit)?,
+    pixelSwatches: PixelSwatchAction?,
     modifier: Modifier = Modifier
 ) {
     val fontSize = LocalEditorTheme.current.fontSize.value.detail
@@ -1670,7 +1676,15 @@ private fun PaletteBar(
                             .weight(1f)
                             .fillMaxHeight()
                             .background(Color(color))
-                            .then(if (column != 0 && onColorClick != null) {
+                            .then(if (pixelSwatches != null) {
+                                Modifier.semantics { contentDescription = "Select palette $palIdx color $column" }
+                                    .pixelSwatch(
+                                        onSelect = { pixelSwatches(palIdx, column, false) },
+                                        onEdit = if (column != 0 && onColorClick != null) {
+                                            { pixelSwatches(palIdx, column, true) }
+                                        } else null,
+                                    )
+                            } else if (column != 0 && onColorClick != null) {
                                 Modifier.semantics { contentDescription = "Edit palette $palIdx color $column" }
                                     .clickable { onColorClick(palIdx, column) }
                             } else {

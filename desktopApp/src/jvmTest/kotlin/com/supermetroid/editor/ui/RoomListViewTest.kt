@@ -104,6 +104,11 @@ class RoomListViewTest {
             search("  ReSeRvE  ")
             expectRooms("Bowling Alley", "Reserve Depot")
             assertTrue("0xc98e · Reserve Tank" in texts())
+            for (query in listOf("reserve tank", "  Reserve   Tanks ", "reserves", "ReserveTanks", "R-Tank", "r tanks")) {
+                search(query)
+                expectRooms("Bowling Alley")
+                assertTrue("0xc98e · Reserve Tank" in texts())
+            }
             for (query in listOf("missile", "missiles")) {
                 search(query)
                 expectRooms("Big Pink", "Bowling Alley", "Main Street")
@@ -132,6 +137,21 @@ class RoomListViewTest {
             expectRooms("Landing Site", "Reserve Depot", "Bomb Torizo Room", "Crateria Power Bomb Room")
 
             activeEditor = editor
+            editor.addPlm(0xEED7, 4, 6, 122, ItemStateScope.THIS_STATE)
+            for (query in listOf("energy tank", "energy tanks", "E-Tanks", "etank")) {
+                search(query)
+                expectRooms("Landing Site")
+                assertTrue("0x91f8 · Energy Tank" in texts())
+            }
+            search("reserve tanks")
+            expectRooms("Bowling Alley")
+            editor.addPlm(0xEF27, 5, 6, 123, ItemStateScope.THIS_STATE)
+            render()
+            expectRooms("Bowling Alley", "Landing Site")
+            assertTrue("0x91f8 · Reserve Tank" in texts())
+            assertTrue(editor.undo())
+            render()
+            expectRooms("Bowling Alley")
             search("reserve")
             editor.addPlm(0xEFCF, 5, 6, 123, ItemStateScope.THIS_STATE)
             render()
@@ -144,6 +164,8 @@ class RoomListViewTest {
             assertTrue(editor.workingPlms.none { it.id == 0xEFCF })
             render()
             expectRooms("Bowling Alley", "Reserve Depot", "Landing Site")
+            search("reserve tanks")
+            expectRooms("Bowling Alley", "Landing Site")
         }
     }
 }

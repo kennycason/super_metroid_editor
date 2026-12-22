@@ -3,12 +3,12 @@ package com.supermetroid.editor.ui
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -37,10 +37,15 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Button
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableIntState
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -55,7 +60,6 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isAltPressed
@@ -71,6 +75,7 @@ import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -78,7 +83,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.supermetroid.editor.asm.AsmTilesetGraphicsKind
 import com.supermetroid.editor.rom.TileGraphics
-import java.awt.image.BufferedImage
 import java.util.LinkedList
 
 private data class PixelEdit(val tileNum: Int, val x: Int, val y: Int, val oldIdx: Int, val newIdx: Int)
@@ -89,26 +93,32 @@ private class AppliedTilePixels(graphics: TileGraphics) {
 
 @OptIn(ExperimentalComposeUiApi::class, ExperimentalMaterial3Api::class)
 @Composable
-fun TilePixelEditor(
+internal fun TilePixelEditor(
     tileGraphics: TileGraphics,
     editorState: EditorState,
-    tilesetEditorState: TilesetEditorState,
+    tilesetEditorState: TilesetEditorState?,
     onClose: () -> Unit,
-    modifier: Modifier = Modifier
+    zoom: MutableIntState,
+    modifier: Modifier = Modifier,
+    roomDraft: RoomTilePixelDraft? = null,
+    onApplied: () -> Unit = {},
 ) {
     val density = LocalDensity.current.density
 
     // Whole 16x16 metatile being edited
-    val tilesetId = editorState.editorTilesetId
-    val metatileIdx = editorState.editorSelectedMetatile
+    val compact = roomDraft != null
+    val tilesetId = tileGraphics.getCachedTilesetId()
+    val metatileIdx = roomDraft?.metatile ?: editorState.editorSelectedMetatile
+    fun sourceX(x: Int) = roomDraft?.sourceX(x) ?: x
+    fun sourceY(y: Int) = roomDraft?.sourceY(y) ?: y
     val metaWords = remember(tileGraphics, metatileIdx) { tileGraphics.getMetatileWords(metatileIdx) }
-    val defaultPalRow = metaWords?.let { (it[0] shr 10) and 7 } ?: 0
+    val defaultPalRow = tileGraphics.getMetatilePixelPaletteRow(metatileIdx, sourceX(0), sourceY(0))
 
     // Drawing state
     var activeTool by remember { mutableStateOf(PixelTool.PENCIL) }
     var selectedPalRow by remember(defaultPalRow) { mutableStateOf(defaultPalRow) }
     var selectedColorIdx by remember { mutableStateOf(1) }
-    var zoomLevel by remember { mutableStateOf(20) } // pixels per SNES pixel
+    var zoomLevel by zoom
     var editVersion by remember { mutableStateOf(0) }
     var showGrid by remember { mutableStateOf(true) }
     var colorEditorOpen by remember { mutableStateOf(false) }
@@ -122,16 +132,16 @@ fun TilePixelEditor(
     var isDrawing by remember { mutableStateOf(false) }
 
     val paletteDraft = remember(tileGraphics) { TilesetPaletteDraft(tileGraphics) }
-    tilesetEditorState.previewPalette(paletteDraft)
+    tilesetEditorState?.previewPalette(paletteDraft)
     val appliedPixels = remember(tileGraphics) { AppliedTilePixels(tileGraphics) }
     DisposableEffect(tileGraphics) {
         onDispose {
             appliedPixels.area?.let(tileGraphics::applyCustomVarGfx)
             appliedPixels.common?.let(tileGraphics::applyCustomCreGfx)
-            if (editorState.editorTileGraphics === tileGraphics) tilesetEditorState.refreshGrid(tileGraphics)
+            if (editorState.editorTileGraphics === tileGraphics) tilesetEditorState?.refreshGrid(tileGraphics)
         }
     }
-    LaunchedEffect(tileGraphics, editVersion) { tilesetEditorState.refreshGrid(tileGraphics) }
+    LaunchedEffect(tileGraphics, editVersion) { tilesetEditorState?.refreshGrid(tileGraphics) }
     val palettes = paletteDraft.previewPalettes(editorState.paletteVersion)
     val paletteStatus = editorState.tilesetPaletteEditingStatus(tilesetId)
     val editedKinds = metaWords?.map { word ->
@@ -141,7 +151,7 @@ fun TilePixelEditor(
             AsmTilesetGraphicsKind.AREA_TILES
         }
     }?.toSet().orEmpty()
-    val graphicsStatuses = editedKinds.associateWith { editorState.tilesetGraphicsEditingStatus(it) }
+    val graphicsStatuses = editedKinds.associateWith { editorState.tilesetGraphicsEditingStatus(it, tilesetId) }
     val graphicsEditable = graphicsStatuses.values.all(TilesetGraphicsEditingStatus::editable)
     val graphicsProblem = graphicsStatuses.values
         .filterNot(TilesetGraphicsEditingStatus::editable)
@@ -149,14 +159,56 @@ fun TilePixelEditor(
         .distinct()
         .joinToString("\n")
         .ifBlank { "These tiles use a custom ASM source shape." }
-    val canApply = graphicsEditable || (paletteStatus.editable && paletteDraft.hasChanges)
+    // Both canvases use the same 16×16 snapshot, in the orientation seen by the user.
+    val pixelIndices = remember(tileGraphics, metatileIdx, editVersion) {
+        IntArray(256) { i -> tileGraphics.readMetatilePixel(metatileIdx, sourceX(i % 16), sourceY(i / 16)) }
+    }
+    var appliedRoomPixels by remember(roomDraft) { mutableStateOf(pixelIndices) }
+    val changedPixels = compact && !pixelIndices.contentEquals(appliedRoomPixels)
+    val hasDraft = changedPixels || paletteDraft.hasChanges
+    val canApply = if (compact) {
+        hasDraft && (!changedPixels || graphicsEditable) && (!paletteDraft.hasChanges || paletteStatus.editable)
+    } else graphicsEditable || (paletteStatus.editable && paletteDraft.hasChanges)
+    if (roomDraft != null) {
+        val preview = remember(tileGraphics, editVersion, palettes, hasDraft) {
+            if (!hasDraft || palettes == null) null else IntArray(256) { pixel ->
+                val x = sourceX(pixel % 16)
+                val y = sourceY(pixel / 16)
+                val index = pixelIndices[pixel]
+                if (index == 0) 0 else palettes[tileGraphics.getMetatilePixelPaletteRow(metatileIdx, x, y)][index]
+            }
+        }
+        SideEffect { roomDraft.preview = preview }
+    }
     val focusRequester = remember { FocusRequester() }
+
+    fun chooseSwatch(row: Int, column: Int, edit: Boolean) {
+        focusRequester.requestFocus()
+        selectedPalRow = row
+        selectedColorIdx = column
+        if (edit && column != 0 && paletteStatus.editable) {
+            colorBeforePicker = paletteDraft.colorAt(row, column)
+            colorEditorOpen = true
+        }
+    }
+
+    // The Tiles sidebar belongs to the same drawing session while the window is open.
+    if (tilesetEditorState != null) {
+        val choose by rememberUpdatedState<PixelSwatchAction>(::chooseSwatch)
+        DisposableEffect(tilesetEditorState, tileGraphics) {
+            val action: PixelSwatchAction = { row, column, edit -> choose(row, column, edit) }
+            tilesetEditorState.pixelSwatchAction = action
+            onDispose {
+                if (tilesetEditorState.pixelSwatchAction === action) tilesetEditorState.pixelSwatchAction = null
+            }
+        }
+    }
 
     // Sync selection from left-column palette editor (via editorState.sampledPaletteRow/Col)
     val extRow = editorState.sampledPaletteRow
     val extCol = editorState.sampledPaletteCol
     LaunchedEffect(extRow, extCol) {
-        if (extRow in 0..7) {
+        if (!compact && extRow in 0..7) {
             selectedPalRow = extRow
             if (extCol in 0..15) selectedColorIdx = extCol
         }
@@ -249,6 +301,28 @@ fun TilePixelEditor(
         activeTool = PixelTool.PENCIL
     }
 
+    fun restorePixels() {
+        stopDrawing()
+        if (!graphicsEditable || roomDraft == null) return
+        val batch = mutableListOf<PixelEdit>()
+        for ((number, defaults) in roomDraft.defaults) {
+            defaults.forEachIndexed { i, original ->
+                val x = i % 8
+                val y = i / 8
+                val old = tileGraphics.readPixelIndex(number, x, y)
+                if (old != original) {
+                    batch += PixelEdit(number, x, y, old, original)
+                    tileGraphics.writePixelIndex(number, x, y, original)
+                }
+            }
+        }
+        if (batch.isNotEmpty()) {
+            undoStack.add(batch)
+            redoStack.clear()
+            editVersion++
+        }
+    }
+
     fun stagePaletteColor(color: Int) {
         paletteDraft.setColor(selectedPalRow, selectedColorIdx, color)
     }
@@ -256,28 +330,112 @@ fun TilePixelEditor(
     // A metatile can reference both area and common graphics.
     fun persistPixelEdits(): Boolean {
         stopDrawing()
-        val touchedTiles = (undoStack.flatten() + redoStack.flatten()).map(PixelEdit::tileNum).toSet()
-        if (touchedTiles.any { tileGraphics.tileSource(it) == TileGraphics.TileSource.AREA }) {
-            val raw = tileGraphics.getRawVarGfx()
-            if (raw != null && !editorState.saveTilesetGraphicsOverride(AsmTilesetGraphicsKind.AREA_TILES, raw, tilesetId)) {
-                return false
-            }
+        val area = tileGraphics.getRawVarGfx()
+        val common = tileGraphics.getRawCreGfx()
+        if (area != null && !area.contentEquals(appliedPixels.area)) {
+            if (!editorState.saveTilesetGraphicsOverride(AsmTilesetGraphicsKind.AREA_TILES, area, tilesetId)) return false
+            appliedPixels.area = area
         }
-        if (touchedTiles.any { tileGraphics.tileSource(it) == TileGraphics.TileSource.CRE }) {
-            val raw = tileGraphics.getRawCreGfx()
-            if (raw != null && !editorState.saveTilesetGraphicsOverride(AsmTilesetGraphicsKind.COMMON_TILES, raw, tilesetId)) {
-                return false
-            }
+        if (common != null && !common.contentEquals(appliedPixels.common)) {
+            if (!editorState.saveTilesetGraphicsOverride(AsmTilesetGraphicsKind.COMMON_TILES, common, tilesetId)) return false
+            appliedPixels.common = common
         }
         return true
     }
 
     fun applyEdits() {
+        if (roomDraft != null) {
+            val current = editorState.tileGraphics
+            if (!roomDraft.matches(editorState) || current == null ||
+                !current.getRawVarGfx().contentEquals(appliedPixels.area) ||
+                !current.getRawCreGfx().contentEquals(appliedPixels.common) ||
+                !current.getRawPaletteData().contentEquals(tileGraphics.getRawPaletteData())) {
+                editorState.postStatus("The tile or its graphics changed. Reopen Edit Tile Pixels before applying.")
+                return
+            }
+        }
         if (graphicsEditable && !persistPixelEdits()) return
-        if (!paletteDraft.apply(editorState)) return
-        appliedPixels.area = tileGraphics.getRawVarGfx()
-        appliedPixels.common = tileGraphics.getRawCreGfx()
-        tilesetEditorState.refreshGrid(tileGraphics)
+        if (!paletteDraft.apply(editorState, roomDraft)) return
+        if (roomDraft != null) {
+            appliedRoomPixels = pixelIndices
+            // Keep an already loaded Tiles tab current without changing its selection.
+            editorState.editorTileGraphics?.let { editorState.applyCustomGfxToTileGraphics(it, it.getCachedTilesetId()) }
+            onApplied()
+            focusRequester.requestFocus()
+        }
+        tilesetEditorState?.refreshGrid(tileGraphics)
+    }
+
+    @Composable
+    fun ZoomControls() {
+        // Zoom
+        IconButton(onClick = { zoomLevel = (zoomLevel - 4).coerceAtLeast(8) }, enabled = zoomLevel > 8, modifier = Modifier.size(28.dp)) {
+            Text("−", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurface)
+        }
+        Text("${zoomLevel}x", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.width(32.dp), textAlign = TextAlign.Center)
+        IconButton(onClick = { zoomLevel = (zoomLevel + 4).coerceAtMost(48) }, enabled = zoomLevel < 48, modifier = Modifier.size(28.dp)) {
+            Text("+", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurface)
+        }
+    }
+
+    @Composable
+    fun PaletteRows(rows: IntRange) {
+        if (palettes != null) {
+            for (palRow in rows) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().height(22.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    // Row label
+                    Text(
+                        "$palRow",
+                        fontSize = 8.sp,
+                        color = if (palRow == selectedPalRow) Color(0xFFFFD54F) else Color(0xFF6A6F88),
+                        modifier = Modifier.width(14.dp),
+                        textAlign = TextAlign.End,
+                        fontWeight = if (palRow == selectedPalRow) FontWeight.Bold else FontWeight.Normal
+                    )
+                    Spacer(Modifier.width(4.dp))
+
+                    for (colIdx in 0..15) {
+                        val argb = palettes[palRow][colIdx]
+                        val r = (argb shr 16) and 0xFF
+                        val g = (argb shr 8) and 0xFF
+                        val b = argb and 0xFF
+                        val isSelected = palRow == selectedPalRow && colIdx == selectedColorIdx
+
+                        Box(
+                            modifier = Modifier
+                                .weight(1f).fillMaxHeight()
+                                .padding(0.5.dp)
+                                .then(
+                                    if (isSelected) Modifier.border(2.dp, Color.White, RoundedCornerShape(2.dp))
+                                    else Modifier
+                                )
+                                .background(
+                                    if (colIdx == 0) Color(0xFF303040) else Color(r / 255f, g / 255f, b / 255f),
+                                    RoundedCornerShape(2.dp)
+                                )
+                                .semantics {
+                                    contentDescription = "Pixel palette $palRow color $colIdx"
+                                    selected = isSelected
+                                }
+                                .pixelSwatch(
+                                    onSelect = { chooseSwatch(palRow, colIdx, false) },
+                                    onEdit = if (colIdx != 0 && paletteStatus.editable) {
+                                        { chooseSwatch(palRow, colIdx, true) }
+                                    } else null,
+                                )
+                        ) {
+                            if (colIdx == 0 && isSelected) {
+                                Text("∅", fontSize = 7.sp, color = Color(0xFFAAAAAA),
+                                    modifier = Modifier.align(Alignment.Center))
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     Column(modifier = modifier.fillMaxSize().background(Color(0xFF1A1A2E))
@@ -311,9 +469,9 @@ fun TilePixelEditor(
             color = MaterialTheme.colorScheme.surface
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = if (compact) 4.dp else 8.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 6.dp)
             ) {
                 // Tools (FilterChip like Rooms)
                 FilterChip(
@@ -344,7 +502,7 @@ fun TilePixelEditor(
                     modifier = Modifier.height(28.dp)
                 )
 
-                Text("│", fontSize = 10.sp, color = MaterialTheme.colorScheme.outlineVariant)
+                if (!compact) Text("│", fontSize = 10.sp, color = MaterialTheme.colorScheme.outlineVariant)
 
                 // Undo/Redo (IconButton like Rooms)
                 IconButton(
@@ -372,7 +530,7 @@ fun TilePixelEditor(
                         else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f))
                 }
 
-                Text("│", fontSize = 10.sp, color = MaterialTheme.colorScheme.outlineVariant)
+                if (!compact) Text("│", fontSize = 10.sp, color = MaterialTheme.colorScheme.outlineVariant)
 
                 FilterChip(
                     selected = showGrid,
@@ -381,14 +539,7 @@ fun TilePixelEditor(
                     modifier = Modifier.height(28.dp)
                 )
 
-                // Zoom
-                IconButton(onClick = { zoomLevel = (zoomLevel - 4).coerceAtLeast(8) }, enabled = zoomLevel > 8, modifier = Modifier.size(28.dp)) {
-                    Text("−", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurface)
-                }
-                Text("${zoomLevel}x", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.width(32.dp), textAlign = TextAlign.Center)
-                IconButton(onClick = { zoomLevel = (zoomLevel + 4).coerceAtMost(48) }, enabled = zoomLevel < 48, modifier = Modifier.size(28.dp)) {
-                    Text("+", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurface)
-                }
+                if (!compact) ZoomControls()
 
                 Spacer(Modifier.weight(1f))
 
@@ -398,13 +549,14 @@ fun TilePixelEditor(
                     }
                     DropdownMenu(expanded = showShortcuts, onDismissRequest = { showShortcuts = false }) {
                         for ((keys, action) in listOf("P / B / D" to "Pencil", "E" to "Eraser", "F / G" to "Fill", "I" to "Eyedropper",
-                            "Ctrl/⌘+Z" to "Undo", "Ctrl/⌘+Y" to "Redo", "Shift+Ctrl/⌘+Z" to "Redo", "+/−" to "Zoom")) {
+                            "Ctrl/⌘+Z" to "Undo", "Ctrl/⌘+Y" to "Redo", "Shift+Ctrl/⌘+Z" to "Redo", "+/−" to "Zoom",
+                            "Click color" to "Select", "Right-click color" to "Edit palette")) {
                             DropdownMenuItem(text = { Text("$keys   $action") }, onClick = { showShortcuts = false })
                         }
                     }
                 }
 
-                ProjectActionTooltip("Save tile edits") {
+                if (!compact) ProjectActionTooltip("Save tile edits") {
                     IconButton(onClick = ::applyEdits, enabled = canApply, modifier = Modifier.size(28.dp)) {
                         Icon(Icons.Default.Save, contentDescription = "Save tile edits", modifier = Modifier.size(18.dp),
                             tint = if (canApply) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f))
@@ -414,11 +566,11 @@ fun TilePixelEditor(
         }
 
         // ── Main content ──
-        Row(modifier = Modifier.fillMaxSize()) {
+        Row(modifier = Modifier.fillMaxWidth().weight(1f)) {
             // Left: Canvas area
             Column(
                 modifier = Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState())
-                    .horizontalScroll(rememberScrollState()).padding(8.dp),
+                    .horizontalScroll(rememberScrollState()).padding(if (compact) 4.dp else 8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 // Tile info bar
@@ -443,16 +595,12 @@ fun TilePixelEditor(
                         }
                     }
                 }
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(if (compact) 4.dp else 8.dp))
 
                 // Pixel canvas (16×16 metatile)
                 val canvasSize = 16 * zoomLevel
                 var hoverPixel by remember { mutableStateOf<Pair<Int, Int>?>(null) }
 
-                // Update the preview data while keeping the pointer handlers attached across a stroke.
-                val pixelIndices = remember(tileGraphics, metatileIdx, editVersion) {
-                    IntArray(16 * 16) { i -> tileGraphics.readMetatilePixel(metatileIdx, i % 16, i / 16) }
-                }
                 Box(
                     modifier = Modifier
                         .size(canvasSize.dp + if (showGrid) 1.dp else 0.dp)
@@ -472,15 +620,15 @@ fun TilePixelEditor(
                                 when (activeTool) {
                                     PixelTool.PENCIL, PixelTool.ERASER -> {
                                         isDrawing = true
-                                        drawPixel(px, py)
+                                        drawPixel(sourceX(px), sourceY(py))
                                     }
                                     PixelTool.FILL -> {
                                         isDrawing = false
-                                        floodFill(px, py)
+                                        floodFill(sourceX(px), sourceY(py))
                                     }
                                     PixelTool.EYEDROPPER -> {
                                         isDrawing = false
-                                        eyedrop(px, py)
+                                        eyedrop(sourceX(px), sourceY(py))
                                     }
                                     PixelTool.SELECT -> {} // SELECT not used in TilePixelEditor
                                 }
@@ -495,7 +643,7 @@ fun TilePixelEditor(
                                     return@onPointerEvent
                                 }
                                 if (isDrawing && (activeTool == PixelTool.PENCIL || activeTool == PixelTool.ERASER)) {
-                                    drawPixel(px.coerceIn(0, 15), py.coerceIn(0, 15))
+                                    drawPixel(sourceX(px.coerceIn(0, 15)), sourceY(py.coerceIn(0, 15)))
                                 }
                             }
                             .onPointerEvent(PointerEventType.Release) {
@@ -513,7 +661,7 @@ fun TilePixelEditor(
                         for (y in 0..15) {
                             for (x in 0..15) {
                                 val idx = pixelIndices[y * 16 + x]
-                                val paletteRow = tileGraphics.getMetatilePixelPaletteRow(metatileIdx, x, y)
+                                val paletteRow = tileGraphics.getMetatilePixelPaletteRow(metatileIdx, sourceX(x), sourceY(y))
                                 val argb = if (idx == 0) null else pal[paletteRow][idx]
                                 val left = x * cellW
                                 val top = y * cellH
@@ -559,8 +707,8 @@ fun TilePixelEditor(
                 // Hover info
                 val hp = hoverPixel
                 if (hp != null && metatileIdx >= 0) {
-                    val idx = tileGraphics.readMetatilePixel(metatileIdx, hp.first, hp.second)
-                    val palRow = tileGraphics.getMetatilePixelPaletteRow(metatileIdx, hp.first, hp.second)
+                    val idx = tileGraphics.readMetatilePixel(metatileIdx, sourceX(hp.first), sourceY(hp.second))
+                    val palRow = tileGraphics.getMetatilePixelPaletteRow(metatileIdx, sourceX(hp.first), sourceY(hp.second))
                     val snBgr = paletteDraft.colorAt(palRow, idx)
                     Text(
                         "Pixel (${hp.first}, ${hp.second})  |  Index: $idx  |  SNES: \$${snBgr.toString(16).uppercase().padStart(4, '0')}",
@@ -572,139 +720,122 @@ fun TilePixelEditor(
                 }
             }
 
-            // Right: Palette panel
-            Box(Modifier.width(1.dp).fillMaxHeight().background(Color(0xFF2A2D45)))
+            if (!compact) {
+                // Right: Palette panel
+                Box(Modifier.width(1.dp).fillMaxHeight().background(Color(0xFF2A2D45)))
 
-            Column(
-                modifier = Modifier.width(232.dp).fillMaxHeight()
-                    .verticalScroll(rememberScrollState())
-                    .padding(10.dp)
-            ) {
-                // Active colour preview
-                Text("Active Colour", fontSize = 10.sp, color = Color(0xFFB0B8D1),
-                    fontWeight = FontWeight.SemiBold)
-                Spacer(Modifier.height(4.dp))
-                if (palettes != null) {
-                    val activeArgb = palettes[selectedPalRow][selectedColorIdx]
-                    val ar = (activeArgb shr 16) and 0xFF
-                    val ag = (activeArgb shr 8) and 0xFF
-                    val ab = activeArgb and 0xFF
-                    val snVal = paletteDraft.colorAt(selectedPalRow, selectedColorIdx)
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Box(
-                            Modifier.size(32.dp)
-                                .background(
-                                    if (selectedColorIdx == 0) Color(0xFF404040)
-                                    else Color(ar / 255f, ag / 255f, ab / 255f),
-                                    RoundedCornerShape(4.dp)
-                                )
-                                .border(1.dp, Color(0xFF5A5F7C), RoundedCornerShape(4.dp))
-                        ) {
-                            if (selectedColorIdx == 0) {
-                                Text("∅", fontSize = 14.sp, color = Color(0xFFAAAAAA),
-                                    modifier = Modifier.align(Alignment.Center))
-                            }
-                        }
-                        Column {
-                            Text(
-                                "Index $selectedColorIdx  |  Palette $selectedPalRow",
-                                fontSize = 9.sp, color = Color(0xFFB0B8D1)
-                            )
-                            Text(
-                                "SNES: \$${snVal.toString(16).uppercase().padStart(4, '0')}",
-                                fontSize = 8.sp, color = Color(0xFF7880A0),
-                                fontFamily = FontFamily.Monospace
-                            )
-                        }
-                    }
-                }
-
-                Spacer(Modifier.height(12.dp))
-
-                // Palette grid
-                Text("Palette", fontSize = 10.sp, color = Color(0xFFB0B8D1),
-                    fontWeight = FontWeight.SemiBold)
-                Spacer(Modifier.height(4.dp))
-
-                if (palettes != null) {
-                    for (palRow in 0..7) {
+                Column(
+                    modifier = Modifier.width(232.dp).fillMaxHeight()
+                        .verticalScroll(rememberScrollState())
+                        .padding(10.dp)
+                ) {
+                    // Active colour preview
+                    Text("Active Colour", fontSize = 10.sp, color = Color(0xFFB0B8D1),
+                        fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(4.dp))
+                    if (palettes != null) {
+                        val activeArgb = palettes[selectedPalRow][selectedColorIdx]
+                        val ar = (activeArgb shr 16) and 0xFF
+                        val ag = (activeArgb shr 8) and 0xFF
+                        val ab = activeArgb and 0xFF
+                        val snVal = paletteDraft.colorAt(selectedPalRow, selectedColorIdx)
                         Row(
-                            modifier = Modifier.fillMaxWidth().height(22.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            // Row label
-                            Text(
-                                "$palRow",
-                                fontSize = 8.sp,
-                                color = if (palRow == selectedPalRow) Color(0xFFFFD54F) else Color(0xFF6A6F88),
-                                modifier = Modifier.width(14.dp),
-                                textAlign = TextAlign.End,
-                                fontWeight = if (palRow == selectedPalRow) FontWeight.Bold else FontWeight.Normal
-                            )
-                            Spacer(Modifier.width(4.dp))
-
-                            for (colIdx in 0..15) {
-                                val argb = palettes[palRow][colIdx]
-                                val r = (argb shr 16) and 0xFF
-                                val g = (argb shr 8) and 0xFF
-                                val b = argb and 0xFF
-                                val isSelected = palRow == selectedPalRow && colIdx == selectedColorIdx
-
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f).fillMaxHeight()
-                                        .padding(0.5.dp)
-                                        .then(
-                                            if (isSelected) Modifier.border(2.dp, Color.White, RoundedCornerShape(2.dp))
-                                            else Modifier
-                                        )
-                                        .background(
-                                            if (colIdx == 0) Color(0xFF303040) else Color(r / 255f, g / 255f, b / 255f),
-                                            RoundedCornerShape(2.dp)
-                                        )
-                                        .semantics { contentDescription = "Pixel palette $palRow color $colIdx" }
-                                        .clickable {
-                                            focusRequester.requestFocus()
-                                            selectedPalRow = palRow
-                                            selectedColorIdx = colIdx
-                                            if (colIdx != 0 && paletteStatus.editable) {
-                                                colorBeforePicker = paletteDraft.colorAt(palRow, colIdx)
-                                                colorEditorOpen = true
-                                            }
-                                        }
-                                ) {
-                                    if (colIdx == 0 && isSelected) {
-                                        Text("∅", fontSize = 7.sp, color = Color(0xFFAAAAAA),
-                                            modifier = Modifier.align(Alignment.Center))
-                                    }
+                            Box(
+                                Modifier.size(32.dp)
+                                    .background(
+                                        if (selectedColorIdx == 0) Color(0xFF404040)
+                                        else Color(ar / 255f, ag / 255f, ab / 255f),
+                                        RoundedCornerShape(4.dp)
+                                    )
+                                    .border(1.dp, Color(0xFF5A5F7C), RoundedCornerShape(4.dp))
+                            ) {
+                                if (selectedColorIdx == 0) {
+                                    Text("∅", fontSize = 14.sp, color = Color(0xFFAAAAAA),
+                                        modifier = Modifier.align(Alignment.Center))
                                 }
                             }
+                            Column {
+                                Text(
+                                    "Index $selectedColorIdx  |  Palette $selectedPalRow",
+                                    fontSize = 9.sp, color = Color(0xFFB0B8D1)
+                                )
+                                Text(
+                                    "SNES: \$${snVal.toString(16).uppercase().padStart(4, '0')}",
+                                    fontSize = 8.sp, color = Color(0xFF7880A0),
+                                    fontFamily = FontFamily.Monospace
+                                )
+                            }
                         }
                     }
-                }
 
-                if (!paletteStatus.editable) {
-                    Spacer(Modifier.height(8.dp))
-                    AsmOnlyReasonBadge(paletteStatus.message ?: "This palette uses a custom ASM source shape.", "palette")
-                }
-                if (colorEditorOpen && selectedColorIdx != 0 && paletteStatus.editable) {
-                    TilesetColorPopup(
-                        title = "Palette $selectedPalRow · Color $selectedColorIdx",
-                        color = paletteDraft.colorAt(selectedPalRow, selectedColorIdx),
-                        onColorChange = ::stagePaletteColor,
-                        onDismiss = {
-                            paletteDraft.setColor(selectedPalRow, selectedColorIdx, colorBeforePicker)
-                            colorEditorOpen = false
-                        },
-                        onApply = { colorEditorOpen = false },
-                        canApply = true,
-                    )
-                }
+                    Spacer(Modifier.height(12.dp))
 
+                    // Palette grid
+                    Text(if (paletteStatus.editable) "Palette · Right-click to edit" else "Palette", fontSize = 10.sp, color = Color(0xFFB0B8D1),
+                        fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(4.dp))
+
+                    PaletteRows(0..7)
+                    if (!paletteStatus.editable) {
+                        Spacer(Modifier.height(8.dp))
+                        AsmOnlyReasonBadge(paletteStatus.message ?: "This palette uses a custom ASM source shape.", "palette")
+                    }
+                }
             }
+        }
+        if (roomDraft != null) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
+                val sharing = when {
+                    paletteDraft.hasChanges -> "Palette edits affect every tile using these colors"
+                    graphicsStatuses.values.any { status -> status.affectedTilesetIds.any { it != tilesetId } } ->
+                        "Shared graphics · Changes can affect other tilesets"
+                    else -> roomDraft.sharing
+                }
+                Text(sharing, fontSize = 10.sp, color = Color(0xFFB0B8D1),
+                    modifier = Modifier.padding(bottom = 4.dp))
+                PaletteRows(selectedPalRow..selectedPalRow)
+                if (!paletteStatus.editable) AsmOnlyReasonBadge(paletteStatus.message ?: "Palette unavailable", "palette")
+            }
+            Surface(Modifier.fillMaxWidth().padding(top = 5.dp)) {
+                Row(Modifier.padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    var open by remember { mutableStateOf(false) }
+                    Box {
+                        TextButton({ open = true }, contentPadding = PaddingValues(horizontal = 4.dp), modifier = Modifier.height(32.dp)) {
+                            Text("Pal $selectedPalRow ▾", fontSize = 11.sp)
+                        }
+                        DropdownMenu(open, onDismissRequest = { open = false }) {
+                            for (row in 0..7) {
+                                DropdownMenuItem(text = { Text("Palette $row", fontSize = 12.sp) },
+                                    onClick = { selectedPalRow = row; open = false })
+                            }
+                        }
+                    }
+                    ZoomControls()
+                    Spacer(Modifier.weight(1f))
+                    ProjectActionTooltip("Restore these graphics from the base ROM. Apply to keep the change.") {
+                        TextButton(::restorePixels, enabled = graphicsEditable, modifier = Modifier.height(32.dp),
+                            contentPadding = PaddingValues(horizontal = 6.dp)) { Text("Restore", fontSize = 12.sp) }
+                    }
+                    Button(::applyEdits, enabled = canApply, modifier = Modifier.height(32.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp)) { Text("Apply", fontSize = 12.sp) }
+                }
+            }
+        }
+        if (colorEditorOpen && selectedColorIdx != 0 && paletteStatus.editable) {
+            TilesetColorPopup(
+                title = "Palette $selectedPalRow · Color $selectedColorIdx",
+                color = paletteDraft.colorAt(selectedPalRow, selectedColorIdx),
+                onColorChange = ::stagePaletteColor,
+                onDismiss = {
+                    paletteDraft.setColor(selectedPalRow, selectedColorIdx, colorBeforePicker)
+                    colorEditorOpen = false
+                },
+                onApply = { colorEditorOpen = false },
+                canApply = true,
+            )
         }
     }
 }

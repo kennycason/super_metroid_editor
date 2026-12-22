@@ -25,6 +25,7 @@ internal class NativeSpriteEditorState(
         val source: NativeSpriteAssets.Source, val raw: ByteArray, val palette: IntArray,
         val indices: IntArray, val pixels: IntArray, val width: Int, val height: Int,
         val asmSourceBytes: ByteArray? = null,
+        val paletteAddress: Int? = null,
     )
 
     fun previewParser(parser: RomParser): RomParser {
@@ -156,19 +157,20 @@ internal class NativeSpriteEditorState(
             width,
             height,
             asmSourceBytes = (sourceAccess as? AsmNativeSpriteAssetAccess.Editable)?.sourceBytes,
+            paletteAddress = paletteAddress,
         )
     }
 
     /** Preserve original indexes when equal palette colors would make an ARGB round trip ambiguous. */
-    fun encodePixels(sheet: Sheet, pixels: IntArray): ByteArray {
+    fun encodePixels(sheet: Sheet, pixels: IntArray, indexed: Boolean = false): ByteArray {
         require(pixels.size == sheet.pixels.size) { "Source sheet dimensions cannot change" }
         val raw = sheet.raw.copyOf()
         for (i in pixels.indices) {
-            if (pixels[i] == sheet.pixels[i]) continue
+            val original = if (indexed) sheet.indices[i].coerceAtLeast(0) else sheet.pixels[i]
+            if (pixels[i] == original) continue
             require(sheet.indices[i] >= 0) { "Pixels outside the source tile data cannot be painted" }
-            val color = if (pixels[i] ushr 24 == 0) 0 else pixels[i]
-            val index = sheet.palette.indexOf(color)
-            require(index >= 0) { "Source pixels must use the selected palette" }
+            val index = if (indexed) pixels[i] else sheet.palette.indexOf(if (pixels[i] ushr 24 == 0) 0 else pixels[i])
+            require(index in sheet.palette.indices) { "Source pixels must use the selected palette" }
             val x = i % sheet.width
             val y = i / sheet.width
             val tile = (y / 8) * 16 + x / 8
@@ -183,8 +185,8 @@ internal class NativeSpriteEditorState(
         return raw
     }
 
-    fun applyPixels(parser: RomParser, sheet: Sheet, pixels: IntArray): Boolean {
-        val raw = encodePixels(sheet, pixels)
+    fun applyPixels(parser: RomParser, sheet: Sheet, pixels: IntArray, indexed: Boolean = false): Boolean {
+        val raw = encodePixels(sheet, pixels, indexed)
         sheet.asmSourceBytes?.let { expected ->
             if (!saveAsmPixels(sheet.source.key, raw, expected)) return false
             onDirty()
@@ -225,9 +227,9 @@ internal class NativeSpriteEditorState(
         return removed != null
     }
 
-    fun previewWithPixels(parser: RomParser, sheet: Sheet, pixels: IntArray): RomParser {
+    fun previewWithPixels(parser: RomParser, sheet: Sheet, pixels: IntArray, indexed: Boolean = false): RomParser {
         val effective = previewParser(parser)
-        val raw = encodePixels(sheet, pixels)
+        val raw = encodePixels(sheet, pixels, indexed)
         val bytes = if (sheet.asmSourceBytes != null && !sheet.source.compressed) raw
         else NativeSpriteAssets.encodedSource(parser, sheet.source, raw)
         bytes.copyInto(effective.getRomData(), parser.snesToPc(sheet.source.address))

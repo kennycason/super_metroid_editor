@@ -10,12 +10,29 @@ class SpritePixelEditorState(
     val imageWidth: Int,
     val imageHeight: Int,
     initialPixels: IntArray,
-    val palette: List<Int>
+    val palette: List<Int>,
+    /** Indexed sheets keep slot numbers through drawing, clipboard operations and undo. */
+    val indexed: Boolean = false,
 ) {
     val pixels: IntArray = initialPixels.copyOf()
 
     var activeTool: PixelTool = PixelTool.PENCIL
     var selectedColorArgb: Int = if (palette.size > 1) palette[1] else 0xFF000000.toInt()
+
+    var selectedIndex: Int = if (palette.size > 1) 1 else 0
+        private set
+
+    fun selectColor(index: Int) {
+        selectedIndex = index
+        selectedColorArgb = palette[index]
+    }
+
+    private val brushPixel: Int
+        get() = when {
+            activeTool == PixelTool.ERASER -> 0
+            indexed -> selectedIndex
+            else -> selectedColorArgb
+        }
 
     // Selection (pixel coordinates, inclusive)
     var selActive: Boolean = false
@@ -77,7 +94,7 @@ class SpritePixelEditorState(
     fun drawPixel(px: Int, py: Int) {
         cancelFloatingSelection()
         if (px !in 0 until imageWidth || py !in 0 until imageHeight) return
-        val newArgb = if (activeTool == PixelTool.ERASER) 0x00000000 else selectedColorArgb
+        val newArgb = brushPixel
         val idx = py * imageWidth + px
         val old = pixels[idx]
         if (old == newArgb) return
@@ -89,7 +106,7 @@ class SpritePixelEditorState(
     fun floodFill(startX: Int, startY: Int) {
         cancelFloatingSelection()
         if (startX !in 0 until imageWidth || startY !in 0 until imageHeight) return
-        val fillArgb = if (activeTool == PixelTool.ERASER) 0x00000000 else selectedColorArgb
+        val fillArgb = brushPixel
         val targetArgb = pixels[startY * imageWidth + startX]
         if (targetArgb == fillArgb) return
         val queue = LinkedList<Pair<Int, Int>>()
@@ -114,9 +131,9 @@ class SpritePixelEditorState(
     fun eyedrop(px: Int, py: Int) {
         cancelFloatingSelection()
         if (px !in 0 until imageWidth || py !in 0 until imageHeight) return
-        selectedColorArgb = pixels[py * imageWidth + px].let {
-            if ((it ushr 24) == 0) 0x00000000 else it or (0xFF shl 24)
-        }
+        val pixel = pixels[py * imageWidth + px]
+        if (indexed) selectColor(pixel)
+        else selectedColorArgb = if ((pixel ushr 24) == 0) 0 else pixel or (0xFF shl 24)
         clipboardPixels = null
         activeTool = PixelTool.PENCIL
     }

@@ -110,9 +110,16 @@ fun EnemySpriteViewer(
         runCatching { editorState.nativeSprites.previewParser(rp) }.getOrDefault(rp)
     }
 
+    val previewPaletteSource = remember(entry.speciesId, previewRp) {
+        EnemySpriteGraphics.loadEnemyPreviewPaletteSource(previewRp, entry.speciesId)
+    }
     // If pixel editor is open, show it full-screen
     val ep = editingPixels
     if (ep != null) {
+        val address = previewPaletteSource?.snesAddress
+        val nativeRow = address != null && address in NativeSpriteAssets.paletteRows(rp)
+        val paletteEditable = previewPaletteSource?.editable == true &&
+            (!nativeRow || editorState.nativeSpritePaletteEditingStatus(requireNotNull(address)).editable)
         SpritePixelEditor(
             label = "${entry.name} Tile Sheet",
             initialPixels = ep,
@@ -139,9 +146,18 @@ fun EnemySpriteViewer(
                     )
                 }
             },
-            onApply = { pixels ->
-                editorState.applyEnemyTileSheetEdits(rp, entry.speciesId, pixels, editingWidth, editingHeight)
-                refreshKey++
+            onApplyIndices = { pixels ->
+                editorState.enemySprite.applyEnemyTileSheetEdits(rp, entry.speciesId, pixels, editingWidth, editingHeight, indexed = true)
+                    .also { if (it) refreshKey++ }
+            },
+            onApplyPalette = if (!paletteEditable) null else { _, colors ->
+                val saved = if (nativeRow) editorState.nativeSprites.savePalette(rp, requireNotNull(address), colors)
+                else {
+                    editorState.applyEnemyPalette(rp, entry.speciesId, colors)
+                    true
+                }
+                if (saved) editingPalette = colors
+                saved
             },
             onClose = {
                 editingPixels = null
@@ -161,9 +177,6 @@ fun EnemySpriteViewer(
 
     val stats = remember(entry.speciesId) {
         EnemySpriteGraphics.readSpeciesStats(rp, entry.speciesId)
-    }
-    val previewPaletteSource = remember(entry.speciesId, paletteRefreshKey, previewRp) {
-        EnemySpriteGraphics.loadEnemyPreviewPaletteSource(previewRp, entry.speciesId)
     }
     val palette = remember(entry.speciesId, paletteRefreshKey, previewPaletteSource, previewRp) {
         previewPaletteSource?.colors
@@ -822,13 +835,14 @@ fun EnemySpriteViewer(
                                             ?.takeIf { it.size > 1 }
                                             ?.map(::enemyFrameToImageBitmap)
                                             .orEmpty()
-                                        editingPixels = pixels.copyOf()
+                                        val raw = tileData ?: return@Button
+                                        editingPixels = EnemySpriteGraphics(rp).apply { loadFromRaw(listOf(raw)) }.sheetIndices(w, h)
                                         editingWidth = w
                                         editingHeight = h
                                         editingPalette = pal
                                         editingReference = refBitmap ?: refFrames.firstOrNull()
                                         editingReferenceFrames = refFrames
-                                        editingTileData = tileData?.copyOf()
+                                        editingTileData = raw.copyOf()
                                     },
                                     modifier = Modifier.height(28.dp),
                                     contentPadding = ButtonDefaults.ContentPadding.let {
@@ -1077,7 +1091,7 @@ private fun enemyLiveReferenceFrames(
 
     val gfx = EnemySpriteGraphics(rp)
     gfx.loadFromRaw(listOf(baseTileData))
-    gfx.importFromArgb(pixels, width, height, palette, cols = 16)
+    gfx.importSheetIndices(pixels, width, height)
     val editedTileData = gfx.getRawBlocks()?.firstOrNull() ?: return emptyList()
 
     val smap = EnemySpritemap(rp)

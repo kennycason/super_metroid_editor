@@ -71,6 +71,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -90,6 +91,8 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -100,6 +103,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import java.awt.event.MouseEvent
@@ -109,6 +113,9 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
@@ -141,7 +148,32 @@ import kotlin.math.roundToInt
 
 private val mapCanvasLog = KotlinLogging.logger {}
 private const val ROOM_MIN_ZOOM = 0.25f
-private const val ROOM_MAX_ZOOM = 4f
+internal const val ROOM_MAX_ZOOM = 20f
+private const val ROOM_MAX_FIT_ZOOM = 4f
+
+// Keep the original quarter-step controls below 400%, then use whole steps for pixel work.
+internal fun roomZoomFromSlider(step: Float) = if (step <= 15f) (step + 1f) / 4f else step - 11f
+internal fun roomZoomSliderStep(zoom: Float) = if (zoom <= 4f) zoom * 4f - 1f else zoom + 11f
+
+// Compose packs both dimensions into one Constraints value. At high zoom on HiDPI displays
+// the full room can exceed that limit. Keep both axes within 15 bits and scale at placement.
+internal fun roomLayoutScale(content: IntSize, physicalZoom: Float): Int {
+    var scale = 1
+    while (maxOf(content.width, content.height) * physicalZoom / scale > 32_760f) scale *= 2
+    return scale
+}
+
+internal fun Modifier.roomDisplayScale(factor: Int): Modifier = if (factor == 1) this else layout { measurable, constraints ->
+    val content = measurable.measure(constraints)
+    layout(content.width * factor, content.height * factor) {
+        content.placeWithLayer(0, 0) {
+            transformOrigin = TransformOrigin(0f, 0f)
+            scaleX = factor.toFloat()
+            scaleY = factor.toFloat()
+        }
+    }
+}
+
 private const val ROOM_ZOOM_EPSILON = 0.0005f
 private val inMemoryRoomZooms = mutableStateMapOf<Int, Float>()
 
@@ -317,7 +349,7 @@ internal fun defaultRoomZoomForViewport(
     roomWidthPx: Int,
     roomHeightPx: Int,
     minZoom: Float = ROOM_MIN_ZOOM,
-    maxZoom: Float = ROOM_MAX_ZOOM,
+    maxZoom: Float = ROOM_MAX_FIT_ZOOM,
 ): Float? {
     if (viewportWidthPx <= 0 || viewportHeightPx <= 0 || density <= 0f ||
         roomWidthPx <= 0 || roomHeightPx <= 0
@@ -456,6 +488,7 @@ internal fun MapCanvas(
     onNavigateToSaveSpawn: ((RomParser.PlmEntry) -> Unit)? = null,
     onNavigateToEnemyPlacement: ((RomParser.EnemyEntry) -> Unit)? = null,
     onNavigateToBoss: ((BossDestination) -> Unit)? = null,
+    onTilePixelsApplied: () -> Unit = {},
     roomKeyboardNavigationEnabled: Boolean = true,
     showItemNames: Boolean = true,
     showMetaNames: Boolean = true,
@@ -536,6 +569,8 @@ internal fun MapCanvas(
 
     val mapFocusReq = remember { FocusRequester() }
     var tilePanelHasFocus by remember { mutableStateOf(false) }
+    var pixelsHaveFocus by remember(selectedRoomId, editorState?.currentStateId, editorState?.currentStateIndex,
+        editorState?.currentTilesetId, layer2Selected, romParser) { mutableStateOf(false) }
     val libraryPicker = remember(libraryBrush, editorState, mapFocusReq) {
         if (libraryBrush != null && editorState != null) {
             LibraryBackgroundPicker(libraryBrush) {
@@ -613,7 +648,7 @@ internal fun MapCanvas(
             .onPreviewKeyEvent { keyEvent ->
                 // The floating inspector is a child of the canvas. Its fields need F, E, minus,
                 // Backspace and clipboard shortcuts before the map can act on them.
-                if (tilePanelHasFocus || keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                if (tilePanelHasFocus || pixelsHaveFocus || keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 when (keyEvent.key) {
                     Key.Equals -> {
                         zoomState.value = (zoomLevel * EditorColors.ZOOM_FACTOR).coerceIn(ROOM_MIN_ZOOM, ROOM_MAX_ZOOM)
@@ -880,11 +915,20 @@ internal fun MapCanvas(
                     Text("${(zoomLevel * 100).toInt()}%", fontSize = toolbarFont.detail,
                         modifier = Modifier.widthIn(min = (toolbarFont.detail.value * 3.2f).dp).alignByBaseline())
                     Slider(
-                        value = zoomLevel,
-                        onValueChange = { zoomState.value = it; mapFocusReq.requestFocus() },
-                        valueRange = ROOM_MIN_ZOOM..ROOM_MAX_ZOOM,
-                        steps = 14,
-                        modifier = Modifier.width(80.dp).height(controlHeight)
+                        value = roomZoomSliderStep(zoomLevel),
+                        onValueChange = { zoomState.value = roomZoomFromSlider(it); mapFocusReq.requestFocus() },
+                        valueRange = 0f..31f,
+                        steps = 30,
+                        modifier = Modifier.width(112.dp).height(controlHeight).semantics {
+                            contentDescription = "Room zoom"
+                            // Expose the zoom itself to accessibility clients, independent of slider spacing.
+                            progressBarRangeInfo = ProgressBarRangeInfo(zoomLevel, ROOM_MIN_ZOOM..ROOM_MAX_ZOOM)
+                            setProgress { value ->
+                                zoomState.value = value
+                                mapFocusReq.requestFocus()
+                                true
+                            }
+                        }
                     )
 
                     // Grid toggle
@@ -1533,6 +1577,13 @@ internal fun MapCanvas(
                             var propsSelectionEndY by remember { mutableStateOf(-1) }
                             var propsSelectionTileCount by remember { mutableStateOf(1) }
                             var propsExpanded by remember(layer2Selected, librarySelected) { mutableStateOf(false) }
+                            var pixelDraft by remember(currentRoomId, editorState?.currentStateId, editorState?.currentStateIndex,
+                                editorState?.currentTilesetId, layer2Selected, romParser) { mutableStateOf<RoomTilePixelDraft?>(null) }
+                            fun closePixels() {
+                                pixelDraft = null
+                                pixelsHaveFocus = false
+                                mapFocusReq.requestFocus()
+                            }
                             var propsBlockType by remember { mutableStateOf<Int?>(null) }
                             var propsBts by remember { mutableStateOf(0) }
                             var propsBtsMixed by remember { mutableStateOf(false) }
@@ -1552,6 +1603,9 @@ internal fun MapCanvas(
                             var showSavePatternDialog by remember { mutableStateOf(false) }
                             val density = LocalDensity.current.density
 
+                            val displayScale = roomLayoutScale(contentSize, zoomLevel * density)
+                            val layoutZoom = zoomLevel / displayScale
+
                             fun pointerToBlock(posX: Float, posY: Float): Pair<Int, Int> {
                                 // Pointer & scroll are in physical pixels; layout uses dp.
                                 // Tile display size in pointer units = 16 * zoom * density.
@@ -1562,8 +1616,18 @@ internal fun MapCanvas(
                                 )
                             }
 
+                            fun canOpenProperties(): Boolean {
+                                if (pixelDraft?.preview != null) {
+                                    editorState?.postStatus("Apply your pixel edits or close the pixel window first.")
+                                    return false
+                                }
+                                if (pixelDraft != null) closePixels()
+                                return true
+                            }
+
                             fun openTileProperties(bx: Int, by: Int) {
                                 val es = editorState ?: return
+                                if (!canOpenProperties()) return
                                 val word = es.readBlockWord(bx, by)
                                 propsBlockX = bx
                                 propsBlockY = by
@@ -1584,6 +1648,7 @@ internal fun MapCanvas(
                             fun openSelectionProperties(): Boolean {
                                 val es = editorState ?: return false
                                 val selection = es.mapSelectionProperties() ?: return false
+                                if (!canOpenProperties()) return false
                                 propsBlockX = selection.minX
                                 propsBlockY = selection.minY
                                 propsSelectionEndX = selection.maxX
@@ -1667,7 +1732,7 @@ internal fun MapCanvas(
                                         mapFocusReq.requestFocus()
                                         if (event.changes.first().isConsumed || librarySelected) return@onPointerEvent
                                         val ne = event.nativeEvent as? MouseEvent
-                                        if (ne != null && ne.button == MouseEvent.BUTTON3 && editorState != null) {
+                                        if ((event.button == PointerButton.Secondary || ne?.button == MouseEvent.BUTTON3) && editorState != null) {
                                             val pos = event.changes.first().position
                                             val (bx, by) = pointerToBlock(pos.x, pos.y)
                                             val ss = editorState.mapSelStart
@@ -1744,7 +1809,7 @@ internal fun MapCanvas(
                                         }
                                     }
                                     .onPointerEvent(PointerEventType.Move) { event ->
-                                        if (!tilePanelHasFocus) mapFocusReq.requestFocus()
+                                        if (!tilePanelHasFocus && !pixelsHaveFocus) mapFocusReq.requestFocus()
                                         if (event.changes.first().isConsumed || event.isCanvasPanning()) return@onPointerEvent
                                         val pos = event.changes.first().position
                                         if (editorState != null && !librarySelected) {
@@ -1765,7 +1830,7 @@ internal fun MapCanvas(
                                         }
                                     }
                                     .onPointerEvent(PointerEventType.Enter) { event ->
-                                        if (!tilePanelHasFocus) mapFocusReq.requestFocus()
+                                        if (!tilePanelHasFocus && !pixelsHaveFocus) mapFocusReq.requestFocus()
                                         if (editorState != null && !librarySelected) {
                                             val pos = event.changes.firstOrNull()?.position ?: return@onPointerEvent
                                             val (bx, by) = pointerToBlock(pos.x, pos.y)
@@ -1780,9 +1845,10 @@ internal fun MapCanvas(
                                     }
                                     .horizontalScroll(hScrollState)
                                     .verticalScroll(vScrollState)
+                                    .roomDisplayScale(displayScale)
                             ) {
-                                val contentModifier = Modifier.width((contentSize.width * zoomLevel).dp)
-                                    .height((contentSize.height * zoomLevel).dp)
+                                val contentModifier = Modifier.width((contentSize.width * layoutZoom).dp)
+                                    .height((contentSize.height * layoutZoom).dp)
                                 if (editingLibraryLayer2 && editorState != null && libraryContext != null && libraryPicker != null) {
                                     LibraryBackgroundLayer(
                                         libraryContext, libraryPicker.brush, editorState.tileGraphics, editorState.paletteVersion,
@@ -1795,9 +1861,10 @@ internal fun MapCanvas(
                                         bitmap = editBitmap,
                                         contentDescription = room.name,
                                         modifier = Modifier
-                                            .requiredWidth((data.width * zoomLevel).dp)
-                                            .requiredHeight((data.height * zoomLevel).dp),
-                                        contentScale = ContentScale.FillBounds
+                                            .requiredWidth((data.width * layoutZoom).dp)
+                                            .requiredHeight((data.height * layoutZoom).dp),
+                                        contentScale = ContentScale.FillBounds,
+                                        filterQuality = FilterQuality.None,
                                     )
                                     // Animated Layer 3 overlay (fog, rain, spores, liquid surface)
                                     if (layer3Info != null) {
@@ -1855,8 +1922,8 @@ internal fun MapCanvas(
                                         // Standard L3 tiled overlay (rain, fog, spores, lava surface, etc.)
                                         Canvas(
                                                 modifier = Modifier
-                                                    .requiredWidth((data.width * zoomLevel).dp)
-                                                    .requiredHeight((data.height * zoomLevel).dp)
+                                                    .requiredWidth((data.width * layoutZoom).dp)
+                                                    .requiredHeight((data.height * layoutZoom).dp)
                                                     .graphicsLayer { clip = true }
                                             ) {
                                                 val scaleX = size.width / data.width
@@ -1926,8 +1993,8 @@ internal fun MapCanvas(
                                             }
                                             Canvas(
                                                 modifier = Modifier
-                                                    .requiredWidth((data.width * zoomLevel).dp)
-                                                    .requiredHeight((data.height * zoomLevel).dp)
+                                                    .requiredWidth((data.width * layoutZoom).dp)
+                                                    .requiredHeight((data.height * layoutZoom).dp)
                                             ) {
                                                 val scaleY = size.height / data.height
                                                 val surfacePixelY = liquidY.toFloat() * scaleY
@@ -1952,6 +2019,7 @@ internal fun MapCanvas(
                                         roomWidth = data.width,
                                         roomHeight = data.height,
                                         scale = zoomLevel * density,
+                                        displayScale = displayScale,
                                         scrollX = hScrollState.value,
                                         scrollY = vScrollState.value,
                                         viewportWidth = canvasViewW,
@@ -1961,8 +2029,8 @@ internal fun MapCanvas(
                                     if (doorWarningTiles.isNotEmpty()) {
                                         Canvas(
                                             modifier = Modifier
-                                                .requiredWidth((data.width * zoomLevel).dp)
-                                                .requiredHeight((data.height * zoomLevel).dp)
+                                                .requiredWidth((data.width * layoutZoom).dp)
+                                                .requiredHeight((data.height * layoutZoom).dp)
                                         ) {
                                             val tileW = size.width / data.blocksWide
                                             val tileH = size.height / data.blocksTall
@@ -1992,8 +2060,8 @@ internal fun MapCanvas(
                                     if (activeOverlays.contains(TileOverlay.ITEMS) && saveSpawnMarkers.isNotEmpty()) {
                                         Canvas(
                                             modifier = Modifier
-                                                .requiredWidth((data.width * zoomLevel).dp)
-                                                .requiredHeight((data.height * zoomLevel).dp)
+                                                .requiredWidth((data.width * layoutZoom).dp)
+                                                .requiredHeight((data.height * layoutZoom).dp)
                                         ) {
                                             val scaleX = size.width / data.width
                                             val scaleY = size.height / data.height
@@ -2089,8 +2157,8 @@ internal fun MapCanvas(
                                         if (previewBitmap != null) {
                                             Canvas(
                                                 modifier = Modifier
-                                                    .requiredWidth((data.width * zoomLevel).dp)
-                                                    .requiredHeight((data.height * zoomLevel).dp)
+                                                    .requiredWidth((data.width * layoutZoom).dp)
+                                                    .requiredHeight((data.height * layoutZoom).dp)
                                                     .semantics {
                                                         contentDescription = if (floating != null) "Selection preview" else "Brush preview"
                                                     }
@@ -2108,8 +2176,8 @@ internal fun MapCanvas(
                                         if (floating != null) {
                                             Canvas(
                                                 modifier = Modifier
-                                                    .requiredWidth((data.width * zoomLevel).dp)
-                                                    .requiredHeight((data.height * zoomLevel).dp)
+                                                    .requiredWidth((data.width * layoutZoom).dp)
+                                                    .requiredHeight((data.height * layoutZoom).dp)
                                                     .clipToBounds()
                                             ) {
                                                 val tileW = size.width / data.blocksWide
@@ -2136,8 +2204,8 @@ internal fun MapCanvas(
                                         }
                                     }
                                     placementGuide?.let { guide ->
-                                        Canvas(Modifier.requiredWidth((data.width * zoomLevel).dp)
-                                            .requiredHeight((data.height * zoomLevel).dp).clipToBounds()) {
+                                        Canvas(Modifier.requiredWidth((data.width * layoutZoom).dp)
+                                            .requiredHeight((data.height * layoutZoom).dp).clipToBounds()) {
                                             val scaleX = size.width / data.width
                                             val scaleY = size.height / data.height
                                             fun drawTravel(arrow: EnemyTravelArrow) {
@@ -2218,8 +2286,8 @@ internal fun MapCanvas(
                                         && editorState.mapSelStart == null && editorState.floatingSelection == null) {
                                         Canvas(
                                             modifier = Modifier
-                                                .requiredWidth((data.width * zoomLevel).dp)
-                                                .requiredHeight((data.height * zoomLevel).dp)
+                                                .requiredWidth((data.width * layoutZoom).dp)
+                                                .requiredHeight((data.height * layoutZoom).dp)
                                         ) {
                                             val tileW = size.width / data.blocksWide
                                             val tileH = size.height / data.blocksTall
@@ -2238,8 +2306,8 @@ internal fun MapCanvas(
                                     if (editorState != null && editorState.hoverBlockX >= 0 && editorState.activeTool == EditorTool.ERASE) {
                                         Canvas(
                                             modifier = Modifier
-                                                .requiredWidth((data.width * zoomLevel).dp)
-                                                .requiredHeight((data.height * zoomLevel).dp)
+                                                .requiredWidth((data.width * layoutZoom).dp)
+                                                .requiredHeight((data.height * layoutZoom).dp)
                                         ) {
                                             val tileW = size.width / data.blocksWide
                                             val tileH = size.height / data.blocksTall
@@ -2265,8 +2333,8 @@ internal fun MapCanvas(
                                     if (editorState != null && editorState.hoverBlockX >= 0 && editorState.activeTool == EditorTool.SAMPLE) {
                                         Canvas(
                                             modifier = Modifier
-                                                .requiredWidth((data.width * zoomLevel).dp)
-                                                .requiredHeight((data.height * zoomLevel).dp)
+                                                .requiredWidth((data.width * layoutZoom).dp)
+                                                .requiredHeight((data.height * layoutZoom).dp)
                                         ) {
                                             val tileW = size.width / data.blocksWide
                                             val tileH = size.height / data.blocksTall
@@ -2278,12 +2346,18 @@ internal fun MapCanvas(
                                             )
                                         }
                                     }
+                                    if (showLayer1 && editorState != null) pixelDraft?.let { draft ->
+                                        if (draft.matches(editorState)) {
+                                            RoomTilePixelPreview(draft, data.width, data.height, displayedLayer2Data,
+                                                Modifier.requiredWidth((data.width * layoutZoom).dp).requiredHeight((data.height * layoutZoom).dp))
+                                        }
+                                    }
                                     // Right-click selection border
                                     if (propsExpanded && propsBlockX >= 0) {
                                         Canvas(
                                             modifier = Modifier
-                                                .requiredWidth((data.width * zoomLevel).dp)
-                                                .requiredHeight((data.height * zoomLevel).dp)
+                                                .requiredWidth((data.width * layoutZoom).dp)
+                                                .requiredHeight((data.height * layoutZoom).dp)
                                         ) {
                                             val tileW = size.width / data.blocksWide
                                             val tileH = size.height / data.blocksTall
@@ -2305,8 +2379,8 @@ internal fun MapCanvas(
                                         val maxBy = maxOf(sel0.second, sel1.second)
                                         Canvas(
                                             modifier = Modifier
-                                                .requiredWidth((data.width * zoomLevel).dp)
-                                                .requiredHeight((data.height * zoomLevel).dp)
+                                                .requiredWidth((data.width * layoutZoom).dp)
+                                                .requiredHeight((data.height * layoutZoom).dp)
                                         ) {
                                             val tileW = size.width / data.blocksWide
                                             val tileH = size.height / data.blocksTall
@@ -2336,8 +2410,8 @@ internal fun MapCanvas(
                                                 (TileOverlay.SCROLL_PLMS in activeOverlays || it.id == es.cameraTriggerFocusId)
                                         }
                                     }.orEmpty()
-                                    if (cameraTriggers.isNotEmpty()) Canvas(Modifier.requiredWidth((data.width * zoomLevel).dp)
-                                        .requiredHeight((data.height * zoomLevel).dp)) {
+                                    if (cameraTriggers.isNotEmpty()) Canvas(Modifier.requiredWidth((data.width * layoutZoom).dp)
+                                        .requiredHeight((data.height * layoutZoom).dp)) {
                                         val tileW = size.width / data.blocksWide
                                         val tileH = size.height / data.blocksTall
                                         cameraTriggers.forEach { trigger ->
@@ -2349,7 +2423,7 @@ internal fun MapCanvas(
                                     }
                                     // Keep the user's selection intact when locating an item or inspector tile.
                                     locatedBlock?.let { (x, y) ->
-                                        Canvas(Modifier.requiredWidth((data.width * zoomLevel).dp).requiredHeight((data.height * zoomLevel).dp)) {
+                                        Canvas(Modifier.requiredWidth((data.width * layoutZoom).dp).requiredHeight((data.height * layoutZoom).dp)) {
                                             val tile = androidx.compose.ui.geometry.Size(size.width / data.blocksWide, size.height / data.blocksTall)
                                             val origin = androidx.compose.ui.geometry.Offset(x * tile.width, y * tile.height)
                                             drawRect(Color.Black, origin, tile, style = androidx.compose.ui.graphics.drawscope.Stroke(5f))
@@ -2360,8 +2434,8 @@ internal fun MapCanvas(
                                     if (samusTracker != null) {
                                         Canvas(
                                             modifier = Modifier
-                                                .requiredWidth((data.width * zoomLevel).dp)
-                                                .requiredHeight((data.height * zoomLevel).dp)
+                                                .requiredWidth((data.width * layoutZoom).dp)
+                                                .requiredHeight((data.height * layoutZoom).dp)
                                         ) {
                                             val scaleX = size.width / data.width
                                             val scaleY = size.height / data.height
@@ -2516,6 +2590,15 @@ internal fun MapCanvas(
                                     onNavigateToEnemyPlacement = onNavigateToEnemyPlacement,
                                     onDismiss = { propsExpanded = false; mapFocusReq.requestFocus() },
                                     onPlacementGuide = { placementGuide = it },
+                                    onEditTilePixels = {
+                                        val draft = RoomTilePixelDraft.open(editorState, romParser, propsBlockX, propsBlockY, propsPanelOnLeft)
+                                        if (draft == null) editorState.postStatus("This tile has no editable graphics in the room’s tileset.")
+                                        else {
+                                            tilePanelHasFocus = false
+                                            propsExpanded = false
+                                            pixelDraft = draft
+                                        }
+                                    },
                                     onRoomSelected = onRoomSelected,
                                     onNavigateToBoss = onNavigateToBoss,
                                     onDrag = { delta ->
@@ -2532,6 +2615,13 @@ internal fun MapCanvas(
                                         .heightIn(max = ((canvasViewH - panelY) / density).dp)
                                         .onSizeChanged { propsPanelSize = it },
                                 )
+                            }
+
+                            if (editorState != null) pixelDraft?.let { draft ->
+                                key(draft) {
+                                    RoomTilePixelEditor(draft, editorState, canvasViewport, onFocus = { pixelsHaveFocus = it },
+                                        onApplied = onTilePixelsApplied, onClose = ::closePixels, modifier = Modifier.align(Alignment.TopStart))
+                                }
                             }
 
                             // Short Charge Ruler — floating centered overlay

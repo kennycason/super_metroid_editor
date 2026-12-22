@@ -58,6 +58,31 @@ properties and observation counts, with no graphics or room-layout bytes. Its
 `alternatives` counts distinct observed combinations (zero for background-only
 entries). Normal use needs no download or reference-ROM scan.
 
+### Editing pixels in a room
+
+In **Rooms**, right-click a single Layer 1 tile and choose **Edit Tile Pixels**
+below **Add Enemy & Objects**. Drag the title bar to move the window. Room zoom
+goes up to 2000% for detail work. Automatic fit still stops at 400%. The window's
+zoom buttons control its own grid. In both Rooms and Tiles, the pixel window
+resizes with the grid until it reaches the edge of the workspace. Scroll inside
+the window for larger zoom levels.
+
+Click a swatch to choose a drawing color. Right-click an editable swatch to
+open its HSV and RGB controls. The Tiles sidebar uses these same gestures
+while the pixel window is open. With the window closed, clicking an editable
+sidebar swatch opens the color picker directly.
+
+The grid shows the tile as placed, including flips. The selected cell previews
+strokes as you draw. **Apply** updates the tileset and refreshes the room, including
+other placements that use the same 8×8 graphics. Palette changes affect every
+tile using the edited colors. Close with **×** or **Esc** to discard unapplied
+changes. Save the project as usual.
+
+**Restore** loads the base ROM pixels for the 8×8 pieces in the current tile.
+You can undo the preview or choose **Apply** to keep it. Pieces allocated for
+a pasted tile may have been blank in the base ROM. Restore leaves the tile's
+composition, palette, flips, block type and BTS alone.
+
 ### Terrain warnings and collision profiles
 
 The slope picker and overlay use Samus's vanilla collision tables at `$94:8B2B`

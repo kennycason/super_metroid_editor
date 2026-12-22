@@ -43,7 +43,7 @@ class TileMetadataNumberInputTest {
         withHeadlessComposeScene(Constraints.fixed(720, 1800), content = {
             MaterialTheme { panel(editor, parser, 6, 52, onPlacementGuide = { guide = it }) }
         }) { scene, render ->
-            scene.button("+ Add Runtime Object").click(); render()
+            scene.button("+ Add Enemy & Objects").click(); render()
             scene.searchEnemies("mother turtle"); render()
             scene.button("Kame family (5)").click(); render()
             val placed = native.map { it.copy(x = 104 + it.x - native[0].x, y = 840) }
@@ -146,7 +146,7 @@ class TileMetadataNumberInputTest {
         val native = (0..2).map { part -> enemyEntryFromFields(List(8) { parser.readUInt16At(debug + part * 16 + it * 2) }).copy(x = 104, y = 120) }
         val editor = fixture()
         withHeadlessComposeScene(Constraints.fixed(640, 1200), content = { MaterialTheme { panel(editor, parser, 6, 7) } }) { scene, render ->
-            scene.button("+ Add Runtime Object").click(); render()
+            scene.button("+ Add Enemy & Objects").click(); render()
             scene.searchEnemies("shot absorber"); render()
             scene.button("Bang").click(); render()
             assertEquals(native, editor.workingEnemies)
@@ -275,7 +275,7 @@ class TileMetadataNumberInputTest {
         withHeadlessComposeScene(Constraints.fixed(640, 1200), content = {
             MaterialTheme { panel(editor, parser, 6, 7, onPlacementGuide = { guide = it }) }
         }) { scene, render ->
-            scene.button("+ Add Runtime Object").click(); render()
+            scene.button("+ Add Enemy & Objects").click(); render()
             scene.searchEnemies("fire snake"); render()
             scene.button("Puromi").click(); render()
             val placed = editor.workingEnemies.single()
@@ -389,7 +389,7 @@ class TileMetadataNumberInputTest {
         withHeadlessComposeScene(Constraints.fixed(640, 1200), content = {
             MaterialTheme { panel(editor, parser, 6, 7, onPlacementGuide = { guide = it }) }
         }) { scene, render ->
-            scene.button("+ Add Runtime Object").click(); render()
+            scene.button("+ Add Enemy & Objects").click(); render()
             scene.searchEnemies("spike platform"); render()
             scene.button("Kzan").click(); render()
             val placed = native.map { it.copy(x = 104, y = 120 + (it.y - native[0].y)) }
@@ -507,7 +507,7 @@ class TileMetadataNumberInputTest {
         withHeadlessComposeScene(Constraints.fixed(640, 1200), content = {
             MaterialTheme { panel(editor, parser, 6, 7, onPlacementGuide = { guide = it }) }
         }) { scene, render ->
-            scene.button("+ Add Runtime Object").click(); render()
+            scene.button("+ Add Enemy & Objects").click(); render()
             scene.searchEnemies("watcher"); render()
             scene.button("Eye").click(); render()
             val placed = native.map { it.copy(x = 104, y = 120) }
@@ -561,7 +561,7 @@ class TileMetadataNumberInputTest {
         assertEquals(before, editor.workingEnemies)
         assertEquals("Eye needs the first two enemy slots · place it before other enemies", editor.enemyPlacementProblem(EyeWatcher.SPECIES))
         withHeadlessComposeScene(Constraints.fixed(640, 1200), content = { MaterialTheme { panel(editor, parser, 6, 7) } }) { scene, render ->
-            scene.button("+ Add Runtime Object").click(); render()
+            scene.button("+ Add Enemy & Objects").click(); render()
             scene.searchEnemies("watcher"); render()
             assertTrue(scene.button("Eye").config.contains(SemanticsProperties.Disabled))
         }
@@ -616,7 +616,7 @@ class TileMetadataNumberInputTest {
         withHeadlessComposeScene(Constraints.fixed(640, 1200), content = {
             MaterialTheme { panel(editor, parser, 6, 7, onPlacementGuide = { guide = it }) }
         }) { scene, render ->
-            scene.button("+ Add Runtime Object").click(); render()
+            scene.button("+ Add Enemy & Objects").click(); render()
             scene.searchEnemies("rolling shell"); render()
             scene.button("Oum").click(); render()
             val placed = editor.workingEnemies.single()
@@ -675,7 +675,7 @@ class TileMetadataNumberInputTest {
         withHeadlessComposeScene(Constraints.fixed(640, 1200), content = {
             MaterialTheme { panel(editor, parser, 6, 7, onPlacementGuide = { guide = it }) }
         }) { scene, render ->
-            scene.button("+ Add Runtime Object").click(); render()
+            scene.button("+ Add Enemy & Objects").click(); render()
             scene.searchEnemies("powamp"); render()
             scene.button("Puu").click(); render()
             val original = native.map { it.copy(x = 104, y = 120) }
@@ -796,7 +796,7 @@ class TileMetadataNumberInputTest {
             withHeadlessComposeScene(Constraints.fixed(640, 1200), content = {
                 MaterialTheme { panel(editor, parser, 6, 7, onPlacementGuide = { guide = it }) }
             }) { scene, render ->
-                scene.button("+ Add Runtime Object").click(); render()
+                scene.button("+ Add Enemy & Objects").click(); render()
                 scene.searchEnemies(if (id == 0xF593) "gold ninja" else "silver ninja"); render()
                 scene.button(RomParser.enemyName(id)).click(); render()
                 val placed = editor.workingEnemies.single()
@@ -882,7 +882,7 @@ class TileMetadataNumberInputTest {
         withHeadlessComposeScene(Constraints.fixed(640, 1100), content = {
             MaterialTheme { panel(editor, parser, 6, 7, onPlacementGuide = { guide = it }) }
         }) { scene, render ->
-            scene.button("+ Add Runtime Object").click(); render()
+            scene.button("+ Add Enemy & Objects").click(); render()
             scene.searchEnemies("lava rocks"); render()
             scene.button("Polyp").click(); render()
             val placed = editor.workingEnemies.single()
@@ -918,7 +918,7 @@ class TileMetadataNumberInputTest {
         val parser = TestRomHelper.requireRomParser()
         val editor = fixture()
         withHeadlessComposeScene(Constraints.fixed(640, 1100), content = { MaterialTheme { panel(editor, parser, 6, 7) } }) { scene, render ->
-            scene.button("+ Add Runtime Object").click(); render()
+            scene.button("+ Add Enemy & Objects").click(); render()
             scene.searchEnemies("reflector"); render()
             scene.button("Reflec").click(); render()
             val placed = editor.workingEnemies.single()
@@ -980,7 +980,7 @@ class TileMetadataNumberInputTest {
         withHeadlessComposeScene(Constraints.fixed(640, 1200), content = {
             MaterialTheme { panel(editor, parser, 6, 7, onPlacementGuide = { guide = it }) }
         }) { scene, render ->
-            scene.button("+ Add Runtime Object").click(); render()
+            scene.button("+ Add Enemy & Objects").click(); render()
             scene.searchEnemies("evir"); render()
             scene.button("Evir").click(); render()
             val original = native.map { it.copy(x = 104, y = 120) }
@@ -1108,7 +1108,7 @@ class TileMetadataNumberInputTest {
         withHeadlessComposeScene(Constraints.fixed(640, 1100), content = {
             MaterialTheme { panel(editor, parser, 6, 7, onPlacementGuide = { guide = it }) }
         }) { scene, render ->
-            scene.button("+ Add Runtime Object").click(); render()
+            scene.button("+ Add Enemy & Objects").click(); render()
             scene.searchEnemies("lavaman"); render()
             scene.button(RomParser.enemyName(0xE83F)).click(); render()
             val original = native.map { it.copy(x = 104, y = 120) }
@@ -1214,7 +1214,7 @@ class TileMetadataNumberInputTest {
         withHeadlessComposeScene(Constraints.fixed(640, 1100), content = {
             MaterialTheme { panel(editor, parser, 6, selectedY.value, onPlacementGuide = { guide = it }) }
         }) { scene, render ->
-            scene.button("+ Add Runtime Object").click(); render()
+            scene.button("+ Add Enemy & Objects").click(); render()
             scene.searchEnemies("burrowing fireball"); render()
             scene.button("Alcoon").click(); render()
             val placed = editor.workingEnemies.single()
@@ -1302,7 +1302,7 @@ class TileMetadataNumberInputTest {
             withHeadlessComposeScene(Constraints.fixed(640, 1000), content = {
                 MaterialTheme { panel(editor, parser, 6, 7, onPlacementGuide = { guide = it }) }
             }) { scene, render ->
-                scene.button("+ Add Runtime Object").click(); render()
+                scene.button("+ Add Enemy & Objects").click(); render()
                 scene.searchEnemies(RomParser.enemyName(id)); render()
                 scene.button(RomParser.enemyName(id)).click(); render()
                 val original = native.subList(at, at + 2).map { it.copy(x = 104, y = 120) }
@@ -1404,7 +1404,7 @@ class TileMetadataNumberInputTest {
             withHeadlessComposeScene(Constraints.fixed(640, 1000), content = {
                 MaterialTheme { panel(editor, parser, 6, 7, onPlacementGuide = { guide = it }) }
             }) { scene, render ->
-                scene.button("+ Add Runtime Object").click(); render()
+                scene.button("+ Add Enemy & Objects").click(); render()
                 scene.searchEnemies(query); render()
                 scene.button(RomParser.enemyName(id)).click(); render()
                 val placed = editor.workingEnemies.single()
@@ -1612,7 +1612,7 @@ class TileMetadataNumberInputTest {
         assertEquals(history, editor.undoStack.size)
         assertEquals(message, editor.statusMessage)
         withHeadlessComposeScene(Constraints.fixed(600, 1000), content = { MaterialTheme { panel(editor, parser) } }) { scene, render ->
-            scene.button("+ Add Runtime Object").click(); render()
+            scene.button("+ Add Enemy & Objects").click(); render()
             suspend fun unavailable(id: Int): Boolean {
                 scene.searchEnemies(id.toString(16)); render()
                 return scene.button(RomParser.enemyName(id)).config.contains(SemanticsProperties.Disabled)
@@ -1667,7 +1667,7 @@ class TileMetadataNumberInputTest {
                         MaterialTheme(typography = FontSize.LARGER.materialTypography()) { panel(editor, parser) }
                     }
                 }) { scene, render ->
-                    scene.button("+ Add Runtime Object").click(); render()
+                    scene.button("+ Add Enemy & Objects").click(); render()
                     suspend fun search(value: String) {
                         scene.searchEnemies(value)
                         render()
@@ -1707,7 +1707,7 @@ class TileMetadataNumberInputTest {
             MaterialTheme { panel(editor, parser, x.value, 5) }
         }) { scene, render ->
             suspend fun addStoke() {
-                scene.button("+ Add Runtime Object").click(); render()
+                scene.button("+ Add Enemy & Objects").click(); render()
                 scene.searchEnemies("Mini-Crocomire"); render()
                 scene.button("Stoke").click(); render()
             }
@@ -2259,7 +2259,7 @@ class TileMetadataNumberInputTest {
             withHeadlessComposeScene(Constraints.fixed(640, 1000), content = {
                 MaterialTheme { panel(editor, parser, 6, 7, onPlacementGuide = { guide = it }) }
             }) { scene, render ->
-                scene.button("+ Add Runtime Object").click(); render()
+                scene.button("+ Add Enemy & Objects").click(); render()
                 scene.searchEnemies(alias); render()
                 scene.button(RomParser.enemyName(id)).click(); render()
                 val placed = editor.workingEnemies.single()
@@ -2309,7 +2309,7 @@ class TileMetadataNumberInputTest {
         withHeadlessComposeScene(Constraints.fixed(640, 1200), content = {
             MaterialTheme { panel(editor, parser, 6, y.value, onPlacementGuide = { guide = it }) }
         }) { scene, render ->
-            scene.button("+ Add Runtime Object").click(); render()
+            scene.button("+ Add Enemy & Objects").click(); render()
             scene.searchEnemies("firefly"); render()
             scene.button("Fireflea").click(); render()
             val placed = editor.workingEnemies.single()
@@ -2403,7 +2403,7 @@ class TileMetadataNumberInputTest {
         withHeadlessComposeScene(Constraints.fixed(640, 1000), content = {
             MaterialTheme { panel(editor, parser, 6, 7, onPlacementGuide = { guide = it }) }
         }) { scene, render ->
-            scene.button("+ Add Runtime Object").click(); render()
+            scene.button("+ Add Enemy & Objects").click(); render()
             scene.searchEnemies("face block"); render()
             scene.button("Koma").click(); render()
             val placed = editor.workingEnemies.single()
@@ -2473,7 +2473,7 @@ class TileMetadataNumberInputTest {
             withHeadlessComposeScene(Constraints.fixed(640, 1000), content = {
                 MaterialTheme { panel(editor, parser, 6, selectedY.value, onPlacementGuide = { guide = it }) }
             }) { scene, render ->
-                scene.button("+ Add Runtime Object").click(); render()
+                scene.button("+ Add Enemy & Objects").click(); render()
                 scene.searchEnemies(id.toString(16)); render()
                 scene.button(RomParser.enemyName(id)).click(); render()
                 val placed = editor.workingEnemies.toList()
@@ -2637,7 +2637,7 @@ class TileMetadataNumberInputTest {
         withHeadlessComposeScene(Constraints.fixed(640, 1000), content = {
             MaterialTheme { panel(editor, parser, 6, selectedY.value, onPlacementGuide = { guide = it }) }
         }) { scene, render ->
-            scene.button("+ Add Runtime Object").click(); render()
+            scene.button("+ Add Enemy & Objects").click(); render()
             scene.searchEnemies("fire pillar"); render()
             scene.button("Hibashi").click(); render()
             val original = native.map { it.copy(x = 104, y = 120) }
@@ -2712,7 +2712,7 @@ class TileMetadataNumberInputTest {
             withHeadlessComposeScene(Constraints.fixed(640, 1000), content = {
                 MaterialTheme { panel(editor, parser, 6, 7) }
             }) { scene, render ->
-                scene.button("+ Add Runtime Object").click(); render()
+                scene.button("+ Add Enemy & Objects").click(); render()
                 scene.searchEnemies(alias); render()
                 scene.button(RomParser.enemyName(id)).click(); render()
                 val placed = editor.workingEnemies.single()
@@ -2777,7 +2777,7 @@ class TileMetadataNumberInputTest {
             withHeadlessComposeScene(Constraints.fixed(640, 1000), content = {
                 MaterialTheme { panel(editor, parser, 6, 7) }
             }) { scene, render ->
-                scene.button("+ Add Runtime Object").click(); render()
+                scene.button("+ Add Enemy & Objects").click(); render()
                 scene.searchEnemies(alias); render()
                 scene.button(RomParser.enemyName(id)).click(); render()
                 val placed = editor.workingEnemies.single()
@@ -2817,7 +2817,7 @@ class TileMetadataNumberInputTest {
             withHeadlessComposeScene(Constraints.fixed(640, 1000), content = {
                 MaterialTheme { panel(editor, parser, 6, 7) }
             }) { scene, render ->
-                scene.button("+ Add Runtime Object").click(); render()
+                scene.button("+ Add Enemy & Objects").click(); render()
                 scene.searchEnemies(alias); render()
                 scene.button(RomParser.enemyName(id)).click(); render()
                 val placed = editor.workingEnemies.single()
@@ -2932,7 +2932,7 @@ class TileMetadataNumberInputTest {
         withHeadlessComposeScene(Constraints.fixed(640, 1000), content = {
             MaterialTheme { panel(editor, parser, 6, 7, onPlacementGuide = { guide = it }) }
         }) { scene, render ->
-            scene.button("+ Add Runtime Object").click(); render()
+            scene.button("+ Add Enemy & Objects").click(); render()
             scene.searchEnemies("norfair swooping"); render()
             scene.button("Geruta").click(); render()
             val original = native.map { it.copy(x = 104, y = 120) }
@@ -2978,7 +2978,7 @@ class TileMetadataNumberInputTest {
         editor.addEnemy(0xD2FF, 104, 120)
         assertEquals(before, editor.workingEnemies)
         withHeadlessComposeScene(Constraints.fixed(640, 1000), content = { MaterialTheme { panel(editor, parser, 6, 7) } }) { scene, render ->
-            scene.button("+ Add Runtime Object").click(); render()
+            scene.button("+ Add Enemy & Objects").click(); render()
             scene.searchEnemies("geruta"); render()
             assertTrue(scene.button("Geruta").config.contains(SemanticsProperties.Disabled))
             editor.removeEnemy(editor.workingEnemies.last()); render()
@@ -3006,7 +3006,7 @@ class TileMetadataNumberInputTest {
         withHeadlessComposeScene(Constraints.fixed(640, 1000), content = {
             MaterialTheme { panel(editor, parser, 6, 7, onPlacementGuide = { guide = it }) }
         }) { scene, render ->
-            scene.button("+ Add Runtime Object").click(); render()
+            scene.button("+ Add Enemy & Objects").click(); render()
             scene.searchEnemies("lava dragon"); render()
             scene.button("Dragon").click(); render()
             val original = native.map { it.copy(x = 104, y = 120) }
@@ -3048,7 +3048,7 @@ class TileMetadataNumberInputTest {
         editor.addEnemy(0xD4BF, 104, 120)
         assertEquals(before, editor.workingEnemies)
         withHeadlessComposeScene(Constraints.fixed(640, 1000), content = { MaterialTheme { panel(editor, parser, 6, 7) } }) { scene, render ->
-            scene.button("+ Add Runtime Object").click(); render()
+            scene.button("+ Add Enemy & Objects").click(); render()
             scene.searchEnemies("dragon"); render()
             assertTrue(scene.button("Dragon").config.contains(SemanticsProperties.Disabled))
             assertTrue(scene.nodes().any { it.hasText("D4BF · Needs 2 enemy slots · 1 free") })
@@ -3150,7 +3150,7 @@ class TileMetadataNumberInputTest {
         withHeadlessComposeScene(Constraints.fixed(640, 1000), content = {
             MaterialTheme { panel(editor, parser, 6, 7) }
         }) { scene, render ->
-            scene.button("+ Add Runtime Object").click(); render()
+            scene.button("+ Add Enemy & Objects").click(); render()
             scene.searchEnemies("Zeb Spawner (pipe)"); render()
             scene.button("Bull").click(); render()
             val placed = editor.workingEnemies.single()
@@ -3231,7 +3231,7 @@ class TileMetadataNumberInputTest {
         withHeadlessComposeScene(Constraints.fixed(640, 1000), content = {
             MaterialTheme { panel(editor, parser, 6, 7, onPlacementGuide = { guide = it }) }
         }) { scene, render ->
-            scene.button("+ Add Runtime Object").click(); render()
+            scene.button("+ Add Enemy & Objects").click(); render()
             scene.searchEnemies("ring emitter"); render()
             scene.button("Rinka").click(); render()
             val original = editor.workingEnemies.single()
@@ -3371,7 +3371,7 @@ class TileMetadataNumberInputTest {
         withHeadlessComposeScene(Constraints.fixed(640, 1000), content = {
             MaterialTheme { panel(editor, parser, 6, 7) }
         }) { scene, render ->
-            scene.button("+ Add Runtime Object").click(); render()
+            scene.button("+ Add Enemy & Objects").click(); render()
             scene.searchEnemies("Spa (variant)"); render()
             scene.button("Wrecked Ship spark").click(); render()
             val original = editor.workingEnemies.single().copy(extra2 = 0xC1F3, extra3 = 0x8123)
@@ -3468,7 +3468,7 @@ class TileMetadataNumberInputTest {
         withHeadlessComposeScene(Constraints.fixed(600, 1000), content = {
             MaterialTheme { panel(editor, parser, 6, 10, onPlacementGuide = { guide = it }) }
         }) { scene, render ->
-            scene.button("+ Add Runtime Object").click(); render()
+            scene.button("+ Add Enemy & Objects").click(); render()
             scene.searchEnemies("glider"); render()
             scene.button("Choot").click(); render()
             val original = editor.workingEnemies.single()
@@ -3519,7 +3519,7 @@ class TileMetadataNumberInputTest {
         withHeadlessComposeScene(Constraints.fixed(600, 1000), content = {
             MaterialTheme { panel(editor, parser, x.value, 11, onPlacementGuide = { guide = it }) }
         }) { scene, render ->
-            scene.button("+ Add Runtime Object").click(); render()
+            scene.button("+ Add Enemy & Objects").click(); render()
             scene.searchEnemies("swarm"); render()
             scene.button("Gamet swarm (5)").click(); render()
             val original = native.map { it.copy(x = 136) }
@@ -3600,7 +3600,7 @@ class TileMetadataNumberInputTest {
         assertEquals(before, editor.workingEnemies)
         assertEquals(history, editor.undoStack.size)
         withHeadlessComposeScene(Constraints.fixed(600, 1000), content = { MaterialTheme { panel(editor, parser, 6, 6) } }) { scene, render ->
-            scene.button("+ Add Runtime Object").click(); render()
+            scene.button("+ Add Enemy & Objects").click(); render()
             scene.searchEnemies("gamet"); render()
             assertTrue(scene.button("Gamet swarm (5)").config.contains(SemanticsProperties.Disabled))
             assertTrue(scene.nodes().any { it.hasText("F213 · Needs 5 enemy slots · 4 free") })
@@ -3782,7 +3782,7 @@ class TileMetadataNumberInputTest {
         withHeadlessComposeScene(Constraints.fixed(720, 1800), content = {
             MaterialTheme { panel(editor, parser, 6, 7, onPlacementGuide = { guide = it }) }
         }) { scene, render ->
-            scene.button("+ Add Runtime Object").click(); render()
+            scene.button("+ Add Enemy & Objects").click(); render()
             scene.searchEnemies("horizontal shutter"); render()
             scene.button("Horizontal Shutter").click(); render()
             val before = editor.workingEnemies.single()
@@ -3815,7 +3815,7 @@ class TileMetadataNumberInputTest {
         withHeadlessComposeScene(Constraints.fixed(720, 1400), content = {
             MaterialTheme { panel(editor, parser, 6, 7) }
         }) { scene, render ->
-            scene.button("+ Add Runtime Object").click(); render()
+            scene.button("+ Add Enemy & Objects").click(); render()
             scene.searchEnemies("shinespark"); render()
             scene.button("Dachora").click(); render()
             val before = editor.workingEnemies.toList()
@@ -3884,7 +3884,7 @@ class TileMetadataNumberInputTest {
                     onDismiss = {}, onRoomSelected = { opened = it }, onNavigateToBoss = { settings += it })
             }
         }) { scene, render ->
-            scene.button("+ Add Runtime Object").click(); render()
+            scene.button("+ Add Enemy & Objects").click(); render()
             scene.searchEnemies("E47F"); render()
             assertFalse(scene.nodes().any { it.hasText("Kraid Nail (bad trajectory)") })
             scene.menuItem("Kraid encounter").click(); render()

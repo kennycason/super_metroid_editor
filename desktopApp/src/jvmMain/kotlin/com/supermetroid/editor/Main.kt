@@ -1840,6 +1840,7 @@ fun main() = application {
                                             onNavigateToScrollCommands = editorScrollCommandsLink,
                                             onNavigateToSaveSpawn = editorSaveSpawnLink,
                                             onNavigateToEnemyPlacement = editorEnemyPlacementLink,
+                                            onTilePixelsApplied = ::refreshCurrentEditorTilesetGrid,
                                             onNavigateToBoss = { destination ->
                                                 navigate {
                                                     com.supermetroid.editor.ui.selectBossPage(destination)

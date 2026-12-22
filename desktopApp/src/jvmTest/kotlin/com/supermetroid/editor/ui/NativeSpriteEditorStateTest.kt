@@ -57,6 +57,13 @@ class NativeSpriteEditorStateTest {
         val pixels = IntArray(indices.size) { if (indices[it] < 0) 0 else palette[indices[it]] }
         val sheet = NativeSpriteEditorState.Sheet(source, raw, palette, indices, pixels, 128, 8)
         assertArrayEquals(raw, state.encodePixels(sheet, pixels.copyOf()))
+        // Every nonzero color looks identical here. A brush still needs to write its precise slot.
+        val slots = IntArray(indices.size) { indices[it].coerceAtLeast(0) }.apply { this[0] = 2 }
+        val indexed = state.encodePixels(sheet, slots, indexed = true)
+        assertArrayEquals(raw.copyOf().apply {
+            this[0] = 0x7F; this[16] = 0x7F; this[17] = 0x7F
+        }, indexed)
+        assertThrows(IllegalArgumentException::class.java) { state.encodePixels(sheet, slots.apply { this[8] = 2 }, indexed = true) }
         assertThrows(IllegalArgumentException::class.java) { state.encodePixels(sheet, pixels.copyOf().also { it[8] = palette[1] }) }
         val erased = state.encodePixels(sheet, pixels.copyOf().also { it[0] = 0 })
         assertEquals(0x7F, erased[0].toInt() and 255)

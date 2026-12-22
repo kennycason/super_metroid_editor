@@ -30,7 +30,7 @@ import kotlin.test.*
 
 class RoomConnectionsPanelTest {
     private val rooms = listOf(RoomConnectionNode(0x91F8, "Landing Site", "Crateria"),
-        RoomConnectionNode(0xA000, "Secret room 1", "Brinstar"), RoomConnectionNode(0xA100, "Green Pirate Room", "Brinstar"))
+        RoomConnectionNode(0xA000, "Baby Croc's Cavern", "Brinstar"), RoomConnectionNode(0xA100, "Green Pirate Room", "Brinstar"))
     private val edges = listOf(RoomConnection(0x91F8, 0xA000, 1, 7, 0x8100, "Left", 0, 0),
         RoomConnection(0xA000, 0xA100, 0, 0, 0x8200, "Down", 0, 0))
     private fun descendants(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::descendants)
@@ -76,7 +76,7 @@ class RoomConnectionsPanelTest {
                 assertContains(text(scene, "connection-route-result"), "No directed route")
                 click(scene, "connection-incoming-${0xA000}-0")
                 render()
-                assertContains(text(scene, "connection-source"), "Secret room 1")
+                assertContains(text(scene, "connection-source"), "Baby Croc's Cavern")
                 assertNull(openedRoom, "Browsing incoming links must leave the canvas alone")
                 click(scene, "connection-open")
                 assertEquals(0xA000, openedRoom)

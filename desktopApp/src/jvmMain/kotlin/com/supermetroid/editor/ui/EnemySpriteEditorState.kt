@@ -6,6 +6,27 @@ import com.supermetroid.editor.rom.RomParser
 import com.supermetroid.editor.rom.SpritePalettes
 import java.util.Base64
 
+/** The enemy sheet uses 16 columns of 8×8 tiles. Keep equal-colored slots distinct. */
+internal fun EnemySpriteGraphics.sheetIndices(width: Int, height: Int): IntArray =
+    IntArray(width * height) { i ->
+        val x = i % width
+        val y = i / width
+        readPixelIndex((y / 8) * (width / 8) + x / 8, x % 8, y % 8)
+    }
+
+internal fun EnemySpriteGraphics.importSheetIndices(indices: IntArray, width: Int, height: Int) {
+    require(indices.size == width * height && width % 8 == 0 && height % 8 == 0)
+    for (i in indices.indices) {
+        val x = i % width
+        val y = i / width
+        val tile = (y / 8) * (width / 8) + x / 8
+        require(indices[i] in 0..15)
+        if (readPixelIndex(tile, x % 8, y % 8) != indices[i]) {
+            writePixelIndex(tile, x % 8, y % 8, indices[i])
+        }
+    }
+}
+
 /**
  * Manages enemy sprite, tile-sheet, and palette overrides for the editor project.
  *
@@ -41,12 +62,16 @@ class EnemySpriteEditorState(
         w: Int,
         h: Int,
         paletteOverride: IntArray? = null,
+        indexed: Boolean = false,
     ): Boolean {
-        val palette = paletteOverride ?: loadEnemyPalette(romParser, speciesId) ?: return false
         val tileData = loadEnemyTileData(romParser, speciesId) ?: return false
         val gfx = EnemySpriteGraphics(romParser)
         gfx.loadFromRaw(listOf(tileData))
-        gfx.importFromArgb(pixels, w, h, palette, 16)
+        if (indexed) gfx.importSheetIndices(pixels, w, h)
+        else {
+            val palette = paletteOverride ?: loadEnemyPalette(romParser, speciesId) ?: return false
+            gfx.importFromArgb(pixels, w, h, palette, 16)
+        }
         val rawBlocks = gfx.getRawBlocks() ?: return false
         val raw = rawBlocks.firstOrNull() ?: return false
         val key = "enemy:${speciesId.toString(16).uppercase()}"

@@ -39,7 +39,7 @@ Green Pirates Shaft demonstrates the distinction. Its initial grid is
 `[2, 2, 2, 0, 2, 2, 1]`. The original upper-right entrance changes screen index 3
 to Green with `$8F:BA2C`. Automatic gives a new upper-left connection that same
 initialization. It leaves the initial table, lower entrances and existing triggers
-alone. A Secret Room 1 connection with no override receives this setup without
+alone. A Baby Croc's Cavern connection with no override receives this setup without
 manually enabling a setting. An explicit Keep existing or preset choice is honored.
 
 With no reference entrance, Automatic uses the initial grid. Conflicting or opaque

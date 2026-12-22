@@ -88,11 +88,18 @@ enum class RoomSortMode(val label: String) {
     NAME_ZA("Name Z-A"),
 }
 
-private fun exactPickupForRoomSearch(query: String): String? = when (query.lowercase().filterNot(Char::isWhitespace)) {
+private fun exactPickupForRoomSearch(query: String): String? = when (query) {
     "missile", "missiles" -> "Missile"
     "super", "supers", "supermissile", "supermissiles" -> "Super Missile"
     "power", "powerbomb", "powerbombs" -> "Power Bomb"
     "bomb", "bombs" -> "Bomb"
+    else -> null
+}
+
+// Tank aliases supplement ordinary room-name matches, including rooms whose pickups have changed.
+private fun tankForRoomSearch(query: String): String? = when (query) {
+    "reserves", "reservetank", "reservetanks", "rtank", "rtanks" -> "Reserve Tank"
+    "energytank", "energytanks", "etank", "etanks" -> "Energy Tank"
     else -> null
 }
 
@@ -127,15 +134,20 @@ fun RoomListView(
         if (romParser == null) emptyMap() else collectRoomAreas(rooms, romParser, editorState)
     }
     val query = searchQuery.trim()
-    val exactPickup = exactPickupForRoomSearch(query)
+    val pickupQuery = query.lowercase().filterNot { it.isWhitespace() || it == '-' }
+    val exactPickup = exactPickupForRoomSearch(pickupQuery)
     val matchingItems = if (query.isEmpty() || romParser == null) emptyMap() else {
         val locations = remember(rooms, romParser, editorState, editVersion, editorState?.romVersion,
             editorState?.patchVersion, editorState?.asmNavigationEnabled, editorState?.asmPlmSourceBridge, editorState?.asmVisualSourceRevision) {
             collectItemLocations(rooms, romParser, editorState, editorState?.enabledCustomItems().orEmpty(), roomAreas)
         }
         remember(locations, query) {
+            val tank = tankForRoomSearch(pickupQuery)
             val matches = if (exactPickup != null) locations.vanillaItemsNamed(exactPickup)
-                else locations.filter { it.itemName.contains(query, ignoreCase = true) }
+                else locations.filter { location ->
+                    location.itemName.contains(query, ignoreCase = true) ||
+                        (location.customItemId == null && location.itemName == tank)
+                }
             matches.groupBy({ it.room.handle }, { it.itemName })
                 .mapValues { (_, names) -> names.distinct() }
         }

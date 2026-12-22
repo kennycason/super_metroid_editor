@@ -58,7 +58,7 @@ GFX, initial scrolls and scroll triggers, doors, FX, palettes, patches, music
 tracks and instruments, project changes, validation, documentation, project
 notes, and live ASM source.
 
-Ask “What links to Secret room 1?” or “Find a route from Landing Site to
+Ask “What links to Baby Croc's Cavern?” or “Find a route from Landing Site to
 Parlor.” The [connections tool](../project/room_connections.md#ai-inspection)
 reads current door links, follows direction and reports missing source data.
 It describes topology; it cannot prove that Samus can traverse a route.

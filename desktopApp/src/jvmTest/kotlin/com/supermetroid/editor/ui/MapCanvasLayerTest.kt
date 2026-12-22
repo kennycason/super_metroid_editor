@@ -368,6 +368,36 @@ class MapCanvasLayerTest {
         }
     }
 
+    @Test
+    fun `large room can zoom to 2000 percent pan and hit the right tile on the scaled canvas`() = runBlocking<Unit> {
+        val parser = TestRomHelper.requireRomParser()
+        val editor = EditorState().apply { testMode = true }
+        val room = RoomInfo("0x91F8", "landingSite", "Landing Site")
+        withHeadlessComposeScene(Constraints.fixed(1200, 820), content = {
+            MaterialTheme { MapCanvas(room, parser, editorState = editor) }
+        }) { scene, render ->
+            awaitComposeValue(render, "Room failed to load") { scene.image(room.name) }
+            val slider = scene.nodes().first { it.config.contains(SemanticsActions.SetProgress) }
+            val initial = slider.config[SemanticsProperties.ProgressBarRangeInfo].current
+            assertTrue(slider.config[SemanticsActions.SetProgress].action!!.invoke(20f))
+            render()
+            assertTrue(scene.nodes().any { it.config.getOrNull(SemanticsProperties.Text)?.any { label -> label.text == "2000%" } == true })
+            val image = requireNotNull(scene.image(room.name))
+            val scale = roomLayoutScale(androidx.compose.ui.unit.IntSize(9 * 256, 5 * 256), 20f)
+            assertEquals(9 * 256 * 20, image.size.width * scale)
+            val at = image.boundsInRoot.topLeft + Offset(400f, 80f)
+            scene.sendPointerEvent(PointerEventType.Move, at); render()
+            assertEquals(1, editor.hoverBlockX)
+            assertEquals(0, editor.hoverBlockY)
+            scene.sendPointerEvent(PointerEventType.Scroll, at, scrollDelta = Offset(100000f, 100000f))
+            render()
+            scene.sendPointerEvent(PointerEventType.Move, at + Offset(1f, 1f)); render()
+            assertTrue(editor.hoverBlockX > 130, "Expected the far right edge, got ${editor.hoverBlockX}")
+            assertTrue(editor.hoverBlockY > 70, "Expected the bottom edge, got ${editor.hoverBlockY}")
+            slider.config[SemanticsActions.SetProgress].action!!.invoke(initial)
+        }
+    }
+
     private fun ComposeScene.nodes(): Sequence<SemanticsNode> {
         fun descendants(node: SemanticsNode): Sequence<SemanticsNode> =
             sequenceOf(node) + node.children.asSequence().flatMap(::descendants)
