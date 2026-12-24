@@ -123,10 +123,34 @@ class SamusSpriteDecoder(private val romParser: RomParser) {
      */
     fun getPose(animationId: Int, poseIndex: Int): SamusPose? {
         if (animationId < 0 || animationId >= animationCount) return null
+        val vram = readPoseVram(animationId, poseIndex) ?: return null
+        val lower = readTilemaps(LOWER_TILEMAP_INDEX, animationId, poseIndex)
+        val upper = readTilemaps(UPPER_TILEMAP_INDEX, animationId, poseIndex)
+        return SamusPose(vram, (lower + upper).asReversed(), animationId, poseIndex)
+    }
 
-        // 1. Read frame progression entry
+    /** Layout regions can ask for one half of a native pose while retaining both DMA transfers. */
+    internal fun getSheetPose(animationId: Int, poseIndex: Int, upper: Boolean, lower: Boolean): SamusPose {
+        require(animationId in 0 until animationCount && poseIndex >= 0)
+        val vram = requireNotNull(readPoseVram(animationId, poseIndex, strict = true)) {
+            "Missing Samus pose data"
+        }
+        val tilemaps = buildList {
+            if (lower) addAll(readTilemaps(LOWER_TILEMAP_INDEX, animationId, poseIndex, strict = true).asReversed())
+            // The forward Power Suit pose also draws a fixed chest tile outside the pose table.
+            if (animationId == 0) add(TilemapEntry(-7, if (poseIndex == 0) -11 else -16, 0x21, 4, false, false, false))
+            if (upper) addAll(readTilemaps(UPPER_TILEMAP_INDEX, animationId, poseIndex, strict = true).asReversed())
+        }
+        return SamusPose(vram, tilemaps, animationId, poseIndex)
+    }
+
+    private fun readPoseVram(animationId: Int, poseIndex: Int, strict: Boolean = false): ByteArray? {
+        // The frame progression record selects two DMA table entries.
         val fpPtrOff = romParser.snesToPc(FRAME_PROG_PTRS + 2 * animationId)
         val fpBase = readU16(rom, fpPtrOff)
+        if (strict) require(fpBase in 0x8000..0xFFFC && fpBase + 4 * poseIndex <= 0xFFFC) {
+            "Samus pose pointer leaves bank $92"
+        }
         val entryAddr = romParser.snesToPc(0x920000 + fpBase + 4 * poseIndex)
 
         val topTbl = rom[entryAddr].toInt() and 0xFF
@@ -136,7 +160,13 @@ class SamusSpriteDecoder(private val romParser: RomParser) {
 
         if (topTbl == 0xFF) return null // end marker
 
-        // 2. Build VRAM: start with default, overlay weapon tiles, then DMA writes
+        val vram = defaultVram()
+        applyDma(vram, BOT_DMA_PTRS, botTbl, botEnt, 0x08, strict)
+        applyDma(vram, TOP_DMA_PTRS, topTbl, topEnt, 0x00, strict)
+        return vram
+    }
+
+    internal fun defaultVram(): ByteArray {
         val vram = ByteArray(VRAM_SIZE)
         val defaultVramPc = romParser.snesToPc(DEFAULT_VRAM)
         System.arraycopy(rom, defaultVramPc, vram, 0, DEFAULT_VRAM_SIZE.coerceAtMost(VRAM_SIZE))
@@ -148,36 +178,30 @@ class SamusSpriteDecoder(private val romParser: RomParser) {
             System.arraycopy(rom, weaponPc, vram, weaponDst, WEAPON_TILES_SIZE)
         }
 
-        // Bottom half first (vram offset 0x08), then top half (vram offset 0x00)
-        applyDma(vram, BOT_DMA_PTRS, botTbl, botEnt, 0x08)
-        applyDma(vram, TOP_DMA_PTRS, topTbl, topEnt, 0x00)
+        return vram
+    }
 
-        // 3. Get tilemaps (lower body then upper body, reversed at the end)
-        val tilemaps = mutableListOf<TilemapEntry>()
-        for (baseAddr in intArrayOf(LOWER_TILEMAP_INDEX, UPPER_TILEMAP_INDEX)) {
-            val idxOff = romParser.snesToPc(baseAddr + 2 * animationId)
-            val idx = readU16(rom, idxOff)
-            val ptrTableOff = TILEMAP_PTRS + 2 * idx + 2 * poseIndex
-            // Bounds check: pointer must be within bank $92
-            if ((ptrTableOff and 0xFF0000) != 0x920000) continue
-            val tmPtrOff = romParser.snesToPc(ptrTableOff)
-            if (tmPtrOff + 2 > rom.size) continue
-            val tmPtr = readU16(rom, tmPtrOff)
-            val tmAddr = romParser.snesToPc(0x920000 + tmPtr)
-            if (tmAddr + 2 > rom.size) continue
-
-            val count = readU16(rom, tmAddr)
-            // Sanity check: Samus sprites never have more than ~20 tilemap entries per half
-            if (count > 128) continue
-            for (i in 0 until count) {
-                val base = tmAddr + 2 + 5 * i
-                if (base + 5 > rom.size) break
-                tilemaps.add(parseTilemapEntry(base))
-            }
+    internal fun readTilemaps(baseAddress: Int, animationId: Int, poseIndex: Int, strict: Boolean = false): List<TilemapEntry> {
+        val index = readU16(rom, romParser.snesToPc(baseAddress + 2 * animationId))
+        val pointerAddress = TILEMAP_PTRS + 2 * index + 2 * poseIndex
+        val lastPointerAddress = if (strict) 0x92FFFE else 0x92FFFF
+        if (pointerAddress > lastPointerAddress || romParser.snesToPc(pointerAddress) + 2 > rom.size) {
+            require(!strict) { "Samus spritemap index leaves the pointer table" }
+            return emptyList()
         }
-        tilemaps.reverse()
-
-        return SamusPose(vram, tilemaps, animationId, poseIndex)
+        val pointer = readU16(rom, romParser.snesToPc(pointerAddress))
+        if (strict && pointer == 0) return emptyList() // Native null spritemap.
+        val address = romParser.snesToPc(0x920000 + pointer)
+        if (address + 2 > rom.size) {
+            require(!strict) { "Samus spritemap pointer leaves the ROM" }
+            return emptyList()
+        }
+        val count = readU16(rom, address)
+        if (strict) require(pointer >= 0x8000 && count <= 128 && pointer + 2 + count * 5 <= 0x10000 &&
+            address + 2 + count * 5 <= rom.size) { "Invalid Samus spritemap at $92:${pointer.toString(16)}" }
+        if (count > 128) return emptyList()
+        val availableEntries = (rom.size - address - 2) / 5
+        return List(minOf(count, availableEntries)) { parseTilemapEntry(address + 2 + it * 5) }
     }
 
     /**
@@ -384,9 +408,12 @@ class SamusSpriteDecoder(private val romParser: RomParser) {
 
     // ─── Internal helpers ────────────────────────────────────────────
 
-    private fun applyDma(vram: ByteArray, ptrsBase: Int, tableIdx: Int, entryIdx: Int, vramRowOffset: Int) {
+    private fun applyDma(vram: ByteArray, ptrsBase: Int, tableIdx: Int, entryIdx: Int, vramRowOffset: Int, strict: Boolean) {
         val ptrsOff = romParser.snesToPc(ptrsBase + 2 * tableIdx)
         val tablePtr = 0x920000 + readU16(rom, ptrsOff)
+        if (strict) require(tablePtr in 0x928000..0x92FFFF && tablePtr + 7 * entryIdx <= 0x92FFF9) {
+            "Invalid Samus DMA table pointer"
+        }
         val entryOff = romParser.snesToPc(tablePtr + 7 * entryIdx)
 
         val srcPtr = readU24(rom, entryOff)
@@ -394,17 +421,27 @@ class SamusSpriteDecoder(private val romParser: RomParser) {
         val row2Size = readU16(rom, entryOff + 5)
 
         val srcPc = romParser.snesToPc(srcPtr)
+        if (strict && row1Size + row2Size > 0) require(
+            srcPtr and 0x8000 != 0 && srcPc + row1Size + row2Size <= rom.size &&
+                (row1Size == 1 || row1Size % TILE_SIZE == 0) && (row2Size == 1 || row2Size % TILE_SIZE == 0) &&
+                (vramRowOffset + 0x10) * TILE_SIZE + row2Size <= vram.size &&
+                vramRowOffset * TILE_SIZE + row1Size <= vram.size
+        ) { "Invalid Samus DMA source or transfer size" }
 
+        // The expanded engine uses one-byte DMA entries for skipped sprite halves.
+        // Those entries supply no complete tile to the community layout.
+        val row1Bytes = if (strict && row1Size == 1) 0 else row1Size
+        val row2Bytes = if (strict && row2Size == 1) 0 else row2Size
         // Row 1 → vram at tile index vramRowOffset × 32 bytes per tile
         val dst1 = vramRowOffset * TILE_SIZE
-        if (row1Size > 0 && dst1 + row1Size <= vram.size && srcPc + row1Size <= rom.size) {
-            System.arraycopy(rom, srcPc, vram, dst1, row1Size)
+        if (row1Bytes > 0 && dst1 + row1Bytes <= vram.size && srcPc + row1Bytes <= rom.size) {
+            System.arraycopy(rom, srcPc, vram, dst1, row1Bytes)
         }
 
         // Row 2 → vram at tile index (0x10 + vramRowOffset) × 32 bytes per tile
         val dst2 = (0x10 + vramRowOffset) * TILE_SIZE
-        if (row2Size > 0 && dst2 + row2Size <= vram.size && srcPc + row1Size + row2Size <= rom.size) {
-            System.arraycopy(rom, srcPc + row1Size, vram, dst2, row2Size)
+        if (row2Bytes > 0 && dst2 + row2Bytes <= vram.size && srcPc + row1Size + row2Bytes <= rom.size) {
+            System.arraycopy(rom, srcPc + row1Size, vram, dst2, row2Bytes)
         }
     }
 

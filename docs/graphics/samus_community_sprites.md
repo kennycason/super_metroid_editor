@@ -120,7 +120,7 @@ Add `Import community Samus sheet…` to the Samus workspace. The first version 
 - preview Power/Varia/Gravity poses, special screens, and palettes before mutation;
 - make no ROM or project change until the user explicitly confirms.
 
-Stage A is complete. `SamusSpriteViewer` exposes **Import Local PNG…** without changing
+Stage A is complete. `SamusSpriteViewer` exposes **Import Local PNG** without changing
 the project or ROM. A valid sheet opens directly into the familiar animation-first
 workspace, with 41 named groups, human-readable direction/variant controls, exact
 SpriteSomething timing/composition, and the same SMEDIT animation player used by ROM
@@ -156,7 +156,7 @@ original PNG bytes, SpriteSomething layout ID,
 SHA-256, display name, authors, category, catalog name/version/revision, and upstream
 source URL. Logical images remain derived through the exact decoder rather than being
 duplicated as 637 separately serialized blobs. This keeps the project portable and
-makes **Export Source PNG…** byte-for-byte lossless; decode/export/decode therefore
+makes **Export Source PNG** byte-for-byte lossless; decode/export/decode therefore
 also preserves the complete semantic sheet.
 
 The Samus workspace shows the active project source independently from the current
@@ -253,8 +253,8 @@ applied pinned Map Randomizer patches and their hard-coded 4 MiB output hashes.
 
 ### Private sheets in ROM exports
 
-In **Samus Sprites → Import Local PNG…**, choose a SpriteSomething / MapRando PNG and
-review its animations and palettes. Choose **Make ROM Ready… → Prepare and Use** to
+In **Samus Sprites → Import Local PNG**, choose a SpriteSomething / MapRando PNG and
+review its animations and palettes. Choose **Make ROM Ready → Prepare and Use** to
 install the private sheet in the project. This also works from the preview of a local
 sheet already saved in an older project.
 
@@ -278,12 +278,22 @@ Khaotik Neutral can be previewed and saved to a project offline. **Make ROM Read
 prepares the bundled sheet using the same clean-base workflow as a local PNG.
 
 When the project uses Samus from the loaded ROM, select **Samus Sprites → Export
-ROM as Community Sheet…** to save a SpriteSomething-compatible PNG. The tool reads
-the loaded ROM, including compatible hacks with changed sprite graphics, palettes
-or internal titles. This action uses the same Python setup and pinned
-SpriteSomething download as **Make ROM Ready** and reads a temporary copy of the ROM.
-Open the exported PNG with **Import Local PNG…** or share it as a community sheet.
-Hacks with custom Samus data structures may fall outside SpriteSomething's ROM reader.
+ROM as Community Sheet** and choose a destination. SMEDIT reads the loaded LoROM
+and writes the PNG using the pinned community layout. Extraction works offline
+with vanilla and compatible expanded Samus tables. It uses the ROM's stored
+graphics, palettes and pose data, including changes made by a hack.
+
+The community PNG stores Power, Varia and Gravity palettes in its top strip
+and displays the poses in Power colors. To save the colored pose rows, choose
+a suit in **Samus Sprites** and click **Export Varia Preview Sheet** or
+**Export Gravity Preview Sheet**. Use the community PNG when importing into
+SMEDIT or SpriteSomething.
+
+Open the exported PNG with **Import Local PNG** or share it as a community sheet.
+SMEDIT validates and previews the PNG in Kotlin. **Make ROM Ready** is a separate
+operation that builds and embeds the expanded-ROM injection payload for that sheet.
+The console logs import validation, project selection and export destinations,
+with a reason when an operation fails.
 
 ## Compatibility decisions
 

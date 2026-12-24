@@ -49,12 +49,14 @@ import com.supermetroid.editor.data.CommunitySamusSpriteSource
 import com.supermetroid.editor.rom.CommunitySamusSourceCodec
 import com.supermetroid.editor.rom.GifEncoder
 import com.supermetroid.editor.rom.RomParser
+import com.supermetroid.editor.rom.SamusCommunityRomSheet
 import com.supermetroid.editor.rom.SamusCommunitySheetDecoder
 import com.supermetroid.editor.rom.SamusDeathSprites
 import com.supermetroid.editor.rom.SamusSpriteDecoder
 import com.supermetroid.editor.rom.SpriteAnimation
 import com.supermetroid.editor.rom.SpriteAnimationFrame
 import com.supermetroid.editor.rom.renderSpriteSheet
+import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -68,6 +70,9 @@ import javax.swing.filechooser.FileNameExtensionFilter
 
 private val SamusAnimationListWidth = 450.dp
 private val SamusAnimationDividerWidth = 1.dp
+private val samusLog = KotlinLogging.logger {}
+private val SamusSpriteDecoder.SuitType.displayName: String
+    get() = name.lowercase().replaceFirstChar(Char::titlecase)
 
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -110,7 +115,6 @@ fun SamusSpriteViewer(
     var prepareLocalSheet by remember(rp, System.identityHashCode(editorState.project)) {
         mutableStateOf<CommunitySamusPreviewSession?>(null)
     }
-    var romSheetDestination by remember(rp) { mutableStateOf<File?>(null) }
     var exportingRomSheet by remember { mutableStateOf(false) }
     var pythonCommand by remember {
         mutableStateOf(if (System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) "python" else "python3")
@@ -145,6 +149,7 @@ fun SamusSpriteViewer(
         if (communityLoading) return
         val file = chooseCommunitySamusPng() ?: return
         catalogVisible = false
+        samusLog.info { "Importing Samus community PNG ${file.absolutePath}" }
         scope.launch {
             communityLoading = true
             exportStatus = "Validating ${file.name}…"
@@ -158,6 +163,12 @@ fun SamusSpriteViewer(
                     if (warnings > 0) " · $warnings warning${if (warnings == 1) "" else "s"}" else ""
             } else {
                 "${file.name}: $errors validation error${if (errors == 1) "" else "s"}"
+            }
+            if (loaded.result.isValid) {
+                samusLog.info { "Imported Samus community PNG. $exportStatus" }
+            } else {
+                val detail = loaded.result.issues.firstOrNull { it.severity == SamusCommunitySheetDecoder.Severity.ERROR }
+                samusLog.warn { "Could not import Samus community PNG ${file.absolutePath}. ${detail?.message.orEmpty()}" }
             }
         }
     }
@@ -173,9 +184,11 @@ fun SamusSpriteViewer(
             refreshed.onSuccess { snapshot ->
                 catalogSnapshot = snapshot
                 catalogNotice = snapshot.notice
+                snapshot.notice?.let { samusLog.warn { it } }
             }.onFailure { problem ->
                 val message = problem.message ?: "Could not load the community catalog"
                 catalogNotice = message
+                samusLog.warn { message }
             }
             catalogLoading = false
         }
@@ -196,6 +209,7 @@ fun SamusSpriteViewer(
                 withContext(Dispatchers.IO) { communityCatalog.download(catalog, entry.sprite) }
             }.onFailure { problem ->
                 catalogNotice = "Could not download ${entry.sprite.displayName}. ${problem.message.orEmpty()}"
+                samusLog.warn { catalogNotice.orEmpty() }
             }
             busyCatalogEntryKey = null
         }
@@ -219,6 +233,7 @@ fun SamusSpriteViewer(
                 exportStatus = ""
             }.onFailure { problem ->
                 catalogNotice = "Could not open ${entry.sprite.displayName}. ${problem.message.orEmpty()}"
+                samusLog.warn { catalogNotice.orEmpty() }
             }
             busyCatalogEntryKey = null
         }
@@ -250,6 +265,7 @@ fun SamusSpriteViewer(
                 }
             }.onFailure { problem ->
                 catalogNotice = "Could not use ${entry.sprite.displayName}. ${problem.message.orEmpty()}"
+                samusLog.warn { catalogNotice.orEmpty() }
             }
             busyCatalogEntryKey = null
         }
@@ -295,6 +311,7 @@ fun SamusSpriteViewer(
             } else {
                 val problem = created.exceptionOrNull()
                 exportStatus = "Could not use this sheet: ${problem?.message ?: problem?.let { it::class.simpleName } ?: "unknown error"}"
+                samusLog.warn { "Could not use ${session.sourceName} in the project. ${problem?.message.orEmpty()}" }
             }
             communityLoading = false
         }
@@ -305,6 +322,7 @@ fun SamusSpriteViewer(
         val originalSource = project.customGfx.samusCommunitySource
         communityLoading = true
         exportStatus = "Preparing ${session.sourceName} with SpriteSomething…"
+        samusLog.info { "Preparing ${session.sourceName} for ROM builds using SpriteSomething" }
         scope.launch {
             try {
                 val (source, preview) = runInterruptible(Dispatchers.IO) {
@@ -323,6 +341,7 @@ fun SamusSpriteViewer(
                 throw cancelled
             } catch (problem: Exception) {
                 exportStatus = "Could not prepare ${session.sourceName}: ${problem.message ?: problem::class.simpleName}"
+                samusLog.warn { exportStatus }
             } finally {
                 communityLoading = false
             }
@@ -335,31 +354,44 @@ fun SamusSpriteViewer(
             dialogTitle = "Export SpriteSomething Community Sheet",
             defaultName = session.sourceName,
         ) ?: return
+        samusLog.info { "Exporting Samus source PNG ${session.sourceName} to ${file.absolutePath}" }
         scope.launch {
             val written = runCatching {
                 withContext(Dispatchers.IO) { writeBytesAtomically(file, session.pngBytes) }
             }
             exportStatus = written.fold(
-                onSuccess = { "Exported community source to ${file.absolutePath}" },
-                onFailure = { problem -> "Export failed: ${problem.message ?: problem::class.simpleName}" },
+                onSuccess = {
+                    "Exported community source to ${file.absolutePath}".also { samusLog.info { it } }
+                },
+                onFailure = { problem ->
+                    samusLog.warn { "Could not export Samus source PNG to ${file.absolutePath}. ${problem.message.orEmpty()}" }
+                    "Export failed: ${problem.message ?: problem::class.simpleName}"
+                },
             )
         }
     }
 
-    fun exportRomCommunitySheet(file: File, python: String) {
+    fun exportRomSheet(file: File, previewSuit: SamusSpriteDecoder.SuitType? = null) {
         exportingRomSheet = true
-        exportStatus = "Extracting Samus from the loaded ROM…"
+        val sheetName = previewSuit?.let { "${it.displayName} preview sheet" }
+            ?: "community sheet"
+        exportStatus = "Extracting Samus $sheetName from the loaded ROM…"
+        samusLog.info { "Extracting Samus $sheetName from the loaded ROM to ${file.absolutePath}" }
         scope.launch {
             try {
-                runInterruptible(Dispatchers.IO) {
-                    val png = SamusSpriteSomething().extract(rp.copyRomData(), python)
-                    writeBytesAtomically(file, png)
+                val png = withContext(Dispatchers.Default) {
+                    val exporter = SamusCommunityRomSheet(rp)
+                    if (previewSuit == null) exporter.exportPng() else exporter.exportPreviewPng(previewSuit)
                 }
-                exportStatus = "Exported community sheet to ${file.absolutePath}"
+                withContext(Dispatchers.IO) { writeBytesAtomically(file, png) }
+                val paletteSummary = if (previewSuit == null) " with all three suit palettes" else ""
+                exportStatus = "Exported Samus $sheetName$paletteSummary to ${file.absolutePath}"
+                samusLog.info { "$exportStatus (${png.size} bytes)" }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (problem: Exception) {
                 exportStatus = "Export failed: ${problem.message ?: problem::class.simpleName}"
+                samusLog.warn { "Could not export ROM Samus to ${file.absolutePath}. ${problem.message.orEmpty()}" }
             } finally {
                 exportingRomSheet = false
             }
@@ -367,31 +399,14 @@ fun SamusSpriteViewer(
     }
 
     prepareLocalSheet?.let { session ->
-        SamusSpriteSomethingDialog(
-            title = "Make Samus ROM Ready",
-            description = "Prepare ${session.sourceName} and set it as the project’s Samus for ROM export. " +
-                "Preparation uses a clean Super Metroid (JU) base ROM.",
-            confirmLabel = "Prepare and Use",
+        SamusRomReadyDialog(
+            fileName = session.sourceName,
             python = pythonCommand,
             onPythonChange = { pythonCommand = it },
             onDismiss = { prepareLocalSheet = null },
             onConfirm = {
                 prepareLocalSheet = null
                 makeLocalSheetRomReady(session, pythonCommand.trim())
-            },
-        )
-    }
-    romSheetDestination?.let { file ->
-        SamusSpriteSomethingDialog(
-            title = "Export ROM as Community Sheet",
-            description = "Extract Samus from the loaded ROM as a SpriteSomething-compatible PNG.",
-            confirmLabel = "Export PNG",
-            python = pythonCommand,
-            onPythonChange = { pythonCommand = it },
-            onDismiss = { romSheetDestination = null },
-            onConfirm = {
-                romSheetDestination = null
-                exportRomCommunitySheet(file, pythonCommand.trim())
             },
         )
     }
@@ -508,7 +523,7 @@ fun SamusSpriteViewer(
                     FilterChip(
                         selected = selectedSuit == suit,
                         onClick = { selectedSuit = suit },
-                        label = { Text(suit.name.lowercase().replaceFirstChar { it.uppercase() }, fontSize = LocalEditorTheme.current.fontSize.value.body) },
+                        label = { Text(suit.displayName, fontSize = LocalEditorTheme.current.fontSize.value.body) },
                         modifier = Modifier.height(28.dp)
                     )
                 }
@@ -519,7 +534,7 @@ fun SamusSpriteViewer(
                     shape = RoundedCornerShape(4.dp),
                 ) {
                     Text(
-                        "Community Sprites…",
+                        "Community Sprites",
                         fontSize = LocalEditorTheme.current.fontSize.value.detail,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                         color = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -532,7 +547,7 @@ fun SamusSpriteViewer(
                     shape = RoundedCornerShape(4.dp),
                 ) {
                     Text(
-                        if (communityLoading) "Validating…" else "Import Local PNG…",
+                        if (communityLoading) "Validating" else "Import Local PNG",
                         fontSize = LocalEditorTheme.current.fontSize.value.detail,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                         color = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -560,16 +575,34 @@ fun SamusSpriteViewer(
                     if (activeCommunitySource == null) {
                         Surface(
                             modifier = Modifier.clickable(enabled = !exportingRomSheet) {
-                                romSheetDestination = choosePngFile(
+                                choosePngFile(
                                     dialogTitle = "Export ROM as Community Sheet",
                                     defaultName = "samus_community.png",
-                                )
+                                )?.let { exportRomSheet(it) }
                             },
                             color = MaterialTheme.colorScheme.tertiaryContainer,
                             shape = RoundedCornerShape(4.dp),
                         ) {
                             Text(
-                                if (exportingRomSheet) "Extracting Samus…" else "Export ROM as Community Sheet…",
+                                if (exportingRomSheet) "Extracting Samus" else "Export ROM as Community Sheet",
+                                fontSize = LocalEditorTheme.current.fontSize.value.detail,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                            )
+                        }
+                        val suitName = selectedSuit.displayName
+                        Surface(
+                            modifier = Modifier.clickable(enabled = !exportingRomSheet) {
+                                choosePngFile(
+                                    dialogTitle = "Export $suitName Preview Sheet",
+                                    defaultName = "samus_${selectedSuit.name.lowercase()}_preview.png",
+                                )?.let { exportRomSheet(it, selectedSuit) }
+                            },
+                            color = MaterialTheme.colorScheme.tertiaryContainer,
+                            shape = RoundedCornerShape(4.dp),
+                        ) {
+                            Text(
+                                "Export $suitName Preview Sheet",
                                 fontSize = LocalEditorTheme.current.fontSize.value.detail,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                                 color = MaterialTheme.colorScheme.onTertiaryContainer,
@@ -913,10 +946,8 @@ private fun SamusAnimationPanes(content: @Composable RowScope.() -> Unit) {
 }
 
 @Composable
-private fun SamusSpriteSomethingDialog(
-    title: String,
-    description: String,
-    confirmLabel: String,
+private fun SamusRomReadyDialog(
+    fileName: String,
     python: String,
     onPythonChange: (String) -> Unit,
     onDismiss: () -> Unit,
@@ -925,10 +956,14 @@ private fun SamusSpriteSomethingDialog(
     val fontSize = LocalEditorTheme.current.fontSize.value
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(title, fontSize = fontSize.heading) },
+        title = { Text("Make Samus ROM Ready", fontSize = fontSize.heading) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(description, fontSize = fontSize.body)
+                Text(
+                    "Prepare $fileName and set it as the project’s Samus for ROM export. " +
+                        "Preparation uses a clean Super Metroid (JU) base ROM.",
+                    fontSize = fontSize.body,
+                )
                 Text(
                     "SMEDIT downloads the pinned SpriteSomething tool on first use. " +
                         "It processes your files locally.",
@@ -946,7 +981,7 @@ private fun SamusSpriteSomethingDialog(
         },
         confirmButton = {
             TextButton(enabled = python.isNotBlank(), onClick = onConfirm) {
-                Text(confirmLabel, fontSize = fontSize.body)
+                Text("Prepare and Use", fontSize = fontSize.body)
             }
         },
         dismissButton = {
@@ -1025,11 +1060,13 @@ internal fun exportAnimationSheet(animation: SpriteAnimation, file: File) {
 internal fun choosePngFile(dialogTitle: String, defaultName: String): File? {
     val chooser = JFileChooser().apply {
         this.dialogTitle = dialogTitle
-        selectedFile = File(defaultName)
+        selectedFile = File(currentDirectory, defaultName)
         fileFilter = FileNameExtensionFilter("PNG Images", "png")
     }
     if (chooser.showSaveDialog(null) != JFileChooser.APPROVE_OPTION) return null
-    return chooser.selectedFile.let {
+    return chooser.selectedFile.let { selected ->
+        if (selected.isAbsolute) selected else File(chooser.currentDirectory, selected.path)
+    }.let {
         if (!it.name.endsWith(".png", ignoreCase = true)) File(it.parentFile, "${it.name}.png") else it
     }
 }

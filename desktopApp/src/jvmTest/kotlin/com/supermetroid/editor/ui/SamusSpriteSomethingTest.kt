@@ -8,6 +8,7 @@ import com.supermetroid.editor.rom.CommunitySamusSourceCodec
 import com.supermetroid.editor.rom.RomConstants
 import com.supermetroid.editor.rom.RomParser
 import com.supermetroid.editor.rom.SamusCommunityLayout
+import com.supermetroid.editor.rom.SamusCommunityRomSheet
 import com.supermetroid.editor.rom.SamusCommunitySheetDecoder
 import com.supermetroid.editor.rom.TestRomHelper
 import org.junit.jupiter.api.Assumptions.assumeTrue
@@ -88,7 +89,7 @@ class SamusSpriteSomethingTest {
         val base = TestRomHelper.requireRomBytes()
         val tool = SamusSpriteSomething()
         val decoder = SamusCommunitySheetDecoder()
-        val original = assertNotNull(decoder.decode(tool.extract(base, command)).sheet)
+        val original = assertNotNull(decoder.decode(SamusCommunityRomSheet(RomParser(base)).exportPng()).sheet)
         assertEquals(SamusCommunitySheetDecoder.IMAGE_COUNT, original.images.size)
         assertTrue(original.opaqueIndexedPixelCount > 0)
 
@@ -102,7 +103,7 @@ class SamusSpriteSomethingTest {
         "SMEDIT TEST SPRITE   ".encodeToByteArray().copyInto(expanded, 0x7FC0)
         val headered = ByteArray(RomConstants.SMC_HEADER_SIZE) { 0x5A } + expanded
         val before = headered.copyOf()
-        val extractedPng = tool.extract(headered, command)
+        val extractedPng = SamusCommunityRomSheet(RomParser(headered)).exportPng()
         val extracted = assertNotNull(decoder.decode(extractedPng).sheet)
         val bundled = assertNotNull(decoder.decode(png).sheet)
         assertSuitPalettePixels(headered, extractedPng)

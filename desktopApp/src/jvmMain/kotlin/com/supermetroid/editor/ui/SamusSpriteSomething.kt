@@ -4,7 +4,7 @@ import com.supermetroid.editor.data.CommunitySamusInjectionArtifact
 import com.supermetroid.editor.data.VANILLA_JU_SHA256
 import com.supermetroid.editor.rom.CommunitySamusSourceCodec
 import com.supermetroid.editor.rom.RomConstants
-import com.supermetroid.editor.rom.SamusCommunitySheetDecoder
+import io.github.oshai.kotlinlogging.KotlinLogging
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.IOException
@@ -15,7 +15,9 @@ import java.util.Base64
 import java.util.concurrent.TimeUnit
 import java.util.zip.ZipInputStream
 
-/** Runs the pinned SpriteSomething tool on temporary copies of the ROM and sheet. */
+private val spriteSomethingLog = KotlinLogging.logger {}
+
+/** Builds private ROM injection payloads on temporary copies of the ROM and sheet. */
 internal class SamusSpriteSomething(
     private val cacheDirectory: File = File(System.getProperty("user.home"), ".smedit/cache/community-samus"),
 ) {
@@ -63,26 +65,6 @@ internal class SamusSpriteSomething(
         }
     }
 
-    fun extract(loadedRom: ByteArray, python: String): ByteArray {
-        require(python.isNotBlank()) { "Enter a Python 3 command or the full path to its executable." }
-        return withTool { workspace, tool ->
-            val input = File(workspace, "input.sfc").apply { writeBytes(loadedRom) }
-            val output = File(workspace, "samus.png")
-            runTool(
-                python, tool, output, "extract Samus from this ROM",
-                "-c", EXTRACT_SAMUS, input.absolutePath, output.absolutePath,
-            )
-            val bytes = output.readBytes()
-            val validation = SamusCommunitySheetDecoder().decode(bytes, output.name)
-            require(validation.isValid) {
-                "Extracted PNG does not match the community sheet format: " +
-                    validation.issues.filter { it.severity == SamusCommunitySheetDecoder.Severity.ERROR }
-                        .joinToString { it.message }
-            }
-            bytes
-        }
-    }
-
     private fun <T> withTool(action: (workspace: File, tool: File) -> T): T {
         val archive = readToolArchive()
         val workspace = Files.createTempDirectory("smedit-samus-").toFile()
@@ -99,6 +81,7 @@ internal class SamusSpriteSomething(
             val cached = file.readBytes()
             if (CommunitySamusSourceCodec.sha256(cached) == ARCHIVE_SHA256) return cached
         }
+        spriteSomethingLog.info { "Downloading pinned SpriteSomething ${REVISION.take(8)} for Samus ROM preparation" }
         val connection = URI.create(ARCHIVE_URL).toURL().openConnection().apply {
             connectTimeout = 15_000
             readTimeout = 30_000
@@ -180,24 +163,5 @@ internal class SamusSpriteSomething(
             runpy.run_path(sys.argv[0], run_name="__main__")
         """.trimIndent()
 
-        // Open Super Metroid directly for renamed hacks. The pinned extractor
-        // calls an unimplemented author lookup, which is only used for the stamp.
-        private val EXTRACT_SAMUS = """
-            import json
-            import os
-            import sys
-            from source.meta.common import common
-            from source.snes.metroid3.samus.sprite import Sprite
-
-            class RomSprite(Sprite):
-                def translate_author(self, rom):
-                    return ""
-
-            game_path = ["snes", "metroid3"]
-            with open(common.get_resource(game_path + ["manifests"], "manifest.json")) as manifest:
-                samus = json.load(manifest)["1"]
-            sprite = RomSprite(sys.argv[1], samus, os.path.join(*game_path, "samus"), "")
-            sprite.get_master_PNG_image().save(sys.argv[2], "PNG")
-        """.trimIndent()
     }
 }

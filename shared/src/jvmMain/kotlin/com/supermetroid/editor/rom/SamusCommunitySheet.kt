@@ -20,6 +20,16 @@ import javax.imageio.ImageIO
 import kotlin.math.max
 import kotlin.math.min
 
+private const val SUIT_PALETTE_SIZE = 15
+private val POWER_SUIT_PALETTE_INTERVAL = 0 until SUIT_PALETTE_SIZE
+
+/** Only the standard gameplay colors follow the selected suit. */
+internal fun communitySamusSuitPalette(source: IntRange, suit: SamusSpriteDecoder.SuitType): IntRange {
+    if (source != POWER_SUIT_PALETTE_INTERVAL) return source
+    val start = suit.ordinal * SUIT_PALETTE_SIZE
+    return start until start + SUIT_PALETTE_SIZE
+}
+
 /**
  * The SpriteSomething/MapRandoSprites Samus PNG contract.
  *
@@ -66,23 +76,13 @@ class SamusCommunitySheetDecoder(
          * Preserve the decoded indices so the viewer can switch suits without
          * altering or re-decoding the source PNG.
          */
-        fun paletteIntervalForSuit(image: DecodedImage, suit: SamusSpriteDecoder.SuitType): IntRange? {
-            val source = image.paletteInterval ?: return null
-            if (source != POWER_SUIT_INTERVAL) return source
-            val start = when (suit) {
-                SamusSpriteDecoder.SuitType.POWER -> 0
-                SamusSpriteDecoder.SuitType.VARIA -> SUIT_PALETTE_SIZE
-                SamusSpriteDecoder.SuitType.GRAVITY -> SUIT_PALETTE_SIZE * 2
-            }
-            return start until start + SUIT_PALETTE_SIZE
-        }
+        fun paletteIntervalForSuit(image: DecodedImage, suit: SamusSpriteDecoder.SuitType): IntRange? =
+            image.paletteInterval?.let { communitySamusSuitPalette(it, suit) }
 
         fun pixelsForSuit(image: DecodedImage, suit: SamusSpriteDecoder.SuitType): IntArray {
             val indices = image.paletteIndices ?: return image.pixels
             val target = paletteIntervalForSuit(image, suit) ?: return image.pixels
-            if (image.paletteInterval != POWER_SUIT_INTERVAL || target == POWER_SUIT_INTERVAL) {
-                return image.pixels
-            }
+            if (target == image.paletteInterval) return image.pixels
             return IntArray(indices.size) { pixelIndex ->
                 val paletteIndex = indices[pixelIndex].toInt() and 0xFF
                 if (paletteIndex == 0) {
@@ -96,11 +96,6 @@ class SamusCommunitySheetDecoder(
                     }
                 }
             }
-        }
-
-        private companion object {
-            const val SUIT_PALETTE_SIZE = 15
-            val POWER_SUIT_INTERVAL = 0 until SUIT_PALETTE_SIZE
         }
     }
 
@@ -155,9 +150,8 @@ class SamusCommunitySheetDecoder(
             val rowX = (image.width - rowGeometry.width) / 2
             var cellX = 0
             for (imageName in row) {
-                val definition = layout.definition(imageName)
                 val bounds = layout.boundingBox(imageName)
-                val spacer = definition.directInt("spacer") ?: 0
+                val spacer = layout.spacer(imageName)
                 cellX -= min(spacer, 0)
 
                 val raw = IntArray(bounds.width * bounds.height)
@@ -659,6 +653,8 @@ class SamusCommunityLayout private constructor(
     fun definition(name: String): JsonObject =
         definitions[name] ?: error("Unknown community Samus image $name")
 
+    internal fun spacer(name: String): Int = definition(name).directInt("spacer") ?: 0
+
     fun boundingBox(name: String): Rect {
         val raw = rawBoundingBox(name)
         val scale = intProperty(name, "scale") ?: 1
@@ -677,7 +673,7 @@ class SamusCommunityLayout private constructor(
         var bottom = Int.MIN_VALUE
         for (name in row) {
             val bounds = boundingBox(name)
-            val spacer = definition(name).directInt("spacer") ?: 0
+            val spacer = spacer(name)
             width += bounds.width + 2 * borderSize + kotlin.math.abs(spacer)
             top = min(top, bounds.top)
             bottom = max(bottom, bounds.bottom)
@@ -691,6 +687,9 @@ class SamusCommunityLayout private constructor(
 
     fun intProperty(name: String, property: String): Int? =
         inheritedProperty(name, property)?.jsonPrimitive?.int
+
+    internal fun stringProperty(name: String, property: String): String? =
+        inheritedProperty(name, property)?.jsonPrimitive?.content
 
     fun intArrayProperty(name: String, property: String): IntArray? =
         inheritedProperty(name, property)?.jsonArray?.map { it.jsonPrimitive.int }?.toIntArray()
@@ -751,7 +750,7 @@ class SamusCommunityLayout private constructor(
         return issues
     }
 
-    private fun rawBoundingBox(name: String): Rect {
+    internal fun rawBoundingBox(name: String): Rect {
         val dimensions = intArrayProperty(name, "dimensions")
             ?: error("$name has no dimensions")
         require(dimensions.size == 4) { "$name dimensions must contain four values" }

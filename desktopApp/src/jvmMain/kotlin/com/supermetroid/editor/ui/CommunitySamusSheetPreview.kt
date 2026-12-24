@@ -367,7 +367,7 @@ private fun CommunitySheetHeader(
                 }
             }
             if (onMakeRomReady != null && session.result.isValid) {
-                CompactAction("Make ROM Ready…", onMakeRomReady)
+                CompactAction("Make ROM Ready", onMakeRomReady)
             }
             if (onUseInProject != null && session.result.isValid && !isProjectSource) {
                 val label = when {
@@ -379,7 +379,7 @@ private fun CommunitySheetHeader(
                 CompactAction(label, onUseInProject)
             }
             if (onExportSource != null && session.result.isValid) {
-                CompactAction("Export Source PNG…", onExportSource)
+                CompactAction("Export Source PNG", onExportSource)
             }
             if (isProjectSource && onRestoreBase != null) {
                 CompactAction("Restore Base ROM Samus", onRestoreBase)

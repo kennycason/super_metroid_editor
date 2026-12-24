@@ -293,7 +293,7 @@ class SpriteWorkspaceLayoutTest {
                 onPreviewProjectSource = {},
             )
         }) { scene, _, _ ->
-            for (label in listOf("Make ROM Ready…", "Replace with Preview Source", "Export Source PNG…")) {
+            for (label in listOf("Make ROM Ready", "Replace with Preview Source", "Export Source PNG")) {
                 val action = nodes(scene).single { text(it) == label }
                 assertTrue(action.size.width > 0)
                 assertEquals(action.size.width.toFloat(), action.boundsInRoot.width, "$label is clipped")
@@ -419,8 +419,17 @@ class SpriteWorkspaceLayoutTest {
         for (width in listOf(490, 1150)) {
             val editor = EditorState().apply { testMode = true }
             withScene(width, FontSize.LARGER, content = { SamusSpriteViewer(parser, editor) }) { scene, _, render ->
+                fun assertLabelFits(label: String) {
+                    val node = nodes(scene).single { text(it) == label }
+                    val layouts = mutableListOf<TextLayoutResult>()
+                    assertTrue(node.config[SemanticsActions.GetTextLayoutResult].action!!.invoke(layouts))
+                    assertFalse(layouts.single().hasVisualOverflow, "$label overflows at width $width")
+                    assertEquals(node.size.width.toFloat(), node.boundsInRoot.width, "$label is clipped at width $width")
+                }
+                for (label in listOf("Community Sprites", "Import Local PNG", "Export ROM as Community Sheet")) {
+                    assertLabelFits(label)
+                }
                 val elements = nodes(scene)
-                assertTrue(elements.any { text(it) == "Export ROM as Community Sheet…" })
                 val summary = elements.single { text(it)?.endsWith("Power and Varia/Gravity loading poses") == true }
                 val layouts = mutableListOf<TextLayoutResult>()
                 assertTrue(summary.config[SemanticsActions.GetTextLayoutResult].action!!.invoke(layouts))
@@ -446,6 +455,14 @@ class SpriteWorkspaceLayoutTest {
                 val export = nodes(scene).single { text(it) == "Sprite Sheet" }
                 assertTrue(export.size.width > 0)
                 assertEquals(export.size.width.toFloat(), export.boundsInRoot.width, "Sprite Sheet must be visible at width $width")
+
+                for (suit in listOf("Varia", "Gravity")) {
+                    val label = nodes(scene).single { text(it) == suit }
+                    val chip = generateSequence(label) { it.parent }.first { it.config.contains(SemanticsActions.OnClick) }
+                    assertTrue(chip.config[SemanticsActions.OnClick].action!!.invoke())
+                    render()
+                    assertLabelFits("Export $suit Preview Sheet")
+                }
             }
         }
     }

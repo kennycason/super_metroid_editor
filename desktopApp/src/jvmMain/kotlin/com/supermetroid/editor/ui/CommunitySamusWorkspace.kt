@@ -49,9 +49,14 @@ import androidx.compose.ui.unit.dp
 import com.supermetroid.editor.rom.SamusCommunityAnimationCatalog
 import com.supermetroid.editor.rom.SamusCommunitySheetDecoder
 import com.supermetroid.editor.rom.SamusSpriteDecoder
+import io.github.oshai.kotlinlogging.KotlinLogging
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
+
+private val communityWorkspaceLog = KotlinLogging.logger {}
 
 private enum class CommunitySamusView(val label: String) {
     ANIMATIONS("Animations"),
@@ -134,6 +139,21 @@ private fun CommunitySamusAnimationBrowser(
     var playing by remember(sessionKey) { mutableStateOf(false) }
     var currentFrame by remember(sessionKey) { mutableStateOf(0) }
     val scope = rememberCoroutineScope()
+    fun exportPreview(file: File, write: () -> Unit) {
+        onStatus("Exporting ${file.name}…")
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) { write() }
+                communityWorkspaceLog.info { "Exported community Samus preview to ${file.absolutePath}" }
+                onStatus("Exported ${file.name}")
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (problem: Exception) {
+                communityWorkspaceLog.warn { "Could not export community Samus preview to ${file.absolutePath}. ${problem.message.orEmpty()}" }
+                onStatus("Export failed: ${problem.message ?: problem::class.simpleName}")
+            }
+        }
+    }
     val group = catalog.groups.getOrElse(selectedGroupIndex) { catalog.groups.first() }
     val variant = group.variants.getOrElse(selectedVariantIndex) { group.variants.first() }
     val animation = remember(sheet, group, variant, selectedSuit) {
@@ -269,46 +289,21 @@ private fun CommunitySamusAnimationBrowser(
                             dialogTitle = "Save Community Samus Frame as PNG",
                             defaultName = "samus_community_${exportSafeName(group.name)}_${exportSafeName(variant.name)}_frame$frameIndex.png",
                         ) ?: return@AnimationPlayer
-                        scope.launch {
-                            onStatus("Exporting ${file.name}…")
-                            val result = runCatching { withContext(Dispatchers.IO) { exportFramePng(frame, file) } }
-                            onStatus(result.fold(
-                                onSuccess = { "Exported ${file.name}" },
-                                onFailure = { problem -> "Export failed: ${problem.message ?: problem::class.simpleName}" },
-                            ))
-                        }
+                        exportPreview(file) { exportFramePng(frame, file) }
                     },
                     onExportGif = { selectedAnimation ->
                         val file = chooseGifFile(
                             dialogTitle = "Save Community Samus Animation as GIF",
                             defaultName = "samus_community_${exportSafeName(group.name)}_${exportSafeName(variant.name)}.gif",
                         ) ?: return@AnimationPlayer
-                        scope.launch {
-                            onStatus("Exporting ${file.name}…")
-                            val result = runCatching {
-                                withContext(Dispatchers.Default) { exportAnimationGif(selectedAnimation, file) }
-                            }
-                            onStatus(result.fold(
-                                onSuccess = { "Exported ${file.name}" },
-                                onFailure = { problem -> "Export failed: ${problem.message ?: problem::class.simpleName}" },
-                            ))
-                        }
+                        exportPreview(file) { exportAnimationGif(selectedAnimation, file) }
                     },
                     onExportSheet = { selectedAnimation ->
                         val file = choosePngFile(
                             dialogTitle = "Save Community Samus Sprite Sheet as PNG",
                             defaultName = "samus_community_${exportSafeName(group.name)}_${exportSafeName(variant.name)}_sheet.png",
                         ) ?: return@AnimationPlayer
-                        scope.launch {
-                            onStatus("Exporting ${file.name}…")
-                            val result = runCatching {
-                                withContext(Dispatchers.IO) { exportAnimationSheet(selectedAnimation, file) }
-                            }
-                            onStatus(result.fold(
-                                onSuccess = { "Exported ${file.name}" },
-                                onFailure = { problem -> "Export failed: ${problem.message ?: problem::class.simpleName}" },
-                            ))
-                        }
+                        exportPreview(file) { exportAnimationSheet(selectedAnimation, file) }
                     },
                 )
             }

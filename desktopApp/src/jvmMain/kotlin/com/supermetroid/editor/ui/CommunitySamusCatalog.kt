@@ -7,6 +7,7 @@ import com.supermetroid.editor.rom.CommunitySamusSourceCodec
 import com.supermetroid.editor.rom.MapRandoSamusCatalog
 import com.supermetroid.editor.rom.MapRandoSamusSprite
 import com.supermetroid.editor.rom.SamusCommunitySheetDecoder
+import io.github.oshai.kotlinlogging.KotlinLogging
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -18,6 +19,8 @@ import java.net.http.HttpResponse
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.time.Duration
+
+private val communityCatalogLog = KotlinLogging.logger {}
 
 internal data class CommunitySamusCatalogSnapshot(
     val revision: String,
@@ -168,6 +171,7 @@ internal class CommunitySamusCatalogRepository(
             }
         }
 
+        communityCatalogLog.info { "Downloading community Samus PNG ${sprite.displayName} from MapRandoSprites ${snapshot.revision.take(8)}" }
         val bytes = fetchBytes(url).limited(MAX_SHEET_BYTES, "${sprite.displayName} sheet")
         val validation = decoder.decode(bytes, "${sprite.name}.png")
         require(validation.isValid) {
@@ -177,6 +181,7 @@ internal class CommunitySamusCatalogRepository(
                     .joinToString { it.message }
         }
         writeCacheAtomically(output, bytes)
+        communityCatalogLog.info { "Validated and cached ${sprite.displayName} (${bytes.size} bytes)" }
         return CommunitySamusCatalogDownload(output, url, usedCachedFile = false)
     }
 

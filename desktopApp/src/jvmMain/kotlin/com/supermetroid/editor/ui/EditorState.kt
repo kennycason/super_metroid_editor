@@ -894,10 +894,15 @@ class EditorState(
                 java.util.Base64.getDecoder().decode(source.pngBase64),
             )
         }.onSuccess { it?.let { reference -> project.sourceImages["samus:community"] = reference } }
-            .onFailure { postStatus("Samus was imported, but its source image could not be archived: ${it.message}") }
+            .onFailure {
+                postStatus("Samus was imported, but its source image could not be archived: ${it.message}")
+                editorStateLog.warn { "Could not archive Samus source ${source.sourceName}. ${it.message.orEmpty()}" }
+            }
         dirty = true
         samusSourceVersion++
         syncAutomaticCredits()
+        val status = if (source.injectionArtifact != null) "ROM ready" else "preview source"
+        editorStateLog.info { "Selected community Samus ${source.displayName} for the project ($status)" }
         return true
     }
 
@@ -911,6 +916,7 @@ class EditorState(
         dirty = true
         samusSourceVersion++
         syncAutomaticCredits()
+        editorStateLog.info { "Restored Samus from the project's base ROM" }
         return true
     }
 

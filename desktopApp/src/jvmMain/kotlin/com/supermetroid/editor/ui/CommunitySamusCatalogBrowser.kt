@@ -123,8 +123,8 @@ internal fun CommunitySamusCatalogBrowser(
                         fontSize = fs.detail,
                     )
                 }
-                CatalogAction(if (refreshing) "Refreshing MapRandoSprites…" else "Refresh", onRefresh, enabled = !refreshing)
-                CatalogAction("Import Local PNG…", onImportFile)
+                CatalogAction(if (refreshing) "Refreshing MapRandoSprites" else "Refresh", onRefresh, enabled = !refreshing)
+                CatalogAction("Import Local PNG", onImportFile)
                 CatalogAction("ROM Animations", onBack)
             }
         }
@@ -240,7 +240,7 @@ internal fun CommunitySamusCatalogBrowser(
                             Spacer(Modifier.height(4.dp))
                             if (!selectedAvailable) {
                                 CatalogAction(
-                                    if (busyEntryKey == selected.key) "Downloading & validating…" else "Download Preview",
+                                    if (busyEntryKey == selected.key) "Downloading & validating" else "Download Preview",
                                     onClick = { onDownloadPreview(selected) },
                                     enabled = busyEntryKey == null,
                                     emphasized = true,
@@ -252,10 +252,10 @@ internal fun CommunitySamusCatalogBrowser(
                                 ) {
                                     CatalogAction(
                                         when {
-                                            busyEntryKey == selected.key -> "Preparing Project…"
+                                            busyEntryKey == selected.key -> "Preparing Project"
                                             isActiveSource && activeRomReady -> "Using in Project"
                                             isActiveSource -> "Make ROM Ready"
-                                            showcaseLoading -> "Building Preview…"
+                                            showcaseLoading -> "Building Preview"
                                             showcase == null -> "Preview unavailable"
                                             else -> "Use in Project"
                                         },
