@@ -93,6 +93,14 @@ author-specific terms. Catalog attribution does not itself grant commercial,
 modification, or redistribution rights. Preserve the displayed artist credit
 and obtain permission when your intended use requires it.
 
+### Bundled SMEDIT community artwork
+
+SMEDIT distributes these PNGs with permission. The artwork remains the
+property of its respective rights holders.
+
+- Santa Samus by Luke Vinze (`desktopApp/src/jvmMain/resources/samus-community/smedit/smedit_santa_samus.png`)
+- DOOMGirl by Khaotik Neutral (`desktopApp/src/jvmMain/resources/samus-community/smedit/smedit_doomgirl.png`)
+
 ### Bundled ROM patches
 
 Some patches predate SMEDIT or come from the wider Super Metroid hacking

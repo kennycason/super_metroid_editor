@@ -44,10 +44,37 @@ internal data class CommunitySamusCatalogShowcase(
         get() = images.any { image -> image.pixels.any { (it ushr 24) != 0 } }
 }
 
+internal data class CommunitySamusCatalogEntry(
+    val sprite: MapRandoSamusSprite,
+    val catalog: CommunitySamusCatalogSnapshot? = null,
+) {
+    val key: String get() = key(sprite.name, bundled = catalog == null)
+    val bundled: Boolean get() = catalog == null
+
+    fun readBundledSheet(): ByteArray {
+        check(bundled)
+        val path = "/samus-community/smedit/${sprite.name}.png"
+        return checkNotNull(javaClass.getResourceAsStream(path)) { "Missing bundled sprite: $path" }.use { it.readBytes() }
+    }
+
+    companion object {
+        fun key(name: String, bundled: Boolean): String =
+            if (bundled) "smedit:$name" else "maprando:$name"
+    }
+}
+
+private val bundledSamusSprites = listOf(
+    MapRandoSamusSprite("smedit_santa_samus", 1, "Santa Samus", listOf("Luke Vinze"), null, "SMEDIT"),
+    MapRandoSamusSprite("smedit_doomgirl", 1, "DOOMGirl", listOf("Khaotik Neutral"), null, "SMEDIT"),
+).map { CommunitySamusCatalogEntry(it) }
+
+internal fun communitySamusCatalogEntries(catalog: CommunitySamusCatalogSnapshot?): List<CommunitySamusCatalogEntry> =
+    bundledSamusSprites + catalog?.sprites.orEmpty().map { CommunitySamusCatalogEntry(it, catalog) }
+
 /**
  * On-demand MapRandoSprites catalog/cache boundary.
  *
- * No community art ships with SMEDIT. The manifest and selected sheets are fetched from the
+ * The MapRandoSprites manifest and selected sheets are fetched from the
  * upstream repository at an exact commit, then kept in the user's global SMEDIT cache.
  */
 internal class CommunitySamusCatalogRepository(
@@ -106,7 +133,17 @@ internal class CommunitySamusCatalogRepository(
     fun isDownloaded(snapshot: CommunitySamusCatalogSnapshot, sprite: MapRandoSamusSprite): Boolean =
         cachedFile(snapshot, sprite).isFile
 
-    /** Decode all pose images from the downloaded community sprite sheet. */
+    fun isAvailable(entry: CommunitySamusCatalogEntry): Boolean =
+        entry.catalog?.let { isDownloaded(it, entry.sprite) } ?: true
+
+    fun loadShowcase(entry: CommunitySamusCatalogEntry): CommunitySamusCatalogShowcase? {
+        val catalog = entry.catalog
+        if (catalog != null) return loadShowcase(catalog, entry.sprite)
+        val sheet = decoder.decode(entry.readBundledSheet(), "${entry.sprite.name}.png").sheet ?: return null
+        return CommunitySamusCatalogShowcase(sheet.images.values.toList())
+    }
+
+    /** Decode all pose images from the saved MapRandoSprites sheet without fetching it. */
     fun loadShowcase(
         snapshot: CommunitySamusCatalogSnapshot,
         sprite: MapRandoSamusSprite,

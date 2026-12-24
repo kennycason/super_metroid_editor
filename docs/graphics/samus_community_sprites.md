@@ -167,8 +167,8 @@ ROM's Samus graphics.
 
 ### Downloadable catalog
 
-The Samus workspace also exposes a searchable **Community Catalog** backed by
-MapRandoSprites' existing manifest. SMEDIT resolves upstream `main` to an exact commit,
+The searchable **Community Sprites** browser includes the MapRandoSprites
+manifest. SMEDIT resolves upstream `main` to an exact commit,
 loads its names/categories/authors/versions, and downloads a PNG only after the user
 chooses **Download & Preview**. Every download must pass the same 876 x 2543 / 637-region
 validation before it enters the cache.
@@ -269,6 +269,21 @@ in the project, so subsequent desktop ROM builds work offline without Python.
 
 **Save as Preview Source** keeps the PNG for later use. The export validator asks you
 to prepare the saved source or restore base-ROM Samus before building.
+
+### Bundled sheets and ROM extraction
+
+**Samus Sprites → Community Sprites** lists the bundled SMEDIT sheets above the
+downloadable MapRandoSprites entries. Santa Samus by Luke Vinze and DOOMGirl by
+Khaotik Neutral can be previewed and saved to a project offline. **Make ROM Ready**
+prepares the bundled sheet using the same clean-base workflow as a local PNG.
+
+When the project uses Samus from the loaded ROM, select **Samus Sprites → Export
+ROM as Community Sheet…** to save a SpriteSomething-compatible PNG. The tool reads
+the loaded ROM, including compatible hacks with changed sprite graphics, palettes
+or internal titles. This action uses the same Python setup and pinned
+SpriteSomething download as **Make ROM Ready** and reads a temporary copy of the ROM.
+Open the exported PNG with **Import Local PNG…** or share it as a community sheet.
+Hacks with custom Samus data structures may fall outside SpriteSomething's ROM reader.
 
 ## Compatibility decisions
 

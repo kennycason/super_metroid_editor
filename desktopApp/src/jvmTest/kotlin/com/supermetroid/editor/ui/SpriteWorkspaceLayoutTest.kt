@@ -179,11 +179,13 @@ class SpriteWorkspaceLayoutTest {
         for ((width, expectedDetailsWidth) in listOf(600 to COMMUNITY_CATALOG_DETAILS_WIDTH, 1200 to 859)) {
             withScene(width, FontSize.MEDIUM, content = {
                 CommunitySamusCatalogBrowser(
-                    snapshot = snapshot,
-                    activeCatalogName = null,
+                    entries = communitySamusCatalogEntries(snapshot),
+                    notice = null,
+                    refreshing = false,
+                    activeEntryKey = null,
                     activeRomReady = false,
-                    downloadingName = null,
-                    isDownloaded = { false },
+                    busyEntryKey = null,
+                    isAvailable = { it.bundled },
                     loadShowcase = { null },
                     onDownloadPreview = {},
                     onUseInProject = {},
@@ -193,6 +195,11 @@ class SpriteWorkspaceLayoutTest {
                     onBack = {},
                 )
             }) { scene, _, _ ->
+                val sprites = nodes(scene).filter { text(it) in listOf("Santa Samus", "DOOMGirl", "Layout Fixture") }
+                assertEquals(
+                    listOf("Santa Samus", "DOOMGirl", "Layout Fixture"),
+                    sprites.filter { it.boundsInRoot.right in 1f..340f }.sortedBy { it.boundsInRoot.top }.map(::text),
+                )
                 val details = nodes(scene).single {
                     it.config.contains(SemanticsProperties.TestTag) &&
                         it.config[SemanticsProperties.TestTag] == "community-samus-catalog-details"
@@ -413,6 +420,7 @@ class SpriteWorkspaceLayoutTest {
             val editor = EditorState().apply { testMode = true }
             withScene(width, FontSize.LARGER, content = { SamusSpriteViewer(parser, editor) }) { scene, _, render ->
                 val elements = nodes(scene)
+                assertTrue(elements.any { text(it) == "Export ROM as Community Sheet…" })
                 val summary = elements.single { text(it)?.endsWith("Power and Varia/Gravity loading poses") == true }
                 val layouts = mutableListOf<TextLayoutResult>()
                 assertTrue(summary.config[SemanticsActions.GetTextLayoutResult].action!!.invoke(layouts))

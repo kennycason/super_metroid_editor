@@ -104,18 +104,23 @@ fun SamusSpriteViewer(
     var catalogVisible by remember { mutableStateOf(false) }
     var catalogSnapshot by remember { mutableStateOf<CommunitySamusCatalogSnapshot?>(null) }
     var catalogLoading by remember { mutableStateOf(false) }
-    var catalogError by remember { mutableStateOf<String?>(null) }
-    var downloadingCatalogName by remember { mutableStateOf<String?>(null) }
+    var catalogNotice by remember { mutableStateOf<String?>(null) }
+    var busyCatalogEntryKey by remember { mutableStateOf<String?>(null) }
     var confirmRestoreBase by remember { mutableStateOf(false) }
     var prepareLocalSheet by remember(rp, System.identityHashCode(editorState.project)) {
         mutableStateOf<CommunitySamusPreviewSession?>(null)
     }
+    var romSheetDestination by remember(rp) { mutableStateOf<File?>(null) }
+    var exportingRomSheet by remember { mutableStateOf(false) }
     var pythonCommand by remember {
         mutableStateOf(if (System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) "python" else "python3")
     }
     val samusSourceVersion = editorState.samusSourceVersion
     val activeCommunitySource = remember(samusSourceVersion, editorState.project) {
         editorState.project.customGfx.samusCommunitySource
+    }
+    val activeCatalogEntryKey = activeCommunitySource?.let { source ->
+        source.catalogName?.let { CommunitySamusCatalogEntry.key(it, bundled = source.catalogRevision == null) }
     }
     var comparingRom by remember(activeCommunitySource?.sha256) { mutableStateOf(false) }
 
@@ -161,21 +166,16 @@ fun SamusSpriteViewer(
         if (catalogLoading) return
         scope.launch {
             catalogLoading = true
-            catalogError = null
+            catalogNotice = null
             val refreshed = runCatching {
                 withContext(Dispatchers.IO) { communityCatalog.refresh() }
             }
             refreshed.onSuccess { snapshot ->
                 catalogSnapshot = snapshot
-                exportStatus = "Loaded ${snapshot.sprites.size} community sprites"
+                catalogNotice = snapshot.notice
             }.onFailure { problem ->
                 val message = problem.message ?: "Could not load the community catalog"
-                catalogError = message
-                catalogSnapshot = catalogSnapshot?.copy(
-                    usedCachedCatalog = true,
-                    notice = "Could not refresh the community catalog; showing the current saved list. $message",
-                )
-                exportStatus = "Catalog refresh failed: $message"
+                catalogNotice = message
             }
             catalogLoading = false
         }
@@ -183,88 +183,75 @@ fun SamusSpriteViewer(
 
     fun openCatalog() {
         catalogVisible = true
-        communitySession = null
         if (catalogSnapshot == null && !catalogLoading) refreshCatalog()
     }
 
-    fun downloadCatalogPreview(sprite: com.supermetroid.editor.rom.MapRandoSamusSprite) {
-        val snapshot = catalogSnapshot ?: return
-        if (downloadingCatalogName != null) return
+    fun downloadCatalogPreview(entry: CommunitySamusCatalogEntry) {
+        val catalog = entry.catalog ?: return
+        if (busyCatalogEntryKey != null) return
         scope.launch {
-            downloadingCatalogName = sprite.name
-            catalogError = null
-            exportStatus = "Downloading ${sprite.displayName}…"
-            val loaded = runCatching {
-                withContext(Dispatchers.IO) {
-                    val download = communityCatalog.download(snapshot, sprite)
-                    communityLoader.load(download.file, sprite, snapshot.revision, download.sourceUrl)
-                }
-            }
-            loaded.onSuccess { session ->
-                exportStatus = "Downloaded ${sprite.displayName}: ${session.result.sheet?.images?.size ?: 0} named regions"
+            busyCatalogEntryKey = entry.key
+            catalogNotice = null
+            runCatching {
+                withContext(Dispatchers.IO) { communityCatalog.download(catalog, entry.sprite) }
             }.onFailure { problem ->
-                val message = problem.message ?: "Could not download ${sprite.displayName}"
-                catalogError = message
-                catalogSnapshot = snapshot.copy(notice = "Could not download ${sprite.displayName}. $message")
-                exportStatus = "Download failed: $message"
+                catalogNotice = "Could not download ${entry.sprite.displayName}. ${problem.message.orEmpty()}"
             }
-            downloadingCatalogName = null
+            busyCatalogEntryKey = null
         }
     }
 
-    fun openCatalogSpriteDetails(sprite: com.supermetroid.editor.rom.MapRandoSamusSprite) {
-        val snapshot = catalogSnapshot ?: return
-        if (downloadingCatalogName != null) return
+    fun openCatalogSpriteDetails(entry: CommunitySamusCatalogEntry, prepare: Boolean = false) {
+        if (busyCatalogEntryKey != null) return
+        val source = activeCommunitySource?.takeIf { prepare && activeCatalogEntryKey == entry.key }
         scope.launch {
-            downloadingCatalogName = sprite.name
-            catalogError = null
+            busyCatalogEntryKey = entry.key
+            catalogNotice = null
             val loaded = runCatching {
                 withContext(Dispatchers.IO) {
-                    val download = communityCatalog.download(snapshot, sprite)
-                    communityLoader.load(download.file, sprite, snapshot.revision, download.sourceUrl)
+                    source?.let(communityLoader::load) ?: communityLoader.load(entry, communityCatalog)
                 }
             }
             loaded.onSuccess { session ->
                 communitySession = session
                 catalogVisible = false
-                exportStatus = "Opened ${sprite.displayName} in the detailed animation view"
+                if (prepare && session.result.isValid) prepareLocalSheet = session
+                exportStatus = ""
             }.onFailure { problem ->
-                val message = problem.message ?: "Could not open ${sprite.displayName}"
-                catalogError = message
-                catalogSnapshot = snapshot.copy(notice = "Could not open ${sprite.displayName}. $message")
-                exportStatus = "Preview failed: $message"
+                catalogNotice = "Could not open ${entry.sprite.displayName}. ${problem.message.orEmpty()}"
             }
-            downloadingCatalogName = null
+            busyCatalogEntryKey = null
         }
     }
 
-    fun useCatalogSpriteInProject(sprite: com.supermetroid.editor.rom.MapRandoSamusSprite) {
-        val snapshot = catalogSnapshot ?: return
-        if (downloadingCatalogName != null) return
+    fun useCatalogSpriteInProject(entry: CommunitySamusCatalogEntry) {
+        if (busyCatalogEntryKey != null) return
+        if (entry.bundled && activeCatalogEntryKey == entry.key) {
+            openCatalogSpriteDetails(entry, prepare = true)
+            return
+        }
+        val project = editorState.project
+        val originalSource = project.customGfx.samusCommunitySource
         scope.launch {
-            downloadingCatalogName = sprite.name
-            catalogError = null
-            exportStatus = "Preparing ${sprite.displayName} for the project…"
+            busyCatalogEntryKey = entry.key
+            catalogNotice = null
             val created = runCatching {
                 withContext(Dispatchers.IO) {
-                    val download = communityCatalog.download(snapshot, sprite)
-                    val session = communityLoader.load(download.file, sprite, snapshot.revision, download.sourceUrl)
-                    createCommunitySamusProjectSource(session, snapshot, communityCatalog)
+                    val session = communityLoader.load(entry, communityCatalog)
+                    createCommunitySamusProjectSource(session, entry.catalog, communityCatalog)
                 }
             }
-            val source = created.getOrNull()
-            if (source != null) {
-                editorState.setCommunitySamusSource(source)
-                communitySession = withContext(Dispatchers.Default) { communityLoader.load(source) }
-                exportStatus = "Project Samus: ${source.displayName} · ROM ready · browsing catalog"
-            } else {
-                val problem = created.exceptionOrNull()
-                val message = problem?.message ?: problem?.let { it::class.simpleName } ?: "unknown error"
-                catalogError = message
-                catalogSnapshot = snapshot.copy(notice = "Could not use ${sprite.displayName}. $message")
-                exportStatus = "Could not use ${sprite.displayName}: $message"
+            created.onSuccess { source ->
+                if (editorState.project === project && project.customGfx.samusCommunitySource == originalSource) {
+                    editorState.setCommunitySamusSource(source)
+                    communitySession = withContext(Dispatchers.Default) { communityLoader.load(source) }
+                } else {
+                    catalogNotice = "Project Samus changed while preparing the sheet. Select the sprite again."
+                }
+            }.onFailure { problem ->
+                catalogNotice = "Could not use ${entry.sprite.displayName}. ${problem.message.orEmpty()}"
             }
-            downloadingCatalogName = null
+            busyCatalogEntryKey = null
         }
     }
 
@@ -321,7 +308,7 @@ fun SamusSpriteViewer(
         scope.launch {
             try {
                 val (source, preview) = runInterruptible(Dispatchers.IO) {
-                    val artifact = LocalSamusSheetInjector().prepare(session.pngBytes, rp.copyRomData(), python)
+                    val artifact = SamusSpriteSomething().prepare(session.pngBytes, rp.copyRomData(), python)
                     val source = createCommunitySamusProjectSource(session, null, communityCatalog, artifact)
                     source to communityLoader.load(source)
                 }
@@ -359,15 +346,52 @@ fun SamusSpriteViewer(
         }
     }
 
+    fun exportRomCommunitySheet(file: File, python: String) {
+        exportingRomSheet = true
+        exportStatus = "Extracting Samus from the loaded ROM…"
+        scope.launch {
+            try {
+                runInterruptible(Dispatchers.IO) {
+                    val png = SamusSpriteSomething().extract(rp.copyRomData(), python)
+                    writeBytesAtomically(file, png)
+                }
+                exportStatus = "Exported community sheet to ${file.absolutePath}"
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (problem: Exception) {
+                exportStatus = "Export failed: ${problem.message ?: problem::class.simpleName}"
+            } finally {
+                exportingRomSheet = false
+            }
+        }
+    }
+
     prepareLocalSheet?.let { session ->
-        LocalSamusRomReadyDialog(
-            fileName = session.sourceName,
+        SamusSpriteSomethingDialog(
+            title = "Make Samus ROM Ready",
+            description = "Prepare ${session.sourceName} and set it as the project’s Samus for ROM export. " +
+                "Preparation uses a clean Super Metroid (JU) base ROM.",
+            confirmLabel = "Prepare and Use",
             python = pythonCommand,
             onPythonChange = { pythonCommand = it },
             onDismiss = { prepareLocalSheet = null },
-            onPrepare = {
+            onConfirm = {
                 prepareLocalSheet = null
                 makeLocalSheetRomReady(session, pythonCommand.trim())
+            },
+        )
+    }
+    romSheetDestination?.let { file ->
+        SamusSpriteSomethingDialog(
+            title = "Export ROM as Community Sheet",
+            description = "Extract Samus from the loaded ROM as a SpriteSomething-compatible PNG.",
+            confirmLabel = "Export PNG",
+            python = pythonCommand,
+            onPythonChange = { pythonCommand = it },
+            onDismiss = { romSheetDestination = null },
+            onConfirm = {
+                romSheetDestination = null
+                exportRomCommunitySheet(file, pythonCommand.trim())
             },
         )
     }
@@ -407,34 +431,30 @@ fun SamusSpriteViewer(
     }
 
     if (catalogVisible) {
-        val snapshot = catalogSnapshot
-        if (snapshot != null) {
-            Column(modifier.fillMaxSize()) {
-                AutoCreditsControl(editorState)
-                CommunitySamusCatalogBrowser(
-                    snapshot = snapshot,
-                    activeCatalogName = activeCommunitySource?.catalogName,
-                    activeRomReady = activeCommunitySource?.injectionArtifact != null,
-                    downloadingName = downloadingCatalogName,
-                    isDownloaded = { sprite -> communityCatalog.isDownloaded(snapshot, sprite) },
-                    loadShowcase = { sprite -> communityCatalog.loadShowcase(snapshot, sprite) },
-                    onDownloadPreview = ::downloadCatalogPreview,
-                    onUseInProject = ::useCatalogSpriteInProject,
-                    onOpenDetails = ::openCatalogSpriteDetails,
-                    onRefresh = ::refreshCatalog,
-                    onImportFile = ::openCommunitySheet,
-                    onBack = { catalogVisible = false },
-                    modifier = Modifier.weight(1f),
-                )
-            }
-        } else {
-            CommunitySamusCatalogStatus(
-                message = catalogError ?: "Fetching the latest names, artists, and versions from MapRandoSprites.",
-                isError = catalogError != null && !catalogLoading,
-                onRetry = ::refreshCatalog,
+        val entries = remember(catalogSnapshot) { communitySamusCatalogEntries(catalogSnapshot) }
+        Column(modifier.fillMaxSize()) {
+            AutoCreditsControl(editorState)
+            CommunitySamusCatalogBrowser(
+                entries = entries,
+                notice = catalogNotice,
+                refreshing = catalogLoading,
+                activeEntryKey = activeCatalogEntryKey,
+                activeRomReady = activeCommunitySource?.injectionArtifact != null,
+                busyEntryKey = busyCatalogEntryKey,
+                isAvailable = communityCatalog::isAvailable,
+                loadShowcase = communityCatalog::loadShowcase,
+                onDownloadPreview = ::downloadCatalogPreview,
+                onUseInProject = ::useCatalogSpriteInProject,
+                onOpenDetails = { openCatalogSpriteDetails(it) },
+                onRefresh = ::refreshCatalog,
                 onImportFile = ::openCommunitySheet,
-                onBack = { catalogVisible = false },
-                modifier = modifier,
+                onBack = {
+                    catalogVisible = false
+                    communitySession = null
+                    comparingRom = true
+                    exportStatus = ""
+                },
+                modifier = Modifier.weight(1f),
             )
         }
         return
@@ -499,7 +519,7 @@ fun SamusSpriteViewer(
                     shape = RoundedCornerShape(4.dp),
                 ) {
                     Text(
-                        "Community Catalog…",
+                        "Community Sprites…",
                         fontSize = LocalEditorTheme.current.fontSize.value.detail,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                         color = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -537,6 +557,25 @@ fun SamusSpriteViewer(
                         )
                     }
                 } else {
+                    if (activeCommunitySource == null) {
+                        Surface(
+                            modifier = Modifier.clickable(enabled = !exportingRomSheet) {
+                                romSheetDestination = choosePngFile(
+                                    dialogTitle = "Export ROM as Community Sheet",
+                                    defaultName = "samus_community.png",
+                                )
+                            },
+                            color = MaterialTheme.colorScheme.tertiaryContainer,
+                            shape = RoundedCornerShape(4.dp),
+                        ) {
+                            Text(
+                                if (exportingRomSheet) "Extracting Samus…" else "Export ROM as Community Sheet…",
+                                fontSize = LocalEditorTheme.current.fontSize.value.detail,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                            )
+                        }
+                    }
                     // Export All Samus Sprites button
                 Surface(
                     modifier = Modifier.clickable(enabled = nativePreview.isSuccess) {
@@ -874,26 +913,25 @@ private fun SamusAnimationPanes(content: @Composable RowScope.() -> Unit) {
 }
 
 @Composable
-private fun LocalSamusRomReadyDialog(
-    fileName: String,
+private fun SamusSpriteSomethingDialog(
+    title: String,
+    description: String,
+    confirmLabel: String,
     python: String,
     onPythonChange: (String) -> Unit,
     onDismiss: () -> Unit,
-    onPrepare: () -> Unit,
+    onConfirm: () -> Unit,
 ) {
     val fontSize = LocalEditorTheme.current.fontSize.value
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Make Samus ROM Ready", fontSize = fontSize.heading) },
+        title = { Text(title, fontSize = fontSize.heading) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    "Prepare $fileName and set it as the project’s Samus for ROM export.",
-                    fontSize = fontSize.body,
-                )
+                Text(description, fontSize = fontSize.body)
                 Text(
                     "SMEDIT downloads the pinned SpriteSomething tool on first use. " +
-                        "It processes the sheet and a clean Super Metroid (JU) base ROM locally.",
+                        "It processes your files locally.",
                     fontSize = fontSize.body,
                 )
                 OutlinedTextField(
@@ -907,8 +945,8 @@ private fun LocalSamusRomReadyDialog(
             }
         },
         confirmButton = {
-            TextButton(enabled = python.isNotBlank(), onClick = onPrepare) {
-                Text("Prepare and Use", fontSize = fontSize.body)
+            TextButton(enabled = python.isNotBlank(), onClick = onConfirm) {
+                Text(confirmLabel, fontSize = fontSize.body)
             }
         },
         dismissButton = {

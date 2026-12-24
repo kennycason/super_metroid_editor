@@ -129,13 +129,29 @@ internal class CommunitySamusPreviewLoader(
         metadata: MapRandoSamusSprite,
         catalogRevision: String,
         sourceUrl: String,
+    ): CommunitySamusPreviewSession = load(file.readBytes(), file.name, metadata, catalogRevision, sourceUrl)
+
+    fun load(entry: CommunitySamusCatalogEntry, repository: CommunitySamusCatalogRepository): CommunitySamusPreviewSession {
+        val catalog = entry.catalog
+        if (catalog == null) {
+            return load(entry.readBundledSheet(), "${entry.sprite.name}.png", entry.sprite)
+        }
+        val download = repository.download(catalog, entry.sprite)
+        return load(download.file, entry.sprite, catalog.revision, download.sourceUrl)
+    }
+
+    private fun load(
+        bytes: ByteArray,
+        fileName: String,
+        metadata: MapRandoSamusSprite,
+        catalogRevision: String? = null,
+        sourceUrl: String? = null,
     ): CommunitySamusPreviewSession {
-        val bytes = file.readBytes()
         return CommunitySamusPreviewSession(
-            sourceName = file.name,
-            sourceKey = "$catalogRevision:${metadata.name}",
+            sourceName = fileName,
+            sourceKey = "${catalogRevision ?: "smedit"}:${metadata.name}",
             pngBytes = bytes,
-            result = decoder.decode(bytes, file.name),
+            result = decoder.decode(bytes, fileName),
             metadata = CommunitySamusPreviewMetadata.from(metadata),
             catalogRevision = catalogRevision,
             sourceUrl = sourceUrl,

@@ -48,7 +48,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.supermetroid.editor.rom.MapRandoSamusSprite
 import com.supermetroid.editor.rom.SamusCommunitySheetDecoder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -57,15 +56,17 @@ import java.awt.image.BufferedImage
 @Composable
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 internal fun CommunitySamusCatalogBrowser(
-    snapshot: CommunitySamusCatalogSnapshot,
-    activeCatalogName: String?,
+    entries: List<CommunitySamusCatalogEntry>,
+    notice: String?,
+    refreshing: Boolean,
+    activeEntryKey: String?,
     activeRomReady: Boolean,
-    downloadingName: String?,
-    isDownloaded: (MapRandoSamusSprite) -> Boolean,
-    loadShowcase: (MapRandoSamusSprite) -> CommunitySamusCatalogShowcase?,
-    onDownloadPreview: (MapRandoSamusSprite) -> Unit,
-    onUseInProject: (MapRandoSamusSprite) -> Unit,
-    onOpenDetails: (MapRandoSamusSprite) -> Unit,
+    busyEntryKey: String?,
+    isAvailable: (CommunitySamusCatalogEntry) -> Boolean,
+    loadShowcase: (CommunitySamusCatalogEntry) -> CommunitySamusCatalogShowcase?,
+    onDownloadPreview: (CommunitySamusCatalogEntry) -> Unit,
+    onUseInProject: (CommunitySamusCatalogEntry) -> Unit,
+    onOpenDetails: (CommunitySamusCatalogEntry) -> Unit,
     onRefresh: () -> Unit,
     onImportFile: () -> Unit,
     onBack: () -> Unit,
@@ -78,29 +79,27 @@ internal fun CommunitySamusCatalogBrowser(
         FontSize.LARGE -> 380.dp
         FontSize.LARGER -> 430.dp
     }
-    var query by remember(snapshot.revision) { mutableStateOf("") }
-    var category by remember(snapshot.revision) { mutableStateOf<String?>(null) }
-    var selectedName by remember(snapshot.revision) {
-        mutableStateOf(
-            snapshot.sprites.firstOrNull { it.name == activeCatalogName }?.name
-                ?: snapshot.sprites.firstOrNull()?.name.orEmpty(),
-        )
+    var query by remember { mutableStateOf("") }
+    var category by remember { mutableStateOf<String?>(null) }
+    var selectedKey by remember { mutableStateOf(activeEntryKey) }
+    val categories = remember(entries) { entries.map { it.sprite.category }.distinct() }
+    val filtered = remember(entries, query, category) {
+        entries.filter { communitySamusCatalogMatches(it.sprite, query, category) }
     }
-    val categories = remember(snapshot.revision) { snapshot.sprites.map { it.category }.distinct() }
-    val filtered = remember(snapshot.revision, query, category) {
-        snapshot.sprites.filter { communitySamusCatalogMatches(it, query, category) }
-    }
-    val selected = snapshot.sprites.firstOrNull { it.name == selectedName }
+    val selected = entries.firstOrNull { it.key == selectedKey }
         ?: filtered.firstOrNull()
-        ?: snapshot.sprites.first()
-    val selectedDownloaded = isDownloaded(selected)
-    var showcase by remember(snapshot.revision, selected.name) {
+        ?: entries.first()
+    val selectedSprite = selected.sprite
+    val selectedAvailable = isAvailable(selected)
+    val isActiveSource = selected.key == activeEntryKey
+    val revision = selected.catalog?.revision
+    var showcase by remember(revision, selected.key) {
         mutableStateOf<CommunitySamusCatalogShowcase?>(null)
     }
-    var showcaseLoading by remember(snapshot.revision, selected.name) { mutableStateOf(false) }
-    LaunchedEffect(snapshot.revision, selected.name, selectedDownloaded) {
+    var showcaseLoading by remember(revision, selected.key) { mutableStateOf(false) }
+    LaunchedEffect(revision, selected.key, selectedAvailable) {
         showcase = null
-        if (!selectedDownloaded) return@LaunchedEffect
+        if (!selectedAvailable) return@LaunchedEffect
         showcaseLoading = true
         showcase = withContext(Dispatchers.IO) {
             runCatching { loadShowcase(selected) }.getOrNull()
@@ -117,24 +116,22 @@ internal fun CommunitySamusCatalogBrowser(
                 horizontalArrangement = Arrangement.spacedBy(7.dp),
             ) {
                 Column(Modifier.width(COMMUNITY_CATALOG_HEADER_WIDTH.dp)) {
-                    Text("Community Samus Catalog", color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold, fontSize = fs.heading)
+                    Text("Community Sprites", color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold, fontSize = fs.heading)
                     Text(
-                        "${snapshot.sprites.size} sprites · upstream ${snapshot.revision.take(8)}" +
-                            (if (snapshot.usedCachedCatalog) " · saved catalog" else "") +
-                            " · ROM compatibility verified per sprite",
+                        "${entries.size} sprites",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontSize = fs.detail,
                     )
                 }
-                CatalogAction("Refresh", onRefresh)
+                CatalogAction(if (refreshing) "Refreshing MapRandoSprites…" else "Refresh", onRefresh, enabled = !refreshing)
                 CatalogAction("Import Local PNG…", onImportFile)
                 CatalogAction("ROM Animations", onBack)
             }
         }
 
-        snapshot.notice?.let { notice ->
+        notice?.let { message ->
             Surface(color = MaterialTheme.colorScheme.secondaryContainer, modifier = Modifier.fillMaxWidth()) {
-                Text(notice, color = MaterialTheme.colorScheme.onSecondaryContainer, fontSize = fs.detail, modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp))
+                Text(message, color = MaterialTheme.colorScheme.onSecondaryContainer, fontSize = fs.detail, modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp))
             }
         }
 
@@ -179,10 +176,11 @@ internal fun CommunitySamusCatalogBrowser(
                     }
                     Text("${filtered.size} matches", fontSize = fs.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        items(filtered, key = { it.name }) { sprite ->
-                            val active = sprite.name == selected.name
+                        items(filtered, key = { it.key }) { entry ->
+                            val sprite = entry.sprite
+                            val active = entry.key == selected.key
                             Surface(
-                                modifier = Modifier.fillMaxWidth().clickable { selectedName = sprite.name },
+                                modifier = Modifier.fillMaxWidth().clickable { selectedKey = entry.key },
                                 color = if (active) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
                                 shape = RoundedCornerShape(4.dp),
                             ) {
@@ -195,7 +193,7 @@ internal fun CommunitySamusCatalogBrowser(
                                         Text(
                                             sprite.displayName,
                                             fontSize = fs.body,
-                                            fontWeight = if (sprite.name == activeCatalogName) FontWeight.Bold else FontWeight.Normal,
+                                            fontWeight = if (entry.key == activeEntryKey) FontWeight.Bold else FontWeight.Normal,
                                             color = if (active) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
@@ -208,8 +206,8 @@ internal fun CommunitySamusCatalogBrowser(
                                             overflow = TextOverflow.Ellipsis,
                                         )
                                     }
-                                    if (sprite.name == activeCatalogName) CatalogBadge("PROJECT", MaterialTheme.colorScheme.tertiary)
-                                    else if (isDownloaded(sprite)) CatalogBadge("SAVED", MaterialTheme.colorScheme.primary)
+                                    if (entry.key == activeEntryKey) CatalogBadge("PROJECT", MaterialTheme.colorScheme.tertiary)
+                                    else if (!entry.bundled && isAvailable(entry)) CatalogBadge("SAVED", MaterialTheme.colorScheme.primary)
                                 }
                             }
                         }
@@ -232,28 +230,19 @@ internal fun CommunitySamusCatalogBrowser(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            Text(selected.displayName, fontSize = fs.heading, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
-                            Text("by ${selected.authors.joinToString()}", fontSize = fs.body, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    "${selected.category} · v${selected.version}",
-                                    fontSize = fs.detail,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                CatalogBadge(
-                                    "VERIFY ON USE",
-                                    MaterialTheme.colorScheme.tertiary,
-                                )
-                            }
+                            Text(selectedSprite.displayName, fontSize = fs.heading, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                            Text("by ${selectedSprite.authors.joinToString()}", fontSize = fs.body, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(
+                                if (selected.bundled) "Bundled with SMEDIT" else "${selectedSprite.category} · v${selectedSprite.version}",
+                                fontSize = fs.detail,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                             Spacer(Modifier.height(4.dp))
-                            if (!selectedDownloaded) {
+                            if (!selectedAvailable) {
                                 CatalogAction(
-                                    if (downloadingName == selected.name) "Downloading & validating…" else "Download Preview",
+                                    if (busyEntryKey == selected.key) "Downloading & validating…" else "Download Preview",
                                     onClick = { onDownloadPreview(selected) },
-                                    enabled = downloadingName == null,
+                                    enabled = busyEntryKey == null,
                                     emphasized = true,
                                 )
                             } else {
@@ -263,16 +252,16 @@ internal fun CommunitySamusCatalogBrowser(
                                 ) {
                                     CatalogAction(
                                         when {
-                                            downloadingName == selected.name -> "Preparing Project…"
-                                            selected.name == activeCatalogName && activeRomReady -> "Using in Project"
-                                            selected.name == activeCatalogName -> "Make ROM Ready"
+                                            busyEntryKey == selected.key -> "Preparing Project…"
+                                            isActiveSource && activeRomReady -> "Using in Project"
+                                            isActiveSource -> "Make ROM Ready"
                                             showcaseLoading -> "Building Preview…"
                                             showcase == null -> "Preview unavailable"
                                             else -> "Use in Project"
                                         },
                                         onClick = { onUseInProject(selected) },
-                                        enabled = downloadingName == null &&
-                                            (selected.name != activeCatalogName || !activeRomReady) &&
+                                        enabled = busyEntryKey == null &&
+                                            (!isActiveSource || !activeRomReady) &&
                                             !showcaseLoading &&
                                             showcase != null,
                                         emphasized = true,
@@ -280,11 +269,11 @@ internal fun CommunitySamusCatalogBrowser(
                                     CatalogAction(
                                         "Open Detailed View",
                                         onClick = { onOpenDetails(selected) },
-                                        enabled = downloadingName == null,
+                                        enabled = busyEntryKey == null,
                                     )
                                 }
                             }
-                            if (selected.name == activeCatalogName) {
+                            if (isActiveSource) {
                                 Text("This is the project’s selected Samus source.", fontSize = fs.detail, color = MaterialTheme.colorScheme.tertiary)
                             }
                         }
@@ -292,7 +281,7 @@ internal fun CommunitySamusCatalogBrowser(
 
                     // ── All sprite poses (flowing grid, full width) ──
                     when {
-                        showcase != null -> CommunitySamusShowcase(showcase!!, selected.displayName)
+                        showcase != null -> CommunitySamusShowcase(showcase!!, selectedSprite.displayName)
                         showcaseLoading -> ShowcaseLoading()
                         else -> {
                             Box(
@@ -300,7 +289,7 @@ internal fun CommunitySamusCatalogBrowser(
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Text(
-                                    if (selectedDownloaded) "Saved preview unavailable" else "Download to see all in-game poses",
+                                    if (selectedAvailable) "Preview unavailable" else "Download to see all in-game poses",
                                     fontSize = fs.detail,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -381,40 +370,6 @@ private const val SHOWCASE_CELL_SIZE = 90
 private const val SHOWCASE_GAP = 5
 internal const val COMMUNITY_CATALOG_HEADER_WIDTH = 520
 internal const val COMMUNITY_CATALOG_DETAILS_WIDTH = 650
-
-@Composable
-internal fun CommunitySamusCatalogStatus(
-    message: String,
-    isError: Boolean,
-    onRetry: () -> Unit,
-    onImportFile: () -> Unit,
-    onBack: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val fs = LocalEditorTheme.current.fontSize.value
-    Box(modifier.fillMaxSize().background(MaterialTheme.colorScheme.background), contentAlignment = Alignment.Center) {
-        Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(9.dp), modifier = Modifier.width(500.dp)) {
-            Column(
-                Modifier.padding(24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(11.dp),
-            ) {
-                Text(
-                    if (isError) "Community catalog unavailable" else "Loading community catalog…",
-                    color = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = fs.heading,
-                )
-                Text(message, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = fs.body)
-                Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                    if (isError) CatalogAction("Try Again", onRetry, emphasized = true)
-                    CatalogAction("Import Local PNG…", onImportFile)
-                    CatalogAction("ROM Animations", onBack)
-                }
-            }
-        }
-    }
-}
 
 private fun SamusCommunitySheetDecoder.DecodedImage.toCatalogImageBitmap(): ImageBitmap {
     val buffered = BufferedImage(width.coerceAtLeast(1), height.coerceAtLeast(1), BufferedImage.TYPE_INT_ARGB)

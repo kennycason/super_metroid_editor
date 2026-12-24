@@ -2,6 +2,7 @@ package com.supermetroid.editor.ui
 
 import com.supermetroid.editor.rom.SamusCommunityLayout
 import com.supermetroid.editor.rom.CommunitySamusSourceCodec
+import com.supermetroid.editor.rom.MapRandoSamusSprite
 import com.supermetroid.editor.rom.SamusCommunitySheetDecoder
 import org.junit.jupiter.api.io.TempDir
 import java.awt.image.BufferedImage
@@ -19,6 +20,30 @@ import kotlin.test.assertTrue
 class CommunitySamusCatalogRepositoryTest {
     @TempDir
     lateinit var temporaryDirectory: File
+
+    @Test
+    fun `bundled sheets lead the community list and retain their artist credits offline`() {
+        val remote = MapRandoSamusSprite(
+            "remote", 1, "Downloadable Sprite", listOf("Remote Artist"), null, "Samus",
+        )
+        val catalog = CommunitySamusCatalogSnapshot("ab".repeat(20), listOf(remote))
+        val entries = communitySamusCatalogEntries(catalog)
+        assertEquals(listOf("Santa Samus", "DOOMGirl", "Downloadable Sprite"), entries.map { it.sprite.displayName })
+        val artists = listOf("Luke Vinze", "Khaotik Neutral")
+        val repository = CommunitySamusCatalogRepository(temporaryDirectory, fetchBytes = { error("Offline") })
+        val offline = communitySamusCatalogEntries(null)
+        assertEquals(entries.take(2), offline)
+
+        for ((entry, artist) in offline.zip(artists)) {
+            assertTrue(repository.isAvailable(entry))
+            assertTrue(assertNotNull(repository.loadShowcase(entry)).hasVisiblePixels)
+            val session = CommunitySamusPreviewLoader().load(entry, repository)
+            assertTrue(session.result.isValid)
+            assertEquals(listOf(artist), session.metadata?.authors)
+            assertEquals(null, session.catalogRevision)
+            assertTrue(communitySamusCatalogMatches(entry.sprite, artist, "SMEDIT"))
+        }
+    }
 
     @Test
     fun `newer catalog reuses injector only when its individual sheet matches provider`() {

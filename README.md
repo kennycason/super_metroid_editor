@@ -44,7 +44,7 @@ Focus the emulator for keyboard input, or use an SDL-compatible controller.
 - **Room Generation** — Generate themed layouts and mazes, or remix existing rooms.
 - **Tiles & FX** — Edit tile pixels, slopes and BTS properties, save reusable patterns, and configure water, lava, fog, and other room effects.
 - **Sprites & Animations** — Edit Samus, enemies, bosses, projectiles, and title/intro/ending artwork with live previews.
-- **Community Sprites** — Browse the attributed MapRandoSprites catalog, preview characters and animations, and use them in your project.
+- **Community Sprites** — Browse bundled SMEDIT sheets and the MapRandoSprites catalog, preview animations, and use the sprites in your project. Export the loaded ROM's Samus as a compatible PNG.
 - **Minimap Editor** — Paint pause maps, position rooms, and edit station reveal data.
 - **Patches & Tuning** — Manage IPS patches and tune Samus physics, enemy/boss stats, drops, vulnerabilities, beam damage, and more.
 - **ASM Workspace** — Annotated disassembly, code completion, definitions and usages, split views, custom modules, an instruction library, and integrated Asar builds.
@@ -74,6 +74,8 @@ Focus the emulator for keyboard input, or use an SDL-compatible controller.
 </p>
 
 ### Community Sprites
+
+SMEDIT bundles Santa Samus by Luke Vinze and DOOMGirl by Khaotik Neutral. Find them at the top of Community Sprites.
 
 Prime Series Samus by Mattroid and Kirby by Wandering Spider, from the community catalog.
 

@@ -1003,7 +1003,7 @@ object RomValidator {
         val gfx = project.customGfx
         val samusSource = gfx.samusCommunitySource
         if (samusSource != null && samusSource.injectionArtifact == null) {
-            val sourceView = if (samusSource.catalogRevision != null) "Community Catalog" else "Preview Source"
+            val sourceView = if (samusSource.catalogRevision != null) "Community Sprites" else "Preview Source"
             issues.add(Issue(
                 Severity.ERROR,
                 "Samus Export",
