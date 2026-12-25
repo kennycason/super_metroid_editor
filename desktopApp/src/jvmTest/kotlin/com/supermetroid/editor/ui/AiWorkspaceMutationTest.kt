@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.ComposeScene
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -19,6 +18,9 @@ import androidx.compose.ui.unit.Constraints
 import com.supermetroid.editor.ai.AiCredentialStore
 import com.supermetroid.editor.ai.AiConversationStore
 import com.supermetroid.editor.ai.AiChatReply
+import com.supermetroid.editor.ai.AiHttpResponse
+import com.supermetroid.editor.ai.AiHttpTransport
+import com.supermetroid.editor.ai.OpenAiProvider
 import com.supermetroid.editor.ai.AiModel
 import com.supermetroid.editor.ai.AiProvider
 import com.supermetroid.editor.ai.AiProviderId
@@ -66,17 +68,128 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.awaitCancellation
-import kotlinx.coroutines.yield
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.junit.jupiter.api.io.TempDir
-import org.jetbrains.skia.Surface
 
 class AiWorkspaceMutationTest {
     @TempDir lateinit var temporary: File
+
+    private suspend fun conversationWithResponses(
+        requests: MutableList<JsonObject>,
+        vararg responses: AiHttpResponse,
+    ): AiWorkspaceState {
+        val queue = ArrayDeque(responses.toList())
+        val transport = AiHttpTransport { method, _, _, body ->
+            if (method == "GET") return@AiHttpTransport AiHttpResponse(200, """{"data":[{"id":"gpt-5.2"}]}""")
+            requests += Json.parseToJsonElement(requireNotNull(body)).jsonObject
+            queue.removeFirst()
+        }
+        return AiWorkspaceState(
+            credentialStore = AiCredentialStore(temporary) { null }.also { it.save(AiProviderId.OPENAI, "test-key") },
+            conversationStore = AiConversationStore(temporary),
+            providerList = listOf(OpenAiProvider(transport, "https://example.invalid/v1")),
+            toolRegistry = SmeditToolRegistry(EmptyWorkspace()),
+            mutationController = FakeMutationController(),
+        ).also {
+            it.refreshModels()
+            if (it.selectedModelId == null) it.selectModel("gpt-5.2")
+        }
+    }
+
+    private val proposeMusic = AiHttpResponse(200, """
+        {"id":"r1","output":[{"type":"function_call","call_id":"c1","name":"set_room_music","arguments":"{}"}]}
+    """.trimIndent())
+    private val nextStep = AiHttpResponse(200, """{"id":"r2","output_text":"Next, check the remaining rooms."}""")
+    private val finished = AiHttpResponse(200, """{"id":"r3","output_text":"All done."}""")
+
+    @Test
+    fun `approval waits for Continue and a restored chat carries its goal and current plan status`() = runBlocking<Unit> {
+        val requests = mutableListOf<JsonObject>()
+        val state = conversationWithResponses(requests, proposeMusic, nextStep)
+        state.send("Set the music and check the remaining rooms.")
+        assertFalse(state.canContinue)
+        state.approvePendingMutation()
+        assertEquals(2, requests.size)
+        assertTrue(state.canContinue)
+        state.promptDraft = "New question"
+        assertFalse(state.canContinue)
+
+        val restored = conversationWithResponses(requests, finished, finished)
+        assertTrue(restored.canContinue)
+        restored.send("continuecontinue")
+        val continued = requests.last()
+        assertEquals("r2", continued.getValue("previous_response_id").jsonPrimitive.content)
+        val input = continued.getValue("input").jsonPrimitive.content
+        assertTrue(input.contains("Set the music and check the remaining rooms."))
+        assertTrue(input.contains("Next, check the remaining rooms."))
+        assertTrue(continued.getValue("instructions").jsonPrimitive.content.contains("set_room_music plan-1 APPLIED"))
+        assertFalse(restored.canContinue)
+        restored.newConversation()
+        restored.send("Continue")
+        assertEquals("Continue", requests.last().getValue("input").jsonPrimitive.content)
+        assertFalse("previous_response_id" in requests.last())
+        assertFalse(requests.last().toString().contains("plan-1 APPLIED"))
+    }
+
+    @Test
+    fun `lost provider history retries once from bounded excerpts before any tool runs`() = runBlocking<Unit> {
+        for (code in listOf("previous_response_not_found", "context_length_exceeded")) {
+            val error = AiHttpResponse(400, """{"error":{"code":"$code","message":"Chain unavailable"}}""")
+            val requests = mutableListOf<JsonObject>()
+            val state = conversationWithResponses(requests, nextStep, error, finished, error, error)
+            state.newConversation()
+            state.send("Lower voice 5 " + "a".repeat(4000) + "excluded tail")
+            state.send("And voice 6?")
+            assertEquals(3, requests.size)
+            assertEquals("r2", requests[1].getValue("previous_response_id").jsonPrimitive.content)
+            assertFalse("previous_response_id" in requests[2])
+            val input = requests[2].getValue("input").jsonPrimitive.content
+            assertTrue(input.contains("Lower voice 5"))
+            assertFalse(input.contains("excluded tail"))
+            assertTrue(input.endsWith("And voice 6?"))
+            state.send("Continue")
+            assertEquals(5, requests.size)
+            assertTrue((state.conversationItems.last() as AiMutationNotice).isError)
+        }
+    }
+
+    @Test
+    fun `chain failure after staging never repeats a tool and rejection reaches the next turn`() = runBlocking<Unit> {
+        val requests = mutableListOf<JsonObject>()
+        val error = AiHttpResponse(400, """{"error":{"code":"context_length_exceeded","message":"Too long"}}""")
+        val state = conversationWithResponses(requests, nextStep, proposeMusic, error, finished)
+        state.send("Inspect the rooms")
+        state.send("Set their music")
+        assertEquals(3, requests.size)
+        assertTrue((state.conversationItems.last() as AiMutationNotice).isError)
+        assertEquals("plan-1", state.pendingMutation?.id)
+        state.rejectPendingMutation()
+        assertFalse(state.canContinue)
+        state.send("What remains?")
+        assertFalse("previous_response_id" in requests.last())
+        assertTrue(requests.last().getValue("instructions").jsonPrimitive.content.contains("plan-1 REJECTED"))
+    }
+
+    @Test
+    fun `a tool budget stop can be continued after reopening without repeating Continue as the goal`() {
+        val store = AiConversationStore(temporary)
+        fun open() = AiWorkspaceState(AiCredentialStore(temporary) { null }, store, emptyList())
+        val state = open()
+        state.addChatMessage(AiChatRole.USER, "Make the bass quieter.")
+        state.addChatMessage(AiChatRole.USER, "Continue")
+        state.commitAssistantReply("Still checking.", 0, toolBudgetExhausted = true)
+        val restored = open()
+        assertTrue(restored.canContinue)
+        val prompt = AiConversationProgress.resumePrompt(restored.messages, "Keep going")
+        assertTrue(prompt.contains("Make the bass quieter."))
+        assertFalse(prompt.contains("Continue"))
+    }
 
     @Test
     fun `historical conversations can be selected without losing the composer draft`() {
@@ -137,7 +250,7 @@ class AiWorkspaceMutationTest {
 
     @Test
     @OptIn(ExperimentalComposeUiApi::class)
-    fun `rendered History tab opens renameable conversation list`() {
+    fun `rendered History tab opens renameable conversation list`() = runBlocking<Unit> {
         val state = AiWorkspaceState(
             credentialStore = AiCredentialStore(temporary) { null },
             conversationStore = AiConversationStore(temporary),
@@ -145,24 +258,11 @@ class AiWorkspaceMutationTest {
         )
         state.addChatMessage(AiChatRole.USER, "Generated palette conversation title")
         state.renameConversation(state.activeConversationId, "Red Kraid")
-        val scene = ComposeScene()
-        val surface = Surface.makeRasterN32Premul(900, 700)
-        try {
-            scene.constraints = Constraints.fixed(900, 700)
-            scene.setContent {
-                CompositionLocalProvider(LocalEditorTheme provides EditorThemeState()) {
-                    MaterialTheme { AiWorkspaceCanvas(state, Modifier.fillMaxSize()) }
-                }
+        withHeadlessComposeScene(Constraints.fixed(900, 700), content = {
+            CompositionLocalProvider(LocalEditorTheme provides EditorThemeState()) {
+                MaterialTheme { AiWorkspaceCanvas(state, Modifier.fillMaxSize()) }
             }
-            var frameTime = System.nanoTime()
-            fun render() {
-                repeat(12) {
-                    frameTime += 16_666_667
-                    scene.render(surface.canvas, frameTime)
-                }
-            }
-
-            render()
+        }) { scene, render ->
             assertTrue(semanticsNodes(scene).any { semanticsText(it) == "Red Kraid" })
             val history = semanticsNodes(scene).single {
                 it.config.contains(SemanticsActions.OnClick) && semanticsTextDeep(it) == "History"
@@ -176,9 +276,6 @@ class AiWorkspaceMutationTest {
             assertTrue(semanticsNodes(scene).any { semanticsText(it) == "Conversation history" })
             assertTrue(semanticsNodes(scene).any { semanticsTextDeep(it).contains("Conversation name") })
             assertTrue(semanticsNodes(scene).any { semanticsTextDeep(it) == "Open" })
-        } finally {
-            scene.close()
-            surface.close()
         }
     }
 
@@ -738,16 +835,23 @@ class AiWorkspaceMutationTest {
 
     @Test
     @OptIn(ExperimentalComposeUiApi::class)
-    fun `rendered approve button applies its pending plan`() = runBlocking {
+    fun `rendered approve button applies its pending plan`() = runBlocking<Unit> {
         val registry = SmeditToolRegistry(EmptyWorkspace())
         val mutations = FakeMutationController()
+        val sent = mutableListOf<String>()
         val state = AiWorkspaceState(
-            credentialStore = AiCredentialStore(temporary) { null },
+            credentialStore = AiCredentialStore(temporary) { null }.also { it.save(AiProviderId.OPENAI, "test-key") },
             conversationStore = AiConversationStore(temporary),
-            providerList = emptyList(),
+            providerList = listOf(TestProvider { prompt, _ ->
+                sent += prompt
+                AiChatReply("finished", "Music checked.")
+            }),
             toolRegistry = registry,
             mutationController = mutations,
         )
+        state.refreshModels()
+        state.selectModel("test-model")
+        state.addChatMessage(AiChatRole.USER, "Set the music, then check it.")
         state.executeToolCall(
             registry,
             AiToolCall(
@@ -762,31 +866,15 @@ class AiWorkspaceMutationTest {
         )
         val listState = LazyListState()
 
-        val scene = ComposeScene(coroutineContext = coroutineContext)
-        val surface = Surface.makeRasterN32Premul(900, 600)
-        try {
-            scene.constraints = Constraints.fixed(900, 600)
-            scene.setContent {
-                CompositionLocalProvider(LocalEditorTheme provides EditorThemeState()) {
-                    MaterialTheme {
-                        Box(Modifier.fillMaxSize()) {
-                            AiWorkspaceCanvas(state, Modifier.fillMaxSize(), listState)
-                        }
+        withHeadlessComposeScene(Constraints.fixed(900, 600), content = {
+            CompositionLocalProvider(LocalEditorTheme provides EditorThemeState()) {
+                MaterialTheme {
+                    Box(Modifier.fillMaxSize()) {
+                        AiWorkspaceCanvas(state, Modifier.fillMaxSize(), listState)
                     }
                 }
             }
-            var frameTime = System.nanoTime()
-            suspend fun render() {
-                repeat(16) {
-                    Snapshot.sendApplyNotifications()
-                    yield()
-                    frameTime += 16_666_667
-                    scene.render(surface.canvas, frameTime)
-                    delay(1)
-                }
-            }
-
-            render()
+        }) { scene, render ->
             val approve = semanticsNodes(scene).singleOrNull {
                 it.config.contains(SemanticsActions.OnClick) && semanticsTextDeep(it) == "Approve"
             } ?: error(
@@ -803,8 +891,7 @@ class AiWorkspaceMutationTest {
             val clickPosition = Offset(approve.boundsInRoot.center.x, approve.boundsInRoot.center.y)
             scene.sendPointerEvent(PointerEventType.Press, clickPosition, button = PointerButton.Primary)
             scene.sendPointerEvent(PointerEventType.Release, clickPosition, button = PointerButton.Primary)
-            render()
-            delay(50)
+            awaitComposeValue(render, "Approval did not finish") { Unit.takeIf { state.pendingMutation == null } }
             render()
 
             assertEquals(1, mutations.approvals)
@@ -812,9 +899,24 @@ class AiWorkspaceMutationTest {
             assertTrue(semanticsNodes(scene).any { semanticsText(it) == "Approved plan" })
             assertTrue(semanticsNodes(scene).any { semanticsText(it) == "Applied room music." })
             assertFalse(listState.canScrollForward, "Completion notice must be visible at the conversation bottom")
-        } finally {
-            scene.close()
-            surface.close()
+            scene.constraints = Constraints.fixed(480, 600)
+            render()
+            assertTrue(semanticsNodes(scene).any { semanticsTextDeep(it) == "Continue" && it.boundsInRoot.width > 0 })
+            state.promptDraft = "Next question"
+            render()
+            assertFalse(semanticsNodes(scene).any { semanticsTextDeep(it) == "Continue" })
+            assertTrue(semanticsNodes(scene).any { semanticsTextDeep(it) == "Send" })
+            assertTrue(sent.isEmpty())
+            state.promptDraft = ""
+            render()
+            val resume = semanticsNodes(scene).single {
+                it.config.contains(SemanticsActions.OnClick) && semanticsTextDeep(it) == "Continue"
+            }
+            assertTrue(resume.config[SemanticsActions.OnClick].action!!.invoke())
+            render()
+            assertTrue(sent.single().contains("Set the music, then check it."))
+            assertEquals("Music checked.", state.messages.last().text)
+            assertEquals(1, mutations.approvals)
         }
     }
 

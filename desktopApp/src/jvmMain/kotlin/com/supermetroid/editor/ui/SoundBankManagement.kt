@@ -6,9 +6,12 @@ import com.supermetroid.editor.rom.*
 
 /** Project-owned resource management. Never treats an existing nonzero sound as spare. */
 internal object SoundBankManagement {
+    private const val SINE_PERIOD = 32
+    const val SINE_BYTES = SINE_PERIOD * 4 / 16 * 9
     data class Sample(val srcn: Int, val name: String, val bytes: Int, val users: List<Int>)
     data class Overview(val freeBytes: Int, val largestGap: Int, val samples: List<Sample>, val emptySounds: List<Int>, val instruments: List<NspcRenderer.InstrumentEntry>, val creationProblem: String? = null,
-        val soundNames: Map<Int, String> = emptyMap())
+        val soundNames: Map<Int, String> = emptyMap(), val freeSampleSlots: List<Int> = emptyList(),
+        val preferredGap: Int = largestGap)
 
     fun inspect(parser: RomParser, target: SampleBankPreview.Target): Overview {
         val context = SampleBankPreview.load(parser, target)
@@ -45,7 +48,8 @@ internal object SoundBankManagement {
         val empty = instruments.filter { it.index >= 24 && it.index !in referenced && PianoRollPreviewLogic.instrumentBytes(it).all { b -> b == 0.toByte() } }.map { it.index }
         return Overview(context.layout.totalBytes, context.layout.largestBytes, samples, empty, instruments,
             if (usage.any { !it.complete }) "New sound is unavailable because native resource use could not be fully resolved." else null,
-            instruments.mapNotNull { entry -> project.musicInstrumentNames[MusicTrackEdit.key(target.songSet, entry.index)]?.let { entry.index to it } }.toMap())
+            instruments.mapNotNull { entry -> project.musicInstrumentNames[MusicTrackEdit.key(target.songSet, entry.index)]?.let { entry.index to it } }.toMap(),
+            MusicSampleBanks.availableSlots(parser, project, target.songSet), context.layout.preferredBytes)
     }
     fun duplicate(parser: RomParser, target: SampleBankPreview.Target, source: Int, destination: Int): MusicInstrumentBankEdit {
         val overview = inspect(parser, target)
@@ -68,9 +72,8 @@ internal object SoundBankManagement {
     }
     fun create(parser: RomParser, target: SampleBankPreview.Target): Pair<Int, MusicInstrumentBankEdit> {
         val slot = inspect(parser, target).emptySounds.firstOrNull() ?: error("No empty native sound slots. Copy into an existing slot to replace it.")
-        val sample = SampleAuthoring.encode(SampleAuthoring.generate(SampleAuthoring.Shape.SINE))
-        val preview = SampleAuthoring.preview(SpcData.buildInitialSpcRam(parser), sample)
-        val pitch = NspcRenderer.readInstrumentTable(preview.ram).first { it.index == 24 }.pitchAdj
+        val sample = SampleAuthoring.encode(SampleAuthoring.generate(SampleAuthoring.Shape.SINE, SINE_PERIOD))
+        val pitch = SoundPresets.packPitch(SampleAuthoring.periodTuning(SpcData.buildInitialSpcRam(parser), SINE_PERIOD))
         val preset = SoundPreset(java.util.UUID.randomUUID().toString(), "New sine", 0x8F, 0xE0, 127, pitch,
             java.util.Base64.getEncoder().encodeToString(sample.brr), sample.loopByteOffset)
         return slot to SoundPresets.plan(parser, target.copy(note = target.note.copy(instrument = slot)), preset).bank

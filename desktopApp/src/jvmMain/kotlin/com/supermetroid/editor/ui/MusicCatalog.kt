@@ -4,12 +4,26 @@ import com.supermetroid.editor.data.*
 import com.supermetroid.editor.rom.*
 import java.util.Base64
 
-/** Project identities and frozen palette sources. Native arrangements remain untouched. */
+/** Active and archived music identities, plus frozen palette sources. */
 internal object MusicCatalog {
     fun tracks(project: SmEditProject): List<SpcData.TrackInfo> {
         validate(project)
-        return SpcData.KNOWN_TRACKS + project.musicTracks.values.sortedWith(compareBy<MusicTrackDefinition> { it.songSet }.thenBy { it.playIndex })
+        val disabled = project.archivedMusicTracks.filter { it.definition == null }.map { it.key }.toSet()
+        return SpcData.KNOWN_TRACKS.filterNot { MusicTrackEdit.key(it.songSet, it.playIndex) in disabled } +
+            project.musicTracks.values.sortedWith(compareBy<MusicTrackDefinition> { it.songSet }.thenBy { it.playIndex })
             .map { SpcData.TrackInfo(it.songSet, it.playIndex, it.name, project.musicBanks[MusicInstrumentBanks.key(it.songSet)]?.name ?: "Project") }
+    }
+    fun disabled(project: SmEditProject, set: Int) = project.archivedMusicTracks
+        .filter { it.definition == null && it.songSet == set }.map { it.playIndex }.toSet()
+
+    fun removed(project: SmEditProject, set: Int, play: Int): Boolean {
+        val key = MusicTrackEdit.key(set, play)
+        return key !in project.musicTracks && project.archivedMusicTracks.any { it.key == key }
+    }
+
+    private fun activeNative(project: SmEditProject, set: Int): List<Int> {
+        val reserved = disabled(project, set)
+        return SpcData.KNOWN_TRACKS.filter { it.songSet == set && it.playIndex !in reserved }.map { it.playIndex }
     }
     fun banks(project: SmEditProject) = (SpcData.SONG_SETS + project.musicBanks.values.map { it.songSet }).distinct().sorted()
     fun bankName(project: SmEditProject, set: Int) = project.musicBanks[MusicInstrumentBanks.key(set)]?.name
@@ -52,21 +66,31 @@ internal object MusicCatalog {
         }
     }
     fun validate(project: SmEditProject) {
+        val sets = banks(project).toSet()
+        val originals = mutableSetOf<String>()
+        for (entry in project.archivedMusicTracks) {
+            val native = SpcData.KNOWN_TRACKS.any { it.songSet == entry.songSet && it.playIndex == entry.playIndex }
+            require(entry.songSet in sets && entry.playIndex in 5..127 &&
+                (entry.definition == null) == native &&
+                entry.definition?.let { it.songSet == entry.songSet && it.playIndex == entry.playIndex } != false &&
+                entry.edit?.let { it.songSet == entry.songSet && it.playIndex == entry.playIndex } != false &&
+                (!native || originals.add(entry.key)) && (entry.key in project.musicTracks || entry.key !in project.musicEdits)
+            ) { "Invalid or conflicting archived music track ${entry.key}" }
+        }
         for ((key, bank) in project.musicBanks) {
             require(key == MusicInstrumentBanks.key(bank.songSet) && bank.songSet in 0x4B..0xFC && bank.songSet % 3 == 0 &&
                 bank.sourceSongSet in SpcData.SONG_SETS && bank.name.isNotBlank() && bank.name.length <= 80) { "Invalid project music bank" }
         }
         for ((key, track) in project.musicTracks) {
-            require(key == MusicTrackEdit.key(track.songSet, track.playIndex) && track.songSet in banks(project) &&
+            require(key == MusicTrackEdit.key(track.songSet, track.playIndex) && track.songSet in sets &&
                 track.playIndex in 5..127 && SpcData.KNOWN_TRACKS.none { it.id == (track.songSet shl 8 or track.playIndex) } &&
                 track.name.isNotBlank() && track.name.length <= 80) { "Invalid project track identity" }
         }
     }
-    fun requireSafeCells(parser: RomParser, project: SmEditProject, set: Int, ram: ByteArray) {
+    fun requireSafeCells(project: SmEditProject, set: Int, ram: ByteArray) {
         val created = project.musicTracks.values.filter { it.songSet == set }
         if (created.isEmpty()) return
-        val native = if (project.musicBanks.containsKey(MusicInstrumentBanks.key(set))) emptyList()
-            else SpcData.KNOWN_TRACKS.filter { it.songSet == set }.map { it.playIndex }
+        val native = activeNative(project, set)
         val usage = NativeSoundUsage.inspect(ram, native + listOf(1, 2, 3, 4))
         require(usage.complete) { "Cannot verify native song table ownership" }
         val resources = paletteWrites(project, set).map { (at, bytes) -> at until at + bytes.size } +
@@ -81,15 +105,14 @@ internal object MusicCatalog {
     /** Protect every reachable native byte, plus imported resources, before claiming a table cell. */
     fun freePlayIndex(parser: RomParser, project: SmEditProject, set: Int): Int {
         val ram = MusicBankResolver.sourceRam(parser, project, set)
-        val native = if (project.musicBanks.containsKey(MusicInstrumentBanks.key(set))) emptyList()
-            else SpcData.KNOWN_TRACKS.filter { it.songSet == set }.map { it.playIndex }
+        val native = activeNative(project, set)
         val usage = NativeSoundUsage.inspect(ram, (native + listOf(1, 2, 3, 4)).distinct())
         require(usage.complete) { "Cannot fully inspect native track references in this bank" }
         val ranges = MusicCatalog.paletteWrites(project, set).map { (at, bytes) -> at until at + bytes.size } +
             MusicSequenceBudget.sampleRanges(ram).map { it.start until it.endExclusive } +
             project.musicEdits.values.filter { it.songSet == set }.flatMap { it.nativePayload?.let(MusicEditConversion::toTransferBlocks).orEmpty() }
                 .map { it.destAddr until it.destAddr + it.data.size }
-        val used = tracks(project).filter { it.songSet == set }.map { it.playIndex }.toSet()
+        val used = tracks(project).filter { it.songSet == set }.map { it.playIndex }.toSet() + disabled(project, set)
         return (5..127).firstOrNull { play ->
             val at = 0x581E + play * 2
             play !in used && (at..at + 1).none { it in usage.sequenceBytes || ranges.any { range -> it in range } }

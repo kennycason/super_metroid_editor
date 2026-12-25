@@ -272,6 +272,7 @@ class OpenAiProviderTest {
 
         assertEquals(8, executions)
         assertEquals("resp_summary", reply.responseId)
+        assertTrue(reply.toolBudgetExhausted)
         assertTrue(reply.text.contains("reached the tool budget"))
         assertEquals(10, transport.requests.size)
         val finalPayload = Json.parseToJsonElement(transport.requests.last().body!!).jsonObject

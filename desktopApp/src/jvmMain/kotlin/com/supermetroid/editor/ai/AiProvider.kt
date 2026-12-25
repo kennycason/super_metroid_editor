@@ -13,6 +13,7 @@ data class AiModel(
 data class AiChatReply(
     val responseId: String,
     val text: String,
+    val toolBudgetExhausted: Boolean = false,
 )
 
 data class AiToolCall(
@@ -45,5 +46,6 @@ interface AiProvider {
 class AiProviderException(
     val statusCode: Int,
     message: String,
+    val code: String? = null,
 ) : IllegalStateException(message)
 

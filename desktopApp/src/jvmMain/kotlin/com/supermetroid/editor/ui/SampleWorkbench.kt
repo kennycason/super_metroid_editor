@@ -223,6 +223,7 @@ internal fun SampleWorkbenchContent(
                             useProblem != null -> useProblem
                             bank == null -> "Checking bank space…"
                             encoded == null -> "Encoding sample…"
+                            application?.usesEffectSpace == true -> MusicSamplePlacement.EFFECT_WARNING
                             application != null -> "${application.bytes} B sample · ${application.remainingBytes} B left\nLargest gap · ${application.largestGapBytes} B"
                             onUseSample != null -> "Checking sample placement…"
                             bankFit?.isSuccess == true -> "${encoded.brr.size} B sample fits · ${bank.layout.totalBytes} B available"

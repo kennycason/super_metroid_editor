@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Brush
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Loop
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Redo
@@ -309,6 +310,9 @@ fun PianoRollEditor(
     onSeek: (Int) -> Unit = {},
     isPlaying: Boolean,
     playbackTick: Int = -1,
+    session: Int = 0,
+    loopEnabled: Boolean = true,
+    onLoopChanged: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val textMeasurer = rememberTextMeasurer()
@@ -340,12 +344,14 @@ fun PianoRollEditor(
     }
 
     var viewportWidth by remember { mutableStateOf(0) }
-    var hScrollPx by remember(song) { mutableStateOf(0f) }
+    var hScrollPx by remember(session) { mutableStateOf(0f) }
     val maxHScroll = (worldWidth - viewportWidth).coerceAtLeast(0).toFloat()
 
     // Editing state
     var editVersion by remember { mutableStateOf(0) }
     var activeTool by remember { mutableStateOf(PianoRollTool.Paint) }
+    // Selection changes after each placement. Keep a detached copy for repeated painting.
+    var paintSample by remember(session) { mutableStateOf<Note?>(null) }
     var selectedNote by remember { mutableStateOf<Note?>(null) }
     var selectedNotes by remember { mutableStateOf<List<PianoRollEditLogic.NoteRef>>(emptyList()) }
     var selectedChannel by remember { mutableStateOf(activeChannel) }
@@ -482,6 +488,7 @@ fun PianoRollEditor(
         (totalTicks - duration).coerceAtLeast(0)
 
     fun noteTemplateFor(channelIndex: Int, tick: Int): Note? {
+        paintSample?.let { return it }
         val channelNotes = song.channels[channelIndex].notes
         return channelNotes
             .filter { it.tick <= tick }
@@ -510,6 +517,7 @@ fun PianoRollEditor(
                 state.note.tick = state.currentTick
                 state.note.duration = state.currentDuration
                 state.note.noteValue = state.currentNoteValue
+                if (activeTool == PianoRollTool.Paint) paintSample = state.note.copy()
             }
             pianoRollLog.info { "[SPC-PIANO-EDIT] $action $before -> $after" }
         }
@@ -571,13 +579,14 @@ fun PianoRollEditor(
                 OutlinedButton(shape = SoundControlShape,
                     onClick = onStop,
                     contentPadding = PaddingValues(horizontal = 10.dp),
-                    modifier = Modifier.height(28.dp),
-                    enabled = activeChannel in selectedChannels,
+                    modifier = Modifier.height(28.dp).testTag("piano-roll-stop"),
                 ) {
                     Icon(Icons.Default.Stop, null, Modifier.size(14.dp))
                     Spacer(Modifier.width(2.dp))
                     Text("Stop", fontSize = 10.sp)
                 }
+                SoundToolbarToggle("Loop", loopEnabled, { onLoopChanged(!loopEnabled) },
+                    Modifier.height(28.dp).testTag("piano-roll-loop"), icon = Icons.Default.Loop, minWidth = 64.dp, fontSize = 10.sp)
             }
 
             Row(
@@ -690,6 +699,20 @@ fun PianoRollEditor(
                     label = { Icon(Icons.Default.Clear, "Erase (E)", Modifier.size(14.dp)) },
                     modifier = Modifier.height(28.dp)
                 )
+            }
+
+            // Reserve the space so sampling a note never moves the grid under the pointer.
+            Row(Modifier.width(232.dp).height(28.dp), verticalAlignment = Alignment.CenterVertically) {
+                val sampled = paintSample
+                Text(
+                    if (sampled == null) "Paint · Click a note to sample it"
+                    else "Sound ${sampled.instrument} · ${sampled.duration} ticks · Vel ${sampled.velocity} · Gate ${sampled.quantize}",
+                    fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f).testTag("piano-roll-paint-sample")
+                )
+                if (sampled != null) Icon(Icons.Default.Clear, "Clear sampled note",
+                    Modifier.size(24.dp).testTag("piano-roll-clear-sample").clickable { paintSample = null }.padding(4.dp))
             }
 
             Row(
@@ -886,8 +909,9 @@ fun PianoRollEditor(
         if (isPlaying && playbackTick >= 0) {
             LaunchedEffect(playbackTick) {
                 val cursorX = (playbackTick / ticksPerPixel).toInt()
-                // Auto-scroll if cursor is past ~80% of visible area
-                if (maxHScroll > 0 && viewportWidth > 0 && cursorX > hScrollPx + viewportWidth * 0.8f) {
+                // Follow forward progress and return to the left on a seek or loop.
+                if (maxHScroll > 0 && viewportWidth > 0 &&
+                    (cursorX < hScrollPx || cursorX > hScrollPx + viewportWidth * 0.8f)) {
                     scrollTo(cursorX - viewportWidth * 0.25f)
                 }
             }
@@ -933,6 +957,7 @@ fun PianoRollEditor(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .height(20.dp)
+                                .testTag("piano-roll-ruler")
                                 .onPointerEvent(PointerEventType.Press) { event ->
                                     val ne = event.nativeEvent as? MouseEvent
                                     if (ne == null || ne.button == MouseEvent.BUTTON1) {
@@ -1018,6 +1043,8 @@ fun PianoRollEditor(
                     val visibleChannels = PianoRollChannelSelection.visible(selectedChannels)
                     val redrawVersion = editVersion
 
+                    fun noteWidth(duration: Int) = (duration / ticksPerPixel).coerceAtLeast(3f)
+
                     fun noteAt(position: Offset): Pair<Int, Note>? {
                         val reversedPitch = totalPitches - 1 - (position.y / noteHeight).toInt()
                         val noteValue = NspcSequence.NOTE_MIN + reversedPitch.coerceIn(0, 71)
@@ -1025,7 +1052,7 @@ fun PianoRollEditor(
                         for (ch in visibleChannels.asReversed()) {
                             val note = song.channels[ch].notes.asReversed().firstOrNull {
                                 val startX = it.tick / ticksPerPixel - hScrollPx
-                                val endX = it.endTick / ticksPerPixel - hScrollPx
+                                val endX = startX + noteWidth(it.duration)
                                 val endHitX = if (activeTool == PianoRollTool.Select) {
                                     endX + NOTE_RESIZE_HANDLE_PX
                                 } else {
@@ -1234,6 +1261,7 @@ fun PianoRollEditor(
                                                 deleteSelection("eraser")
                                                 return@onPointerEvent
                                             }
+                                            if (activeTool == PianoRollTool.Paint) paintSample = note.copy()
                                             selectNote(ch, note)
                                             val worldX = offset.x + hScrollPx
                                             dragState = PianoRollDragState(
@@ -1274,16 +1302,10 @@ fun PianoRollEditor(
                                                 rawTick = tick,
                                                 notes = channel.notes,
                                                 gridTicks = NOTE_TICK_STEP,
-                                            ).coerceIn(0, (totalTicks - 24).coerceAtLeast(0))
+                                            ).coerceIn(0, totalTicks)
                                             val template = noteTemplateFor(activeChannel, quantizedTick)
-                                            val newNote = Note(
-                                                tick = quantizedTick,
-                                                duration = template?.duration?.coerceIn(NOTE_TICK_STEP, 0x7F) ?: 24,
-                                                noteValue = noteValue,
-                                                velocity = template?.velocity ?: 15,
-                                                quantize = template?.quantize ?: 7,
-                                                instrument = template?.instrument ?: 0x0B
-                                            )
+                                            val newNote = template?.copy(tick = quantizedTick, noteValue = noteValue)
+                                                ?: Note(quantizedTick, 24, noteValue, instrument = 0x0B)
                                             mutateSong(historyLabel = "Add note") {
                                                 channel.notes.add(newNote)
                                                 selectedNotes = listOf(PianoRollEditLogic.NoteRef(activeChannel, newNote))
@@ -1359,7 +1381,7 @@ fun PianoRollEditor(
                                     val pitchIdx = (drawNoteValue - NspcSequence.NOTE_MIN).coerceIn(0, 71)
                                     val reversedY = (totalPitches - 1 - pitchIdx) * noteHeight
                                     val x = drawTick / ticksPerPixel - hScrollPx
-                                    val w = (drawDuration / ticksPerPixel).coerceAtLeast(3f)
+                                    val w = noteWidth(drawDuration)
                                     if (x + w < 0f || x > size.width) continue
 
                                     val isSelected = selectedNotes.any { it.note === note }
@@ -1476,7 +1498,10 @@ fun PianoRollEditor(
                         deleteSelection("properties")
                     },
                     onBeforeChange = { label -> onRecordUndo(label) },
-                    onChanged = { mutateSong(historyLabel = null) { } },
+                    onChanged = {
+                        if (activeTool == PianoRollTool.Paint) paintSample = noteForProperties.copy()
+                        mutateSong(historyLabel = null) { }
+                    },
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()

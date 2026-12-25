@@ -26,6 +26,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 
 /** Match the editor's main navigation controls, instead of Material's pill-shaped buttons. */
@@ -55,7 +56,7 @@ internal fun SoundToolbarButton(label: String, onClick: () -> Unit, modifier: Mo
 
 @Composable
 internal fun SoundToolbarToggle(label: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier,
-    icon: ImageVector? = null, minWidth: Dp = 80.dp) {
+    icon: ImageVector? = null, minWidth: Dp = 80.dp, fontSize: TextUnit = LocalEditorTheme.current.fontSize.value.body) {
     OutlinedButton(onClick, modifier.height(SoundToolbarHeight).widthIn(min = minWidth).semantics { this.selected = selected },
         shape = SoundControlShape, contentPadding = PaddingValues(horizontal = 10.dp),
         border = BorderStroke(1.dp, if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline),
@@ -63,7 +64,7 @@ internal fun SoundToolbarToggle(label: String, selected: Boolean, onClick: () ->
             containerColor = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
             contentColor = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant)) {
         if (icon != null) { Icon(icon, null, Modifier.size(14.dp)); Spacer(Modifier.width(4.dp)) }
-        Text(label, fontSize = LocalEditorTheme.current.fontSize.value.body, maxLines = 1)
+        Text(label, fontSize = fontSize, maxLines = 1)
     }
 }
 

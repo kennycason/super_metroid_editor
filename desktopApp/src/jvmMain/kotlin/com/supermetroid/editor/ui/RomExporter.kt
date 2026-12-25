@@ -774,6 +774,30 @@ internal class RomExporter(
             )
         }
         val finalRom = writePlan.finalRom()
+        if (project.archivedMusicTracks.isNotEmpty()) {
+            // Check the actual state headers, including newly placed rooms and ASM edits.
+            val built = RomParser(finalRom)
+            val ids = validationRoomIds + newRoomIds.values + project.rooms.values.map { it.roomId }
+                .filter { project.newRoomForPreviewId(it) == null }
+            for (roomId in ids.distinct()) {
+                val inspection = built.inspectRoomStates(roomId)
+                val problem = if (!inspection.isComplete) "Cannot verify room music in ${project.roomKey(roomId)}." else
+                    inspection.states.withIndex().firstNotNullOfOrNull { (index, state) ->
+                        val fields = state.stateDataPcOffset?.let(built::readStateData)
+                            ?: return@firstNotNullOfOrNull "Cannot read room ${project.roomKey(roomId)} state ${index + 1}."
+                        val set = fields.getValue("musicData")
+                        val play = fields.getValue("musicTrack")
+                        if (MusicCatalog.removed(project, set, play))
+                            "Room ${project.roomKey(roomId)} state ${index + 1} uses removed music ${com.supermetroid.editor.data.MusicTrackEdit.key(set, play)}. Choose another track."
+                        else null
+                    }
+                if (problem != null) {
+                    onLog("ERROR: $problem")
+                    onStatus(problem)
+                    return null
+                }
+            }
+        }
         val romSpaceAfter = freeSpaceAllocator.snapshot(allocatorBanks)
         compiledAsmBase?.expectedFinalParitySha256?.let { expected ->
             val actual = asmGeneratedParitySha256(finalRom)

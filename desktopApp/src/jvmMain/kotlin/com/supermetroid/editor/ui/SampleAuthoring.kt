@@ -122,6 +122,21 @@ internal object SampleAuthoring {
         return json.decodeFromString<SampleDraft>(file.readText()).also(::validate)
     }
 
+    /** The table supplies one octave. Keep the unmasked result so out-of-range notes are visible. */
+    fun basePitch(ram: ByteArray, note: Int): Int {
+        require(note in NspcSequence.NOTE_MIN..NspcSequence.NOTE_MAX)
+        val offset = note - NspcSequence.NOTE_MIN
+        val address = 0x1E66 + (offset % 12) * 2
+        val top = (ram[address].toInt() and 255) or ((ram[address + 1].toInt() and 255) shl 8)
+        val pitch = (top * 2) shr (6 - offset / 12)
+        require(pitch > 0) { "Native pitch table is unavailable" }
+        return pitch
+    }
+
+    /** Native 8.8 multiplier for a generated periodic waveform at concert C4. */
+    fun periodTuning(ram: ByteArray, period: Int): Int =
+        (261.625565 * period / RATE * 4096 * 256 / basePitch(ram, NspcSequence.nameToNote("C4"))).roundToInt()
+
     /** Disposable audition RAM. Replacing DIR/BRR here grants no permission to patch a bank. */
     fun preview(ram: ByteArray, sample: Encoded): InstrumentAudition.Preview {
         require(ram.size == 65536 && sample.brr.size <= 0x8000)
@@ -129,10 +144,7 @@ internal object SampleAuthoring {
         sample.brr.copyInto(privateRam, 0x8000)
         val loop = 0x8000 + (sample.loopByteOffset ?: 0)
         byteArrayOf(0, 0x80.toByte(), loop.toByte(), (loop ushr 8).toByte()).copyInto(privateRam, 0x6D00)
-        val c6 = (ram[0x1E66].toInt() and 255) or ((ram[0x1E67].toInt() and 255) shl 8)
-        require(c6 > 0) { "Native pitch table is unavailable" }
-        val c4 = (c6 * 2) shr 3
-        require(c4 > 0) { "Native pitch table cannot support recorded-rate preview" }
+        val c4 = basePitch(ram, NspcSequence.nameToNote("C4"))
         val tuning = (4096.0 * 256 / c4).roundToInt()
         require(tuning in 1..65535) { "Native tuning cannot support recorded-rate preview" }
         val packedTuning = ((tuning and 255) shl 8) or (tuning ushr 8)

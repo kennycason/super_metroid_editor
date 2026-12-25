@@ -10,6 +10,7 @@ internal object MusicCreation {
 
     fun sameMusic(a: SmEditProject, b: SmEditProject) = a.projectId == b.projectId && a.romPath == b.romPath &&
         a.musicBanks == b.musicBanks && a.musicTracks == b.musicTracks && a.musicEdits == b.musicEdits &&
+        a.archivedMusicTracks == b.archivedMusicTracks &&
         a.musicInstrumentBanks == b.musicInstrumentBanks && a.soundEffectEdits == b.soundEffectEdits && a.soundEffectPrograms == b.soundEffectPrograms &&
         a.musicInstrumentNames == b.musicInstrumentNames && a.musicSampleNames == b.musicSampleNames
 
@@ -69,10 +70,7 @@ internal object MusicCreation {
         // A ready form must also fit the current ROM allocator and upload format.
         MusicRomExporter(after, {}).applyMusicEditsToRom(parser.copyRomData())
         val bytes = NspcSequence.encodedSequenceSize(song)
-        return Plan(before, after, track, newBankName != null, bytes,
-            MusicSequenceBudget.largestAvailableRange(resolved.writes.map { (at, value) -> MusicSequenceBudget.SpcRange(at, at + value.size) } +
-                MusicSequenceBudget.buildProtectedSpcOccupancy(com.supermetroid.editor.rom.SpcTransferStream.read(parser, 0xCF8000).blocks,
-                    MusicCatalog.blocks(parser, after, set), resolved.ram, MusicCatalog.tracks(after).filter { it.songSet == set }.map { it.playIndex }.toSet()))?.size ?: 0)
+        return Plan(before, after, track, newBankName != null, bytes, resolved.largestSequenceGap)
     }
 
     fun requireUnusedByRooms(project: SmEditProject, removed: Set<String>) {

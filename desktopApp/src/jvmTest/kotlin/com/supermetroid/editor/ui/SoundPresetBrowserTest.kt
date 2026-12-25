@@ -27,13 +27,14 @@ class SoundPresetBrowserTest {
     private fun tag(scene: ComposeScene, name: String) = nodes(scene).single { it.config.getOrNull(SemanticsProperties.TestTag) == name }
     private fun click(scene: ComposeScene, name: String) { assertTrue(tag(scene, name).config[SemanticsActions.OnClick].action!!.invoke()) }
 
-    @Test fun `preset browser fits editor fonts themes and widths with visible piano and apply action`() = runBlocking {
+    @Test fun `preset browser fits editor fonts themes and widths with visible piano and apply action`() = runBlocking<Unit> {
         val parser = TestRomHelper.requireRomParser()
         val editor = EditorState()
         val target = SampleBankPreview.Target(3, NspcSequence.Note(0, 96, NspcSequence.nameToNote("C4"), instrument = 28),
             "Test bank", "Test sound", MusicBankTransitions.snapshot(editor.project))
         val preset = SoundPresets.capture(parser, MusicBankResolver.sourceRam(parser, editor.project, 3), 24, "Glass pluck")
         val plan = SoundPresets.plan(parser, target, preset)
+        val copy = preset.copy(pitchAdj = preset.pitchAdj + 1)
         assertTrue(plan.changed)
         for (theme in EditorTheme.entries) for (font in FontSize.entries) for (width in listOf(620, 1088)) {
             val audition = SoundPresetAudition(parser, target, 36).also { it.select(preset) }
@@ -51,7 +52,8 @@ class SoundPresetBrowserTest {
                         MaterialTheme(colorScheme = theme.colorScheme, typography = font.materialTypography()) {
                             SoundPresetBrowserContent(listOf(preset), audition, query, { query = it }, name, { name = it },
                                 false, true, if (cannotFit) null else plan, if (cannotFit) "Needs 8000 B · largest bank gap 1800 B" else null, null,
-                                onSave = { saved++ }, onDelete = { deleted++ }, onPlay = { played++ }, onApply = { applied++ }, modifier = Modifier.fillMaxSize())
+                                onSave = { saved++ }, onDelete = { deleted++ }, onPlay = { played++ }, onApply = { applied++ },
+                                modifier = Modifier.fillMaxSize(), compact = copy.takeIf { cannotFit })
                         }
                     }
                 }
@@ -76,7 +78,14 @@ class SoundPresetBrowserTest {
                 cannotFit = true; render()
                 assertTrue(tag(scene, "preset-apply").config.contains(SemanticsProperties.Disabled))
                 assertFalse(tag(scene, "preset-play").config.contains(SemanticsProperties.Disabled), "Memory fit must not block audition")
-                cannotFit = false
+                click(scene, "preset-fit"); render()
+                assertEquals(copy, audition.preset)
+                assertTrue(tag(scene, "preset-delete").config.contains(SemanticsProperties.Disabled))
+                cannotFit = false; render()
+                assertTrue(tag(scene, "preset-apply").config.contains(SemanticsProperties.Disabled), "A compact copy cannot apply the original's plan")
+                click(scene, "preset-fit"); render()
+                assertEquals(preset, audition.preset)
+                assertFalse(tag(scene, "preset-apply").config.contains(SemanticsProperties.Disabled))
                 audition.select(preset.copy(id = "876d0487-2918-4733-9d18-490c4fe85cb8", name = "Different preset")); render()
                 assertTrue(tag(scene, "preset-apply").config.contains(SemanticsProperties.Disabled), "A previous preset's plan cannot be applied to a new selection")
                 audition.select(preset)

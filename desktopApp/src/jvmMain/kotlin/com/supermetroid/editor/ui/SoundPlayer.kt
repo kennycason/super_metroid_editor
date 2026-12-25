@@ -14,10 +14,10 @@ private val soundPlayerLog = KotlinLogging.logger {}
 
 class SoundPlayer(private val createClip: () -> Clip = { AudioSystem.getClip() }) {
     enum class PlaybackStart { STARTED, EMPTY, OUTPUT_UNAVAILABLE }
-    private var clip: Clip? = null
+    @Volatile private var clip: Clip? = null
     private var totalFrames: Long = 0
     private var currentSampleRate: Int = 32000
-    private var looping: Boolean = false
+    @Volatile private var looping: Boolean = false
     var onComplete: (() -> Unit)? = null
 
     fun play(pcmSamples: ShortArray, sampleRate: Int = 32000, loop: Boolean = false, startFrame: Long = 0): PlaybackStart {
@@ -40,7 +40,7 @@ class SoundPlayer(private val createClip: () -> Clip = { AudioSystem.getClip() }
             newClip.addLineListener { event ->
                 if (
                     event.type == LineEvent.Type.STOP &&
-                    !loop &&
+                    !looping &&
                     clip === newClip &&
                     newClip.framePosition >= newClip.frameLength - 1
                 ) {
@@ -74,20 +74,31 @@ class SoundPlayer(private val createClip: () -> Clip = { AudioSystem.getClip() }
 
     fun isActive(): Boolean = clip?.isRunning == true
 
-    fun positionFraction(): Float {
-        val c = clip ?: return 0f
-        if (totalFrames <= 0) return 0f
+    fun setLooping(enabled: Boolean) {
+        val c = clip ?: return
+        if (enabled == looping) return
+        // When leaving a loop, keep the cursor in this pass even on mixers
+        // that report a cumulative frame position.
+        if (!enabled && c.longFramePosition >= totalFrames) c.framePosition = mediaFrame().toInt()
+        looping = enabled
+        c.loop(if (enabled) Clip.LOOP_CONTINUOUSLY else 0)
+    }
+
+    private fun mediaFrame(): Long {
+        val c = clip ?: return 0L
+        if (totalFrames <= 0) return 0L
         // DataLine positions count every rendered frame and therefore continue
         // past the media length during Clip.LOOP_CONTINUOUSLY. Convert that
         // monotonic counter back to the current pass through the waveform.
         val renderedFrames = c.longFramePosition
-        val mediaFrame = if (looping) {
+        return if (looping) {
             Math.floorMod(renderedFrames, totalFrames)
         } else {
             renderedFrames.coerceIn(0L, totalFrames)
         }
-        return mediaFrame.toFloat() / totalFrames
     }
+
+    fun positionFraction(): Float = if (totalFrames > 0) mediaFrame().toFloat() / totalFrames else 0f
 
     fun seekFraction(fraction: Float) {
         val c = clip ?: return
@@ -96,9 +107,8 @@ class SoundPlayer(private val createClip: () -> Clip = { AudioSystem.getClip() }
     }
 
     fun positionMillis(): Long {
-        val c = clip ?: return 0L
         if (currentSampleRate <= 0) return 0L
-        return c.framePosition.toLong() * 1000L / currentSampleRate
+        return mediaFrame() * 1000L / currentSampleRate
     }
 
     fun seekMillis(milliseconds: Long) {

@@ -32,6 +32,26 @@ class SoundPresetsTest {
     private fun capture(f: Fixture, slot: Int = 24) = SoundPresets.capture(f.parser,
         MusicBankResolver.sourceRam(f.parser, f.editor.project, f.sound.currentSongSet), slot, "Saved native sound")
 
+    @Test fun `compact copies retain attack and loop proportions and scale native pitch`() {
+        for (loop in listOf(null, 0, 256)) {
+            val sample = SampleAuthoring.encode(SampleAuthoring.generate(SampleAuthoring.Shape.SINE, 256).copy(loopStart = loop))
+            val preset = generated().copy(brrBase64 = Base64.getEncoder().encodeToString(sample.brr),
+                pitchAdj = SoundPresets.packPitch(1024), loopByteOffset = sample.loopByteOffset)
+            assertNull(CompactSoundPreset.size(preset, preset.byteCount, 180))
+            assertNull(CompactSoundPreset.size(preset, 71, 71))
+            val size = assertNotNull(CompactSoundPreset.size(preset, 288, 180))
+            val compact = CompactSoundPreset.resample(preset, size)
+            assertEquals(144, compact.byteCount)
+            assertEquals(sample.loopByteOffset?.div(4), compact.loopByteOffset)
+            assertEquals(256, compact.instrument(24).nativePitch)
+            val pcm = SpcData.decodeBrr(requireNotNull(SoundPresets.bytes(compact)), 0)
+            assertEquals(256, pcm.size)
+            assertTrue(pcm.max() > 1000 && pcm.min() < -1000)
+            assertEquals(compact, CompactSoundPreset.resample(preset, size))
+            assertContentEquals(sample.brr, SoundPresets.bytes(preset))
+        }
+    }
+
     @Test fun `library is portable persistent and read only on open and isolates corrupt files`() {
         val path = File(directory, "library")
         val library = SoundPresetLibrary(path)

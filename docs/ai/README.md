@@ -26,17 +26,27 @@ permissions. Environment variables avoid storing the key in SMEDIT.
 ## Data, privacy, and cost
 
 OpenAI API usage is billed to the account that owns the configured key. One
-message can require multiple provider requests while the assistant performs
-tool calls; SMEDIT caps each turn at eight tool rounds and stops with a bounded
-summary when that budget is exhausted.
+message can require multiple provider requests. SMEDIT allows eight rounds
+of tool calls per turn, then asks the model to summarize its progress.
+**Continue** starts another billed turn. Approving a plan alone makes no
+provider request.
 
 Depending on the request, SMEDIT may send these inputs to OpenAI.
 
 - Your prompt and the assistant’s conversation state
+- The outcomes of up to three recent plans in this chat. When continuing
+  or recovering missing provider history, SMEDIT can include excerpts of
+  the last two substantive requests and the end of the last reply, up to
+  1,200 characters each. Failed turns can also supply up to three prompts
+  of 2,000 characters each.
 - Previous tool arguments for an explicit room revision, up to 16,384 characters
 - Semantic tool definitions available in the current version
 - Requested tool results, which can include structured room, state, music,
   patch, palette and project validation data
+- Sound preset names, IDs, revisions, playback settings and sizes when the
+  assistant looks through your local library. Recordings and preview audio
+  stay on your computer. The assistant can check signal peaks and whether
+  the rendered audio changed.
 - Bounded excerpts from project notes, documentation or live ASM source,
   including unsaved buffers when the model uses the corresponding tools
 
@@ -90,10 +100,47 @@ Approval-backed mutations include:
   existing DoorDef field changes
 - palette and patch configuration
 - music track clone/rename/replace, note/command edits, and shared instrument
-  bank edits
+  bank edits, including saved sound presets and generated samples
 
 Room IDs and other recognized references in assistant replies become navigation
 links when the matching editor surface is available.
+
+## Edit whole voices
+
+Try “On Crateria Surface — Chill Cassette, lower voices 2 and 3 by 32
+volume units. Keep every note and leave the other voices alone. Stage
+both changes together.”
+
+The assistant can work on up to eight voices of one track in one approval.
+Use the voice numbers shown in the piano roll. You can lower a voice,
+transpose its notes or swap one sound for another in the same bank.
+**Mute** sets volume levels and fade targets to zero and keeps the notes.
+Use **AI → Undo** to restore the original levels and fades. If you ask to
+**clear notes**, SMEDIT removes all notes in those voices and keeps their
+commands. Review the changes for each voice on the card before approving.
+
+## Try a new sound
+
+Try “Check my saved presets for this track. Stage a soft lead on sound 24.
+Keep the notes unchanged. If needed, try a compact copy and tell me how
+much room will remain.” Include the track name or its ID from **Sounds**.
+You can also ask for a new triangle wave, a sine with quiet harmonics, a
+pulse, a saw or noise.
+
+1. Check the affected tracks on the card. All tracks in a bank share its
+   instruments. To isolate a remix, ask for a clone with an independent bank
+   first. A new sound in an empty slot needs a later note assignment.
+2. Compare **Before** and **After** at several pitches. Use the sound menu
+   to switch to the first 15 seconds of the track. Only the pending card
+   can play the proposed edit. Use **Reject** to try another idea.
+3. **Approve** applies one edit. Use **AI → Undo** to reverse it. To reuse
+   a generated sound in other projects, save it from **Edit sound → Presets**.
+
+Each recording needs a free directory entry and a contiguous gap in SPC
+memory. A [compact copy](../rom/sound.md#reusable-sound-presets) can change
+the timbre. You can ask to replace the current project recording to recover
+space if that sound is its only user. The approval card identifies the
+recording that will be removed.
 
 ## Review a room draft
 
@@ -150,6 +197,14 @@ available if you cancel, the request fails, or the assistant asks a question.
 **Reject** discards the draft.
 Previewing, revising and rejecting preserve the project and both undo and redo
 history. Only the final approved version creates an AI undo entry.
+
+For a request with several steps, check the proposed next step after
+approval. With an empty message box, choose **Continue** to pick up the
+same request. You can also type a correction. Continue is available after
+approval, redo or the tool limit. Each new proposal still needs approval.
+If the provider reports that the previous conversation expired or grew
+too long, SMEDIT can retry once using recent local messages. This retry
+is only available before any tool has run in that turn.
 
 The preview images and full layout snapshots stay in memory on your computer.
 Conversation history keeps the approval summaries, including a **Replaced draft**

@@ -23,12 +23,12 @@ internal class DeferredSoundClip(
     val clip: Clip = Proxy.newProxyInstance(Clip::class.java.classLoader, arrayOf(Clip::class.java)) { _, method, args ->
         when (method.name) {
             "open" -> { openError?.let { throw it }; audioBytes = (args?.getOrNull(1) as? ByteArray)?.copyOf(); null }
-            "start", "loop" -> { startError?.let { throw it }; started = true; looping = method.name == "loop"; null }
+            "start", "loop" -> { startError?.let { throw it }; started = true; looping = method.name == "loop" && args!![0] != 0; null }
             "close" -> { closed = true; running = false; null }
             "stop" -> { running = false; null }
             "isRunning", "isActive" -> running
             "isOpen" -> !closed
-            "getFrameLength" -> 32000
+            "getFrameLength" -> requireNotNull(audioBytes).size / 2
             "getFramePosition" -> position
             "getLongFramePosition" -> position.toLong()
             "setFramePosition" -> { position = args!![0] as Int; null }
@@ -40,7 +40,7 @@ internal class DeferredSoundClip(
 
     fun complete() {
         running = false
-        position = 32000
+        position = clip.frameLength
         val event = LineEvent(clip, LineEvent.Type.STOP, position.toLong())
         listeners.forEach { it.update(event) }
     }
@@ -104,20 +104,39 @@ class SoundPlayerTest {
     @Test fun `looped playback position wraps to the left on every pass`() {
         val device = DeferredSoundClip()
         val player = SoundPlayer { device.clip }
-        player.play(shortArrayOf(1, 2, 3), loop = true)
+        player.play(ShortArray(32_000), loop = true)
 
         device.position = 31_999
         assertTrue(player.positionFraction() > 0.99f)
         device.position = 32_000
         assertEquals(0f, player.positionFraction())
+        assertEquals(0L, player.positionMillis())
         device.position = 40_000
         assertEquals(0.25f, player.positionFraction(), 0.0001f)
+        assertEquals(250L, player.positionMillis())
+    }
+
+    @Test fun `disabling loop mid pass keeps the current cursor and completes once`() {
+        val device = DeferredSoundClip()
+        val player = SoundPlayer { device.clip }
+        var completed = 0
+        player.onComplete = { completed++ }
+        player.play(ShortArray(32_000), loop = false, startFrame = 8_000)
+        player.setLooping(true)
+        assertTrue(device.looping)
+        assertEquals(250L, player.positionMillis())
+        device.position = 72_000
+        player.setLooping(false)
+        assertFalse(device.looping)
+        assertEquals(250L, player.positionMillis())
+        device.complete()
+        assertEquals(1, completed)
     }
 
     @Test fun `one shot playback position remains at the right after completion`() {
         val device = DeferredSoundClip()
         val player = SoundPlayer { device.clip }
-        player.play(shortArrayOf(1, 2, 3), loop = false)
+        player.play(ShortArray(32_000), loop = false)
 
         device.position = 40_000
         assertEquals(1f, player.positionFraction())

@@ -246,6 +246,7 @@ data class StoredAiMusicMutationPlan(
     val affectedTrackNames: List<String> = emptyList(),
     val beforeMasterVolumeLevels: List<Int> = emptyList(),
     val afterMasterVolume: Int? = null,
+    val voiceChanges: List<String> = emptyList(),
 )
 
 @Serializable
@@ -292,6 +293,7 @@ data class StoredAiConversationItem(
     val plan: StoredAiMutationPlan? = null,
     val status: String? = null,
     val isError: Boolean = false,
+    val toolBudgetExhausted: Boolean = false,
 )
 
 @Serializable

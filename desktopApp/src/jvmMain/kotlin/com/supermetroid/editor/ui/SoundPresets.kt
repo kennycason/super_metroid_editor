@@ -1,6 +1,7 @@
 package com.supermetroid.editor.ui
 
 import com.supermetroid.editor.data.MusicInstrumentBankEdit
+import com.supermetroid.editor.data.MusicSampleEdit
 import com.supermetroid.editor.rom.NspcRenderer
 import com.supermetroid.editor.rom.NspcSequence
 import com.supermetroid.editor.rom.RomParser
@@ -28,6 +29,7 @@ internal data class SoundPreset(
     val noiseSource: Int? = null,
     val version: Int = 1,
 ) {
+    val byteCount: Int get() = brrBase64?.let { it.length / 4 * 3 - it.takeLast(2).count { c -> c == '=' } } ?: 0
     fun instrument(index: Int, srcn: Int = noiseSource ?: 0) = NspcRenderer.InstrumentEntry(srcn, adsr1, adsr2, gain, pitchAdj,
         index, 0x6C00 + index * 6)
 }
@@ -36,8 +38,35 @@ internal object SoundPresets {
     const val SAMPLE_START = 0x6E00
     const val MAX_BYTES = (65536 - SAMPLE_START) / 9 * 9
     private val json = Json { prettyPrint = true; encodeDefaults = true }
+
+    fun packPitch(nativePitch: Int): Int {
+        require(nativePitch in 1..65535) { "Tuning is outside the native pitch range." }
+        return ((nativePitch and 255) shl 8) or (nativePitch ushr 8)
+    }
     data class Application(val target: SampleBankPreview.Target, val bank: MusicInstrumentBankEdit, val preset: SoundPreset,
-        val addedBytes: Int, val remainingBytes: Int, val reused: Boolean, val changed: Boolean)
+        val addedBytes: Int, val remainingBytes: Int, val reused: Boolean, val changed: Boolean,
+        val largestGapBytes: Int, val usesEffectSpace: Boolean)
+
+    /** Release only an explicitly selected, single-user project recording in a private planning copy. */
+    data class Replacement(val sample: MusicSampleEdit, val destination: SampleBankPreview.Target)
+
+    fun replacement(parser: RomParser, input: SampleBankPreview.Target): Replacement? {
+        val key = MusicInstrumentBanks.key(input.songSet)
+        val index = input.note.instrument
+        val bank = input.project.musicInstrumentBanks[key] ?: return null
+        val entry = bank.instruments[index] ?: return null
+        val sample = bank.samples[entry.srcn] ?: return null
+        val ram = MusicBankResolver.resolve(parser, input.project, input.songSet).ram
+        val users = NspcRenderer.readInstrumentTable(ram).filter { it.srcn == sample.srcn }
+        if (users.singleOrNull()?.index != index) return null
+        val project = MusicBankTransitions.snapshot(input.project)
+        project.musicInstrumentBanks.getValue(key).apply {
+            instruments.remove(index)
+            samples.remove(sample.srcn)
+            if (instruments.isEmpty() && samples.isEmpty()) project.musicInstrumentBanks.remove(key)
+        }
+        return Replacement(sample, input.copy(project = project))
+    }
 
     fun bytes(preset: SoundPreset): ByteArray? {
         require(preset.version == 1) { "Unsupported sound preset version" }
@@ -118,6 +147,19 @@ internal object SoundPresets {
         return InstrumentAudition.build(ram, preset.instrument(index), note.copy(instrument = index), tempo, held)
     }
 
+    /** Same canonical linked-tail representation as capture, including the loop point. */
+    fun recordings(ram: ByteArray) = MusicSampleCatalog.read(ram).filterNot { it.isNoise }.mapNotNull { candidate ->
+        runCatching { candidate.srcn to sample(ram, candidate.srcn) }.getOrNull()
+    }.toMap()
+
+    fun matchingSource(recordings: Map<Int, Pair<ByteArray, Int?>>, preset: SoundPreset, preferred: Int? = null): Int? {
+        val data = bytes(preset) ?: return null
+        fun matches(recording: Pair<ByteArray, Int?>?) =
+            recording != null && recording.second == preset.loopByteOffset && recording.first.contentEquals(data)
+        if (preferred != null && matches(recordings[preferred])) return preferred
+        return recordings.entries.firstOrNull { matches(it.value) }?.key
+    }
+
     fun plan(parser: RomParser, input: SampleBankPreview.Target, preset: SoundPreset): Application {
         val data = bytes(preset)
         val target = input.copy(note = input.note.copy(), project = MusicBankTransitions.snapshot(input.project))
@@ -130,17 +172,17 @@ internal object SoundPresets {
         val bank = MusicInstrumentBanks.copy(project.musicInstrumentBanks[key]) ?: MusicInstrumentBankEdit()
         var added = 0
         var remaining = context.layout.totalBytes
+        var largestGap = context.layout.largestBytes
         var reused = false
+        var usesEffectSpace = false
         val srcn = if (data == null) requireNotNull(preset.noiseSource) else {
-            val match = MusicSampleCatalog.read(ram).sortedBy { if (it.srcn == current.srcn) 0 else 1 }.firstOrNull { candidate ->
-                !candidate.isNoise && runCatching { sample(ram, candidate.srcn) }.getOrNull()?.let {
-                    it.second == preset.loopByteOffset && it.first.contentEquals(data)
-                } == true
-            }
-            if (match != null) { reused = true; match.srcn } else {
+            val match = matchingSource(recordings(ram), preset, current.srcn)
+            if (match != null) { reused = true; match } else {
                 val encoded = SampleAuthoring.Encoded(data, ShortArray(data.size / 9 * 16), preset.loopByteOffset?.let { it / 9 * 16 })
                 val application = MusicSampleBanks.plan(parser, target, encoded, preset.name)
                 bank.samples.putAll(application.bank.samples)
+                usesEffectSpace = application.usesEffectSpace
+                largestGap = application.largestGapBytes
                 added = data.size; remaining = application.remainingBytes
                 application.srcn
             }
@@ -154,7 +196,8 @@ internal object SoundPresets {
         if (bank.instruments.isEmpty() && bank.samples.isEmpty()) staged.musicInstrumentBanks.remove(key) else staged.musicInstrumentBanks[key] = bank
         MusicBankResolver.resolve(parser, staged, target.songSet)
         return Application(target, bank, preset, added, remaining, reused,
-            project.musicInstrumentBanks[key] != bank.takeIf { it.instruments.isNotEmpty() || it.samples.isNotEmpty() })
+            project.musicInstrumentBanks[key] != bank.takeIf { it.instruments.isNotEmpty() || it.samples.isNotEmpty() },
+            largestGap, usesEffectSpace)
     }
 
     private fun requireOriginalEngine(boot: ByteArray, ram: ByteArray) {

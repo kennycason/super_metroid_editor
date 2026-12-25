@@ -22,7 +22,16 @@ class MusicSamplePlacementTest {
         ))
         assertEquals(listOf(MusicSamplePlacement.Range(start + 64, 0x6BF0)), layout.gaps)
         assertEquals(0x6BF0 - start - 64, layout.totalBytes)
-        assertEquals(start + 64, layout.place(recording()).start)
+        val effectStart = SoundEffectPrograms.arenas.last().first
+        assertEquals(MusicSamplePlacement.Range(effectStart - 18, effectStart), layout.place(recording()))
+    }
+
+    @Test fun `recordings prefer the smallest suitable gap and leave room below for sequence growth`() {
+        val large = MusicSamplePlacement.Range(0x5900, 0x6200)
+        val small = MusicSamplePlacement.Range(0x6300, 0x6320)
+        val layout = MusicSamplePlacement.Layout(listOf(large, small))
+        assertEquals(MusicSamplePlacement.Range(0x6320 - 18, 0x6320), layout.place(recording()))
+        assertEquals(MusicSamplePlacement.Range(0x6200 - 36, 0x6200), layout.place(recording(64)))
     }
 
     @Test fun `fragmented total space cannot admit a recording larger than each gap`() {
@@ -91,6 +100,9 @@ class MusicSamplePlacementTest {
         assertContentEquals(original, parser.copyRomData())
         val wreckedShip = SampleBankPreview.load(parser, target(project, 0x30))
         assertEquals(217, wreckedShip.layout.largestBytes)
+        assertEquals(0, wreckedShip.layout.preferredBytes)
+        val lastResort = wreckedShip.layout.place(recording())
+        assertTrue(MusicSamplePlacement.usesEffectSpace(lastResort.start, lastResort.size))
         assertFailsWith<IllegalStateException> { wreckedShip.layout.place(SampleAuthoring.encode(SampleAuthoring.generate(SampleAuthoring.Shape.SINE))) }
     }
 

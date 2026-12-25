@@ -120,6 +120,67 @@ class SoundRoadmapUiTest {
         }
     }
 
+    @Test fun `Crateria Surface plays from waveform and ruler clicks and follows the next pass`() = runBlocking<Unit> {
+        val parser = TestRomHelper.requireRomParser()
+        val editor = EditorState()
+        val clips = mutableListOf<DeferredSoundClip>()
+        val state = SoundEditorState(player = SoundPlayer { DeferredSoundClip().also { clips += it }.clip })
+        state.selectTrack(SpcData.KNOWN_TRACKS.first { it.songSet == 0x0C && it.playIndex == 5 })
+        panel("crateria-playback", FontSize.MEDIUM, EditorTheme.DARK, 1120, {
+            SoundEditorCanvas(parser, editor, state, Modifier.fillMaxSize())
+        }) { scene, render ->
+            fun tap(key: String, x: Float) {
+                val bounds = tag(scene, key).boundsInRoot
+                val point = Offset(bounds.left + x, bounds.center.y)
+                scene.sendPointerEvent(PointerEventType.Press, point, button = PointerButton.Primary)
+                scene.sendPointerEvent(PointerEventType.Release, point, button = PointerButton.Primary)
+            }
+            suspend fun click(key: String) {
+                assertTrue(tag(scene, key).config[SemanticsActions.OnClick].action!!.invoke())
+                render()
+            }
+            withTimeout(30_000) { while (state.currentWaveform == null || state.isLoadingTrack) render() }
+            render()
+            val width = tag(scene, "sound-waveform").boundsInRoot.width
+            tap("sound-waveform", width / 4)
+            render()
+            assertEquals(0.25f, state.playbackPosition, 0.001f)
+            click("sound-play")
+            val waveform = clips.single()
+            assertTrue(waveform.looping)
+            assertEquals(waveform.clip.frameLength / 4, waveform.position)
+            tap("sound-waveform", width / 2)
+            render()
+            assertEquals(waveform.clip.frameLength / 2, waveform.position)
+            assertEquals(1, clips.size)
+
+            click("sound-edit-track")
+            assertTrue(waveform.closed)
+            val timing = MusicExpression.Timing(requireNotNull(state.editingSong))
+            tap("piano-roll-ruler", 384f)
+            render()
+            assertEquals(192, state.pianoRollPlaybackTick)
+            click("piano-roll-play")
+            withTimeout(30_000) { while (!state.isPlaying) render() }
+            val preview = clips.last()
+            assertTrue(preview.looping)
+            assertEquals(timing.millis(192) * 32, preview.position.toLong())
+            if (NativeSpcEmulator.isAvailable()) {
+                assertEquals(timing.millis(Int.MAX_VALUE) * 32, waveform.clip.frameLength.toLong())
+                assertEquals(waveform.clip.frameLength, preview.clip.frameLength)
+            }
+            assertTrue(requireNotNull(preview.audioBytes).any { it != 0.toByte() })
+            preview.position = preview.clip.frameLength + 3200
+            withTimeout(5_000) { while (state.pianoRollPlaybackTick != timing.tick(100)) render() }
+            click("piano-roll-loop")
+            assertFalse(preview.looping)
+            click("piano-roll-stop")
+            assertTrue(preview.closed)
+            assertEquals(0, state.pianoRollPlaybackTick)
+            assertTrue(editor.project.musicEdits.isEmpty())
+        }
+    }
+
     @Test fun `transport toggles retain their behavior and share aligned geometry across tracks samples and effects`() = runBlocking {
         val file = File(directory, "transport.sfc").apply { writeBytes(TestRomHelper.requireRomBytes()) }
         val parser = RomParser(file.readBytes())
@@ -234,6 +295,63 @@ class SoundRoadmapUiTest {
             assertEquals(plan.track.songSet, set); assertEquals(plan.track.playIndex, play)
         }
     }
+    @Test fun `track removal requires replacements and supports bulk plus individual choices at narrow and wide sizes`() = runBlocking<Unit> {
+        val parser = TestRomHelper.requireRomParser()
+        val editor = EditorState().apply {
+            testMode = true
+            installDetachedAiPlanningProject(SmEditProject("test.sfc"))
+        }
+        val track = SpcData.KNOWN_TRACKS.first()
+        val replacement = SpcData.KNOWN_TRACKS[1]
+        val alternate = SpcData.KNOWN_TRACKS[2]
+        editor.project.getOrCreateRoom(0x91F8).stateDataChange =
+            com.supermetroid.editor.data.StateDataChange(musicData = track.songSet, musicTrack = track.playIndex)
+        val checked = MusicTrackRemoval.review(editor, parser, track).checkCapacity()
+        var confirmed: MusicTrackRemoval.Action? = null
+        for (width in listOf(420, 700)) {
+            panel("music-removal", FontSize.LARGER, EditorTheme.DARK, width, {
+                MusicTrackRemovalForm(track, false, checked, null, { confirmed = it }, {})
+            }) { scene, render ->
+                fits(scene, width, "music-removal-confirm", "music-removal-cancel", "music-removal-space", "music-replace-all")
+                assertTrue(tag(scene, "music-removal-confirm").config.contains(SemanticsProperties.Disabled))
+                tag(scene, "music-replace-all").config[SemanticsActions.OnClick].action!!.invoke(); render()
+                assertTrue(nodes(scene).none { it.config.getOrNull(SemanticsProperties.TestTag) == "music-choice-${track.id}" })
+                tag(scene, "music-choice-${replacement.id}").config[SemanticsActions.OnClick].action!!.invoke(); render()
+                assertFalse(tag(scene, "music-removal-confirm").config.contains(SemanticsProperties.Disabled))
+                tag(scene, "music-replace-91F8-state-1").config[SemanticsActions.OnClick].action!!.invoke(); render()
+                tag(scene, "music-choice-${alternate.id}").config[SemanticsActions.OnClick].action!!.invoke(); render()
+                tag(scene, "music-removal-confirm").config[SemanticsActions.OnClick].action!!.invoke()
+                val choices = assertNotNull(confirmed).redirected
+                assertEquals(alternate.id, choices.first().trackId)
+                assertTrue(choices.drop(1).all { it.trackId == replacement.id })
+            }
+        }
+        editor.applyMusicTrackRemoval(assertNotNull(confirmed))
+        val sound = SoundEditorState().apply { selectTrack(replacement) }
+        panel("music-disabled", FontSize.LARGER, EditorTheme.DARK, 270, {
+            SoundListPanel(parser, editor, sound, Modifier.fillMaxSize())
+        }) { scene, _ ->
+            fits(scene, 270, "music-disabled-${track.id}", "music-enable-${track.id}", "music-remove-track")
+            assertFalse(tag(scene, "music-disabled-${track.id}").config.contains(SemanticsActions.OnClick))
+        }
+    }
+
+    @Test fun `script only Tourian track can be disabled after reviewing the risk without a room replacement`() = runBlocking<Unit> {
+        val editor = EditorState().apply { testMode = true; installDetachedAiPlanningProject(SmEditProject("test.sfc")) }
+        val track = SpcData.KNOWN_TRACKS.single { it.songSet == 0x21 }
+        val checked = MusicTrackRemoval.review(editor, TestRomHelper.requireRomParser(), track).checkCapacity()
+        assertTrue(checked.review.uses.isEmpty())
+        panel("music-removal-tourian", FontSize.LARGER, EditorTheme.LIGHT, 420, {
+            MusicTrackRemovalForm(track, false, checked, null, editor::applyMusicTrackRemoval, {})
+        }) { scene, render ->
+            assertTrue(tag(scene, "music-removal-confirm").config.contains(SemanticsProperties.Disabled))
+            tag(scene, "music-removal-tourian").config[SemanticsActions.OnClick].action!!.invoke(); render()
+            assertFalse(tag(scene, "music-removal-confirm").config.contains(SemanticsProperties.Disabled))
+            tag(scene, "music-removal-confirm").config[SemanticsActions.OnClick].action!!.invoke()
+            assertTrue(MusicCatalog.removed(editor.project, track.songSet, track.playIndex))
+        }
+    }
+
     @Test fun `rename track form validates names and submits an identity preserving rename`() = runBlocking {
         for (font in FontSize.entries) for (theme in EditorTheme.entries) for (width in listOf(420, 720)) {
             var name by mutableStateOf("Old name")

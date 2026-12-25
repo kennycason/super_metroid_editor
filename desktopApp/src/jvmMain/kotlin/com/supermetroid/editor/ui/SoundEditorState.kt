@@ -53,6 +53,11 @@ internal object PianoRollPlaybackTiming {
         return ceil(durationSeconds + PREVIEW_PAD_SECONDS).toInt()
             .coerceIn(5, MAX_PREVIEW_SECONDS)
     }
+
+    fun passFrames(timing: MusicExpression.Timing): Int {
+        val millis = timing.millis(Int.MAX_VALUE).coerceAtMost(MAX_PREVIEW_SECONDS * 1000L)
+        return (millis * NativeSpcEmulator.SAMPLE_RATE / 1000L).toInt()
+    }
 }
 
 class SoundEditorState(private val instrumentPlayer: SoundPlayer = SoundPlayer(),
@@ -100,9 +105,24 @@ class SoundEditorState(private val instrumentPlayer: SoundPlayer = SoundPlayer()
         private set
     var sampleRate by mutableStateOf(32000)
     internal val sampleWorkbench = SampleWorkbenchState()
-    var loopEnabled by mutableStateOf(false)
+    private var loopTracks by mutableStateOf(true)
+    private var loopSamples by mutableStateOf(false)
+    var loopEnabled: Boolean
+        get() = !playAllEnabled && if (selectedSample != null) loopSamples else loopTracks
+        set(value) {
+            if (selectedSample != null) loopSamples = value else loopTracks = value
+            if (value && playAllEnabled) playAllEnabled = false
+            else if (isPlaying) player.setLooping(loopEnabled)
+        }
     var autoPlayEnabled by mutableStateOf(false)
-    var playAllEnabled by mutableStateOf(false)
+    private var playAll by mutableStateOf(false)
+    var playAllEnabled: Boolean
+        get() = playAll
+        set(value) {
+            playAll = value
+            if (!value) pendingNextTrack = false
+            if (isPlaying) player.setLooping(loopEnabled)
+        }
     var statusMessage by mutableStateOf("")
         private set
     var isLoadingSamples by mutableStateOf(false)
@@ -156,8 +176,8 @@ class SoundEditorState(private val instrumentPlayer: SoundPlayer = SoundPlayer()
     var pianoRollRedoDepth by mutableStateOf(0)
         private set
     var pianoRollPlaybackTick by mutableStateOf(-1)
-    private var pianoRollPlayStartMs = 0L
-    private var pianoRollTickMs = 0.0
+    internal var pianoRollSession by mutableStateOf(0)
+        private set
     var pianoRollExportBudgetBytes by mutableStateOf(0)
         private set
     var pianoRollRelocationBudgetBytes by mutableStateOf(0)
@@ -172,6 +192,19 @@ class SoundEditorState(private val instrumentPlayer: SoundPlayer = SoundPlayer()
     var instrumentBankTracks by mutableStateOf<List<String>>(emptyList())
         private set
 
+    private var loadedExternalVersion = 0L
+
+    /** A stale local undo snapshot includes the entire bank and could overwrite an AI edit. */
+    internal fun refreshExternalMusic(parser: RomParser, editor: EditorState) {
+        val track = selectedTrack ?: return
+        if (!isPianoRollOpen || loadedExternalVersion == editor.externalMusicVersion(track.songSet)) return
+        val channel = pianoRollChannel
+        stopInstrumentPreview()
+        openPianoRoll(parser, editor)
+        pianoRollChannel = channel
+        statusMessage = "Music refreshed · use AI history to undo assistant edits"
+    }
+
     /** Open the piano roll editor for the current track. */
     fun openPianoRoll(romParser: RomParser, editorState: EditorState? = null) {
         val track = selectedTrack ?: run {
@@ -182,8 +215,8 @@ class SoundEditorState(private val instrumentPlayer: SoundPlayer = SoundPlayer()
         instrumentAuditionOriginal = false
         romParserRef = romParser
         editorStateRef = editorState
+        loadedExternalVersion = editorState?.externalMusicVersion(track.songSet) ?: 0L
         refreshInstrumentBank(romParser, editorState)
-        playAllEnabled = false
         soundEditorLog.info {
             "[SPC-PIANO] Opening piano roll for '${track.name}' " +
                 "songSet=0x${track.songSet.toString(16)} playIndex=${track.playIndex}"
@@ -204,6 +237,7 @@ class SoundEditorState(private val instrumentPlayer: SoundPlayer = SoundPlayer()
         song.title = track.name
         song.isModified = hasPianoRollEdits(song)
         editingSong = song
+        pianoRollSession++
         clearPianoRollHistory()
         pendingTrackImport = null
         pianoRollChannel = 0
@@ -238,7 +272,6 @@ class SoundEditorState(private val instrumentPlayer: SoundPlayer = SoundPlayer()
         soundEditorLog.info { "[SPC-PIANO] Closing piano roll" }
         stopPlayback()
         instrumentAuditionOriginal = false
-        playAllEnabled = false
         isPianoRollOpen = false
         pianoRollPlaybackTick = -1
         pianoRollExportBudgetBytes = 0
@@ -291,6 +324,7 @@ class SoundEditorState(private val instrumentPlayer: SoundPlayer = SoundPlayer()
         originalPianoRollSong = PianoRollPreviewLogic.deepCopySong(song)
         song.title = track.name
         editingSong = song
+        pianoRollSession++
         clearPianoRollHistory()
         pianoRollPlaybackTick = 0
         removePianoRollProjectEdit(editorState)
@@ -782,6 +816,7 @@ class SoundEditorState(private val instrumentPlayer: SoundPlayer = SoundPlayer()
         nextSong.title = track.name
         nextSong.isModified = true
         editingSong = nextSong
+        pianoRollSession++
         if (importedInstruments.isNotEmpty()) {
             pianoRollInstruments = importedInstruments.map { it.copy() }
         }
@@ -977,29 +1012,13 @@ class SoundEditorState(private val instrumentPlayer: SoundPlayer = SoundPlayer()
             .replace(Regex("\\s+"), "_")
             .ifBlank { "track" }
 
-    /** Start piano roll playback with tick tracking. */
+    /** Read the cursor after rendering so a seek during preparation is honored. */
     fun startPianoRollPlayback(wav: ShortArray, approximate: Boolean = false) {
         stopInstrumentPreview()
         val song = editingSong ?: return
-        val preview = normalizePreviewPcm(wav, extraGain = EDIT_TRACK_PREVIEW_GAIN)
-        pianoRollTickMs = PianoRollPlaybackTiming.tickMillis(song.tempo)
-        pianoRollPlayStartMs = System.currentTimeMillis()
-        pianoRollPlaybackTick = 0
-        val peak = if (wav.isNotEmpty()) wav.maxOf { kotlin.math.abs(it.toInt()) } else 0
-        val previewPeak = if (preview.isNotEmpty()) preview.maxOf { kotlin.math.abs(it.toInt()) } else 0
-        soundEditorLog.info {
-            "[SPC-PIANO] Starting playback: ${preview.size} samples (${preview.size / 32000}s), " +
-                "tempo=${song.tempo}, ticks=${song.totalTicks}, tickMs=${"%.1f".format(pianoRollTickMs)}, " +
-                "peak=$peak, previewPeak=$previewPeak"
+        if (playPianoRollRender(song, wav, tempoTiming(song).millis(pianoRollPlaybackTick))) {
+            statusMessage = if (approximate) "Approximate preview · native playback unavailable" else "Playing edit preview..."
         }
-        player.onComplete = {
-            isPlaying = false
-            playbackPosition = 0f
-            pianoRollPlaybackTick = -1
-        }
-        player.play(preview, NativeSpcEmulator.SAMPLE_RATE)
-        isPlaying = true
-        statusMessage = if (approximate) "Approximate preview · native playback unavailable" else "Playing edit preview..."
     }
 
     internal fun pianoRollPlaybackPositionMillis(): Long = player.positionMillis()
@@ -1012,26 +1031,7 @@ class SoundEditorState(private val instrumentPlayer: SoundPlayer = SoundPlayer()
     ): Boolean {
         val song = editingSong ?: return false
         if (!isPlaying || wav.isEmpty()) return false
-        val preview = normalizePreviewPcm(wav, extraGain = EDIT_TRACK_PREVIEW_GAIN)
-        if (preview.isEmpty()) return false
-        val startFrame = (resumePositionMillis.coerceAtLeast(0) * NativeSpcEmulator.SAMPLE_RATE / 1000L)
-            .coerceAtMost(preview.lastIndex.toLong())
-        val actualMillis = startFrame * 1000L / NativeSpcEmulator.SAMPLE_RATE
-        pianoRollTickMs = PianoRollPlaybackTiming.tickMillis(song.tempo)
-        pianoRollPlayStartMs = System.currentTimeMillis() - actualMillis
-        pianoRollPlaybackTick = tempoTiming(song).tick(actualMillis)
-        player.onComplete = {
-            isPlaying = false
-            playbackPosition = 0f
-            pianoRollPlaybackTick = -1
-        }
-        val started = player.play(
-            preview,
-            NativeSpcEmulator.SAMPLE_RATE,
-            startFrame = startFrame,
-        ) == SoundPlayer.PlaybackStart.STARTED
-        isPlaying = started
-        playbackPosition = player.positionFraction()
+        val started = playPianoRollRender(song, wav, resumePositionMillis)
         if (started) {
             statusMessage = if (approximate) {
                 "Live approximate preview updated"
@@ -1040,6 +1040,23 @@ class SoundEditorState(private val instrumentPlayer: SoundPlayer = SoundPlayer()
             }
         }
         return started
+    }
+
+    private fun playPianoRollRender(song: NspcSequence.Song, wav: ShortArray, positionMillis: Long): Boolean {
+        val timing = tempoTiming(song)
+        val rate = NativeSpcEmulator.SAMPLE_RATE
+        // The render includes whole-second padding. Use one musical pass for the transport.
+        val frames = PianoRollPlaybackTiming.passFrames(timing)
+        val pass = if (frames in 1 until wav.size) wav.copyOf(frames) else wav
+        val preview = normalizePreviewPcm(pass, extraGain = EDIT_TRACK_PREVIEW_GAIN)
+        val requested = positionMillis.coerceAtLeast(0) * rate / 1000L
+        if (!isPlaying && requested >= preview.size && preview.isNotEmpty()) {
+            statusMessage = "Cursor is beyond the rendered preview. Choose an earlier starting point."
+            return false
+        }
+        val startFrame = if (requested < preview.size) requested else 0L
+        pianoRollPlaybackTick = timing.tick(startFrame * 1000L / rate)
+        return startPreview(preview, rate, loopEnabled, startFrame) { pianoRollPlaybackTick = -1 }
     }
 
     private var tempoTimingKey = emptyList<Int>()
@@ -1056,13 +1073,6 @@ class SoundEditorState(private val instrumentPlayer: SoundPlayer = SoundPlayer()
     fun updatePianoRollTick() {
         if (!isPlaying || pianoRollPlaybackTick < 0) return
         val song = editingSong ?: return
-        if (!player.isActive()) {
-            isPlaying = false
-            return
-        }
-        if (pianoRollTickMs <= 0.0) {
-            pianoRollTickMs = PianoRollPlaybackTiming.tickMillis(song.tempo)
-        }
         pianoRollPlaybackTick = tempoTiming(song).tick(player.positionMillis())
     }
 
@@ -1071,15 +1081,10 @@ class SoundEditorState(private val instrumentPlayer: SoundPlayer = SoundPlayer()
             pianoRollPlaybackTick = tick.coerceAtLeast(0)
             return
         }
-        if (pianoRollTickMs <= 0.0) {
-            pianoRollTickMs = PianoRollPlaybackTiming.tickMillis(song.tempo)
-        }
-        val clampedTick = tick.coerceIn(0, song.totalTicks.coerceAtLeast(0))
-        val seekMs = tempoTiming(song).millis(clampedTick)
+        val clampedTick = tick.coerceIn(0, (song.totalTicks - 1).coerceAtLeast(0))
         pianoRollPlaybackTick = clampedTick
-        pianoRollPlayStartMs = System.currentTimeMillis() - seekMs
-        if (player.isActive()) {
-            player.seekMillis(seekMs)
+        if (isPlaying) {
+            player.seekMillis(tempoTiming(song).millis(clampedTick))
             playbackPosition = player.positionFraction()
         }
     }
@@ -1377,9 +1382,7 @@ class SoundEditorState(private val instrumentPlayer: SoundPlayer = SoundPlayer()
         require(isPianoRollOpen && track.songSet == target.songSet && (target.trackId == null || track.id == target.trackId)) {
             "The selected track changed. Reopen the sound library or sample workbench."
         }
-        require(editor.project.projectId == target.project.projectId && editor.project.romPath == target.project.romPath &&
-            editor.project.musicEdits == target.project.musicEdits && editor.project.musicInstrumentBanks == target.project.musicInstrumentBanks &&
-            editor.project.soundEffectEdits == target.project.soundEffectEdits && editor.project.soundEffectPrograms == target.project.soundEffectPrograms) {
+        require(MusicCreation.sameMusic(editor.project, target.project)) {
             "The sound bank changed. Reopen the sound library or sample workbench."
         }
         if (!changed) return false
@@ -1616,7 +1619,7 @@ class SoundEditorState(private val instrumentPlayer: SoundPlayer = SoundPlayer()
                 } else if (!hasRenderableEdits) {
                     soundEditorLog.info { "[SPC-PIANO] Rendering ORIGINAL track (unmodified) via native SPC emulator" }
                     NativeSpcEmulator().use { emu ->
-                        emu.loadFromRam(baseRam, songBlocks, track.playIndex, mutedVoicesMask = mutedVoicesMask)
+                        emu.loadFromRam(baseRam, songBlocks, track.playIndex, playbackWarmupSeconds = 0, mutedVoicesMask = mutedVoicesMask)
                         val mono = emu.renderMono(previewSeconds)
                         val peak = if (mono.isNotEmpty()) mono.maxOf { kotlin.math.abs(it.toInt()) } else 0
                         soundEditorLog.info { "[SPC-PIANO] Native render OK: ${mono.size} samples (${mono.size / 32000}s), peak=$peak" }
@@ -1675,6 +1678,7 @@ class SoundEditorState(private val instrumentPlayer: SoundPlayer = SoundPlayer()
                             baseRam,
                             songBlocks + patchBlocks,
                             track.playIndex,
+                            playbackWarmupSeconds = 0,
                             mutedVoicesMask = mutedVoicesMask,
                         )
                         val mono = emu.renderMono(previewSeconds)
@@ -1960,6 +1964,22 @@ class SoundEditorState(private val instrumentPlayer: SoundPlayer = SoundPlayer()
         val loopStart: Int
     )
 
+    internal fun changeTrackAfterRemoval(next: SpcData.TrackInfo?) {
+        closePianoRoll()
+        if (next != null) {
+            selectTrack(next)
+        } else {
+            selectedTrack = null
+            selectedTrackId = -1
+            currentSongSet = -1
+            currentWaveform = null
+            editingSong = null
+            trackSamples = emptyList()
+            trackUniqueSamples = emptyList()
+            statusMessage = "Create a track or re-enable an original to hear music."
+        }
+    }
+
     fun selectTrack(track: SpcData.TrackInfo) {
         soundSection = 0
         effects.stop()
@@ -2016,7 +2036,7 @@ class SoundEditorState(private val instrumentPlayer: SoundPlayer = SoundPlayer()
     suspend fun selectSample(sample: DecodedSample) {
         soundSection = 1
         effects.stop()
-        stopInstrumentPreview()
+        if (isPianoRollOpen) closePianoRoll() else stopPlayback()
         val extended = withContext(Dispatchers.Default) {
             extendWithLoop(sample.pcmData, sample.loopStart, sampleRate, 4.0)
         }
@@ -2157,6 +2177,7 @@ class SoundEditorState(private val instrumentPlayer: SoundPlayer = SoundPlayer()
 
             val bankProject = editorStateRef?.project
             val sharedEdited = bankProject != null && (savedEdit != null || bankProject.musicTracks.containsKey(com.supermetroid.editor.data.MusicTrackEdit.key(track.songSet, track.playIndex)) ||
+                MusicCatalog.disabled(bankProject, track.songSet).isNotEmpty() ||
                 bankProject.musicInstrumentBanks[MusicInstrumentBanks.key(track.songSet)]?.let { it.instruments.isNotEmpty() || it.samples.isNotEmpty() } == true ||
                 bankProject.musicEdits.values.any { it.songSet == track.songSet && it.nativePayload != null })
             if (sharedEdited) {
@@ -2252,10 +2273,26 @@ class SoundEditorState(private val instrumentPlayer: SoundPlayer = SoundPlayer()
         val editedLabel = if (editorStateRef?.hasMusicEdit(track.songSet, track.playIndex) == true) " [edited]" else ""
         statusMessage = "${track.name}$editedLabel: ${trimmed.size * 1000L / rate}ms"
 
-        if ((autoPlayEnabled || playAllEnabled) && trimmed.isNotEmpty()) {
+        if (!isPianoRollOpen && (autoPlayEnabled || playAllEnabled) && trimmed.isNotEmpty()) {
             autoPlayEnabled = false
             playTrackPreview()
         }
+    }
+
+    private fun nativeTrackWaveform(
+        ram: ByteArray, track: SpcData.TrackInfo, song: NspcSequence.Song, rate: Int,
+    ): ShortArray {
+        val nativeRate = NativeSpcEmulator.SAMPLE_RATE
+        val mono = NativeSpcEmulator().use { emulator ->
+            emulator.loadFromRam(ram, emptyList(), track.playIndex, playbackWarmupSeconds = 0)
+            // Voice clips and unparsed sequences lack a reliable note-based endpoint.
+            if (track.songSet in VOICE_CLIP_SONG_SETS || song.totalTicks == 0) {
+                trimNativeTrackPreview(emulator.renderMono(120), nativeRate)
+            } else {
+                emulator.renderMonoFrames(PianoRollPlaybackTiming.passFrames(MusicExpression.Timing(song)))
+            }
+        }
+        return resampleLinear(mono, nativeRate, rate)
     }
 
     private fun tryNativeSpcRender(
@@ -2266,14 +2303,9 @@ class SoundEditorState(private val instrumentPlayer: SoundPlayer = SoundPlayer()
     ): ShortArray? {
         if (!NativeSpcEmulator.isAvailable()) return null
         return try {
-            val blocks = SpcData.findSongSetTransferData(romParser, track.songSet)
-            NativeSpcEmulator().use { emu ->
-                emu.loadFromRam(baseRam, blocks, track.playIndex)
-                val nativeSr = NativeSpcEmulator.SAMPLE_RATE
-                val mono = trimNativeTrackPreview(emu.renderMono(120), nativeSr)
-                if (sampleRate != nativeSr && mono.isNotEmpty()) resampleLinear(mono, nativeSr, sampleRate)
-                else mono
-            }
+            val ram = baseRam.copyOf()
+            SpcData.applyTransferBlocks(ram, SpcData.findSongSetTransferData(romParser, track.songSet))
+            nativeTrackWaveform(ram, track, NspcSequence.parse(ram, track.playIndex), sampleRate)
         } catch (e: Exception) {
             soundEditorLog.warn(e) { "[SPC-JNA] Native render failed for ${track.name}: ${e.message}" }
             null
@@ -2287,16 +2319,6 @@ class SoundEditorState(private val instrumentPlayer: SoundPlayer = SoundPlayer()
             soundEditorLog.warn(error) { "[SPC] Bank allocation failed; using its samples for approximate preview" }
             null
         }
-        if (bank != null && NativeSpcEmulator.isAvailable()) {
-            try {
-                NativeSpcEmulator().use { emulator ->
-                    emulator.loadFromRam(bank.ram, emptyList(), track.playIndex, playbackWarmupSeconds = 0)
-                    return resampleLinear(trimNativeTrackPreview(emulator.renderMono(120), NativeSpcEmulator.SAMPLE_RATE), NativeSpcEmulator.SAMPLE_RATE, rate)
-                }
-            } catch (error: Exception) {
-                soundEditorLog.warn(error) { "[SPC] Shared bank native preview failed" }
-            }
-        }
         // Invalid or overlapping source data must not substitute a different bank or stock song.
         val ram = bank?.ram ?: MusicBankResolver.sourceRam(parser, project, track.songSet)
         val baseline = MusicCatalog.baseline(project, track.songSet, track.playIndex)
@@ -2306,6 +2328,13 @@ class SoundEditorState(private val instrumentPlayer: SoundPlayer = SoundPlayer()
                 fallbackLooping = baseline?.looping ?: NspcSequence.parse(ram, track.playIndex).looping,
             )
         } ?: baseline ?: NspcSequence.parse(ram, track.playIndex)
+        if (bank != null && NativeSpcEmulator.isAvailable()) {
+            try {
+                return nativeTrackWaveform(ram, track, song, rate)
+            } catch (error: Exception) {
+                soundEditorLog.warn(error) { "[SPC] Shared bank native preview failed" }
+            }
+        }
         val events = song.channels.flatMapIndexed { ch, channel -> channel.notes.map { PianoRollPreviewLogic.noteEvent(ch, it) } }
         return NspcRenderer.renderToWav(events, ram, tempo = song.tempo, sampleRate = rate, maxSeconds = 120.0)
     }
@@ -2357,27 +2386,48 @@ class SoundEditorState(private val instrumentPlayer: SoundPlayer = SoundPlayer()
     }
 
 
-    fun playSample(sample: DecodedSample, loop: Boolean = false) {
+    private fun startPreview(
+        pcm: ShortArray,
+        rate: Int,
+        loop: Boolean,
+        startFrame: Long,
+        onEnd: () -> Unit = {},
+    ): Boolean {
+        player.onComplete = {
+            isPlaying = false
+            playbackPosition = 0f
+            onEnd()
+        }
+        // An accepted Java Sound clip can take a moment to start reporting isRunning.
+        // Only completion, explicit Stop or a failed start should clear this flag.
+        isPlaying = true
+        val result = player.play(pcm, rate, loop, startFrame)
+        if (result != SoundPlayer.PlaybackStart.STARTED) {
+            isPlaying = false
+            statusMessage = if (result == SoundPlayer.PlaybackStart.EMPTY) "Empty preview" else "Audio output unavailable"
+            return false
+        }
+        if (isPlaying) playbackPosition = player.positionFraction()
+        return true
+    }
+
+    fun playSample(sample: DecodedSample, loop: Boolean = false, startFraction: Float = 0f) {
         stopInstrumentPreview()
         if (sample.pcmData.isEmpty()) { statusMessage = "Empty sample"; return }
         val extended = extendWithLoop(sample.pcmData, sample.loopStart, sampleRate, 4.0)
         val pcm = normalizePreviewPcm(extended)
         statusMessage = "Playing sample #${sample.dirEntry.index}..."
-        player.onComplete = { isPlaying = false; playbackPosition = 0f }
-        player.play(pcm, sampleRate, loop)
-        isPlaying = true
+        startPreview(pcm, sampleRate, loop, (startFraction * pcm.size).toLong())
     }
 
     fun playWaveform(pcm: ShortArray) {
         stopInstrumentPreview()
         if (pcm.isEmpty()) { statusMessage = "Empty waveform"; return }
-        player.onComplete = { isPlaying = false; playbackPosition = 0f }
-        player.play(pcm, sampleRate)
-        isPlaying = true
         statusMessage = "Playing..."
+        startPreview(pcm, sampleRate, loop = false, startFrame = 0)
     }
 
-    fun playTrackPreview(startFraction: Float = 0f) {
+    fun playTrackPreview(startFraction: Float = playbackPosition) {
         stopInstrumentPreview()
         val waveform = currentWaveform
         if (waveform == null || waveform.isEmpty()) {
@@ -2386,20 +2436,17 @@ class SoundEditorState(private val instrumentPlayer: SoundPlayer = SoundPlayer()
         }
         val preview = normalizePreviewPcm(waveform)
         val startFrame = (startFraction * preview.size).toLong().coerceIn(0, preview.size.toLong() - 1)
-        val loopStr = if (loopEnabled) " (loop)" else ""
-        statusMessage = "Playing ${selectedTrack?.name ?: "preview"}$loopStr..."
-        player.onComplete = {
-            isPlaying = false
-            playbackPosition = 0f
+        statusMessage = "Playing ${selectedTrack?.name ?: "preview"}..."
+        startPreview(preview, sampleRate, loopEnabled, startFrame) {
             if (playAllEnabled) advanceToNextTrack()
         }
-        player.play(preview, sampleRate, loop = loopEnabled, startFrame = startFrame)
-        isPlaying = true
     }
 
     fun stopPlayback() {
         stopInstrumentPreview()
         stopTrackPlayback()
+        autoPlayEnabled = false
+        playAllEnabled = false
     }
 
     private fun stopTrackPlayback() {
@@ -2410,20 +2457,12 @@ class SoundEditorState(private val instrumentPlayer: SoundPlayer = SoundPlayer()
     }
 
     fun seekTo(fraction: Float) {
-        if (player.isActive()) {
-            player.seekFraction(fraction)
-        } else {
-            playbackPosition = fraction
-        }
+        playbackPosition = fraction.coerceIn(0f, 1f)
+        if (isPlaying) player.seekFraction(playbackPosition)
     }
 
     fun updatePlaybackPosition() {
-        if (player.isActive()) {
-            playbackPosition = player.positionFraction()
-            isPlaying = true
-        } else if (isPlaying) {
-            isPlaying = false
-        }
+        if (isPlaying) playbackPosition = player.positionFraction()
     }
 
     var pendingNextTrack by mutableStateOf(false)

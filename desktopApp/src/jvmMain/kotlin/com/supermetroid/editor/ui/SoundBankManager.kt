@@ -67,8 +67,8 @@ internal fun SoundBankManagerContent(bankName: String, initialSource: Int, overv
                 overview?.let { info ->
                     SynthModule(Modifier.fillMaxWidth()) {
                         Text("${info.freeBytes} B free · largest gap ${info.largestGap} B", fontSize = fs.body)
-                        Text("${info.samples.sumOf { it.bytes }} B in project samples · ${info.emptySounds.size} empty sound slots", fontSize = fs.detail)
-                        Text(info.creationProblem ?: "Native banks have 42 sound slots. Existing nonzero sounds stay assigned until explicitly replaced.", fontSize = fs.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("${info.samples.sumOf { it.bytes }} B in samples · ${info.freeSampleSlots.size} free sample slots · ${info.emptySounds.size}/42 empty sounds", fontSize = fs.detail)
+                        Text(info.creationProblem ?: "Recordings need one gap. Try a compact copy in Presets for large sounds.", fontSize = fs.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     SynthModule(Modifier.fillMaxWidth()) {
                         Text("Create / copy a sound", fontSize = fs.body)
@@ -110,7 +110,12 @@ internal fun SoundBankManagerContent(bankName: String, initialSource: Int, overv
                             Button({ destination?.let { onCopy(source, it) } },
                                 enabled = !busy && destination != null && source != destination, shape = SoundControlShape, modifier = Modifier.testTag("bank-copy-sound")) { Text("Copy into slot", fontSize = fs.body) }
                         }
-                        Text("New sound creates a sine in an empty slot. Copy from → destination copies sound settings; the source stays unchanged.", fontSize = fs.detail,
+                        val sineBytes = SoundBankManagement.SINE_BYTES
+                        Text(when {
+                            info.largestGap < sineBytes || info.freeSampleSlots.isEmpty() -> "New sine needs $sineBytes B and a slot unless reused. Copy shares a sample."
+                            info.preferredGap < sineBytes -> "A new sine may use space needed for custom sound effects."
+                            else -> "New sine · $sineBytes B. Copy replaces only the destination sound."
+                        }, fontSize = fs.detail,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     val scroll = rememberScrollState()

@@ -45,6 +45,7 @@ import com.supermetroid.editor.ui.RoomBuildResource
 import com.supermetroid.editor.ui.explainResource
 import com.supermetroid.editor.ui.replayPlmChanges
 import com.supermetroid.editor.ui.MusicAiSupport
+import com.supermetroid.editor.ui.PianoRollVoiceVolume
 import com.supermetroid.editor.ui.MusicCatalog
 import com.supermetroid.editor.ui.MusicExpression
 import com.supermetroid.editor.ui.InstrumentDescriptions
@@ -65,6 +66,7 @@ internal class DesktopSmeditWorkspaceAccess(
     private val roomInfos: () -> List<RoomInfo>,
     private val selectedRoom: () -> RoomInfo?,
     private val credentialStore: AiCredentialStore = AiCredentialStore(),
+    internal val presetLibrary: com.supermetroid.editor.ui.SoundPresetLibrary = com.supermetroid.editor.ui.SoundPresetLibrary(),
 ) : SmeditWorkspaceAccess {
     override fun mutationRevision(): String? {
         val sources = asmWorkspaceState.sourceTexts().takeIf { it.isNotEmpty() } ?: return null
@@ -446,7 +448,7 @@ internal class DesktopSmeditWorkspaceAccess(
         val selectedChannels = channel?.let(::listOf) ?: song.channels.indices.toList()
         data class NoteRef(val channel: Int, val detail: SmeditMusicNoteDetails)
         data class CommandRef(val channel: Int, val detail: SmeditMusicCommandDetails)
-        val matchingNotes = selectedChannels.flatMap { channelIndex ->
+        val matchingNotes = if (noteLimit == 0) emptyList() else selectedChannels.flatMap { channelIndex ->
             song.channels[channelIndex].notes.mapIndexedNotNull { index, note ->
                 if (note.tick !in startTick until endTickExclusive) return@mapIndexedNotNull null
                 val instrumentName = project.musicInstrumentNames[
@@ -468,7 +470,7 @@ internal class DesktopSmeditWorkspaceAccess(
                 )
             }
         }.sortedWith(compareBy<NoteRef> { it.detail.tick }.thenBy { it.channel }.thenBy { it.detail.index })
-        val matchingCommands = selectedChannels.flatMap { channelIndex ->
+        val matchingCommands = if (commandLimit == 0) emptyList() else selectedChannels.flatMap { channelIndex ->
             song.channels[channelIndex].commands.mapIndexedNotNull { index, command ->
                 if (command.tick !in startTick until endTickExclusive) return@mapIndexedNotNull null
                 CommandRef(
@@ -499,10 +501,16 @@ internal class DesktopSmeditWorkspaceAccess(
                 instruments = source.notes.map { it.instrument }.distinct().sorted(),
                 returnedNoteCount = notes.size,
                 returnedCommandCount = commands.size,
-                notesTruncated = notes.size < matchingNoteCounts.getOrDefault(channelIndex, 0),
-                commandsTruncated = commands.size < matchingCommandCounts.getOrDefault(channelIndex, 0),
+                notesTruncated = if (noteLimit == 0) source.notes.any { it.tick in startTick until endTickExclusive }
+                    else notes.size < matchingNoteCounts.getOrDefault(channelIndex, 0),
+                commandsTruncated = if (commandLimit == 0) source.commands.any { it.tick in startTick until endTickExclusive }
+                    else commands.size < matchingCommandCounts.getOrDefault(channelIndex, 0),
                 notes = notes,
                 commands = commands,
+                volumeRange = PianoRollVoiceVolume.state(source).readout,
+                instrumentNoteCounts = source.notes.groupingBy { it.instrument }.eachCount(),
+                lowestNote = source.notes.minByOrNull { it.noteValue }?.name,
+                highestNote = source.notes.maxByOrNull { it.noteValue }?.name,
             )
         }
         return SmeditMusicTrackDetails(
@@ -524,7 +532,22 @@ internal class DesktopSmeditWorkspaceAccess(
             channels = channels,
             startingMasterVolumeLevels = MusicExpression.startingMasterVolumeLevels(song),
             hasMasterVolumeAutomation = MusicExpression.hasMasterVolumeAutomation(song),
+            revision = resolved.revision(project),
         )
+    }
+
+    private fun inspectBank(identifier: String): AiSoundBank? {
+        val rom = parser() ?: return null
+        val project = editorState.project
+        return MusicAiSupport.track(rom, project, identifier)?.let { AiSoundBank(rom, project, it) }
+    }
+
+    override fun musicBank(track: String) = inspectBank(track)?.details
+
+    override fun soundPresets(track: String?, query: String, offset: Int, limit: Int, replaceSample: Int?): SmeditSoundPresets? {
+        val bank = track?.let { inspectBank(it) ?: return null }
+        val destination = if (replaceSample == null) bank else requireNotNull(bank).replacing(replaceSample)
+        return presetLibrary.describe(destination, query, offset, limit, replaceSample)
     }
 
     override fun musicInstruments(

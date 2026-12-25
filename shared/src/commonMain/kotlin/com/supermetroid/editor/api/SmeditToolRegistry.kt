@@ -381,6 +381,11 @@ data class SmeditMusicChannelDetails(
     val commandsTruncated: Boolean,
     val notes: List<SmeditMusicNoteDetails> = emptyList(),
     val commands: List<SmeditMusicCommandDetails> = emptyList(),
+    val voice: Int = channel + 1,
+    val volumeRange: String? = null,
+    val instrumentNoteCounts: Map<Int, Int> = emptyMap(),
+    val lowestNote: String? = null,
+    val highestNote: String? = null,
 )
 
 @Serializable
@@ -404,6 +409,7 @@ data class SmeditMusicTrackDetails(
     /** Distinct explicit native master-volume values at tick zero, independent of the returned channel window. */
     val startingMasterVolumeLevels: List<Int> = emptyList(),
     val hasMasterVolumeAutomation: Boolean = false,
+    val revision: String? = null,
 )
 
 @Serializable
@@ -1111,6 +1117,8 @@ interface SmeditWorkspaceAccess {
         commandLimit: Int,
     ): SmeditMusicTrackDetails? = null
     fun musicInstruments(identifier: String, instrumentIndices: Set<Int>): SmeditMusicInstrumentBankDetails? = null
+    fun musicBank(track: String): SmeditMusicBank? = null
+    fun soundPresets(track: String?, query: String, offset: Int, limit: Int, replaceSample: Int?): SmeditSoundPresets? = null
     fun patches(): List<SmeditPatchSummary>
     fun patch(identifier: String): SmeditPatchDetails?
     fun palettes(): List<SmeditPaletteSummary> = emptyList()
@@ -1163,7 +1171,10 @@ interface SmeditWorkspaceAccess {
  * CLI, and future web adapters should expose these definitions rather than
  * reaching into EditorState independently.
  */
-class SmeditToolRegistry(private val access: SmeditWorkspaceAccess) {
+class SmeditToolRegistry(
+    private val access: SmeditWorkspaceAccess,
+    private val previewMusic: ((planId: String, instrument: Int?, noteValue: Int) -> SmeditMusicPreview)? = null,
+) {
     val definitions: List<SmeditToolDefinition> = listOf(
         SmeditToolDefinition(
             name = "get_workspace_summary",
@@ -1209,6 +1220,7 @@ class SmeditToolRegistry(private val access: SmeditWorkspaceAccess) {
             ),
             effect = SmeditToolEffect.READ_ONLY,
         ),
+        *soundTools(),
         SmeditToolDefinition(
             name = "list_music_tracks",
             description = "List editable Super Metroid music arrangements with stable song-set/play-index ids, sound-bank identity, tempo, duration, and event counts. Use get_music_track before replacing or editing notes.",
@@ -1223,15 +1235,15 @@ class SmeditToolRegistry(private val access: SmeditWorkspaceAccess) {
         ),
         SmeditToolDefinition(
             name = "get_music_track",
-            description = "Inspect one effective music arrangement. Returns starting master-volume levels (empty when unset), whether the track has master fades or later master-volume events, and bounded channel-local notes and commands. Note indices are compare-and-set handles: inspect again after any track edit.",
+            description = "Inspect music, master level and fades. Set both limits to 0 for a compact whole-track summary with revision, voice numbers, pitch and volume ranges and sound counts. Reinspect after any edit.",
             inputSchema = objectSchema(
                 properties = mapOf(
                     "track" to stringSchema("Stable track id such as 0C:05, or an exact unique track name."),
                     "channel" to integerSchema("Optional zero-based channel from 0 through 7. Omit for all eight channels.", 0, 7),
                     "start_tick" to integerSchema("Inclusive first tick to return. Defaults to 0.", 0, 80000),
                     "end_tick" to integerSchema("Exclusive last tick to return. Defaults to 80001.", 1, 80001),
-                    "note_limit" to integerSchema("Maximum notes returned across all selected channels, from 1 through 500.", 1, 500),
-                    "command_limit" to integerSchema("Maximum commands returned across all selected channels, from 1 through 500.", 1, 500),
+                    "note_limit" to integerSchema("Maximum notes, default 200.", 0, 500),
+                    "command_limit" to integerSchema("Maximum commands, default 100.", 0, 500),
                 ),
                 required = listOf("track"),
             ),
@@ -2124,7 +2136,7 @@ class SmeditToolRegistry(private val access: SmeditWorkspaceAccess) {
         ),
         SmeditToolDefinition(
             name = "edit_music_track",
-            description = "Stage starting master volume, tempo, or note edits to one inspected track. Master volume is track-wide and separate from voice or preview volume. Note updates/deletions require channel-local note_index plus expected_tick and expected_note_value from get_music_track.",
+            description = "Stage one arrangement edit. Prefer voice_edits for entire voices of any length. Use note_operations only for individual notes. Master volume is track-wide.",
             inputSchema = objectSchema(
                 properties = mapOf(
                     "track" to stringSchema("Stable target track id from list_music_tracks."),
@@ -2132,6 +2144,21 @@ class SmeditToolRegistry(private val access: SmeditWorkspaceAccess) {
                     "tempo" to integerSchema("Optional replacement tempo from 1 through 255.", 1, 255),
                     "master_volume" to integerSchema("Optional native master volume at tick 0 from 0 through 255 (255 is maximum). Adds the opening level if absent or updates existing opening levels. Master fades and later volume events are preserved.", 0, 255),
                     "note_operations" to musicNoteOperationsSchema(),
+                    "expected_track_revision" to stringSchema("Copy get_music_track revision for voice_edits."),
+                    "voice_edits" to buildJsonObject {
+                        put("type", "array")
+                        put("description", "One operation per whole voice. Do not combine with note_operations. mute keeps notes, clear_notes removes them.")
+                        put("minItems", 1)
+                        put("maxItems", 8)
+                        put("items", objectSchema(mapOf(
+                            "voice" to integerSchema("Piano roll voice 1–8.", 1, 8),
+                            "operation" to enumSchema("Action.", listOf("clear_notes", "mute", "adjust_volume", "transpose", "replace_instrument")),
+                            "delta" to integerSchema("adjust_volume only. Add to all levels and fade targets.", -255, 255),
+                            "semitones" to integerSchema("transpose only.", -71, 71),
+                            "from_instrument" to integerSchema("replace_instrument source.", 0, 41),
+                            "to_instrument" to integerSchema("replace_instrument destination in this bank.", 0, 41),
+                        ), listOf("voice", "operation")))
+                    },
                 ),
                 required = listOf("track"),
             ),
@@ -2204,6 +2231,39 @@ class SmeditToolRegistry(private val access: SmeditWorkspaceAccess) {
                         ?: return failure("room_state_graph_unavailable", "The state graph for ${formatRoomId(roomId)} is not safely readable.")
                     success(graphJson.encodeToJsonElement(SmeditRoomStateGraphDetails.serializer(), graph))
                 }
+                "inspect_music_bank" -> {
+                    val track = arguments.string("track")?.trim()?.takeIf(String::isNotEmpty)
+                        ?: return failure("invalid_arguments", "track is required.")
+                    val bank = access.musicBank(track)
+                        ?: return failure("music_track_not_found", "No available bank for '$track'.")
+                    success(json.encodeToJsonElement(SmeditMusicBank.serializer(), bank))
+                }
+                "list_sound_presets" -> {
+                    val track = arguments.string("track")?.trim()?.takeIf(String::isNotEmpty)
+                    val limit = arguments.positiveInt("limit", 20, 50)
+                    val offset = arguments.boundedInt("offset", 0, 0, 100000)
+                    if (limit == null || offset == null || ("track" in arguments && track == null)) {
+                        return failure("invalid_arguments", "Use a valid track, offset 0–100000 and limit 1–50.")
+                    }
+                    val replace = arguments.optionalInt("replace_sample")
+                    if ("replace_sample" in arguments && (track == null || replace !in 40..63)) {
+                        return failure("invalid_arguments", "replace_sample requires a track and project sample number 40–63.")
+                    }
+                    val presets = access.soundPresets(track, arguments.string("query")?.trim().orEmpty(), offset, limit, replace)
+                        ?: return failure("presets_unavailable", "Check the selected track and desktop preset library.")
+                    success(json.encodeToJsonElement(SmeditSoundPresets.serializer(), presets))
+                }
+                "preview_music_change" -> {
+                    val render = previewMusic ?: return failure("preview_unavailable", "Open a desktop music proposal.")
+                    val id = arguments.string("plan_id")?.takeIf(String::isNotBlank)
+                        ?: return failure("invalid_arguments", "plan_id is required.")
+                    val index = arguments.optionalInt("instrument")
+                    val note = arguments.boundedInt("note_value", 164, 128, 199)
+                    if (note == null || ("instrument" in arguments && index !in 0..41) || ("note_value" in arguments && index == null)) {
+                        return failure("invalid_arguments", "Use instrument 0–41 with note_value 128–199 or omit both for track playback.")
+                    }
+                    success(json.encodeToJsonElement(SmeditMusicPreview.serializer(), render(id, index, note)))
+                }
                 "list_music_tracks" -> {
                     val query = arguments.string("query")?.trim().orEmpty()
                     val requestedSongSet = arguments.optionalInt("song_set")
@@ -2230,10 +2290,10 @@ class SmeditToolRegistry(private val access: SmeditWorkspaceAccess) {
                     val endTick = arguments.boundedInt("end_tick", default = 80001, minimum = 1, maximum = 80001)
                         ?: return failure("invalid_arguments", "end_tick must be an integer from 1 through 80001.")
                     if (endTick <= startTick) return failure("invalid_arguments", "end_tick must be greater than start_tick.")
-                    val noteLimit = arguments.boundedInt("note_limit", default = 200, minimum = 1, maximum = 500)
-                        ?: return failure("invalid_arguments", "note_limit must be an integer from 1 through 500.")
-                    val commandLimit = arguments.boundedInt("command_limit", default = 100, minimum = 1, maximum = 500)
-                        ?: return failure("invalid_arguments", "command_limit must be an integer from 1 through 500.")
+                    val noteLimit = arguments.boundedInt("note_limit", default = 200, minimum = 0, maximum = 500)
+                        ?: return failure("invalid_arguments", "note_limit must be an integer from 0 through 500.")
+                    val commandLimit = arguments.boundedInt("command_limit", default = 100, minimum = 0, maximum = 500)
+                        ?: return failure("invalid_arguments", "command_limit must be an integer from 0 through 500.")
                     val track = access.musicTrack(identifier, channel, startTick, endTick, noteLimit, commandLimit)
                         ?: return failure("music_track_not_found", "No music track uniquely matches '$identifier'.")
                     success(json.encodeToJsonElement(SmeditMusicTrackDetails.serializer(), track))
@@ -2893,6 +2953,48 @@ class SmeditToolRegistry(private val access: SmeditWorkspaceAccess) {
             })
             put("required", JsonArray(listOf("kind").map(::JsonPrimitive)))
             put("additionalProperties", false)
+        }
+
+        private fun soundTools(): Array<SmeditToolDefinition> {
+            val track = stringSchema("Track id.")
+            val replace = integerSchema("Optional. Release this project sample only if the destination instrument is its sole user. Omit to retain it.", 40, 63)
+            val target = mapOf(
+                "track" to track,
+                "replace_sample" to replace,
+                "instrument" to integerSchema("Destination sound slot.", 0, 41),
+                "expected_bank_revision" to stringSchema("From inspect_music_bank."),
+                "acknowledge_shared_bank" to booleanSchema("Required true for shared banks."),
+            )
+            val required = listOf("track", "instrument", "expected_bank_revision")
+            return arrayOf(
+                SmeditToolDefinition("inspect_music_bank", "Check SPC memory, available sample and instrument slots, sharing and revision.",
+                    objectSchema(mapOf("track" to track), listOf("track")), SmeditToolEffect.READ_ONLY),
+                SmeditToolDefinition("list_sound_presets", "Search local preset metadata. Include track for sample fit and optional lossy compact size.",
+                    objectSchema(mapOf("track" to track, "query" to stringSchema("Name filter."), "replace_sample" to replace,
+                        "limit" to integerSchema("Page size.", 1, 50), "offset" to integerSchema("Skip matches.", 0, 100000))),
+                    SmeditToolEffect.READ_ONLY),
+                SmeditToolDefinition("apply_sound_preset", "Stage a preset on one bank instrument. Exact by default. Compact resamples a copy only when explicitly requested.",
+                    objectSchema(target + mapOf(
+                        "preset_id" to stringSchema("From list_sound_presets."),
+                        "expected_preset_revision" to stringSchema("Preset revision."),
+                        "compact" to booleanSchema("Allow lossy fitting when too large."),
+                    ), required + listOf("preset_id", "expected_preset_revision")), SmeditToolEffect.MUTATION),
+                SmeditToolDefinition("create_music_sample", "Generate and stage a bank sample. Periodic waves loop from frame 0 by default. Noise is a one-shot. Empty slots get an audible envelope.",
+                    objectSchema(target + mapOf(
+                        "name" to stringSchema("Sound and sample name, 1–64 characters."),
+                        "waveform" to enumSchema("Generator.", listOf("sine", "triangle", "pulse", "saw", "noise")),
+                        "period_frames" to integerSchema("Multiple of 16, default 48. Use 32–48 for a wide pitch range. Ignored for noise.", 32, 512),
+                        "level_percent" to integerSchema("Level, default 45.", 1, 100),
+                        "frames" to integerSchema("Multiple of 16, at most four periods or 4096 for noise.", 16, 4096),
+                        "loop_start" to integerSchema("Frame, multiple of 16. Loop over whole periods for pitched waves. -1 disables loop.", -1, 4095),
+                        "crossfade_frames" to integerSchema("Multiple of 16, at most half the loop.", 0, 256),
+                        "harmonics" to integerArraySchema("Optional sine partial levels in percent starting at fundamental, up to 8. Sine only.", 0, 100),
+                        "native_pitch" to integerSchema("Default tunes periodic waves to C4.", 1, 65535),
+                    ), required + listOf("name", "waveform")), SmeditToolEffect.MUTATION),
+                SmeditToolDefinition("preview_music_change", "Compare local native renders of a pending music plan. Returns signal metrics only. The user can listen on the approval card.",
+                    objectSchema(mapOf("plan_id" to stringSchema("Pending plan id."), "instrument" to integerSchema("Changed slot, omit for track.", 0, 41),
+                        "note_value" to integerSchema("Audition pitch, C4=164.", 128, 199)), listOf("plan_id")), SmeditToolEffect.READ_ONLY),
+            )
         }
 
         private fun musicNoteOperationsSchema() = buildJsonObject {

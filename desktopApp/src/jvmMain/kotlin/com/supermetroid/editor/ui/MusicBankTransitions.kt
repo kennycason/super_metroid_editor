@@ -50,8 +50,10 @@ internal object MusicBankTransitions {
     /** Detach mutable sound containers before background UI validation. No save migrations. */
     fun snapshot(project: SmEditProject): SmEditProject = project.copy(
         musicBanks = project.musicBanks.mapValues { (_, bank) -> bank.copy(sourceBlocks = bank.sourceBlocks.map { it.copy() }.toMutableList()) }.toMutableMap(),
-        musicTracks = project.musicTracks.mapValues { (_, track) -> track.copy(baseline = track.baseline.copy(channels = MusicEditConversion.copyProjectEdit(
-            com.supermetroid.editor.data.MusicTrackEdit(track.songSet, track.playIndex, track.name, track.baseline.tempo, track.baseline.channels)).channels)) }.toMutableMap(),
+        musicTracks = project.musicTracks.mapValues { (_, track) -> copyDefinition(track) }.toMutableMap(),
+        archivedMusicTracks = project.archivedMusicTracks.mapTo(mutableListOf()) {
+            it.copy(definition = it.definition?.let(::copyDefinition), edit = it.edit?.let(MusicEditConversion::copyProjectEdit))
+        },
         musicEdits = project.musicEdits.mapValues { (_, edit) -> MusicEditConversion.copyProjectEdit(edit) }.toMutableMap(),
         musicInstrumentBanks = project.musicInstrumentBanks.mapValues { (_, bank) -> requireNotNull(MusicInstrumentBanks.copy(bank)) }.toMutableMap(),
         musicInstrumentNames = project.musicInstrumentNames.toMutableMap(),
@@ -59,6 +61,10 @@ internal object MusicBankTransitions {
         soundEffectEdits = project.soundEffectEdits.toMutableMap(),
         soundEffectPrograms = SoundEffectPrograms.copyMap(project.soundEffectPrograms),
     )
+
+    private fun copyDefinition(track: com.supermetroid.editor.data.MusicTrackDefinition) =
+        track.copy(baseline = track.baseline.copy(channels = MusicEditConversion.copyProjectEdit(
+            com.supermetroid.editor.data.MusicTrackEdit(track.songSet, track.playIndex, track.name, track.baseline.tempo, track.baseline.channels)).channels))
 
     fun inspect(
         parser: RomParser,
@@ -183,7 +189,8 @@ internal object MusicBankTransitions {
 
     fun editedSongSets(project: SmEditProject): List<Int> =
         (project.musicEdits.values.map { it.songSet } + project.musicInstrumentBanks.keys.map { it.toInt(16) } +
-            project.musicTracks.values.map { it.songSet } + project.musicBanks.values.map { it.songSet }).distinct().sorted()
+            project.musicTracks.values.map { it.songSet } + project.musicBanks.values.map { it.songSet } +
+            project.archivedMusicTracks.filter { it.definition == null }.map { it.songSet }).distinct().sorted()
 
     private data class Bank(val ram: ByteArray, val loaded: BooleanArray, val protected: IntArray, val changed: List<Int>, val dependencies: List<Int>)
 }

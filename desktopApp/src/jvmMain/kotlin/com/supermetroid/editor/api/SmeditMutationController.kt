@@ -82,6 +82,11 @@ import com.supermetroid.editor.ui.draftLayout
 import com.supermetroid.editor.ui.EditorState
 import com.supermetroid.editor.ui.NewRoomCreationRequest
 import com.supermetroid.editor.ui.AiPaletteMutation
+import com.supermetroid.editor.ui.CompactSoundPreset
+import com.supermetroid.editor.ui.MusicSamplePlacement
+import com.supermetroid.editor.ui.SoundPreset
+import com.supermetroid.editor.ui.SoundPresets
+import com.supermetroid.editor.ui.SoundPresetLibrary
 import com.supermetroid.editor.ui.MusicAiSupport
 import com.supermetroid.editor.ui.MusicBankTransitions
 import com.supermetroid.editor.ui.MusicCatalog
@@ -349,6 +354,7 @@ data class SmeditMusicMutationPlan(
     val affectedTrackNames: List<String> = emptyList(),
     val beforeMasterVolumeLevels: List<Int> = emptyList(),
     val afterMasterVolume: Int? = null,
+    val voiceChanges: List<String> = emptyList(),
 )
 
 data class SmeditMusicInstrumentMutationChange(
@@ -423,7 +429,7 @@ internal class DesktopSmeditMutationController(
     private val workspaceRebuilt: (RomParser) -> Unit = {},
     private val asmWorkspaceState: AsmWorkspaceState? = null,
     private val parser: () -> RomParser? = { editorState.roomSourceParser },
-) : SmeditMutationController, RoomDraftAccess {
+) : SmeditMutationController, RoomDraftAccess, MusicPreviewAccess {
     private sealed interface PendingPlan {
         val presentation: SmeditMutationPlan
         val projectId: String
@@ -693,6 +699,8 @@ internal class DesktopSmeditMutationController(
         override val projectId: String,
         val before: SmEditProject,
         val after: SmEditProject,
+        val romRevision: String?,
+        val preset: SoundPreset?,
     ) : PendingPlan
 
     private data class AppliedMusicCatalogAction(
@@ -740,6 +748,7 @@ internal class DesktopSmeditMutationController(
             REPLACE_MUSIC_TRACK -> planReplaceMusicTrack(arguments)
             EDIT_MUSIC_TRACK -> planEditMusicTrack(arguments)
             EDIT_MUSIC_INSTRUMENTS -> planEditMusicInstruments(arguments)
+            CREATE_MUSIC_SAMPLE, APPLY_SOUND_PRESET -> planSound(toolName, arguments)
             "write_asm_module", "copy_asm_module" -> planAsmModule(toolName, arguments)
             else -> failure("unknown_mutation", "SMEDIT does not expose a mutation named '$toolName'.")
         }
@@ -847,6 +856,9 @@ internal class DesktopSmeditMutationController(
             ?: return failure("invalid_arguments", "music_data must be an integer from 0 through 255.")
         val musicTrack = arguments.byte("music_track")
             ?: return failure("invalid_arguments", "music_track must be an integer from 0 through 255.")
+        if (MusicCatalog.removed(project, musicData, musicTrack)) {
+            return failure("music_track_removed", "Choose an active track from the music catalog.")
+        }
         val requestedIds = arguments.stringList("room_ids")
             ?: return failure("invalid_arguments", "room_ids must be an array of hexadecimal room ids.")
         val excludedIds = arguments.stringList("exclude_room_ids")
@@ -1072,6 +1084,10 @@ internal class DesktopSmeditMutationController(
         if (changes.isEmpty()) return failure("no_changes", "The target state already has every requested value.")
 
         val changesMusic = changes.any { it.field == "music_data" || it.field == "music_track" }
+        if (changesMusic && MusicCatalog.removed(editorState.project, requested["music_data"] ?: state.musicData ?: 0,
+                requested["music_track"] ?: state.musicTrack ?: 0)) {
+            return failure("music_track_removed", "Choose an active track from the music catalog.")
+        }
         val audioSensitive = room.area.equals(TOURIAN_AREA, ignoreCase = true)
         if (changesMusic && audioSensitive && !overwriteAudioSensitiveMusic) {
             return failure(
@@ -5070,10 +5086,21 @@ internal class DesktopSmeditMutationController(
             val operations = rawOperations as? JsonArray
                 ?: return failure("invalid_arguments", "note_operations must be an array.")
             if (operations.size > MAX_MUSIC_NOTE_OPERATIONS) {
-                return failure("invalid_arguments", "note_operations may contain at most $MAX_MUSIC_NOTE_OPERATIONS entries.")
+                return failure("invalid_arguments", "note_operations may contain at most $MAX_MUSIC_NOTE_OPERATIONS entries. For whole voices use voice_edits with expected_track_revision.")
             }
-            if (requestedTempo == null && requestedMasterVolume == null && operations.isEmpty()) {
-                return failure("invalid_arguments", "Supply master_volume, tempo, or at least one note operation.")
+            val voiceEdits = arguments["voice_edits"]
+            if (voiceEdits != null) {
+                val allowed = setOf("track", "expected_track_revision", "expected_tempo", "tempo", "master_volume", "voice_edits", "note_operations")
+                require(operations.isEmpty() && arguments.keys.all { it in allowed }) {
+                    "voice_edits always affect whole voices. Omit note operations, ranges and other filters."
+                }
+            }
+            if ((voiceEdits != null || "expected_track_revision" in arguments) &&
+                arguments.string("expected_track_revision") != target.revision(project)) {
+                return failure("stale_music_track", "Read get_music_track for $targetKey again and copy its revision into expected_track_revision.")
+            }
+            if (requestedTempo == null && requestedMasterVolume == null && operations.isEmpty() && voiceEdits == null) {
+                return failure("invalid_arguments", "Supply master_volume, tempo, voice_edits or note_operations.")
             }
 
             val updates = linkedMapOf<Pair<Int, Int>, NspcSequence.Note>()
@@ -5161,6 +5188,14 @@ internal class DesktopSmeditMutationController(
                 title = target.info.name
                 isModified = true
             }
+            val voices = if (voiceEdits == null) VoiceEditResult() else {
+                val instruments by lazy {
+                    NspcRenderer.readInstrumentTable(MusicBankResolver.sourceRam(currentParser, project, target.info.songSet))
+                }
+                editMusicVoices(editedSong, voiceEdits) { index ->
+                    instruments.any { it.index == index && InstrumentDescriptions.playable(it) }
+                }
+            }
             if (requestedTempo != null) {
                 editedSong.channels.forEach { channel ->
                     channel.commands.filter { it.command == 0xE7 && it.tick == 0 }.forEach { command ->
@@ -5201,8 +5236,9 @@ internal class DesktopSmeditMutationController(
                     beforeTempo = target.song.tempo,
                     afterTempo = editedSong.tempo,
                     addedNotes = additions.size,
-                    updatedNotes = updatedCount,
-                    deletedNotes = deletes.size,
+                    updatedNotes = updatedCount + voices.updated,
+                    deletedNotes = deletes.size + voices.deleted,
+                    voiceChanges = voices.descriptions,
                     totalNotesAfter = editedSong.channels.sumOf { it.notes.size },
                     beforeMasterVolumeLevels = beforeMasterVolume,
                     afterMasterVolume = newMasterVolume,
@@ -5216,6 +5252,106 @@ internal class DesktopSmeditMutationController(
             failure("invalid_arguments", problem.message ?: "The track edit arguments are invalid.")
         } catch (problem: Exception) {
             failure("music_plan_failed", problem.message ?: "The music edit could not be staged.")
+        }
+    }
+
+    private val presetLibrary = (workspace as? DesktopSmeditWorkspaceAccess)?.presetLibrary ?: SoundPresetLibrary()
+
+    private fun planSound(tool: String, args: JsonObject): SmeditMutationPlanningResult {
+        return try {
+            val rom = musicParser() ?: return failure("workspace_unavailable", "Open an editable ROM or project first.")
+            val project = editorState.project
+            val track = args.string("track")?.let { MusicAiSupport.track(rom, project, it) }
+                ?: return failure("music_track_not_found", "Choose a track from list_music_tracks.")
+            val index = args.intIn("instrument", 0, 41) ?: return failure("invalid_arguments", "Choose instrument 0–41.")
+            val bank = AiSoundBank(rom, project, track)
+            val details = bank.details
+            if (args.string("expected_bank_revision") != details.revision) {
+                return failure("stale_music_bank", "Run inspect_music_bank again and copy its revision.")
+            }
+            if (details.sharedBank && args.optionalBoolean("acknowledge_shared_bank") != true) {
+                return failure("shared_bank_acknowledgement_required",
+                    "This affects ${details.tracks.values.joinToString()}. Acknowledge the shared bank or clone with independent_bank first.")
+            }
+            val current = bank.overview.instruments.singleOrNull { it.index == index }
+                ?: return failure("instrument_not_found", "Instrument #$index is unavailable.")
+            if (InstrumentDescriptions.empty(current) && index !in details.emptyInstruments) {
+                return failure("reserved_instrument", "Sound #$index is reserved or its usage cannot be verified. Choose a verified empty slot.")
+            }
+            val generated = tool == CREATE_MUSIC_SAMPLE
+            val source = if (generated) bank.generate(args, index) else {
+                val preset = presetLibrary.load().presets.singleOrNull { it.id == args.string("preset_id") }
+                if (preset == null || preset.revision() != args.string("expected_preset_revision")) {
+                    return failure("stale_sound_preset", "The preset is missing or changed. Refresh list_sound_presets.")
+                }
+                preset
+            }
+            val replace = if ("replace_sample" in args) args.intIn("replace_sample", 40, 63)
+                ?: return failure("invalid_arguments", "Choose a project sample number from 40 through 63.") else null
+            val destination = if (replace == null) bank else bank.replacing(replace, index)
+            val capacity = destination.overview
+            val fit = destination.fit(source)
+            val compact = if (fit == "too_large" && !generated) CompactSoundPreset.size(source, capacity.largestGap, capacity.preferredGap) else null
+            val releaseHint = if (replace == null && details.projectSamples.any { it.instruments == listOf(index) })
+                " To replace this sound's private project sample, check list_sound_presets with replace_sample=${current.srcn}." else ""
+            if (fit == "no_sample_slot") {
+                return failure("sample_directory_full", "No free sample directory entry. Reuse a recording or remove an unused project sample in Sound bank.$releaseHint")
+            }
+            if (fit == "too_large" && (compact == null || args.optionalBoolean("compact") != true)) {
+                val hint = if (compact != null) "An optional lossy copy needs ${compact.bytes} B. Use compact=true to preview it."
+                    else "Reuse a bank sample or generate a shorter waveform."
+                return failure("sample_too_large", "${source.name} needs ${source.byteCount} B. Largest gap ${capacity.largestGap} B of ${capacity.freeBytes} B free. $hint$releaseHint")
+            }
+            val preset = compact?.let { CompactSoundPreset.resample(source, it) } ?: source
+            val application = SoundPresets.plan(rom, destination.target(index), preset)
+            val before = MusicBankTransitions.snapshot(project)
+            val after = MusicBankTransitions.snapshot(project)
+            val updated = application.bank
+            if (updated.samples.isEmpty() && updated.instruments.isEmpty()) after.musicInstrumentBanks.remove(bank.key)
+            else after.musicInstrumentBanks[bank.key] = updated
+            val nameKey = MusicTrackEdit.key(bank.set, index)
+            val oldName = before.musicInstrumentNames[nameKey]
+            if (generated) after.musicInstrumentNames[nameKey] = preset.name
+            val newName = after.musicInstrumentNames[nameKey]
+            if (MusicCreation.sameMusic(before, after)) return failure("no_changes", "Sound #$index already matches.")
+            validateMusicProject(rom, after)
+            val nextRam = MusicBankResolver.sourceRam(rom, after, bank.set)
+            val next = NspcRenderer.readInstrumentTable(nextRam).single { it.index == index }
+            val count = details.noteCounts[index] ?: 0
+            val changes = buildList {
+                add(if (generated) "Generated ${args.string("waveform")} · ${preset.name}" else "Preset · ${source.name}")
+                if (replace != null) {
+                    val removed = details.projectSamples.single { it.source == replace }
+                    add("Removes project sample #$replace · ${removed.name} · −${removed.bytes} B")
+                }
+                add(when {
+                    preset.noiseSource != null -> "DSP noise · no recording required"
+                    application.reused -> "Reuses sample #${next.srcn} · no extra memory"
+                    else -> "Sample #${next.srcn} · +${application.addedBytes} B · ${application.remainingBytes} B free · largest gap ${application.largestGapBytes} B"
+                })
+                add("Used by $count notes in ${track.info.name}")
+                addAll(describeInstrumentChanges(current, next, oldName, newName))
+            }
+            val warning = buildList {
+                if (compact != null) add("Lossy copy · ${source.byteCount} → ${preset.byteCount} B. Resampling can change tone. The library original stays intact.")
+                bank.pitchWarning(index, preset)?.let { add(it) }
+                if (application.usesEffectSpace) add(MusicSamplePlacement.EFFECT_WARNING)
+                if (details.sharedBank) add("Every track in this bank uses the same sound table.")
+                if (count == 0) add("This track has no notes assigned to #$index. Preview the sound separately, then assign notes after approval.")
+                add("Bank sound changes can affect game sound effects.")
+            }
+            val presentation = musicPresentation(tool, "Use ${preset.name} on sound #$index",
+                SmeditMusicMutationPlan("instrument_edit", targetTrackId = bank.id, targetTrackName = track.info.name,
+                    bankName = details.bankName, afterTempo = track.song.tempo, totalNotesAfter = track.song.channels.sumOf { it.notes.size },
+                    affectedTrackNames = details.tracks.values.toList(),
+                    instrumentChanges = listOf(SmeditMusicInstrumentMutationChange(index, oldName, newName,
+                        InstrumentDescriptions.detail(current, emptyMap()), InstrumentDescriptions.detail(next, emptyMap()), changes))),
+                warning)
+            stageMusicPlan(presentation, before, after, source.takeUnless { generated })
+        } catch (problem: IllegalArgumentException) {
+            failure("invalid_arguments", problem.message ?: "Invalid sample settings.")
+        } catch (problem: Exception) {
+            failure("music_plan_failed", problem.message ?: "The sound could not be staged.")
         }
     }
 
@@ -5615,8 +5751,10 @@ internal class DesktopSmeditMutationController(
         presentation: SmeditMutationPlan,
         before: SmEditProject,
         after: SmEditProject,
+        preset: SoundPreset? = null,
     ): SmeditMutationPlanningResult {
-        pending = MusicCatalogPlan(presentation, editorState.project.projectId, before, after)
+        val revision = if (presentation.music?.operation == "rename") null else parser()?.let(::romDigest)
+        pending = MusicCatalogPlan(presentation, editorState.project.projectId, before, after, revision, preset)
         return SmeditMutationPlanningResult(
             result = SmeditToolResult(buildJsonObject {
                 put("ok", true)
@@ -5624,11 +5762,48 @@ internal class DesktopSmeditMutationController(
                 put("plan_id", presentation.id)
                 put("tool", presentation.toolName)
                 put("track_id", presentation.music?.targetTrackId ?: "")
+                if (revision != null) put("preview_available", true)
+                if (presentation.warnings.isNotEmpty()) put("warnings", JsonArray(presentation.warnings.map(::JsonPrimitive)))
+                presentation.music?.instrumentChanges?.singleOrNull()?.let { change ->
+                    put("instrument", change.index)
+                    put("changes", JsonArray(change.changes.map(::JsonPrimitive)))
+                }
                 presentation.music?.afterMasterVolume?.let { put("master_volume", it) }
+                presentation.music?.takeIf { it.operation == "edit" }?.let { edit ->
+                    put("notes_added", edit.addedNotes)
+                    put("notes_updated", edit.updatedNotes)
+                    put("notes_deleted", edit.deletedNotes)
+                    put("total_notes_after", edit.totalNotesAfter)
+                    if (edit.voiceChanges.isNotEmpty()) put("voice_changes", JsonArray(edit.voiceChanges.map(::JsonPrimitive)))
+                }
                 put("message", "The validated music change is waiting for user approval. No project data has changed.")
             }, isError = false),
             plan = presentation,
         )
+    }
+
+    private fun checkMusic(plan: MusicCatalogPlan, pendingReview: Boolean): RomParser? {
+        requireProject(plan.projectId)
+        val current = parser()
+        if (plan.romRevision != null) require(current != null && romDigest(current) == plan.romRevision) {
+            "The ROM changed. Inspect the music again."
+        }
+        if (pendingReview) {
+            require(MusicCreation.sameMusic(editorState.project, plan.before)) { "Music changed after the AI plan was created. Nothing was changed." }
+            plan.preset?.let { preset ->
+                require(presetLibrary.load().presets.singleOrNull { it.id == preset.id } == preset) {
+                    "The preset changed or was removed. Reject this plan and inspect the library again."
+                }
+            }
+        }
+        return current
+    }
+
+    override fun musicPreview(planId: String): AiMusicPreview {
+        val plan = (pending as? MusicCatalogPlan)?.takeIf { it.presentation.id == planId && it.romRevision != null }
+            ?: error("Choose a pending music change with audio.")
+        val current = requireNotNull(checkMusic(plan, pendingReview = true))
+        return AiMusicPreview(current, requireNotNull(plan.presentation.music), plan.before, plan.after)
     }
 
     /** Check the same inputs before preview, replacement and publication. Never materialize a live room here. */
@@ -5791,6 +5966,7 @@ internal class DesktopSmeditMutationController(
             }
             is RoomMusicPlan -> {
                 requireProject(plan.projectId)
+                requireAvailableMusic(plan.presentation)
                 requireSnapshots(plan.before, "approval")
                 val rollback = plan.roomIds.map(::snapshot)
                 try {
@@ -5807,6 +5983,7 @@ internal class DesktopSmeditMutationController(
             }
             is RoomStateFieldsPlan -> {
                 requireProject(plan.projectId)
+                requireAvailableMusic(plan.presentation)
                 if (plan.sourceBefore != null) {
                     val properties = requireNotNull(editorState.asmPlmSourceBridge) {
                         "The ASM room-property workspace is unavailable."
@@ -6019,7 +6196,7 @@ internal class DesktopSmeditMutationController(
                 transition(plan.presentation, "Applied")
             }
             is MusicCatalogPlan -> {
-                requireProject(plan.projectId)
+                checkMusic(plan, pendingReview = true)
                 editorState.replaceMusicCatalog(plan.before, plan.after)
                 undoStack += AppliedMusicCatalogAction(plan)
                 redoStack.clear()
@@ -6223,7 +6400,7 @@ internal class DesktopSmeditMutationController(
                 applyRoomContent(action.plan.after, action.plan.before, "undo")
             }
             is AppliedMusicCatalogAction -> {
-                requireProject(action.projectId)
+                checkMusic(action.plan, pendingReview = false)
                 MusicCreation.requireUnusedByRooms(
                     editorState.project,
                     action.plan.after.musicTracks.keys - action.plan.before.musicTracks.keys,
@@ -6246,6 +6423,7 @@ internal class DesktopSmeditMutationController(
             }
             is AppliedRoomMusicAction -> {
                 requireProject(action.plan.projectId)
+                requireAvailableMusic(action.presentation)
                 requireSnapshots(action.plan.before, "redo")
                 val rollback = action.plan.roomIds.map(::snapshot)
                 try {
@@ -6259,6 +6437,7 @@ internal class DesktopSmeditMutationController(
             is AppliedRoomStateFieldsAction -> {
                 requireProject(action.projectId)
                 val plan = action.plan
+                requireAvailableMusic(plan.presentation)
                 if (plan.sourceBefore != null) {
                     val properties = requireNotNull(editorState.asmPlmSourceBridge) {
                         "The ASM room-property workspace is unavailable."
@@ -6425,7 +6604,7 @@ internal class DesktopSmeditMutationController(
                 replaceRoomContent(action.plan.before, action.plan.after)
             }
             is AppliedMusicCatalogAction -> {
-                requireProject(action.projectId)
+                checkMusic(action.plan, pendingReview = false)
                 editorState.replaceMusicCatalog(action.plan.before, action.plan.after)
             }
         }
@@ -6522,6 +6701,13 @@ internal class DesktopSmeditMutationController(
             common = room?.stateDataChange.musicFields(),
             states = room?.states.orEmpty().map { state -> StateMusicFields(state.id, state.stateDataChange.musicFields()) },
         )
+    }
+
+    private fun requireAvailableMusic(plan: SmeditMutationPlan) {
+        if (plan.roomStateFields?.changes?.none { it.field == "music_data" || it.field == "music_track" } == true) return
+        check(!MusicCatalog.removed(editorState.project, plan.musicData, plan.musicTrack)) {
+            "The selected track was removed. Choose an active track before assigning room music."
+        }
     }
 
     private fun setMusic(roomId: Int, data: Int, track: Int) {
@@ -6849,6 +7035,8 @@ internal class DesktopSmeditMutationController(
         const val REPLACE_MUSIC_TRACK = "replace_music_track"
         const val EDIT_MUSIC_TRACK = "edit_music_track"
         const val EDIT_MUSIC_INSTRUMENTS = "edit_music_instruments"
+        const val CREATE_MUSIC_SAMPLE = "create_music_sample"
+        const val APPLY_SOUND_PRESET = "apply_sound_preset"
         const val TOURIAN_AREA = "Tourian"
         const val MOTHER_BRAIN_RUNTIME_FX_POINTER = 0xA0A4
         const val MAX_MUSIC_NOTE_OPERATIONS = 128

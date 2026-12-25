@@ -30,6 +30,10 @@ class PianoRollEditorTest {
         val song = mutableStateOf(initial)
         val errors = mutableListOf<Throwable>()
         val history = PianoRollEditLogic.EditHistory()
+        var activeChannel by mutableStateOf(0)
+        var playbackTick by mutableStateOf(-1)
+        var looping by mutableStateOf(true)
+        var session by mutableStateOf(0)
         var changes = 0
         var playedChannels: Set<Int>? = null
         var stops = 0
@@ -74,7 +78,9 @@ class PianoRollEditorTest {
             scene.setContent {
                 CompositionLocalProvider(LocalEditorTheme provides settings) {
                     MaterialTheme(colorScheme = theme.colorScheme, typography = font.materialTypography()) {
-                        PianoRollEditor(song = fixture.song.value, activeChannel = 0,
+                        PianoRollEditor(song = fixture.song.value, activeChannel = fixture.activeChannel,
+                            playbackTick = fixture.playbackTick, onSeek = { fixture.playbackTick = it },
+                            loopEnabled = fixture.looping, onLoopChanged = { fixture.looping = it }, session = fixture.session,
                             canUndo = fixture.history.undoDepth > 0, canRedo = fixture.history.redoDepth > 0,
                             onRecordUndo = { fixture.history.record(fixture.song.value, emptyList(), it) },
                             onUndo = {
@@ -83,7 +89,7 @@ class PianoRollEditorTest {
                             onRedo = {
                                 fixture.history.redo(fixture.song.value, emptyList())?.let { fixture.song.value = it.song; true } ?: false
                             },
-                            onActiveChannelChanged = {}, onSongChanged = { changed, channels ->
+                            onActiveChannelChanged = { fixture.activeChannel = it }, onSongChanged = { changed, channels ->
                                 fixture.changes++
                                 fixture.songChangedChannels = channels
                                 fixture.song.value = PianoRollPreviewLogic.deepCopySong(changed)
@@ -112,6 +118,69 @@ class PianoRollEditorTest {
         val grid = tag(scene, "piano-roll-grid")
         val row = 71 - (NspcSequence.nameToNote(pitch) - NspcSequence.NOTE_MIN)
         return grid.positionInRoot + Offset(tick / 0.5f, row * 28f + 14f)
+    }
+
+    private fun tap(scene: ComposeScene, point: Offset) {
+        scene.sendPointerEvent(PointerEventType.Press, point, button = PointerButton.Primary)
+        scene.sendPointerEvent(PointerEventType.Release, point, button = PointerButton.Primary)
+    }
+
+    @Test fun `ruler seek and loop controls are preview only and Stop stays available with muted voices`() = runBlocking<Unit> {
+        editor { scene, fixture, render ->
+            val ruler = tag(scene, "piano-roll-ruler").boundsInRoot
+            tap(scene, Offset(ruler.left + 74f, ruler.center.y))
+            render()
+            assertEquals(37, fixture.playbackTick)
+            assertTrue(tag(scene, "piano-roll-loop").config[SemanticsProperties.Selected])
+            click(scene, "piano-roll-loop"); render()
+            assertFalse(fixture.looping)
+            assertFalse(tag(scene, "piano-roll-loop").config[SemanticsProperties.Selected])
+            click(scene, "piano-roll-play")
+            assertEquals(37, fixture.playbackTick)
+            click(scene, "piano-roll-channel-all"); render()
+            assertFalse(tag(scene, "piano-roll-stop").config.contains(SemanticsProperties.Disabled))
+            click(scene, "piano-roll-stop")
+            assertEquals(1, fixture.stops)
+            assertEquals(0, fixture.changes)
+            assertEquals(0, fixture.history.undoDepth)
+        }
+    }
+
+    @Test fun `paint samples the clicked note across intervening sounds and keeps exact short off-grid and tied lengths`() = runBlocking<Unit> {
+        for (duration in listOf(1, 3, 30, 153)) {
+            val source = NspcSequence.Note(0, duration, NspcSequence.nameToNote("C3"), 5, 2, 24)
+            val other = NspcSequence.Note(168, 24, NspcSequence.nameToNote("D3"), 12, 6, 19)
+            val initial = NspcSequence.Song().apply {
+                channels[2].notes.addAll(listOf(source.copy(), other.copy(), other.copy(tick = 396)))
+            }
+            editor(initial) { scene, fixture, render ->
+                val before = tag(scene, "piano-roll-grid").positionInRoot
+                // The one-tick note is drawn three pixels wide at this zoom.
+                tap(scene, point(scene, 1.25f, "C3")); render()
+                assertEquals(2, fixture.activeChannel)
+                assertEquals(before, tag(scene, "piano-roll-grid").positionInRoot)
+                assertEquals("Sound 24 · $duration ticks · Vel 5 · Gate 2", text(scene, "piano-roll-paint-sample"))
+                assertEquals(0, fixture.changes)
+                assertEquals(0, fixture.history.undoDepth)
+                for ((tick, pitch) in listOf(216 to "E3", 444 to "F3")) {
+                    tap(scene, point(scene, tick.toFloat(), pitch)); render()
+                    val notes = fixture.song.value.channels[2].notes
+                    assertEquals(source.copy(tick = tick, noteValue = NspcSequence.nameToNote(pitch)), notes.single { it.tick == tick })
+                    assertEquals(source, notes.first())
+                    assertConflict(scene, false)
+                }
+                assertEquals(2, fixture.history.undoDepth)
+                assertEquals(2, fixture.changes)
+                click(scene, "piano-roll-undo"); render()
+                click(scene, "piano-roll-clear-sample"); render()
+                tap(scene, point(scene, 444f, "F3")); render()
+                assertEquals(other.copy(tick = 444, noteValue = NspcSequence.nameToNote("F3")), fixture.song.value.channels[2].notes.last())
+                tap(scene, point(scene, 0.5f, "C3")); render()
+                fixture.session++; render()
+                assertFalse(hasTag(scene, "piano-roll-clear-sample"))
+                assertTrue(fixture.errors.isEmpty(), fixture.errors.joinToString { it.message.orEmpty() })
+            }
+        }
     }
 
     @Test fun `click jitter at a native note end does not quantize its length create overlap or record an edit`() = runBlocking {

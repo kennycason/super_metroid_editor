@@ -1192,6 +1192,17 @@ data class MusicTrackDefinition(
     val baseline: MusicNativeBaselineEdit,
 )
 
+/** A null definition marks a disabled original. Authored IDs may be reused after removal. */
+@Serializable
+data class ArchivedMusicTrack(
+    val songSet: Int,
+    val playIndex: Int,
+    val definition: MusicTrackDefinition? = null,
+    val edit: MusicTrackEdit? = null,
+) {
+    val key get() = MusicTrackEdit.key(songSet, playIndex)
+}
+
 @Serializable
 enum class PatchSortOrder {
     NAME_ASCENDING,
@@ -1474,6 +1485,9 @@ data class SmEditProject(
     val musicEdits: MutableMap<String, MusicTrackEdit> = mutableMapOf(), // key = MusicTrackEdit.key(songSet, playIndex)
     val musicBanks: MutableMap<String, MusicBankDefinition> = mutableMapOf(),
     val musicTracks: MutableMap<String, MusicTrackDefinition> = mutableMapOf(),
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val archivedMusicTracks: MutableList<ArchivedMusicTrack> = mutableListOf(),
     /** The sole owner of instrument overrides, keyed by hexadecimal song set. */
     val musicInstrumentBanks: MutableMap<String, MusicInstrumentBankEdit> = mutableMapOf(),
     /** Display-only instrument names, keyed by song set and instrument slot. Never changes ROM bytes. */

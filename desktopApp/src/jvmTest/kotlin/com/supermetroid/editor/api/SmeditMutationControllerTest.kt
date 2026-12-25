@@ -149,6 +149,49 @@ class SmeditMutationControllerTest {
     }
 
     @Test
+    fun `whole voices guard notes outside the inspection window and mute native fades atomically`() {
+        val editor = editor().also(::installProjectMusicFixtures)
+        val parser = RomParser(objectSourceTestRom())
+        val track = "03:07"
+        val channels = editor.project.musicTracks.getValue(track).baseline.channels
+        channels[0].commands += MusicCommandEdit(12, 0xEE, listOf(8, 188))
+        repeat(600) { channels[7].notes += MusicNoteEdit(it * 24, 12, 0x90) }
+        val access = DesktopSmeditWorkspaceAccess(editor, AsmWorkspaceState(), { parser }, { emptyList() }, { null })
+        val registry = SmeditToolRegistry(access)
+        val controller = DesktopSmeditMutationController(editor, access, parser = { parser }, musicProjectValidator = { _, project ->
+            NspcSequence.encodedSequenceSize(MusicEditConversion.toSong(project.musicEdits.getValue(track)))
+        })
+        fun revision() = registry.execute("get_music_track", buildJsonObject {
+            put("track", track)
+            put("end_tick", 24)
+            put("note_limit", 0)
+            put("command_limit", 0)
+        }).output.getValue("data").jsonObject.getValue("revision")
+        val request = buildJsonObject {
+            put("track", track)
+            put("expected_track_revision", revision())
+            put("voice_edits", Json.parseToJsonElement("""[{"voice":1,"operation":"mute"},{"voice":8,"operation":"clear_notes"}]"""))
+        }
+        val last = channels[7].notes.removeLast()
+        assertEquals("stale_music_track", controller.plan("edit_music_track", request).errorCode())
+        channels[7].notes += last
+        val mixed = JsonObject(request + ("note_operations" to Json.parseToJsonElement("""[{"operation":"delete"}]""")))
+        assertEquals("invalid_arguments", controller.plan("edit_music_track", mixed).errorCode())
+        val staged = controller.plan("edit_music_track", request)
+        val plan = assertNotNull(staged.plan, staged.result.outputJson())
+        assertEquals(600, plan.music?.deletedNotes)
+        assertTrue(editor.project.musicEdits.isEmpty())
+        controller.approve(plan.id)
+        val after = editor.project.musicEdits.getValue(track).channels
+        assertEquals(channels[0].notes, after[0].notes)
+        assertEquals(listOf(0), after[0].commands.single { it.command == 0xED }.params)
+        assertEquals(listOf(8, 0), after[0].commands.single { it.command == 0xEE }.params)
+        assertTrue(after[7].notes.isEmpty())
+        controller.undo()
+        assertEquals(request["expected_track_revision"], revision())
+    }
+
+    @Test
     fun `project owned note edits apply undo redo and reject stale handles without ROM fixtures`() {
         val editor = editor().also(::installProjectMusicFixtures)
         val parser = RomParser(objectSourceTestRom())
@@ -1135,6 +1178,20 @@ class SmeditMutationControllerTest {
         )
         assertFalse(allowed.result.isError, allowed.result.output.toString())
         assertTrue(allowed.plan!!.warnings.single { it.contains("Tourian music") }.contains("deadlock"))
+    }
+
+    @Test
+    fun `removed songs cannot be assigned by direct AI fields or stale approvals`() {
+        val editor = editor()
+        val controller = DesktopSmeditMutationController(editor, FakeWorkspace())
+        val pending = controller.plan("set_room_music", musicArguments(roomIds = listOf("91F8"))).plan!!
+        editor.project.archivedMusicTracks += com.supermetroid.editor.data.ArchivedMusicTrack(0x18, 5)
+        assertFailsWith<IllegalStateException> { controller.approve(pending.id) }
+        controller.reject(pending.id)
+        assertEquals("music_track_removed", controller.plan("set_room_music", musicArguments()).errorCode())
+        assertEquals("music_track_removed", controller.plan("set_room_state_fields",
+            stateFieldArguments(fields = mapOf("music_data" to 0x18, "music_track" to 5))).errorCode())
+        assertTrue(editor.project.rooms.isEmpty())
     }
 
     @Test

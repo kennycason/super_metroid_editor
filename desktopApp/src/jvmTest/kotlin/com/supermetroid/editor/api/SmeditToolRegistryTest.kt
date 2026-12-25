@@ -89,6 +89,7 @@ class SmeditToolRegistryTest {
                 "list_palettes", "get_palette", "list_item_types", "list_room_items", "list_room_objects", "list_room_enemies", "list_room_scrolls", "list_room_doors", "inspect_room_connections",
                 "explain_room_build", "explain_tile_build", "inspect_room_tiles", "find_room_tiles", "get_tileset_metatile",
                 "list_music_tracks", "get_music_track", "get_music_instruments",
+                "inspect_music_bank", "list_sound_presets", "apply_sound_preset", "create_music_sample", "preview_music_change",
                 "create_room", "clone_room", "set_room_music", "set_room_state_fields", "set_room_state_condition", "add_room_state", "duplicate_room_state", "delete_room_state", "reorder_room_states",
                 "configure_patch", "set_room_fx", "set_palette_colors", "place_item", "edit_room_item",
                 "add_room_object", "edit_room_object", "set_room_scroll_trigger_commands",
@@ -173,7 +174,7 @@ class SmeditToolRegistryTest {
                     "configure_patch", "set_room_fx", "set_palette_colors",
                     "place_item", "edit_room_item", "add_room_object", "edit_room_object", "set_room_scroll_trigger_commands",
                     "add_room_enemy", "edit_room_enemy", "set_room_scrolls", "edit_room_door", "set_room_tiles", "restore_room_defaults", "clone_music_track", "rename_music_track", "replace_music_track", "edit_music_track",
-                    "edit_music_instruments", "write_asm_module", "copy_asm_module",
+                    "edit_music_instruments", "apply_sound_preset", "create_music_sample", "write_asm_module", "copy_asm_module",
                 )
             }
                 .all { it.effect == SmeditToolEffect.READ_ONLY },

@@ -243,7 +243,7 @@ class OpenAiProvider internal constructor(
         val text = (collectedText + listOfNotNull(finalText)).joinToString("\n").takeIf(String::isNotBlank)
             ?: "SMEDIT reached its tool budget before it could finish. No additional tool action was run; " +
                 "please continue with one smaller bounded step."
-        return AiChatReply(finalResponseId, text)
+        return AiChatReply(finalResponseId, text, toolBudgetExhausted = true)
     }
 
     private fun responsePayload(
@@ -264,6 +264,23 @@ class OpenAiProvider internal constructor(
                     "Select tiles_and_items for a room-wide reset that includes both layout and pickups. " +
                     "This computes the source-ROM diff. Identify the room, then stage the reset in one call. " +
                     "For edit_room_item remove, send only room_id, operation, state_scope, state_id for single_state, and the expected_* identity fields.")
+                append(" For entire music voices, call get_music_track with note_limit=0 and command_limit=0. " +
+                    "Use edit_music_track with expected_track_revision from revision and one voice_edits entry per requested voice in ONE plan, even for thousands of notes. " +
+                    "Use the UI voice field (1–8), never the zero-based channel number here. " +
+                    "Prefer mute for silence, adjust_volume with signed delta for balance, transpose with semitones for pitch, replace_instrument for reassignment within a bank. " +
+                    "Only clear_notes when explicitly asked to delete notes. Never split these jobs into indexed note_operations. " +
+                    "Report per-voice results and remaining work. For multi-step tasks maintain the user's goal, state the next concrete step after approval, and stop when complete. " +
+                    "On Continue, check local approval outcomes and inspect live state before proposing only unfinished work. Never repeat rejected or undone work unless asked. " +
+                    "For sound design use inspect_music_bank and get_music_instruments first. " +
+                    "Call list_sound_presets with the target track to check exact reuse, fit and compact options. " +
+                    "Use apply_sound_preset with the exact preset id and revision. Only request compact=true for a lossy copy when allowed. " +
+                    "Preserve project recordings by default. If the user wants to replace an exclusive project sample, check list_sound_presets with replace_sample first and use the same source number when staging. " +
+                    "Use create_music_sample for original waveforms. Copy expected_bank_revision from the latest bank inspection for either tool. " +
+                    "Prefer verified emptyInstruments for new voices. New sounds need note assignments in a later plan. " +
+                    "Use the named existing slot for a requested replacement and report all affected tracks and notes. " +
+                    "A larger ROM or independent clone cannot increase 64 KiB SPC RAM. Reuse recordings, try shorter samples, or suggest a compact copy if available. " +
+                    "After staging audio, preview_music_change reports local signal checks. Never claim to hear it. " +
+                    "Tell the user to compare Before and After on the approval card. The track preview covers the first 15 seconds.")
                 append(" For boss palettes, see the Boss palette handoffs section in graphics/sprites.md via search_docs and read_doc. Use the returned colors_per_row for flat indices. " +
                     "For Spore Spawn inspect the projectile, body/stalk health, and body death rows. " +
                     "For Draygon align tileset 28 row 5 with sprite:boss_draygon row 4 and inspect its four-color health rows. " +
@@ -305,12 +322,11 @@ class OpenAiProvider internal constructor(
     private fun parseSuccessful(response: AiHttpResponse, apiKey: String): JsonObject {
         val parsed = runCatching { json.parseToJsonElement(response.body).jsonObject }.getOrNull()
         if (response.statusCode !in 200..299) {
-            val providerMessage = parsed?.get("error")?.let { error ->
-                (error as? JsonObject)?.get("message")?.jsonPrimitive?.contentOrNull
-            }
+            val error = parsed?.get("error") as? JsonObject
+            val providerMessage = error?.get("message")?.jsonPrimitive?.contentOrNull
             val message = providerMessage?.takeIf(String::isNotBlank)?.replace(apiKey, "[REDACTED]")
                 ?: "OpenAI request failed with HTTP ${response.statusCode}."
-            throw AiProviderException(response.statusCode, message)
+            throw AiProviderException(response.statusCode, message, error?.get("code")?.jsonPrimitive?.contentOrNull)
         }
         return parsed ?: throw AiProviderException(
             response.statusCode,

@@ -43,6 +43,7 @@ internal class MusicRomExporter(private val project: SmEditProject, private val 
         romData: ByteArray,
         freeSpaceAllocator: RomFreeSpaceAllocator? = null,
     ): Plan {
+        MusicCatalog.validate(project)
         if (project.soundEffectEdits.isEmpty() && project.soundEffectPrograms.isEmpty() && project.musicBanks.isEmpty()) {
             return planMusicOnly(romData, freeSpaceAllocator)
         }
@@ -137,7 +138,12 @@ internal class MusicRomExporter(private val project: SmEditProject, private val 
         proposed.requireSafe()
         check(proposed.instrumentRestorations.isEmpty()) { "Instrument restoration plan is incomplete" }
         check(proposed.sampleDirectoryRestorations.isEmpty()) { "Sample directory restoration plan is incomplete" }
-        val plans = banks.filterValues { it.writes.isNotEmpty() }.map { (songSet, bank) ->
+        // A new project bank starts with its source's pointer. Plan clones first. Once
+        // a clone has a complete independent stream, its old alias no longer forces
+        // the source to relocate too. Prefix-only uploads still read their source.
+        val detached = mutableSetOf<Int>()
+        val plans = banks.filterValues { it.writes.isNotEmpty() }.entries
+            .sortedByDescending { MusicInstrumentBanks.key(it.key) in project.musicBanks }.map { (songSet, bank) ->
             val pointer = pointers.getValue(songSet)
             val source = sources.getValue(pointer)
             val loaded = BooleanArray(65536)
@@ -164,7 +170,7 @@ internal class MusicRomExporter(private val project: SmEditProject, private val 
                 }
                 SpcData.packSpcBytesToWrites(bytes)
             } else bank.writes
-            val aliases = pointers.filterKeys { it != songSet }.values.flatMap { sources.getValue(it).romRanges } +
+            val aliases = pointers.filterKeys { it != songSet && it !in detached }.values.flatMap { sources.getValue(it).romRanges } +
                 sources.getValue(0xCF8000).romRanges + metadata
             val patches = if (source.covers(covered)) SpcData.buildRomWritesForSpcRamWrites(parser, songSet, covered)
                 .flatMap { (at, data) -> data.indices.mapNotNull { i ->
@@ -173,9 +179,12 @@ internal class MusicRomExporter(private val project: SmEditProject, private val 
                 .takeIf { writes -> writes.none { (at, _) -> aliases.any { at in it } } }
                 ?.associate { it.first to (it.second.toInt() and 255) }?.let { SpcData.packSpcBytesToWrites(it).toList() }
             else null
-            BankPlan(songSet, tableCells.getValue(songSet), pointer, patches.orEmpty(),
-                if (patches == null) MusicTransferChainLayout.plan(MusicTransferChainBudget.mergeBlocks(source.blocks, covered), source.entryAddress) else null, prefix)
-        }
+            val relocated = if (patches == null) {
+                detached += songSet
+                MusicTransferChainLayout.plan(MusicTransferChainBudget.mergeBlocks(source.blocks, covered), source.entryAddress)
+            } else null
+            BankPlan(songSet, tableCells.getValue(songSet), pointer, patches.orEmpty(), relocated, prefix)
+        }.sortedBy { it.songSet }
         val needsContinuation = plans.any { it.prefix.isNotEmpty() || it.relocated?.continued == true }
         if (needsContinuation) SpcTransferStream.requireSupportedLoader(parser)
         // Reserve the complete transaction; none of these allocations have been written yet.

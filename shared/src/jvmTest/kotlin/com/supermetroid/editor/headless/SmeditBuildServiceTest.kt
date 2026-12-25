@@ -103,6 +103,17 @@ class SmeditBuildServiceTest {
         assertTrue(patchOnly.report.warnings.any { it.contains("0 operands, 1 programs") })
     }
 
+    @Test fun `disabled music is never silently omitted from headless output`() {
+        val project = SmEditProject("source.sfc").apply {
+            archivedMusicTracks += com.supermetroid.editor.data.ArchivedMusicTrack(3, 5)
+        }
+        val failure = assertFailsWith<IllegalArgumentException> {
+            SmeditBuildService().build(TestRomHelper.requireRomBytes(), SmeditBuildRequest(), project)
+        }
+        assertTrue(failure.message.orEmpty().contains("music edits"))
+        assertTrue(SmeditBuildService().buildPatch(SmeditBuildRequest(), project).report.warnings.any { "music track removals" in it })
+    }
+
     @Test fun `sound setting and sample only projects cannot be silently omitted by headless ROM export`() {
         val entry = com.supermetroid.editor.data.MusicInstrumentEdit(24, 0x6C90, 0, 0x8F, 0xE0, 127, 0x1000)
         val sample = com.supermetroid.editor.data.MusicSampleEdit(48, 0x6500, Base64.getEncoder().encodeToString(byteArrayOf(1) + ByteArray(8)), name = "New sample")

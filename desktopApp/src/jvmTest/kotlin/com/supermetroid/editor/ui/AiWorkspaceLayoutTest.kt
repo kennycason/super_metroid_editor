@@ -21,7 +21,6 @@ import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
-import org.jetbrains.skia.Surface
 import org.junit.jupiter.api.io.TempDir
 
 class AiWorkspaceLayoutTest {
@@ -78,7 +77,7 @@ class AiWorkspaceLayoutTest {
     }
 
     @Test
-    fun `selectable messages survive conversation replacement and smart link changes`() {
+    fun `selectable messages survive conversation replacement and smart link changes`() = runBlocking<Unit> {
         val state = AiWorkspaceState(
             credentialStore = AiCredentialStore(temporary) { null },
             conversationStore = AiConversationStore(temporary),
@@ -94,38 +93,25 @@ class AiWorkspaceLayoutTest {
         var asmLinksEnabled by mutableStateOf(false)
         val listState = LazyListState()
 
-        val scene = ComposeScene()
-        val surface = Surface.makeRasterN32Premul(900, 600)
-        try {
-            scene.constraints = Constraints.fixed(900, 600)
-            scene.setContent {
-                CompositionLocalProvider(LocalEditorTheme provides EditorThemeState()) {
-                    MaterialTheme {
-                        Box(Modifier.fillMaxSize()) {
-                            AiWorkspaceCanvas(
-                                state = state,
-                                modifier = Modifier.fillMaxSize(),
-                                listState = listState,
-                                smartLinkRoomIds = roomIds,
-                                asmSmartLinksEnabled = asmLinksEnabled,
-                            )
-                        }
+        withHeadlessComposeScene(Constraints.fixed(900, 600), content = {
+            CompositionLocalProvider(LocalEditorTheme provides EditorThemeState()) {
+                MaterialTheme {
+                    Box(Modifier.fillMaxSize()) {
+                        AiWorkspaceCanvas(
+                            state = state,
+                            modifier = Modifier.fillMaxSize(),
+                            listState = listState,
+                            smartLinkRoomIds = roomIds,
+                            asmSmartLinksEnabled = asmLinksEnabled,
+                        )
                     }
                 }
             }
-            var frameTime = System.nanoTime()
-            fun render() {
-                repeat(8) {
-                    frameTime += 16_666_667
-                    scene.render(surface.canvas, frameTime)
-                }
-            }
-
-            render()
+        }) { _, render ->
             repeat(8) {
-                runBlocking { listState.scrollToItem(0) }
+                listState.scrollToItem(0)
                 render()
-                runBlocking { listState.scrollToItem(state.conversationItems.lastIndex) }
+                listState.scrollToItem(state.conversationItems.lastIndex)
                 render()
             }
             repeat(12) { cycle ->
@@ -139,9 +125,6 @@ class AiWorkspaceLayoutTest {
                 asmLinksEnabled = cycle % 3 == 0
                 render()
             }
-        } finally {
-            scene.close()
-            surface.close()
         }
     }
 

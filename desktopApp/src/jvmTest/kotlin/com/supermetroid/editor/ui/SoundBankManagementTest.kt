@@ -55,6 +55,8 @@ class SoundBankManagementTest {
         assertEquals(1, f.sound.pianoRollUndoDepth)
         val updated = f.sound.pianoRollInstruments.first { it.index == slot }
         assertTrue(InstrumentDescriptions.playable(updated)); assertTrue(updated.srcn >= 40)
+        assertEquals(SoundBankManagement.SINE_BYTES, MusicSampleBanks.decode(bank.samples.getValue(updated.srcn)).size)
+        assertEquals(SampleAuthoring.periodTuning(SpcData.buildInitialSpcRam(f.parser), 32), updated.nativePitch)
         assertFalse(slot in SoundBankManagement.inspect(f.parser, target(f)).emptySounds)
         assertTrue(f.sound.undoPianoRollEdit(f.editor)); assertTrue(f.editor.project.musicInstrumentBanks.isEmpty())
         assertTrue(f.sound.redoPianoRollEdit(f.editor))

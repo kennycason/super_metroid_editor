@@ -175,7 +175,11 @@ internal object MusicExpression {
         fun millis(tick: Int): Long = times[tick.coerceIn(0, endTick)].roundToLong()
         fun tick(millis: Long): Int {
             var low = 0; var high = times.lastIndex
-            while (low < high) { val mid = (low + high + 1) / 2; if (times[mid] <= millis) low = mid else high = mid - 1 }
+            // Compare in the same rounded milliseconds used by seek, including during fades.
+            while (low < high) {
+                val mid = (low + high + 1) / 2
+                if (times[mid].roundToLong() <= millis) low = mid else high = mid - 1
+            }
             return low
         }
     }

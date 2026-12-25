@@ -6,7 +6,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -55,7 +54,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
@@ -107,7 +107,6 @@ private fun renderWaveformBars(
     width: Int,
     height: Int,
     loopStart: Int = -1,
-    playbackFraction: Float = -1f
 ): BufferedImage {
     val img = BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB)
     val g = img.createGraphics()
@@ -157,12 +156,6 @@ private fun renderWaveformBars(
         g.drawLine(loopX, 0, loopX, height)
         g.color = java.awt.Color(0xFD, 0xCB, 0x6E, 0x44)
         g.fillRect(loopX, 0, 3, height)
-    }
-
-    if (playbackFraction in 0f..1f) {
-        val px = (playbackFraction * width).toInt().coerceIn(0, width - 1)
-        g.color = java.awt.Color(0xFF, 0x22, 0x22, 0xDD)
-        g.fillRect(px - 1, 0, 3, height)
     }
 
     g.dispose()
@@ -283,10 +276,16 @@ private fun TrackListContent(
     val musicEditVersion = editorState.musicEditVersion
     var creating by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf(false) }
+    var removal by remember { mutableStateOf<Pair<SpcData.TrackInfo, Boolean>?>(null) }
     val tracks = musicEditVersion.let { MusicCatalog.tracks(editorState.project) }
     val selectedTrack = tracks.firstOrNull { it.id == state.selectedTrackId }
     val renameTarget = selectedTrack?.takeIf {
         editorState.project.musicTracks.containsKey(com.supermetroid.editor.data.MusicTrackEdit.key(it.songSet, it.playIndex))
+    }
+    removal?.let { (track, enabling) ->
+        if (romParser != null) MusicTrackRemovalDialog(romParser, editorState, track, enabling,
+            onDone = { next -> removal = null; state.changeTrackAfterRemoval(next) },
+            onClose = { removal = null })
     }
     if (creating && romParser != null) MusicCreationDialog(romParser, editorState, state.selectedTrack,
         onCreated = { track -> creating = false; state.selectTrack(track); state.openPianoRoll(romParser, editorState) }, onClose = { creating = false })
@@ -305,11 +304,14 @@ private fun TrackListContent(
                 Modifier.testTag("music-rename-track"),
                 enabled = renameTarget != null,
             )
+            SoundToolbarButton(if (renameTarget == null) "Disable" else "Delete",
+                { selectedTrack?.let { removal = it to false } }, Modifier.testTag("music-remove-track"),
+                enabled = selectedTrack != null && romParser.roomCatalog.editable)
             SoundToolbarButton("Undo", {
                 if (editorState.undo()) {
                     val updated = MusicCatalog.tracks(editorState.project)
                     updated.firstOrNull { it.id == state.selectedTrackId }?.let(state::refreshSelectedTrack)
-                        ?: run { state.closePianoRoll(); updated.firstOrNull()?.let(state::selectTrack) }
+                        ?: state.changeTrackAfterRemoval(updated.firstOrNull())
                 }
             }, Modifier.testTag("music-undo-creation"), enabled = editorState.canUndoMusicCatalog)
             SoundToolbarButton("Redo", {
@@ -318,6 +320,7 @@ private fun TrackListContent(
                     val updated = MusicCatalog.tracks(editorState.project)
                     updated.firstOrNull { it.id !in before }?.let { state.selectTrack(it); state.openPianoRoll(romParser, editorState) }
                         ?: updated.firstOrNull { it.id == state.selectedTrackId }?.let(state::refreshSelectedTrack)
+                        ?: state.changeTrackAfterRemoval(updated.firstOrNull())
                 }
             }, Modifier.testTag("music-redo-creation"), enabled = editorState.canRedoMusicCatalog)
         }
@@ -326,7 +329,22 @@ private fun TrackListContent(
             Text("Load a ROM to browse tracks", fontSize = fs.body,
                 color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(12.dp))
         } else {
-            for (track in tracks) {
+            val active = tracks.mapTo(mutableSetOf()) { it.id }
+            for (track in SpcData.KNOWN_TRACKS + tracks.filterNot { it in SpcData.KNOWN_TRACKS }) {
+                if (track.id !in active) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 3.dp)
+                        .testTag("music-disabled-${track.id}"), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            val muted = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
+                            Text(track.name, fontSize = fs.body, color = muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text("Disabled · ${com.supermetroid.editor.data.MusicTrackEdit.key(track.songSet, track.playIndex)}",
+                                fontSize = fs.detail, color = muted)
+                        }
+                        SoundToolbarButton("Re-enable", { removal = track to true }, Modifier.testTag("music-enable-${track.id}"),
+                            enabled = romParser.roomCatalog.editable)
+                    }
+                    continue
+                }
                 val isSel = state.selectedTrackId == track.id
                 val isEdited = musicEditVersion.let { editorState.hasMusicEdit(track.songSet, track.playIndex) }
                 Surface(
@@ -336,6 +354,7 @@ private fun TrackListContent(
                     }
                         .padding(horizontal = 2.dp),
                     color = if (isSel) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+                    contentColor = if (isSel) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
                     shape = SoundControlShape
                 ) {
                     Row(modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
@@ -468,6 +487,7 @@ fun SoundEditorCanvas(
         pianoRollPlaybackJob?.cancel()
         pianoRollPlaybackJob = null
         val parser = romParser ?: return
+        val session = state.pianoRollSession
         val song = state.editingSong?.let(PianoRollPreviewLogic::deepCopySong) ?: return
         if (preservePlayhead && !state.isPlaying) return
         pianoRollPlaybackJob = scope.launch {
@@ -480,7 +500,8 @@ fun SoundEditorCanvas(
                 val peak = if (wav.isNotEmpty()) wav.maxOf { kotlin.math.abs(it.toInt()) } else 0
                 soundEditorUiLog.info { "[SPC-PIANO] Fallback preview render: ${wav.size} samples, peak=$peak" }
             }
-            if (request != pianoRollPlaybackGeneration || wav.isEmpty()) return@launch
+            if (request != pianoRollPlaybackGeneration || !state.isPianoRollOpen ||
+                state.pianoRollSession != session || wav.isEmpty()) return@launch
             if (preservePlayhead) {
                 if (!state.isPlaying) return@launch
                 // Read the old clip only after rendering so normal progress and any user seek
@@ -498,9 +519,10 @@ fun SoundEditorCanvas(
             val tracks = MusicCatalog.tracks(editorState.project)
             val refreshed = tracks.firstOrNull { it.id == state.selectedTrackId }
             if (refreshed == null) {
-                state.closePianoRoll(); tracks.firstOrNull()?.let(state::selectTrack)
+                state.changeTrackAfterRemoval(tracks.firstOrNull())
             } else {
                 state.refreshSelectedTrack(refreshed)
+                if (romParser != null) state.refreshExternalMusic(romParser, editorState)
             }
         }
     }
@@ -514,7 +536,7 @@ fun SoundEditorCanvas(
     var bankTarget by remember(state.selectedTrackId, state.isPianoRollOpen) { mutableStateOf<SampleBankPreview.Target?>(null) }
     DisposableEffect(state) { onDispose {
         pianoRollPlaybackJob?.cancel()
-        state.stopInstrumentPreview()
+        state.stopPlayback()
         state.sampleWorkbench.stop()
     } }
     LaunchedEffect(state.instrumentPreviewRefreshVersion) {
@@ -762,6 +784,9 @@ fun SoundEditorCanvas(
                 onSeek = { tick -> state.seekPianoRollToTick(tick) },
                 isPlaying = state.isPlaying,
                 playbackTick = state.pianoRollPlaybackTick,
+                session = state.pianoRollSession,
+                loopEnabled = state.loopEnabled,
+                onLoopChanged = { state.loopEnabled = it },
                 modifier = Modifier.fillMaxWidth().weight(1f)
             )
         } else {
@@ -771,7 +796,6 @@ fun SoundEditorCanvas(
                         state = state,
                         editorState = editorState,
                         romParser = romParser,
-                        scope = scope,
                         track = track,
                         sample = sample,
                         waveform = waveform,
@@ -883,16 +907,16 @@ internal fun SoundTransportToolbar(
     SoundToolbar(modifier.testTag("sound-toolbar")) {
         SoundToolbarButton("Play", {
             scope.launch {
-                if (sample != null) state.playSample(sample, loop = state.loopEnabled)
-                else state.playTrackPreview(state.playbackPosition)
+                if (sample != null) state.playSample(sample, state.loopEnabled, state.playbackPosition)
+                else state.playTrackPreview()
             }
         }, Modifier.testTag("sound-play"), enabled = (sample != null || waveform != null) && !loading,
             primary = true, icon = Icons.Default.PlayArrow)
-        SoundToolbarToggle("Play All", state.playAllEnabled, {
+        if (track != null) SoundToolbarToggle("Play All", state.playAllEnabled, {
             state.playAllEnabled = !state.playAllEnabled
             if (state.playAllEnabled && !state.isPlaying) scope.launch { state.playTrackPreview() }
         }, Modifier.testTag("sound-play-all"), icon = Icons.Default.QueueMusic)
-        SoundToolbarButton("Stop", { state.stopPlayback(); state.playAllEnabled = false },
+        SoundToolbarButton("Stop", state::stopPlayback,
             Modifier.testTag("sound-stop"), icon = Icons.Default.Stop)
         SoundToolbarToggle("Loop", state.loopEnabled, { state.loopEnabled = !state.loopEnabled },
             Modifier.testTag("sound-loop"), icon = Icons.Default.Loop)
@@ -929,7 +953,6 @@ private fun SoundEditorActiveContent(
     state: SoundEditorState,
     editorState: EditorState,
     romParser: RomParser?,
-    scope: kotlinx.coroutines.CoroutineScope,
     track: SpcData.TrackInfo?,
     sample: SoundEditorState.DecodedSample?,
     waveform: ShortArray?,
@@ -949,8 +972,6 @@ private fun SoundEditorActiveContent(
 
         Spacer(Modifier.height(4.dp))
 
-        val waveformKey = waveform?.size ?: 0
-        val pbPos = state.playbackPosition
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -959,33 +980,30 @@ private fun SoundEditorActiveContent(
                 .border(1.dp, MaterialTheme.colorScheme.outlineVariant, SoundControlShape)
         ) {
             if (waveform != null && waveform.isNotEmpty()) {
-                val waveImg = remember(waveformKey, loopStart, pbPos) {
-                    renderWaveformBars(waveform, 900, 240, loopStart, if (state.isPlaying || pbPos > 0f) pbPos else -1f)
-                        .toComposeImageBitmap()
+                val waveImg = remember(waveform, loopStart) {
+                    renderWaveformBars(waveform, 900, 240, loopStart).toComposeImageBitmap()
                 }
                 Image(bitmap = waveImg, contentDescription = "Waveform",
                     contentScale = ContentScale.FillBounds,
                     modifier = Modifier.fillMaxSize()
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null
-                        ) {}
+                        .testTag("sound-waveform")
+                        .drawWithContent {
+                            drawContent()
+                            val fraction = state.playbackPosition
+                            if (state.isPlaying || fraction > 0f) {
+                                val x = fraction * size.width
+                                drawLine(Color(0xDDFF2222), Offset(x, 0f), Offset(x, size.height), 2.dp.toPx())
+                            }
+                        }
                         .pointerInput(waveform) {
                             detectTapGestures { offset ->
                                 val frac = (offset.x / size.width).coerceIn(0f, 1f)
                                 state.seekTo(frac)
-                                if (state.isPlaying) {
-                                    scope.launch {
-                                        val s = state.selectedSample
-                                        if (s != null) state.playSample(s, loop = state.loopEnabled)
-                                        else state.playTrackPreview(frac)
-                                    }
-                                }
                             }
                         })
 
                 val durationMs = waveform.size * 1000L / state.sampleRate
-                val peak = waveform.maxOf { abs(it.toInt()) }
+                val peak = remember(waveform) { waveform.maxOf { abs(it.toInt()) } }
                 Row(
                     modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth()
                         .background(Color(0x88000000)).padding(horizontal = 8.dp, vertical = 2.dp),

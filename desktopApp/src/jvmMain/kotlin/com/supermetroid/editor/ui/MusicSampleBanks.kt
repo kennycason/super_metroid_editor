@@ -19,7 +19,9 @@ internal object MusicSampleBanks {
         val largestGapBytes: Int,
         val reused: Boolean,
         val changed: Boolean,
-    )
+    ) {
+        val usesEffectSpace get() = !reused && MusicSamplePlacement.usesEffectSpace(bank.samples.getValue(srcn).startAddr, bytes)
+    }
 
     fun decode(sample: MusicSampleEdit): ByteArray {
         require(sample.srcn in SpcData.STOCK_SAMPLE_COUNT until SpcData.SAMPLE_COUNT) { "Invalid project sample directory entry" }
@@ -70,14 +72,8 @@ internal object MusicSampleBanks {
         val context = SampleBankPreview.load(parser, target)
         val bank = MusicInstrumentBanks.copy(project.musicInstrumentBanks[key]) ?: MusicInstrumentBankEdit()
         val existing = bank.samples.values.firstOrNull { it.loopByteOffset == sample.loopByteOffset && decode(it).contentEquals(sample.brr) }
-        val source = MusicBankResolver.sourceRam(parser, project.copy(musicInstrumentBanks = project.musicInstrumentBanks.toMutableMap().also {
-            it[key] = bank.copy(samples = mutableMapOf())
-        }), target.songSet, includeOverrides = false)
-        val uploads = retainedUploads(parser, project, target.songSet)
-        val native = NspcRenderer.readInstrumentTable(source)
-        val srcn = existing?.srcn ?: (SpcData.STOCK_SAMPLE_COUNT until SpcData.SAMPLE_COUNT).firstOrNull {
-            it !in bank.samples && directoryAvailable(it, source, uploads, native)
-        } ?: error("No custom sample slots left in this bank")
+        val srcn = existing?.srcn ?: availableSlots(parser, project, target.songSet).firstOrNull()
+            ?: error("No custom sample slots left in this bank. Reuse an existing sample or remove an unused project sample in Sound bank.")
         val allocation = existing?.let { MusicSamplePlacement.Range(it.startAddr, it.startAddr + sample.brr.size) } ?: context.layout.place(sample)
         if (existing == null) bank.samples[srcn] = MusicSampleEdit(srcn, allocation.start,
             Base64.getEncoder().encodeToString(sample.brr), sample.loopByteOffset, name.trim().take(120))
@@ -88,11 +84,7 @@ internal object MusicSampleBanks {
         staged.musicInstrumentBanks[key] = bank
         // Re-resolve the complete bank, including every sibling arrangement, before offering Apply.
         MusicBankResolver.resolve(parser, staged, target.songSet)
-        val remaining = if (existing != null) context.layout else MusicSamplePlacement.Layout(context.layout.gaps.flatMap { gap ->
-            if (allocation.start >= gap.start && allocation.endExclusive <= gap.endExclusive)
-                listOf(MusicSamplePlacement.Range(gap.start, allocation.start), MusicSamplePlacement.Range(allocation.endExclusive, gap.endExclusive)).filter { it.size > 0 }
-            else listOf(gap)
-        })
+        val remaining = if (existing != null) context.layout else MusicSamplePlacement.Layout(context.layout.gaps.flatMap { it.without(allocation) })
         return Application(target, bank, srcn, sample.brr.size, remaining.totalBytes, remaining.largestBytes,
             existing != null, project.musicInstrumentBanks[key] != bank)
     }
@@ -104,6 +96,16 @@ internal object MusicSampleBanks {
             sources.map { (at, data) -> SpcData.TransferBlock(at, data) } +
             project.musicEdits.values.filter { it.songSet == songSet }.flatMap { it.nativePayload?.let(MusicEditConversion::toTransferBlocks).orEmpty() } +
             MusicSequenceBudget.sampleRanges(boot).map { SpcData.TransferBlock(it.start, boot.copyOfRange(it.start, it.endExclusive)) }
+    }
+
+    fun availableSlots(parser: RomParser, project: SmEditProject, songSet: Int): List<Int> {
+        val used = project.musicInstrumentBanks[MusicInstrumentBanks.key(songSet)]?.samples.orEmpty()
+        val source = MusicBankResolver.sourceRam(parser, project, songSet, includeOverrides = false, includeSamples = false)
+        val uploads = retainedUploads(parser, project, songSet, MusicCatalog.paletteWrites(project, songSet))
+        val native = NspcRenderer.readInstrumentTable(source)
+        return (SpcData.STOCK_SAMPLE_COUNT until SpcData.SAMPLE_COUNT).filter {
+            it !in used && directoryAvailable(it, source, uploads, native)
+        }
     }
 
     private fun directoryAvailable(slot: Int, ram: ByteArray, uploads: List<SpcData.TransferBlock>, instruments: List<NspcRenderer.InstrumentEntry>): Boolean {

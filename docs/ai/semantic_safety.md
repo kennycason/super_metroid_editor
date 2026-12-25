@@ -193,6 +193,30 @@ configuration. Note indices are channel-local ephemeral handles. Update and
 delete requests repeat the exact inspected index, tick, and note value, and a
 new inspection is required after every index-changing mutation.
 
+For whole voices, set both `note_limit` and `command_limit` to zero in
+`get_music_track`. The summary includes counts by instrument, pitch and
+volume ranges, and the piano roll's one-based `voice` beside the zero-based
+`channel`. These statistics describe each entire voice. The `revision`
+covers the full effective arrangement even when a read selects a window.
+Copy it to `expected_track_revision` in `edit_music_track`.
+
+Use `voice_edits` for one operation per voice, up to all eight in one plan.
+The planner rejects a stale revision, duplicate voices, range filters and
+mixed individual note edits. Separate `note_operations` requests retain
+their limit of 128 operations.
+
+- `adjust_volume` adds a signed `delta` to the starting volume, later
+  levels and fade targets, clamping each to 0–255. `mute` sets them to zero.
+  Both keep the notes. Undo restores the original automation.
+- `transpose` shifts notes by `semitones`, rejecting out-of-range pitches.
+- `replace_instrument` changes every matching note from `from_instrument`
+  to a playable `to_instrument` in the same bank.
+- `clear_notes` removes every note in the voice and keeps the commands.
+  Use it only for an explicit request to remove notes.
+
+SMEDIT validates the resulting arrangement on a copy before it offers
+one approval card with per-voice results and a single undo entry.
+
 Track cloning can retain or deliberately isolate an instrument bank. Rename,
 arrangement replacement, and note/command edits preserve validated native
 limits. Cross-bank arrangement replacement is rejected because instrument and
@@ -208,6 +232,30 @@ relevant current field. The approval plan reports every track sharing the bank
 and requires an explicit shared-bank acknowledgement when applicable. Planning
 validates an isolated project copy; approval and AI undo/redo use frozen music
 catalog snapshots and rebuild the editor's derived music state.
+
+`inspect_music_bank` reports the bank revision, track sharing, destination
+note counts, free sample directory entries, verified empty instruments,
+project sample users and contiguous SPC space. `list_sound_presets` reads
+bounded metadata from the local sound library. Include a track to check
+reuse and fit. These checks estimate capacity. Staging validates the resolved
+bank, transitions and music export on a copy of the ROM.
+
+`apply_sound_preset` requires the inspected preset ID and revision.
+`create_music_sample` generates a recording with the sample workbench's
+encoder. Both tools take an instrument number and `expected_bank_revision`.
+For a shared bank they also require `acknowledge_shared_bank=true`. Explicit
+`compact=true` allows resampling an oversized library preset. The original
+stays in the library. By default both tools retain all project samples.
+Use `replace_sample` with a project recording's source number to check fit
+or stage a replacement that releases that recording. Only the sole instrument
+using it can perform this replacement.
+
+`preview_music_change` compares native renders for a pending plan. Omit the
+instrument for the first 15 seconds of the track. Supply a changed instrument
+and optional note value for single-note checks. The tool reports peak levels
+and whether samples differ. Listening is local to the approval card. Preview
+and approval check the ROM, music snapshot and any selected preset again.
+Undo and redo use the approved project data even if the library changes.
 
 ## Palette edits
 

@@ -12,6 +12,13 @@ the loaded ROM remains the private asset source and comparison input. The curren
 tileset defaults, patches, custom graphics, patterns, minimap and map-station edits, text and room
 name overrides, custom ASM, music edits, project UI settings, and ROM build-label fields.
 
+The optional `archivedMusicTracks` list stores a song set, play index and any
+saved edit for each removed track. A missing or null `definition` marks a
+disabled original whose slot stays reserved. A project track includes its
+definition and creation baseline. Its slot can be reused, so several archived
+entries may share a project track ID. Only the current `musicTracks` entry
+selects an active project arrangement. See [Removing a track](../rom/sound.md#removing-a-track).
+
 Rooms may also store optional `cameraEntries`, `cameraPresets` and `cameraTriggers`.
 These hold semantic policies, grids and activation areas, never generated routine
 addresses. Missing entries use the inferred default: added or retargeted ordinary

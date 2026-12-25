@@ -64,6 +64,7 @@ import com.supermetroid.editor.ai.AiCredentialStore
 import com.supermetroid.editor.ai.AiConversationStore
 import com.supermetroid.editor.ai.AiModel
 import com.supermetroid.editor.ai.AiProvider
+import com.supermetroid.editor.ai.AiProviderException
 import com.supermetroid.editor.ai.AiProviderId
 import com.supermetroid.editor.ai.OpenAiProvider
 import com.supermetroid.editor.ai.recommendedOpenAiModelId
@@ -150,6 +151,7 @@ data class AiChatMessage(
     val role: AiChatRole,
     val text: String,
     override val sequence: Long,
+    val toolBudgetExhausted: Boolean = false,
 ) : AiConversationItem
 
 data class AiMutationPlanMessage(
@@ -217,12 +219,15 @@ class AiWorkspaceState(
         private set
     var requestInFlight by mutableStateOf(false)
         private set
+    internal var requestProgress by mutableStateOf("Thinking…")
+        private set
     var errorMessage by mutableStateOf<String?>(null)
         private set
     var promptDraft by mutableStateOf("")
     var pendingMutation by mutableStateOf<SmeditMutationPlan?>(null)
         private set
     internal val roomDraftAccess = mutationController as? RoomDraftAccess
+    internal val musicPreviewAccess = mutationController as? com.supermetroid.editor.api.MusicPreviewAccess
     private var pendingRoomInput: RoomRevisionInput? = null
     internal var revisingRoom by mutableStateOf(false)
         private set
@@ -296,6 +301,16 @@ class AiWorkspaceState(
     val conversationItems: List<AiConversationItem>
         get() = (messages + mutationPlans + mutationNotices).sortedBy(AiConversationItem::sequence)
 
+    internal val canContinue: Boolean
+        get() {
+            if (interactionInFlight || pendingMutation != null || revisingRoom || promptDraft.isNotBlank()) return false
+            val last = conversationItems.lastOrNull()
+            if (last is AiChatMessage) return last.toolBudgetExhausted
+            if (last !is AiMutationNotice || last.isError || last.planId == null) return false
+            return mutationPlans.lastOrNull { it.plan.id == last.planId }?.status in
+                setOf(AiToolActivityStatus.APPLIED, AiToolActivityStatus.REDONE)
+        }
+
     private fun nextSequence(): Long = ++nextConversationSequence
 
     internal fun addChatMessage(role: AiChatRole, text: String) {
@@ -303,8 +318,8 @@ class AiWorkspaceState(
         persistConversation()
     }
 
-    internal fun commitAssistantReply(text: String, plansCreatedAfterSequence: Long) {
-        messages += AiChatMessage(AiChatRole.ASSISTANT, text, nextSequence())
+    internal fun commitAssistantReply(text: String, plansCreatedAfterSequence: Long, toolBudgetExhausted: Boolean = false) {
+        messages += AiChatMessage(AiChatRole.ASSISTANT, text, nextSequence(), toolBudgetExhausted)
         mutationPlans.indices
             .filter { mutationPlans[it].sequence > plansCreatedAfterSequence }
             .forEach { index ->
@@ -338,7 +353,7 @@ class AiWorkspaceState(
                 ITEM_CHAT -> {
                     val role = AiChatRole.entries.firstOrNull { it.name == item.role } ?: return@forEach
                     val text = item.text ?: return@forEach
-                    messages += AiChatMessage(role, text, item.sequence)
+                    messages += AiChatMessage(role, text, item.sequence, item.toolBudgetExhausted)
                 }
                 ITEM_PLAN -> {
                     val plan = item.plan?.toRuntime() ?: return@forEach
@@ -358,8 +373,8 @@ class AiWorkspaceState(
         }
         val normalizedLegacyPlanOrdering = normalizeLegacyPlanOrdering()
         val normalizedDuplicateNotices = normalizeDuplicateNotices()
-        val configuredModel = AppConfig.load().aiSelectedModels[provider.configId]
-        previousResponseId = stored.previousResponseId.takeIf { stored.modelId != null && stored.modelId == configuredModel }
+        // The default model may be selected only after the provider's model list arrives.
+        previousResponseId = stored.previousResponseId
         expiredPlanIds.forEach { planId ->
             mutationNotices += AiMutationNotice(
                 planId = planId,
@@ -476,6 +491,7 @@ class AiWorkspaceState(
             kind = ITEM_CHAT,
             role = role.name,
             text = text,
+            toolBudgetExhausted = toolBudgetExhausted,
         )
         is AiMutationPlanMessage -> StoredAiConversationItem(
             sequence = sequence,
@@ -719,6 +735,7 @@ class AiWorkspaceState(
                 afterTempo = music.afterTempo,
                 beforeMasterVolumeLevels = music.beforeMasterVolumeLevels,
                 afterMasterVolume = music.afterMasterVolume,
+                voiceChanges = music.voiceChanges,
                 addedNotes = music.addedNotes,
                 updatedNotes = music.updatedNotes,
                 deletedNotes = music.deletedNotes,
@@ -966,6 +983,7 @@ class AiWorkspaceState(
                 afterTempo = music.afterTempo,
                 beforeMasterVolumeLevels = music.beforeMasterVolumeLevels,
                 afterMasterVolume = music.afterMasterVolume,
+                voiceChanges = music.voiceChanges,
                 addedNotes = music.addedNotes,
                 updatedNotes = music.updatedNotes,
                 deletedNotes = music.deletedNotes,
@@ -1192,25 +1210,54 @@ class AiWorkspaceState(
         val revision = if (revisingRoom) RoomRevisionTurn(
             requireNotNull(pendingMutation), requireNotNull(roomDraftAccess), requireNotNull(pendingRoomInput), draftSelection,
         ) else null
+        requestProgress = "Thinking…"
         requestInFlight = true
         errorMessage = null
+        if (conversationModelId != modelId) previousResponseId = null
         conversationModelId = modelId
+        val history = messages.toList()
         addChatMessage(AiChatRole.USER, normalized)
         val plansCreatedAfterSequence = nextConversationSequence
         try {
             val definitions = toolRegistry?.definitions.orEmpty()
             val reply = withTimeout(requestTimeoutMillis) {
-                provider.createResponse(
+                var toolCalls = 0
+                suspend fun request() = provider.createResponse(
                     apiKey = credential.value,
                     modelId = modelId,
-                    prompt = revision?.prompt(normalized) ?: normalized,
+                    prompt = revision?.prompt(normalized) ?: if (AiConversationProgress.isContinuation(normalized) ||
+                        (previousResponseId == null && history.any { it.role == AiChatRole.ASSISTANT })) {
+                        AiConversationProgress.resumePrompt(history, normalized)
+                    } else normalized,
                     previousResponseId = previousResponseId,
                     runtimeContext = providerRuntimeContext(plansCreatedAfterSequence, revision),
                     toolDefinitions = revision?.tools(definitions) ?: definitions,
                     executeTool = toolRegistry?.let { registry ->
-                        { call -> executeToolCall(registry, call, revision) }
+                        { call ->
+                            toolCalls++
+                            val action = call.name.take(64).replace('_', ' ')
+                            requestProgress = "Tool $toolCalls · $action…"
+                            executeToolCall(registry, call, revision).also { result ->
+                                val status = when {
+                                    result.isError -> "Failed"
+                                    pendingMutation != null -> "Plan ready"
+                                    else -> "Done"
+                                }
+                                requestProgress = "Tool $toolCalls · $action · $status"
+                            }
+                        }
                     },
                 )
+                try {
+                    request()
+                } catch (error: AiProviderException) {
+                    if (previousResponseId == null || error.code !in setOf("previous_response_not_found", "context_length_exceeded")) throw error
+                    previousResponseId = null
+                    // A provider may lose its stored chain. Never replay a turn that ran a tool.
+                    if (toolCalls > 0) throw error
+                    requestProgress = "Resuming from recent messages…"
+                    request()
+                }
             }
             currentCoroutineContext().ensureActive()
             if (revision != null) {
@@ -1224,7 +1271,7 @@ class AiWorkspaceState(
                 }
             }
             previousResponseId = reply.responseId
-            commitAssistantReply(reply.text, plansCreatedAfterSequence)
+            commitAssistantReply(reply.text, plansCreatedAfterSequence, reply.toolBudgetExhausted)
         } catch (_: TimeoutCancellationException) {
             addRequestNotice(
                 "The request timed out after ${formatRequestTimeout(requestTimeoutMillis)}. " +
@@ -1259,7 +1306,7 @@ class AiWorkspaceState(
         "create a new pending plan."
 
     private fun providerRuntimeContext(currentUserSequence: Long, revision: RoomRevisionTurn?): String {
-        val context = revision?.context() ?: approvalRuntimeContext()
+        val context = revision?.context() ?: (approvalRuntimeContext() + AiConversationProgress.outcomes(mutationPlans, mutationNotices))
         val lastAssistantSequence = messages.asSequence()
             .filter { it.role == AiChatRole.ASSISTANT }
             .maxOfOrNull(AiChatMessage::sequence)
@@ -1570,14 +1617,14 @@ fun AiSettingsTab(state: AiWorkspaceState, fontSize: FontSize) {
                 color = MaterialTheme.colorScheme.onSecondaryContainer,
             )
             Text(
-                "Prompts and requested tool results are sent to OpenAI and billed to your OpenAI API account. " +
+                "Prompts, recent conversation excerpts, approval outcomes and requested tool results are sent to OpenAI and billed to your OpenAI API account. " +
                     "Tool results may include structured project data, project notes, and live ASM text. " +
                     "SMEDIT does not directly upload ROM bytes, save states, images, hidden files, or the raw .smedit file.",
                 fontSize = fontSize.detail,
                 color = MaterialTheme.colorScheme.onSecondaryContainer,
             )
             Text(
-                "Mutations always stop at a frozen approval card; rejection changes nothing, and applied AI edits support guarded Undo/Redo.",
+                "Each edit needs your approval and supports guarded Undo/Redo. Continue sends another request. Approving an edit alone never sends one.",
                 fontSize = fontSize.detail,
                 color = MaterialTheme.colorScheme.onSecondaryContainer,
             )
@@ -1803,12 +1850,12 @@ fun AiWorkspaceCanvas(
                         item {
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text(
-                                    "Ask SMEDIT AI to inspect rooms and states, tiles, objects, items, enemies, scrolls, doors, FX, palettes, patches, music, project notes, documentation, or live ASM source.",
+                                    "Ask SMEDIT AI to inspect rooms and states, tiles, objects, items, enemies, scrolls, doors, FX, palettes, patches, music, sound banks, saved presets, project notes, documentation, or live ASM source.",
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     fontSize = fs.body,
                                 )
                                 Text(
-                                    "It can stage room creation/cloning, state lifecycle, tile and actor edits, existing-door fields, palettes, patches, and music changes. Every mutation requires your approval and supports guarded Undo/Redo.",
+                                    "It can stage room creation/cloning, state lifecycle, tile and actor edits, existing-door fields, palettes, patches, whole music voices, preset imports and new samples. Compare audio on the approval card. Every mutation requires your approval and supports guarded Undo/Redo.",
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     fontSize = fs.detail,
                                 )
@@ -1880,7 +1927,7 @@ fun AiWorkspaceCanvas(
                         item {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                                Text("Thinking…", fontSize = fs.detail)
+                                Text(state.requestProgress, fontSize = fs.detail, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
@@ -1936,6 +1983,13 @@ fun AiWorkspaceCanvas(
                     },
                     shape = AI_CONTROL_SHAPE,
                 ) { Text("Cancel", fontSize = fs.body) }
+            } else if (state.canContinue) {
+                Button(
+                    onClick = { sendJob = actionScope.launch { state.send("Continue") } },
+                    enabled = state.selectedModelId != null,
+                    modifier = Modifier.testTag("ai-continue"),
+                    shape = AI_CONTROL_SHAPE,
+                ) { Text("Continue", fontSize = fs.body) }
             } else {
                 Button(
                     onClick = {
@@ -2629,7 +2683,8 @@ private fun AiMutationApprovalCard(
                             Text("Tempo: ${music.afterTempo}", fontSize = fs.detail)
                         }
                         if (music.operation == "edit") {
-                            if (music.afterMasterVolume == null || music.addedNotes + music.updatedNotes + music.deletedNotes > 0) {
+                            music.voiceChanges.forEach { change -> Text(change, fontSize = fs.detail) }
+                            if (music.addedNotes + music.updatedNotes + music.deletedNotes > 0) {
                                 Text(
                                     "Notes: +${music.addedNotes} · ${music.updatedNotes} updated · ${music.deletedNotes} deleted · " +
                                         "${music.totalNotesAfter} total",
@@ -2662,6 +2717,10 @@ private fun AiMutationApprovalCard(
                 )
             }
             if (awaitingApproval) {
+                val audio = state.musicPreviewAccess
+                if (audio != null && plan.music != null && plan.music.operation != "rename") {
+                    DisableSelection { key(plan.id) { AiMusicAudition(plan, audio, mutationAction == null) } }
+                }
                 val access = state.roomDraftAccess
                 if (access != null && plan.previewStates.isNotEmpty()) {
                     DisableSelection {

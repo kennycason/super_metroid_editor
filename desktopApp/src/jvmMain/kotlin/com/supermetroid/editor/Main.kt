@@ -106,7 +106,7 @@ import com.supermetroid.editor.procgen.TilesetProfileCache
 import com.supermetroid.editor.rom.RomParser
 import com.supermetroid.editor.rom.RomValidator
 import com.supermetroid.editor.rom.EnemySpriteGraphics
-import com.supermetroid.editor.rom.SpcData
+import com.supermetroid.editor.ui.MusicCatalog
 import com.supermetroid.editor.asm.AsmEditorTarget
 import com.supermetroid.editor.asm.AsmIntegrationVisualEditor
 import com.supermetroid.editor.asm.AsmProjectBuildStatus
@@ -560,23 +560,26 @@ fun main() = application {
                     selectedRoom = { selectedRoom },
                     credentialStore = aiCredentialStore,
                 )
+                val controller = DesktopSmeditMutationController(
+                    editorState = editorState,
+                    workspace = workspaceAccess,
+                    workspaceRebuilt = { rebuilt ->
+                        val selectedId = selectedRoom?.getRoomIdAsInt()
+                        romParser = rebuilt
+                        if (selectedRoom == null) {
+                            selectedRoomHandle = (rooms.firstOrNull { it.getRoomIdAsInt() == selectedId }
+                                ?: rooms.firstOrNull())?.handle
+                        }
+                    },
+                    parser = { romParser },
+                    asmWorkspaceState = asmWorkspaceState,
+                )
                 AiWorkspaceState(
                     credentialStore = aiCredentialStore,
-                    toolRegistry = SmeditToolRegistry(workspaceAccess),
-                    mutationController = DesktopSmeditMutationController(
-                        editorState = editorState,
-                        workspace = workspaceAccess,
-                        workspaceRebuilt = { rebuilt ->
-                            val selectedId = selectedRoom?.getRoomIdAsInt()
-                            romParser = rebuilt
-                            if (selectedRoom == null) {
-                                selectedRoomHandle = (rooms.firstOrNull { it.getRoomIdAsInt() == selectedId }
-                                    ?: rooms.firstOrNull())?.handle
-                            }
-                        },
-                        parser = { romParser },
-                        asmWorkspaceState = asmWorkspaceState,
-                    ),
+                    toolRegistry = SmeditToolRegistry(workspaceAccess) { planId, instrument, note ->
+                        controller.musicPreview(planId).compare(instrument, note)
+                    },
+                    mutationController = controller,
                 )
             }
             var aiWindowFloating by remember { mutableStateOf(false) }
@@ -686,7 +689,7 @@ fun main() = application {
                 }
                 if (location.tab == TAB_SPRITES) selectedSpriteIdx = location.spriteIndex
                 if (location.tab == TAB_SOUND) {
-                    SpcData.KNOWN_TRACKS.firstOrNull { it.id == location.soundTrackId }
+                    MusicCatalog.tracks(editorState.project).firstOrNull { it.id == location.soundTrackId }
                         ?.let(soundEditorState::selectTrack)
                 }
                 if (location.tab == TAB_MAP && parser != null) {
@@ -890,7 +893,7 @@ fun main() = application {
                             leftTab = TAB_PATCHES
                         }
                         is AsmEditorTarget.Sound -> {
-                            SpcData.KNOWN_TRACKS.firstOrNull { it.songSet == target.songSet }
+                            MusicCatalog.tracks(editorState.project).firstOrNull { it.songSet == target.songSet }
                                 ?.let(soundEditorState::selectTrack)
                             leftTab = TAB_SOUND
                         }

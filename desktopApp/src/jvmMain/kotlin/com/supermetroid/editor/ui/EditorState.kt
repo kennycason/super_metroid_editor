@@ -574,6 +574,7 @@ class EditorState(
     private val plmEditScopeOverrides = mutableStateMapOf<String, ItemStateScope>()
     private var currentRomParser: RomParser? = null
     internal val roomSourceParser: RomParser? get() = currentRomParser
+    internal val musicRoomParser: RomParser? get() = projectRoomWorkspaceParser ?: currentRomParser
     private val saves = ProjectSaveCoordinator(this)
     internal val sourceWorkspace get() = asmSourceWorkspace
     internal val lastRoomBuild get() = saves.lastBuild
@@ -5063,7 +5064,8 @@ class EditorState(
     val favoritePatchIds: Set<String>
         get() = patchFavoriteStore.favoriteIds
 
-    private val musicCatalogHistory = java.util.IdentityHashMap<EditOperation, Pair<SmEditProject, SmEditProject>>()
+    private data class MusicHistory(val before: SmEditProject, val after: SmEditProject, val removal: MusicTrackRemoval.Action?)
+    private val musicCatalogHistory = java.util.IdentityHashMap<EditOperation, MusicHistory>()
     internal val canUndoMusicCatalog get() = undoVersion.let { undoStack.lastOrNull()?.let { it in musicCatalogHistory } == true }
     internal val canRedoMusicCatalog get() = undoVersion.let { redoStack.lastOrNull()?.let { it in musicCatalogHistory } == true }
 
@@ -5082,19 +5084,32 @@ class EditorState(
         return plan.track
     }
 
-    private fun applyMusicCatalogOperation(label: String, before: SmEditProject, after: SmEditProject) {
+    internal fun applyMusicTrackRemoval(action: MusicTrackRemoval.Action) {
+        val review = action.review
+        val verb = if (review.enabling) "Re-enable" else if (review.track in SpcData.KNOWN_TRACKS) "Disable" else "Delete"
+        applyMusicCatalogOperation("$verb track ${review.track.name}", review.before, review.after, action)
+    }
+
+    private fun applyMusicCatalogOperation(label: String, before: SmEditProject, after: SmEditProject, removal: MusicTrackRemoval.Action? = null) {
         require(MusicCreation.sameMusic(project, before)) { "Music changed before the track operation could be applied." }
+        removal?.applyRooms(this, undo = false)
         musicCatalogHistory.keys.retainAll(undoStack + redoStack)
         val operation = EditOperation(label)
-        musicCatalogHistory[operation] = before to after
+        musicCatalogHistory[operation] = MusicHistory(before, after, removal)
         restoreMusicCatalog(after)
         undoStack.add(operation); redoStack.clear(); undoVersion++
     }
 
     private fun restoreMusicCatalog(saved: SmEditProject) {
         val copy = MusicBankTransitions.snapshot(saved)
+        val oldArchive = project.archivedMusicTracks.groupBy { it.songSet }
+        val newArchive = copy.archivedMusicTracks.groupBy { it.songSet }
+        for (set in oldArchive.keys + newArchive.keys) {
+            if (oldArchive[set] != newArchive[set]) externalMusicVersions[set] = externalMusicVersion(set) + 1
+        }
         project.musicBanks.clear(); project.musicBanks.putAll(copy.musicBanks)
         project.musicTracks.clear(); project.musicTracks.putAll(copy.musicTracks)
+        project.archivedMusicTracks.clear(); project.archivedMusicTracks.addAll(copy.archivedMusicTracks)
         project.musicEdits.clear(); project.musicEdits.putAll(copy.musicEdits)
         project.musicInstrumentBanks.clear(); project.musicInstrumentBanks.putAll(copy.musicInstrumentBanks)
         project.musicInstrumentNames.clear(); project.musicInstrumentNames.putAll(copy.musicInstrumentNames)
@@ -5102,24 +5117,37 @@ class EditorState(
         musicEditVersion++; musicInstrumentNameVersion++; musicSampleNameVersion++; dirty = true
     }
 
+    // An AI transaction can run while Sounds is detached or the assistant is floating.
+    private val externalMusicVersions = mutableMapOf<Int, Long>()
+    internal fun externalMusicVersion(songSet: Int) = externalMusicVersions[songSet] ?: 0L
+
     /** Atomic semantic-music transition used by approval-backed tools and their private undo history. */
     internal fun replaceMusicCatalog(expected: SmEditProject, replacement: SmEditProject) {
         require(MusicCreation.sameMusic(project, expected)) {
             "Music changed after the AI plan was created. Nothing was changed."
         }
+        val changedBanks = (MusicCatalog.banks(expected) + MusicCatalog.banks(replacement)).distinct().filter { set ->
+            val key = MusicInstrumentBanks.key(set)
+            expected.musicInstrumentBanks[key] != replacement.musicInstrumentBanks[key] ||
+                expected.musicBanks[key] != replacement.musicBanks[key] ||
+                expected.musicEdits.filterValues { it.songSet == set } != replacement.musicEdits.filterValues { it.songSet == set } ||
+                expected.musicTracks.filterValues { it.songSet == set } != replacement.musicTracks.filterValues { it.songSet == set }
+        }
         restoreMusicCatalog(replacement)
+        changedBanks.forEach { externalMusicVersions[it] = externalMusicVersion(it) + 1 }
     }
 
     private fun restoreMusicCatalogHistory(operation: EditOperation, undo: Boolean): Boolean {
-        val (before, after) = musicCatalogHistory.getValue(operation)
+        val (before, after, removal) = musicCatalogHistory.getValue(operation)
         return try {
             require(MusicCreation.sameMusic(project, if (undo) after else before)) { "Undo later music edits before changing track history." }
-            if (undo) MusicCreation.requireUnusedByRooms(project, after.musicTracks.keys - before.musicTracks.keys)
+            if (undo && removal == null) MusicCreation.requireUnusedByRooms(project, after.musicTracks.keys - before.musicTracks.keys)
+            removal?.applyRooms(this, undo)
             restoreMusicCatalog(if (undo) before else after)
             if (undo) { undoStack.removeAt(undoStack.lastIndex); redoStack.add(operation) }
             else { redoStack.removeAt(redoStack.lastIndex); undoStack.add(operation) }
             undoVersion++; true
-        } catch (error: IllegalArgumentException) { postStatus(error.message ?: "Cannot change track creation history"); false }
+        } catch (error: Exception) { postStatus(error.message ?: "Cannot change track history"); false }
     }
 
     /** Compose-observable version counter for saved music edits. */

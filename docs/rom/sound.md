@@ -190,24 +190,22 @@ Handshake sequence:
 
 SPC side: `receiveDataFromCpu` at ARAM `$1E8B` mirrors the protocol.
 
-## SMEDIT Sample Replacement (Option B)
+## Sound bank capacity
 
-Strategy: append a new transfer block to the song set's chain that overwrites the
-target sample's ARAM address with new BRR data. The original blocks stay untouched.
+**Sound bank** shows free recording bytes, the largest contiguous gap, free sample
+directory entries and empty instruments. An instrument holds playback settings and
+selects a recording. Several instruments can use the same recording. Samples and
+arrangements must both fit in the SPC's fixed 64 KiB of RAM. The desktop music
+exporter can relocate upload data in ROM. Expanding the ROM or cloning the bank
+does not increase the SPC's capacity.
 
-1. Build SPC RAM snapshot to find sample directory entry and BRR location
-2. Encode imported WAV to BRR (resample to 32kHz, mono 16-bit)
-3. Create new transfer block: `[newBrr.size] [sample.startAddr] [newBrr data]`
-4. If BRR size changed, also patch the DIR entry's loop address via another block
-5. Serialize the full chain (original + new blocks)
-6. Write in-place if it fits, otherwise relocate to free space in `$CF-$DF` and update pointer table
-7. If no free space, expand ROM to 4MB
-
-Current branch implementation note (2026-06-02): `SpcData.buildSampleReplacementWrites`
-uses an in-place overwrite of the exact ROM bytes backing a sample's BRR data. If an
-imported BRR is larger than the original slot, it is trimmed to the original BRR footprint
-and the final BRR block's end flag is forced on. It does not yet append a transfer block,
-patch DIR entries, relocate song-set transfer chains, or expand the ROM.
+SMEDIT places new recordings at the high end of the smallest suitable gap,
+preferring space outside the custom sound effect storage area. This leaves
+room for sequences to grow from lower addresses. Active effect programs are
+always protected. If a recording needs space that future effects would use,
+SMEDIT warns before applying it. Existing recordings stay in place.
+Use **Sound bank** to remove unused project recordings.
+The project sample planner never trims an import to the old recording's length.
 
 ## Standalone Sample Workbench
 
@@ -255,6 +253,21 @@ portable BRR data through the bank's checked sample allocator. The destination s
 name, other sounds and arrangement stay intact. An unchanged preset creates no edit; stale
 plans and insufficient space cannot mutate the project. The footer reports reuse or added
 sample bytes. Applied sounds remain self-contained after the library preset is deleted.
+
+For an oversized recording, **Try compact copy** appears when a shorter copy
+is feasible. It filters and resamples the attack and sustain, preserves a loop
+on a BRR block boundary, and adjusts tuning for the new sample rate. The copy
+uses about 80% of the preferred gap when possible, with a minimum of eight
+blocks and at least one eighth of the original block count. Compare pitches
+before choosing **Use compact copy**. Resampling can change the tone. **Back
+to original** restores the original selection without changing the library.
+
+**Replace project sample** is available when only the selected instrument uses
+that project recording. Selecting it recalculates fit on a private copy of the
+bank. Applying the preset removes the old recording and installs the new sound
+in one undo step. Native samples and recordings shared with other instruments
+are protected. The [AI tab](../ai/README.md#try-a-new-sound) offers the same
+choices in an approval plan.
 
 Native sample capture preserves BRR bytes, including linked intro/tail predictor history,
 without lossy re-encoding. Private sampled-preset audition uses a disposable single-voice
@@ -341,16 +354,46 @@ Project tracks appear in the room music selector by name. Reset returns a create
 to its creation baseline; save/reopen retains that baseline and subsequent edits.
 Sidebar Undo/Redo handles creation, after later music/room assignments have been undone.
 
+### Removing a track
+
+In **Sound → Tracks**, select an original and choose **Disable**, or select a
+project track and choose **Delete**. The review lists every matching room state,
+including conditional states and project rooms. Choose **Set all replacements**
+to start with one song, then adjust individual rows as needed. Confirmation
+requires an active replacement for every direct assignment. Tourian changes
+require a separate acknowledgement because changing banks can affect sound
+effects and stall door transitions.
+
+**Undo** reverses the track change and room assignments together. **Re-enable**
+on a dimmed original restores the song and its saved edits while keeping the
+new room assignments. SMEDIT checks that the song still fits before restoring
+it. If a newer track uses the space, move that arrangement to another bank or
+undo its creation first. Deleted project tracks disappear from the list. Their
+definitions and edits remain in the project archive and their slots can be reused.
+
+The review compares the largest contiguous sequence block in the selected bank
+before and after removal. Shared phrases and recordings can limit the gain.
+Project samples and bank definitions remain available. An imported track's
+embedded sound data travels with that track. ROM allocation is separate, and a
+full build also checks the other project assets. The final room headers are
+checked for references to unavailable tracks.
+
+The editor leaves bank-only commands, inherited music and scripted cues alone.
+Disabled original slots point to a shared N-SPC end command so an old script
+request ends silently. Test transitions, cutscenes and boss encounters in game.
+
+### Sound banks and playback
+
 The supported native queue accepts track IDs 5–127 and additional bank IDs `$4B..$FC`
 in steps of three. Export extends the verified CPU table without changing queue behavior.
-Each loaded bank remains limited to 64KB of SPC RAM, with 42 sound slots. Relocated
-merged upload chains currently must fit one 32KiB ROM bank; creation reports an upload
-or allocation failure without changing the project. ROM export and standalone audio
+Each loaded bank remains limited to 64 KiB of SPC RAM, with 42 sound slots. Large
+uploads can use multiple ROM segments linked by the verified continuation reader.
+Each segment needs a contiguous allocation within one ROM bank. ROM export and standalone audio
 export support these desktop-authored tracks; the headless builder rejects unsupported
 audio changes explicitly.
 
 **Sound bank** opens the current bank's resource manager. It shows free bytes, largest
-gap, project sample users and verified empty sound slots. **New sound** creates a sine in
+gap, project sample users and verified empty sound slots. **New sound** creates a 72-byte sine tuned to C4 in
 an unused all-zero slot. **Copy into slot** replaces a chosen slot's sound settings.
 **Remove** deletes only an unreferenced project-owned sample. Native music branches,
 subroutines, common tracks, effect references and all 42 sound-table slots are included in
@@ -458,7 +501,9 @@ Current piano-roll editing behavior:
 - Switching tracks while playback is active stops the old clip and auto-plays the newly rendered track.
 - Entering or leaving Edit Track stops current playback and disables Play All to avoid overlapping waveform and piano-roll previews.
 - Reset reparses original N-SPC data, discards added notes, stops playback, and leaves the cursor at tick `0`.
-- Stop leaves the cursor at tick `0`; closing the piano roll hides it.
+- Click the piano-roll ruler or the waveform to set the start position for **Play**. During playback the same click seeks immediately. The ruler uses the song's tempo changes and fades. **Stop** returns to the beginning. Closing the piano roll hides its cursor.
+- Track previews share a **Loop** toggle, on by default. Playback starts at the cursor, then repeats from the beginning. Edit Track wraps at the end of the sequence or the available preview, whichever comes first. The waveform repeats the displayed audio. **Play All** temporarily suspends looping. Samples have their own Loop setting, off by default. These controls only affect previews and leave the song's native loop setting unchanged.
+- For native music with a parsed timeline, the waveform and **Export WAV** now cover one pass from the opening attack, up to the editor's four-minute preview limit. Voice clips and sequences without notes still use silence trimming. The approximate renderer can produce a shorter preview.
 - Right-clicking a note opens a compact inspector with its musical pitch, sound, and right-aligned Delete/Close actions. **Note details** reveals Start/Length in ticks, musical pitch (C1–B6), Velocity (0–15), and Gate (the native quantize field: 0 short, 7 full note length). These edits retain the existing undo history.
 - The note property panel is a bottom overlay, so right-clicking a note does not push the piano roll down.
 - The note inspector shows a sound card with **Play**, **Choose sound**, **Rename**, and **Edit sound**. Its searchable browser reports the filtered/available sound counts, used count, and source (**ROM bank** or **ROM + import**, including sibling imports). These are the instruments loaded into the current bank, not General MIDI presets. Zero-filled instrument slots and unavailable samples are excluded; the current sound and sounds used by the track come first. A scrollbar exposes the rest of the list. Generic descriptions such as “Short one-shot” describe sample/envelope metadata, not curated instrument names. Browsing and audition do not edit the arrangement; **Use sound** changes only the selected note and uses the existing undo history.
@@ -481,7 +526,8 @@ Current piano-roll editing behavior:
 - Drag operations use transient preview state and commit note data once on release; SPC re-encode/render should stay on explicit playback/export paths.
 - Resize snaps the drag delta rather than a native note's original length. Click jitter and drags returned to their starting position do not change notes or create undo entries. Drafts with overlapping notes remain editable: an inline voice-conflict warning replaces the budget meter and disables track playback until repaired. Undo/Redo, moving, shortening and deleting notes still work; native encoding/ROM export continues to reject overlaps rather than silently shifting or discarding notes.
 - Waveform preview and piano-roll preview use RMS-aware preview normalization before JVM playback. Raw rendered waveform storage is kept separate so exported WAV data is not silently mastered. Edit Track monitor playback additionally applies `EDIT_TRACK_PREVIEW_GAIN` to compensate for quiet piano-roll renders.
-- `NspcSequence.parse` applies `E0` instrument and `EA` transpose state to parsed notes. New notes inherit nearby note instrument, velocity, quantize, and duration so user-added notes render with valid Super Metroid instrument state.
+- In **Paint**, click a note to sample its sound, exact duration, velocity and gate. Click empty grid positions to reuse those values at a new pitch and start tick. The toolbar shows the current sample. Click **×** to resume using nearby notes as defaults. Sampling creates no undo entry. Each placement creates one. Short, off-grid and tied notes retain their lengths.
+- `NspcSequence.parse` applies `E0` instrument and `EA` transpose state to parsed notes.
 - Modified native SPC preview uses protected-range allocation and fail-fast sequence encoding. If an edited sequence cannot fit, an approximate renderer can retain the imported sample bank without writing across protected assets. Quiet or muted native import output is valid and does not trigger an audible fallback.
 - Shared-bank project previews fall back to approximate sample-based rendering if native encoding/rendering is unavailable, retaining the bank's imported samples and shared overrides. They do not substitute a vanilla track. Older projectless preview helpers retain their hybrid delta-overlay path.
 

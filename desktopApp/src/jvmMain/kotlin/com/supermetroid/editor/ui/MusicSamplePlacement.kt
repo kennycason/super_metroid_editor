@@ -18,17 +18,37 @@ internal object MusicSamplePlacement {
 
     data class Range(val start: Int, val endExclusive: Int) {
         val size get() = endExclusive - start
+        fun without(range: Range): List<Range> = buildList {
+            if (start < range.start) add(Range(start, minOf(range.start, endExclusive)))
+            if (range.endExclusive < endExclusive) add(Range(maxOf(start, range.endExclusive), endExclusive))
+        }
     }
+    class InsufficientSpace(bytes: Int, val layout: Layout) : IllegalStateException(
+        "Needs $bytes B · largest bank gap ${layout.largestBytes} B. Trim the recording or choose another bank."
+    )
+
+    const val EFFECT_WARNING = "This recording uses space needed to add custom sound effects."
+    fun usesEffectSpace(start: Int, bytes: Int) = SoundEffectPrograms.arenas.any { start <= it.last && start + bytes > it.first }
+
     data class Layout(val gaps: List<Range>) {
         val largestBytes get() = gaps.maxOfOrNull { it.size } ?: 0
         val totalBytes get() = gaps.sumOf { it.size }
+        // Active effect programs are always protected by inspect(). If none are installed,
+        // prefer placements that keep their storage available for future authoring.
+        private val preferred = SoundEffectPrograms.arenas.fold(gaps) { ranges, arena ->
+            ranges.flatMap { it.without(Range(arena.first, arena.last + 1)) }
+        }
+        val preferredBytes get() = preferred.maxOfOrNull { it.size } ?: 0
 
         /** A recording must fit contiguously. Never truncate or split a BRR stream. */
         fun place(sample: SampleAuthoring.Encoded): Range {
             validate(sample)
-            val gap = gaps.firstOrNull { it.size >= sample.brr.size }
-                ?: error("Needs ${sample.brr.size} B · largest bank gap $largestBytes B. Trim the recording or choose another bank.")
-            return Range(gap.start, gap.start + sample.brr.size)
+            // Sequence allocation grows from low addresses. Leave the largest possible
+            // contiguous range for a later re-encode, without moving existing recordings.
+            val choices = if (preferredBytes >= sample.brr.size) preferred else gaps
+            val gap = choices.filter { it.size >= sample.brr.size }.minByOrNull { it.size }
+                ?: throw InsufficientSpace(sample.brr.size, this)
+            return Range(gap.endExclusive - sample.brr.size, gap.endExclusive)
         }
     }
 
