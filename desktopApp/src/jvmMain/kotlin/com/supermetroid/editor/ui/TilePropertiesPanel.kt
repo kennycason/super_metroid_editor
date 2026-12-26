@@ -49,6 +49,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.referentialEqualityPolicy
 import androidx.compose.runtime.setValue
@@ -69,6 +70,8 @@ import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -89,7 +92,9 @@ import com.supermetroid.editor.data.ItemStateScope
 import com.supermetroid.editor.rom.EnemyGraphicsSlots
 import com.supermetroid.editor.rom.RomConstants
 import com.supermetroid.editor.rom.RomParser
+import com.supermetroid.editor.rom.ShotSwitch
 import com.supermetroid.editor.rom.SmEditGreyDoors
+import kotlinx.coroutines.launch
 
 @Composable
 internal fun tilePropertiesLabelWidth() = when (LocalEditorTheme.current.fontSize.value) {
@@ -131,7 +136,8 @@ internal fun TilePropertiesPanel(
     onDismiss: () -> Unit,
     onDrag: (Offset) -> Unit = {},
     onPlacementGuide: (EnemyPlacementGuide?) -> Unit = {},
-    onEditTilePixels: (() -> Unit)? = null,
+    onShotSwitchGuide: (ShotSwitchGuide?) -> Unit = {},
+    onEditTilePixels: ((RomParser.PlmEntry?) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val asmLink = editorState.projectAsmNavigation(onNavigateToAsm)
@@ -145,6 +151,15 @@ internal fun TilePropertiesPanel(
         FontSize.MEDIUM -> 300.dp
         FontSize.LARGE -> 320.dp
         FontSize.LARGER -> 340.dp
+    }
+    val plmsHere = remember(editorState, roomId, editorState.currentStateId, blockX, blockY, editorState.editVersion) {
+        editorState.plmsForTileInspection(blockX, blockY)
+    }
+    val shotSwitch = plmsHere.singleOrNull { ShotSwitch.isSwitch(it.id) }
+    val panelScroll = rememberScrollState()
+    val panelScope = rememberCoroutineScope()
+    var switchExpanded by remember(roomId, editorState.currentStateId, blockX, blockY, selectionTileCount, shotSwitch) {
+        mutableStateOf(false)
     }
     var propsBlockType by remember(blockX, blockY, selectionEndX, selectionEndY, initialBlockType) {
         mutableStateOf(initialBlockType)
@@ -308,9 +323,17 @@ internal fun TilePropertiesPanel(
         Column(
             modifier = Modifier
                 .padding(start = 12.dp, end = 12.dp, bottom = 12.dp)
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(panelScroll)
         ) {
             Spacer(modifier = Modifier.height(8.dp))
+
+            if (selectionTileCount == 1 && shotSwitch != null) {
+                // After placement the controls move from the add section to the top of the panel.
+                LaunchedEffect(shotSwitch) { panelScroll.scrollTo(0) }
+                ShotSwitchControls(editorState, blockX, blockY, shotSwitch, onShotSwitchGuide,
+                    expanded = switchExpanded, onExpandedChange = { switchExpanded = it }, onEditPixels = onEditTilePixels)
+                Spacer(Modifier.height(8.dp))
+            }
 
             // ── Block Type selector ──
             Text("Block Type", fontSize = LocalEditorTheme.current.fontSize.value.body, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1024,7 +1047,6 @@ internal fun TilePropertiesPanel(
                 },
             )
 
-            val plmsHere = editorState.plmsForTileInspection(blockX, blockY)
             val itemPlms = plmsHere.filter { editorState.isEditorItemPlm(it.id) }
             val otherPlms = plmsHere.filter { !editorState.isEditorItemPlm(it.id) }
 
@@ -1067,6 +1089,7 @@ internal fun TilePropertiesPanel(
             for (plm in otherPlms) {
                 val pName = RomParser.plmDisplayName(plm.id, plm.param)
                 val canRemove = RomParser.isStationPlm(plm.id) || RomParser.isGatePlm(plm.id)
+                        || ShotSwitch.isSwitch(plm.id)
                         || RomParser.doorCapColor(plm.id) != null || RomParser.isScrollPlm(plm.id)
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(vertical = 1.dp),
@@ -1084,6 +1107,12 @@ internal fun TilePropertiesPanel(
                             AsmPlmNavigationLinks(plm, plmPlacementLink, asmLink)
                         }
                         PlmScopeActions(editorState, plm, canRemove)
+                        if (ShotSwitch.isTarget(plm)) {
+                            for (button in editorState.workingPlms.filter { ShotSwitch.pointsTo(it, plm) }) {
+                                Text("Shot switch at ${oneBasedRoomCoordinate(button.x, button.y)}", fontSize = uiFont.detail,
+                                    color = MaterialTheme.colorScheme.primary)
+                            }
+                        }
                         // Save station spawn details
                         if (plm.id == 0xB76F && romParser != null) {
                             val saveIdx = plm.param and 0xFF
@@ -1227,6 +1256,20 @@ internal fun TilePropertiesPanel(
                             Text("Extends an adjacent scroll trigger's activation zone.",
                                 fontSize = LocalEditorTheme.current.fontSize.value.statusBar, color = MaterialTheme.colorScheme.outline)
                         }
+                    }
+                    if (selectionTileCount == 1 && plm == shotSwitch) {
+                        Text(
+                            "✎",
+                            modifier = Modifier
+                                .semantics { contentDescription = "Edit shot switch" }
+                                .clickable {
+                                    switchExpanded = true
+                                    panelScope.launch { panelScroll.scrollTo(0) }
+                                }
+                                .padding(horizontal = 6.dp, vertical = 4.dp),
+                            fontSize = uiFont.heading,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
                     }
                     if (canRemove) {
                         Text(
@@ -1386,6 +1429,12 @@ internal fun TilePropertiesPanel(
                         )
                     }
                 }
+            }
+
+            if (selectionTileCount == 1 && shotSwitch == null) {
+                Spacer(Modifier.height(4.dp))
+                ShotSwitchControls(editorState, blockX, blockY, null, onShotSwitchGuide,
+                    expanded = switchExpanded, onExpandedChange = { switchExpanded = it })
             }
 
             // Add Door Cap button + dropdown
@@ -1913,12 +1962,13 @@ internal fun TilePropertiesPanel(
             if (selectionTileCount == 1 && onEditTilePixels != null) {
                 Spacer(Modifier.height(4.dp))
                 Surface(
-                    modifier = Modifier.fillMaxWidth().height(28.dp).clickable(onClick = onEditTilePixels),
+                    modifier = Modifier.fillMaxWidth().height(28.dp).clickable { onEditTilePixels(null) },
                     shape = MaterialTheme.shapes.small,
                     color = MaterialTheme.colorScheme.secondaryContainer,
                 ) {
                     Row(Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("Edit Tile Pixels", fontSize = uiFont.body, color = MaterialTheme.colorScheme.onSecondaryContainer)
+                        Text(if (shotSwitch == null) "Edit Tile Pixels" else "Edit underlying tile pixels",
+                            fontSize = uiFont.body, color = MaterialTheme.colorScheme.onSecondaryContainer)
                     }
                 }
             }

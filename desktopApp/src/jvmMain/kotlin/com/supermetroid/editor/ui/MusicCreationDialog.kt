@@ -109,7 +109,10 @@ internal fun MusicCreationForm(draft: MusicCreationDraft, source: SpcData.TrackI
                 }
             }
             Text(if (checking) "Checking track slots and memory…" else problem ?: plan?.let {
-                "${MusicCatalog.bankName(it.after, it.track.songSet)} · track ${it.track.playIndex} · ${it.sequenceBytes} B packed · ${it.gapBytes} B largest remaining gap"
+                "${MusicCatalog.bankName(it.after, it.track.songSet)} · track ${it.track.playIndex} · ${it.sequenceBytes} B packed · ${it.gapBytes} B largest remaining gap in SPC RAM\n" +
+                    "Sound ROM after creation · ${it.footprint.reservedBytes} B reserved" +
+                    (it.footprint.bankCosts[it.track.songSet]?.takeIf { cost -> cost.uploadBytes > 0 }
+                        ?.let { cost -> " · full bank upload ${cost.uploadBytes} B" } ?: "")
             } ?: "Choose a track name and palette", fontSize = fs.detail,
                 color = if (problem == null) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
                 modifier = Modifier.heightIn(min = 44.dp).testTag("new-track-status"))

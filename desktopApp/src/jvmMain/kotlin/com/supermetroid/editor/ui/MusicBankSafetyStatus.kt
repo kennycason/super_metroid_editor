@@ -32,22 +32,26 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
-private data class BankCheck(val report: MusicBankTransitions.Report? = null, val problem: String? = null)
+private data class BankCheck(
+    val report: MusicBankTransitions.Report? = null,
+    val problem: String? = null,
+    val footprint: MusicRomExporter.Footprint? = null,
+)
 
 /** Background, debounced preflight; never edits the project or runs a native audio render. */
 @Composable
 internal fun MusicBankExportCheck(parser: RomParser, project: SmEditProject, editVersion: Int) {
     if (project.musicEdits.isEmpty() && project.musicInstrumentBanks.isEmpty() && project.musicTracks.isEmpty() && project.musicBanks.isEmpty() &&
         project.archivedMusicTracks.none { it.definition == null } && project.soundEffectEdits.isEmpty() && project.soundEffectPrograms.isEmpty()) return
-    val input = remember(parser, project, editVersion) { MusicBankTransitions.snapshot(project) }
-    var result by remember(parser, project, editVersion) { mutableStateOf<BankCheck?>(null) }
-    LaunchedEffect(parser, project, editVersion) {
+    val expanded = project.expandedSoundPreview()
+    val input = remember(parser, project, editVersion, expanded) { MusicBankTransitions.snapshot(project) }
+    var result by remember(parser, project, editVersion, expanded) { mutableStateOf<BankCheck?>(null) }
+    LaunchedEffect(parser, project, editVersion, expanded) {
         delay(150)
         result = withContext(Dispatchers.Default) {
             try {
                 val report = MusicBankTransitions.inspect(parser, input)
-                if (report.canExport) MusicRomExporter(input, {}).applyMusicEditsToRom(parser.copyRomData())
-                BankCheck(report = report)
+                BankCheck(report = report, footprint = if (report.canExport) MusicRomExporter(input, {}).preview(parser) else null)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -55,11 +59,15 @@ internal fun MusicBankExportCheck(parser: RomParser, project: SmEditProject, edi
             }
         }
     }
-    MusicBankSafetyStatus(result?.report, result?.problem)
+    MusicBankSafetyStatus(result?.report, result?.problem, result?.footprint)
 }
 
 @Composable
-internal fun MusicBankSafetyStatus(report: MusicBankTransitions.Report?, problem: String? = null) {
+internal fun MusicBankSafetyStatus(
+    report: MusicBankTransitions.Report?,
+    problem: String? = null,
+    footprint: MusicRomExporter.Footprint? = null,
+) {
     val fs = LocalEditorTheme.current.fontSize.value
     val checking = report == null && problem == null
     val blocked = problem != null || report?.canExport == false
@@ -83,6 +91,13 @@ internal fun MusicBankSafetyStatus(report: MusicBankTransitions.Report?, problem
                 when {
                     problem != null -> Text(problem, fontSize = fs.detail, color = MaterialTheme.colorScheme.error)
                     report?.canExport == true -> {
+                        if (footprint != null) {
+                            Text("Sound reserves ${footprint.reservedBytes} B of ROM", fontSize = fs.body)
+                            Text("Includes shared loader, table and effect allocations. In-place edits use no extra ROM.", fontSize = fs.detail)
+                            for (cost in footprint.bankCosts.values.sortedByDescending { it.reservedBytes }) {
+                                Text(cost.summary(), fontSize = fs.detail)
+                            }
+                        }
                         Text("${report.checkedTransitions} bank transitions checked", fontSize = fs.body)
                         Text("No unrestored shared resources found.", fontSize = fs.detail)
                         if (report.instrumentRestorations.isNotEmpty()) {

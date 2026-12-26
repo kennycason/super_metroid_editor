@@ -193,6 +193,44 @@ class RomExporterSafetyTest {
     }
 
     @Test
+    fun `music packing retries a fresh transaction and explains any remaining graphics conflict`() {
+        val parser = TestRomHelper.requireRomParser()
+        val source = requireNotNull(MusicAiSupport.resolveTrackInfo(SmEditProject("test.sfc"), "0C:05"))
+        val first = MusicCreation.plan(parser, SmEditProject("test.sfc"), "One", 12, "First", source).after
+        val project = MusicCreation.plan(parser, first, "Two", 12, "Second", source).after
+        val replacements = listOf(0, 2).associateWith { id ->
+            Random(7 + id).nextBytes(12 * 1024).also {
+                project.customGfx.varGfx[id.toString()] = Base64.getEncoder().encodeToString(it)
+            }
+        }
+        val logs = mutableListOf<String>()
+        val snapshots = mutableListOf<RomSpaceBuildSnapshot>()
+        fun build() = RomExporter(project, parser, onLog = logs::add, onRomSpaceSnapshot = snapshots::add).build()
+        val output = requireNotNull(build()) { logs.last() }
+        assertEquals(1, logs.count { "Retrying" in it })
+        assertTrue(logs.none { "ERROR" in it })
+        assertNull(snapshots.single().allocationFailure)
+        assertEquals(parser.getRomData().size, output.resultRom.size)
+        for ((id, bytes) in replacements) {
+            val pointer = readU24(output.resultRom, parser.snesToPc(TileGraphics.TILESET_TABLE_SNES) + 9 * id + 3)
+            assertArrayEquals(bytes, RomParser(output.resultRom).decompressLZ2(pointer))
+        }
+        logs.clear()
+        snapshots.clear()
+        val third = MusicCreation.plan(parser, project, "Three", 12, "Third", source).after
+        project.musicBanks.putAll(third.musicBanks)
+        project.musicTracks.putAll(third.musicTracks)
+        project.customGfx.varGfx["0"] = Base64.getEncoder().encodeToString(
+            Random(17).nextBytes(TileGraphics.STANDARD_VAR_GFX_MAX_BYTES))
+        assertNull(build())
+        assertEquals(1, logs.count { "Retrying" in it })
+        assertNotNull(snapshots.single().allocationFailure)
+        assertTrue(logs.last().contains("Music occupies"), logs.last())
+        assertTrue(logs.last().contains("full bank upload"), logs.last())
+        assertTrue(logs.last().contains("ROM Space Planner → Music"))
+    }
+
+    @Test
     fun `the graphics capacity hint leads to an expanded build with the requested tiles intact`() {
         val parser = TestRomHelper.requireRomParser()
         val input = File(tempDir, "graphics.smc").apply { writeBytes(parser.copyRomData()) }

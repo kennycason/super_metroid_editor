@@ -542,7 +542,7 @@ internal class DesktopSmeditWorkspaceAccess(
         return MusicAiSupport.track(rom, project, identifier)?.let { AiSoundBank(rom, project, it) }
     }
 
-    override fun musicBank(track: String) = inspectBank(track)?.details
+    override fun musicBank(track: String) = inspectBank(track)?.inspectStorage()
 
     override fun soundPresets(track: String?, query: String, offset: Int, limit: Int, replaceSample: Int?): SmeditSoundPresets? {
         val bank = track?.let { inspectBank(it) ?: return null }

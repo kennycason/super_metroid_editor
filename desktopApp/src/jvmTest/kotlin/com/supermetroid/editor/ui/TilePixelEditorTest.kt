@@ -27,6 +27,7 @@ import com.supermetroid.editor.data.SmEditProject
 import com.supermetroid.editor.rom.MapRenderer
 import com.supermetroid.editor.rom.RomParser
 import com.supermetroid.editor.rom.RomConstants
+import com.supermetroid.editor.rom.ShotSwitch
 import com.supermetroid.editor.rom.SpritePalettes
 import com.supermetroid.editor.rom.TestRomHelper
 import com.supermetroid.editor.rom.TileGraphics
@@ -524,6 +525,83 @@ class TilePixelEditorTest {
             val builtGraphics = TileGraphics(RomParser(built.resultRom))
             assertTrue(builtGraphics.loadTileset(room.tileset))
             assertEquals(popupColor, builtGraphics.getSnesBgr555(row, column))
+        }
+    }
+
+    @Test
+    fun `switch picker previews CRE artwork and opens the flipped switch in the pixel editor`() = runBlocking<Unit> {
+        val parser = TestRomHelper.requireRomParser()
+        val room = RoomInfo("0x99BD", "greenPiratesShaft", "Green Pirates Shaft")
+        val rom = File(temporary, "base.sfc").apply { writeBytes(parser.copyRomData()) }
+        val file = File(temporary, "Switch.smedit")
+        val editor = EditorState().apply { testMode = true; initForProject(file, SmEditProject(rom.path)) }
+        withHeadlessComposeScene(Constraints(maxWidth = 920, maxHeight = 560), content = {
+            MaterialTheme(colorScheme = EditorTheme.DARK.colorScheme, typography = FontSize.MEDIUM.materialTypography()) {
+                MapCanvas(room, parser, editorState = editor)
+            }
+        }) { scene, render ->
+            awaitComposeValue(render, "Room failed to load") {
+                nodes(scene).firstOrNull { room.name in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() }
+            }
+            val gate = RomParser.PlmEntry(0xC82A, 6, 3, 0x8000)
+            val original = ShotSwitch.create(1, 1, gate)
+            val custom = ShotSwitch.create(1, 1, gate, 0xCD6)
+            for (plm in listOf(gate, original)) {
+                editor.addPlm(plm.id, plm.x, plm.y, plm.param)
+                assertTrue(plm in editor.workingPlms, editor.statusMessage)
+            }
+            val layout = assertNotNull(editor.workingLevelData).copyOf()
+            val brush = editor.brush
+            render()
+            val image = describedNode(scene, room.name)
+            val size = image.size.width.toFloat() / editor.workingBlocksWide
+            val at = image.positionInRoot + Offset(1.5f, 1.5f) * size
+            scene.sendPointerEvent(PointerEventType.Press, at, button = PointerButton.Secondary)
+            scene.sendPointerEvent(PointerEventType.Release, at, button = PointerButton.Secondary)
+            render()
+            click(textNode(scene, "Edit shot switch")); render()
+            click(textNode(scene, "Flip left/right")); render()
+            click(textNode(scene, "Flip up/down")); render()
+            click(textNode(scene, "CRE…")); render()
+            assertEquals(256, nodes(scene).count { node ->
+                node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().any { it.startsWith("CRE tile #") }
+            })
+            click(describedNode(scene, "CRE tile #214")); render()
+            textNode(scene, "Switch tile · #214")
+            assertTrue(original in editor.workingPlms)
+            assertEquals(brush, editor.brush)
+            click(textNode(scene, "Apply")); render()
+            assertTrue(custom in editor.workingPlms, editor.statusMessage)
+            val draft = assertNotNull(RoomTilePixelDraft.open(editor, parser, 1, 1, false, custom))
+            assertEquals(0xCD6, draft.word)
+            assertEquals(15, draft.sourceX(0))
+            assertEquals(15, draft.sourceY(0))
+            assertTrue(editor.undo())
+            assertFalse(draft.matches(editor))
+            assertTrue(editor.redo())
+            render()
+            textNode(scene, "Edit underlying tile pixels")
+            click(textNode(scene, "Edit switch pixels")); render()
+            val canvas = describedNode(scene, "Metatile pixel canvas").boundsInRoot
+            val before = assertNotNull(editor.tileGraphics).readMetatilePixel(214, 15, 15)
+            val pos = canvas.topLeft + Offset(canvas.width / 32, canvas.height / 32)
+            if (before == 1) click(describedNode(scene, "Eraser (E)"))
+            render()
+            scene.sendPointerEvent(PointerEventType.Press, pos, button = PointerButton.Primary)
+            scene.sendPointerEvent(PointerEventType.Release, pos, button = PointerButton.Primary)
+            render()
+            assertEquals(before, editor.tileGraphics?.readMetatilePixel(214, 15, 15))
+            click(textNode(scene, "Apply")); render()
+            val after = if (before == 1) 0 else 1
+            assertEquals(after, editor.tileGraphics?.readMetatilePixel(214, 15, 15), editor.statusMessage)
+            assertContentEquals(layout, editor.workingLevelData)
+            assertTrue(editor.saveProject(parser))
+            val saved = ProjectFileService.loadProject(file)
+            val output = RomParser(assertNotNull(RomExporter(saved, parser).build()).resultRom)
+            val header = assertNotNull(output.readRoomHeader(room.getRoomIdAsInt()))
+            assertTrue(custom in output.parsePlmSet(header.plmSetPtr))
+            val graphics = TileGraphics(output).apply { assertTrue(loadTileset(header.tileset)) }
+            assertEquals(after, graphics.readMetatilePixel(214, 15, 15))
         }
     }
 

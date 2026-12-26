@@ -6,6 +6,7 @@ import com.supermetroid.editor.data.ProjectNewRoom
 import com.supermetroid.editor.data.ProjectNewRoomHeader
 import com.supermetroid.editor.data.ProjectNewRoomOrigin
 import com.supermetroid.editor.data.ProjectNewRoomState
+import com.supermetroid.editor.data.ProjectPlmEntry
 import com.supermetroid.editor.data.SmEditProject
 import com.supermetroid.editor.data.SmEditProjectFormat
 import com.supermetroid.editor.data.TileEdit
@@ -18,6 +19,21 @@ import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
 class ProjectNewRoomMaterializerTest {
+    @Test
+    fun `a cloned room seed keeps switch art and coordinates through physical allocation`() {
+        val rom = TestRomHelper.requireRomBytes().copyOf()
+        val room = blankRoom("room-switch", "Switch Room", 2, 1)
+        val gate = RomParser.PlmEntry(0xC82A, 4, 6, 0x8000)
+        val button = ShotSwitch.create(25, 2, gate, 0x4DB)
+        room.initialState.plms += listOf(button, gate).map { ProjectPlmEntry(it.id, it.x, it.y, it.param) }
+        val project = SmEditProject("base.smc", newRooms = mutableListOf(room))
+        val result = ProjectRoomExporter(project, RomParser(rom), rom).exportRooms()
+        val parser = RomParser(rom)
+        val ptr = requireNotNull(parser.readRoomHeader(result.newRoomIds.getValue(room.id))).plmSetPtr
+        assertTrue(ShotSwitch.isCompiled(parser, parser.parsePlmSet(ptr, decodeGreyDoors = false).first().id))
+        assertEquals(listOf(button, gate), parser.parsePlmSet(ptr))
+    }
+
     @Test
     fun `project room survives native project save and reopen`() {
         val original = SmEditProject("base.smc").also {

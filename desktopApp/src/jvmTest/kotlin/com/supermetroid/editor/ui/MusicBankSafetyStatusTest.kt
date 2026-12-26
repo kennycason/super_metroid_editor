@@ -33,6 +33,7 @@ class MusicBankSafetyStatusTest {
     }
     private suspend fun withStatus(
         report: MusicBankTransitions.Report?, problem: String? = null, font: FontSize = FontSize.MEDIUM,
+        footprint: MusicRomExporter.Footprint? = null,
         check: suspend (ComposeScene, suspend () -> Unit) -> Unit,
     ) {
         val scene = ComposeScene(coroutineContext = coroutineContext)
@@ -44,7 +45,7 @@ class MusicBankSafetyStatusTest {
             scene.setContent {
                 CompositionLocalProvider(LocalEditorTheme provides settings) {
                     MaterialTheme(colorScheme = EditorTheme.DARK.colorScheme, typography = font.materialTypography()) {
-                        MusicBankSafetyStatus(report, problem)
+                        MusicBankSafetyStatus(report, problem, footprint)
                     }
                 }
             }
@@ -67,10 +68,14 @@ class MusicBankSafetyStatusTest {
             assertTrue(hasText(scene, "Checking sound export"))
             assertTrue(tagged(scene, "music-bank-check").config.contains(SemanticsProperties.Disabled))
         }
-        withStatus(MusicBankTransitions.Report(emptyList(), 22, mapOf(6 to emptyMap()))) { scene, render ->
+        val cost = MusicRomExporter.BankCost("0C · Surface", 0, 60, 51, 500)
+        withStatus(MusicBankTransitions.Report(emptyList(), 22, mapOf(6 to emptyMap())),
+            footprint = MusicRomExporter.Footprint(120, mapOf(12 to cost))) { scene, render ->
             assertTrue(hasText(scene, "Sound export check passed"))
             tagged(scene, "music-bank-check").config[SemanticsActions.OnClick].action!!.invoke(); render()
             assertTrue(hasText(scene, "22 bank transitions checked"))
+            assertTrue(hasText(scene, "Sound reserves 120 B of ROM"))
+            assertTrue(hasText(scene, "0C · Surface · 60 B reserved"))
             assertTrue(hasText(scene, "1 bank will reload instrument settings"))
             assertTrue(hasText(scene, "Other project edits and gameplay"))
         }

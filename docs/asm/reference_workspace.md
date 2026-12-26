@@ -2376,9 +2376,11 @@ first **item → ASM** navigation for a supported GUI-owned room, the bridge:
    source edits, changed record layouts and unsupported resource changes refuse
    conversion without deleting either version.
 2. Appends authored `SmeditObjects_<room>_…` macros to editable `bank_8F.asm`.
-   State wrappers reference List macros; shared lists retain sharing. Every list
-   contains direct `%PLMPopEntry` records, including multi-state rooms. There are
-   no generated per-object Common helpers; state-local exceptions stay local.
+   State wrappers reference List macros and shared lists retain sharing. Lists
+   contain direct `%PLMPopEntry` records and managed rows for grey door rules
+   and [remote shot switches](../rom/data_format.md#remote-shot-switches).
+   The planner replaces those managed rows with allocated header addresses in
+   the compiled population. State-local exceptions stay local.
    Original vanilla declarations and surrounding source are unchanged.
 3. Verifies that decoding those macros reproduces every effective list, then
    retires only the room/state `plmChanges` streams. Project JSON stores

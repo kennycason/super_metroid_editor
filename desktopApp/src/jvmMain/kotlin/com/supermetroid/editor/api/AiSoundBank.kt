@@ -68,6 +68,20 @@ internal class AiSoundBank(private val parser: RomParser, private val project: S
             ).joinToString(" "))
     }
 
+    fun inspectStorage(): SmeditMusicBank {
+        val footprint = try {
+            MusicRomExporter(project, {}).preview(parser)
+        } catch (problem: Exception) {
+            return details.copy(romCheckProblem = problem.message ?: "Unable to measure sound ROM usage.")
+        }
+        val cost = footprint.bankCosts[set]
+        return details.copy(
+            musicRomReservedBytes = footprint.reservedBytes,
+            bankRomReservedBytes = cost?.reservedBytes ?: 0,
+            bankRomUploadBytes = cost?.uploadBytes ?: 0,
+        )
+    }
+
     fun target(index: Int) = SampleBankPreview.Target(set, NspcSequence.Note(0, 96, 164, instrument = index),
         name, project.musicInstrumentNames[MusicTrackEdit.key(set, index)] ?: "Sound #$index", project, track.info.id)
 

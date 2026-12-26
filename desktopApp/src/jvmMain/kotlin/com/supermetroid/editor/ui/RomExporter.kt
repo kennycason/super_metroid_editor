@@ -273,6 +273,13 @@ internal class RomExporter(
 ) {
 
     fun build(): RomBuildResult? {
+        var retry = false
+        val initial = buildAttempt(packUploads = false) { retry = true }
+        // Start a new transaction. No reservations, claims or partial bytes from the first pass survive.
+        return if (retry) buildAttempt(packUploads = true) {} else initial
+    }
+
+    private fun buildAttempt(packUploads: Boolean, retry: () -> Unit): RomBuildResult? {
         val longBeam = project.patches.firstOrNull { it.id == LongBeamPatch.PATCH_ID }
         val unavailableLongBeam = sourcePlmSets.values.asSequence().flatMap { it.values.asSequence() }
             .flatMap { it.entries.asSequence() }.firstNotNullOfOrNull { LongBeamPatch.placementProblem(longBeam, it.id) }
@@ -537,6 +544,8 @@ internal class RomExporter(
         val allocatorBanks = List((exportBase.size - headerSize) / 0x8000) { 0x80 + it }
         val romSpaceBefore = segmentRegistry.baselineSnapshot(allocatorBanks)
         var allocationFailure: RomSegmentFailure? = null
+        var retrying = false
+        var musicSpace = ""
         try {
         val roomsPatched = mutableSetOf<String>()
         var newRoomIds = compiledAsmBase?.generatedNewRoomIds.orEmpty()
@@ -606,7 +615,15 @@ internal class RomExporter(
                     idPrefix = musicOwner,
                     constraint = "SPC upload data and loader pointers must remain LoROM-addressable",
                 ),
+                packUploads = packUploads,
             )
+            if (musicPlan.reservedBytes > 0) {
+                val largest = musicPlan.bankCosts.values.filter { it.reservedBytes > 0 }
+                    .sortedByDescending { it.reservedBytes }.take(3)
+                musicSpace = "Music reserved ${musicPlan.reservedBytes} B across the ROM." +
+                    largest.joinToString("") { "\n  ${it.summary()}" }
+                onLog("[ROM-SPACE] $musicSpace")
+            }
             val musicBytes = musicPlan.writes.flatMap { (offset, bytes) ->
                 bytes.indices.map { index -> offset + index to bytes[index] }
             }.toMap()
@@ -757,14 +774,34 @@ internal class RomExporter(
         } catch (e: Exception) {
             allocationFailure = generateSequence<Throwable>(e) { it.cause }
                 .filterIsInstance<RomSegmentAllocationException>().firstOrNull()?.failure
-            // Only relocatable graphics gain extra placement banks in validAllocationBanks.
-            val hint = if (allocationFailure?.request?.kind == RomSegmentKind.GRAPHICS &&
-                !allocationFailure.exceedsBank && exportBase.size - headerSize == RomConstants.ROM_SIZE
+            val failure = allocationFailure
+            if (!packUploads && failure != null && !failure.exceedsBank &&
+                failure.request.kind in setOf(RomSegmentKind.GRAPHICS, RomSegmentKind.MUSIC) &&
+                "music:project" in failure.blockingOwners
             ) {
-                "\nTo give these graphics more space, open ASM, expand the project section and " +
+                onLog("[ROM-SPACE] ${failure.request.label} needs ${failure.request.size} contiguous bytes. " +
+                    "Largest available block ${failure.largestCompatibleBytes} B. Retrying with smaller gaps for music uploads.")
+                retrying = true
+                retry()
+                return null
+            }
+            val context = if (failure != null && "music:project" in failure.blockingOwners) {
+                val music = failure.banks.flatMap { it.reservations }.filter { it.request?.owner == "music:project" }
+                val details = musicSpace.ifEmpty {
+                    "Largest sound reservations so far" + music.sortedByDescending { it.size }.take(3)
+                        .joinToString("") { "\n  ${it.label} · ${it.size} B" }
+                }
+                "\nMusic occupies ${music.sumOf { it.size }} B in the allowed banks. $details\n" +
+                    "Open ROM Space Planner → Music to see individual reservations."
+            } else ""
+            val hint = if (failure != null && failure.request.kind in setOf(RomSegmentKind.GRAPHICS, RomSegmentKind.MUSIC) &&
+                !failure.exceedsBank && exportBase.size - headerSize == RomConstants.ROM_SIZE
+            ) {
+                val asset = if (failure.request.kind == RomSegmentKind.MUSIC) "music uploads" else "graphics"
+                "\nTo give these $asset more space, open ASM, expand the project section and " +
                     "choose ROM capacity → 4 MiB expanded. Then retry the export."
             } else ""
-            val message = "Export failed safely: ${e.message ?: e::class.simpleName}$hint"
+            val message = "Export failed safely: ${e.message ?: e::class.simpleName}$context$hint"
             onLog("ERROR: $message")
             onStatus(message)
             return null
@@ -935,7 +972,7 @@ internal class RomExporter(
             sourceStateOrder = compiledAsmBase?.generatedStateOrder.orEmpty(),
         )
         } finally {
-            onRomSpaceSnapshot(
+            if (!retrying) onRomSpaceSnapshot(
                 RomSpaceBuildSnapshot(
                     headerSize = headerSize,
                     romBodySize = exportBase.size - headerSize,

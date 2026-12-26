@@ -21,8 +21,7 @@ internal object MusicBankRomSetup {
         val data = SpcMusicBankTable.data(entries)
         if (table.expanded) return Plan(null, mapOf(table.pc - SpcMusicBankTable.HEADER_BYTES to data))
         require(table.pointer == 0x8FE7E1) { "Cannot extend an unknown music table" }
-        val allocation = allocator.reserve(data.size, (0xB8..0xFF).toList(), "expanded music bank table", 16)
-            ?: error("No ROM space for the music bank table")
+        val allocation = allocator.reserveOrThrow(data.size, (0xB8..0xFF).toList(), "expanded music bank table", 16)
         allocator.validateWrite(allocation, data)
         return Plan(allocation, mapOf(allocation.pcOffset to data) + SpcMusicBankTable.patchWrites(parser, allocation.snesAddress + SpcMusicBankTable.HEADER_BYTES))
     }

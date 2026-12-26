@@ -46,6 +46,11 @@ data class SmeditMusicBank(
     val projectSamples: List<SmeditBankSample>,
     val noteCounts: Map<Int, Int>,
     val warning: String,
+    /** Additional ROM reservations from sound alone. The gap and freeBytes fields refer to SPC RAM. */
+    val musicRomReservedBytes: Int? = null,
+    val bankRomReservedBytes: Int? = null,
+    val bankRomUploadBytes: Int? = null,
+    val romCheckProblem: String? = null,
 )
 
 @Serializable

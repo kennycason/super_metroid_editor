@@ -12,6 +12,7 @@ import com.supermetroid.editor.rom.RomConstants
 import com.supermetroid.editor.rom.RomParser
 import com.supermetroid.editor.rom.RoomRenderData
 import com.supermetroid.editor.rom.ShotGate
+import com.supermetroid.editor.rom.ShotSwitch
 import com.supermetroid.editor.rom.ShipSpritemap
 import com.supermetroid.editor.rom.PirateSpritemap
 import com.supermetroid.editor.rom.RoomBossPreview
@@ -550,6 +551,7 @@ internal fun buildCompositeImage(
     showLayer1: Boolean = true,
     overflowEnemySpecies: Set<Int> = emptySet(),
     annotations: MutableList<RoomAnnotation>? = null,
+    switchLabel: RomParser.PlmEntry? = null,
 ): BufferedImage {
     val img = BufferedImage(data.width, data.height, BufferedImage.TYPE_INT_ARGB)
 
@@ -799,7 +801,8 @@ internal fun buildCompositeImage(
             val itemDef = itemDefs[plm.id]
             val isItem = itemDef != null
             val isStation = RomParser.isStationPlm(plm.id)
-            val isGate = RomParser.isGatePlm(plm.id)
+            val isSwitch = ShotSwitch.isSwitch(plm.id)
+            val isGate = RomParser.isGatePlm(plm.id) || isSwitch
             val isDoorCap = RomParser.doorCapColor(plm.id) != null
             if (!isItem && !isStation && !isGate && !isDoorCap) continue
             val gateStep = ShotGate.bodyStepY(plm.id)
@@ -813,6 +816,10 @@ internal fun buildCompositeImage(
                 isItem -> itemDef?.name ?: continue
                 isStation -> RomParser.stationNameForPlm(plm.id) ?: continue
                 isDoorCap -> RomParser.doorCapDisplayName(plm.id) ?: continue
+                isSwitch -> {
+                    val link = switchLabel?.takeIf { it.x == plm.x && it.y == plm.y } ?: plm
+                    "Switch → " + oneBasedRoomCoordinate(ShotSwitch.targetX(link), ShotSwitch.targetY(link))
+                }
                 else -> RomParser.gateNameForPlm(plm.id, plm.param) ?: continue
             }
             val badgeBorder = when {

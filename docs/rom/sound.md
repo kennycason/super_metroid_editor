@@ -199,6 +199,22 @@ arrangements must both fit in the SPC's fixed 64 KiB of RAM. The desktop music
 exporter can relocate upload data in ROM. Expanding the ROM or cloning the bank
 does not increase the SPC's capacity.
 
+Open **Sound export check** to see additional ROM bytes reserved per bank and
+the total including the loader, table and effect data. A change patched in
+place costs no additional ROM. A prefix uploads extra bytes before continuing
+with the existing stream. A full bank upload can cost far more than the notes
+or samples you changed. **New track** shows the projected total while you
+choose a palette. Build the project to check competition with graphics and
+room data, then open **ROM Space Planner → Music** to inspect each placement.
+
+For a remix that replaces a song everywhere, edit the existing track after
+reviewing shared instruments. Use an existing bank for a second arrangement
+that shares sounds. Use a new bank when edits to those sounds need isolation.
+Deleting the last track in a project bank preserves the archived track, bank
+ID and palette. An empty bank with exactly the same source upload and
+restorations can share its source's ROM pointer. The next build separates
+them again if their data diverges.
+
 SMEDIT places new recordings at the high end of the smallest suitable gap,
 preferring space outside the custom sound effect storage area. This leaves
 room for sequences to grow from lower addresses. Active effect programs are

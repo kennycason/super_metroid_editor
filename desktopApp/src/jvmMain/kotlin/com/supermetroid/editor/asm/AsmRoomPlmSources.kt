@@ -4,6 +4,7 @@ import com.supermetroid.editor.data.SmEditProject
 import com.supermetroid.editor.rom.RomParser
 import com.supermetroid.editor.rom.RomWritePlanReport
 import com.supermetroid.editor.rom.SmEditGreyDoors
+import com.supermetroid.editor.rom.ShotSwitch
 
 /** One engine-format PLM resource, independent of where the allocator placed it. */
 internal data class AsmRoomPlmTable(
@@ -104,11 +105,13 @@ internal fun discoverAsmRoomPlmTables(
                 else "SmeditRoom_${roomId.toString(16).uppercase()}_State${stateIdentity}_Plms"
             tables[pc] = if (existing == null) {
                 val rawEntries = parser.parsePlmSet(pointer, decodeGreyDoors = false)
-                // Grey door authoring rows become allocated PLM header IDs in the checked room plan.
-                val containsCompiledGreyDoors = rawEntries.any { SmEditGreyDoors.isCompiledCap(parser, it.id) }
+                // Generated headers must keep their allocated bank-$84 addresses in the final assembly.
+                val hasGeneratedHeaders = rawEntries.any {
+                    SmEditGreyDoors.isCompiledCap(parser, it.id) || ShotSwitch.isCompiled(parser, it.id)
+                }
                 AsmRoomPlmTable(
                     label, pc, rawEntries, listOf(statePc + 20 - header), authored,
-                    emitLiteralRows = containsCompiledGreyDoors || edits.cameraTriggers.isNotEmpty(),
+                    emitLiteralRows = hasGeneratedHeaders || edits.cameraTriggers.isNotEmpty(),
                 )
             } else {
                 existing.copy(pointerPcOffsets = (existing.pointerPcOffsets + (statePc + 20 - header)).distinct())

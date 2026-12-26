@@ -701,6 +701,7 @@ internal class DesktopSmeditMutationController(
         val after: SmEditProject,
         val romRevision: String?,
         val preset: SoundPreset?,
+        val reviewedProject: String?,
     ) : PendingPlan
 
     private data class AppliedMusicCatalogAction(
@@ -4945,7 +4946,7 @@ internal class DesktopSmeditMutationController(
                     },
                 ),
             )
-            stageMusicPlan(presentation, creation.before, creation.after)
+            stageMusicPlan(presentation, creation.before, creation.after, footprint = creation.footprint)
         } catch (problem: Exception) {
             failure("music_plan_failed", problem.message ?: "The music clone could not be staged.")
         }
@@ -5032,7 +5033,6 @@ internal class DesktopSmeditMutationController(
             val copiedSong = MusicAiSupport.copySong(source.song).apply { title = target.info.name; isModified = true }
             val targetPayload = MusicEditConversion.copyNativePayload(project.musicEdits[targetKey]?.nativePayload)
             after.musicEdits[targetKey] = MusicEditConversion.toProjectEdit(target.info, copiedSong, targetPayload)
-            validateMusicProject(currentParser, after)
             val presentation = musicPresentation(
                 toolName = REPLACE_MUSIC_TRACK,
                 title = "Replace ${target.info.name} with ${source.info.name}",
@@ -5224,7 +5224,6 @@ internal class DesktopSmeditMutationController(
             val after = MusicBankTransitions.snapshot(project)
             val payload = MusicEditConversion.copyNativePayload(project.musicEdits[targetKey]?.nativePayload)
             after.musicEdits[targetKey] = MusicEditConversion.toProjectEdit(target.info, editedSong, payload)
-            validateMusicProject(currentParser, after)
             val presentation = musicPresentation(
                 toolName = EDIT_MUSIC_TRACK,
                 title = "Edit ${target.info.name}",
@@ -5314,7 +5313,6 @@ internal class DesktopSmeditMutationController(
             if (generated) after.musicInstrumentNames[nameKey] = preset.name
             val newName = after.musicInstrumentNames[nameKey]
             if (MusicCreation.sameMusic(before, after)) return failure("no_changes", "Sound #$index already matches.")
-            validateMusicProject(rom, after)
             val nextRam = MusicBankResolver.sourceRam(rom, after, bank.set)
             val next = NspcRenderer.readInstrumentTable(nextRam).single { it.index == index }
             val count = details.noteCounts[index] ?: 0
@@ -5634,7 +5632,6 @@ internal class DesktopSmeditMutationController(
             if (presentationChanges.isEmpty()) {
                 return failure("no_changes", "The requested instrument values and names already match bank $bankKey.")
             }
-            validateMusicProject(currentParser, after)
             val warnings = buildList {
                 addAll(normalizationWarnings)
                 if (sharedBank) {
@@ -5717,15 +5714,6 @@ internal class DesktopSmeditMutationController(
         return parser()
     }
 
-    private fun validateMusicProject(currentParser: RomParser, project: SmEditProject) {
-        musicProjectValidator?.let { validator ->
-            validator(currentParser, project)
-            return
-        }
-        MusicBankTransitions.inspect(currentParser, project).requireSafe()
-        MusicRomExporter(project, {}).applyMusicEditsToRom(currentParser.copyRomData())
-    }
-
     private fun musicPresentation(
         toolName: String,
         title: String,
@@ -5748,13 +5736,25 @@ internal class DesktopSmeditMutationController(
     )
 
     private fun stageMusicPlan(
-        presentation: SmeditMutationPlan,
+        draft: SmeditMutationPlan,
         before: SmEditProject,
         after: SmEditProject,
         preset: SoundPreset? = null,
+        footprint: MusicRomExporter.Footprint? = null,
     ): SmeditMutationPlanningResult {
-        val revision = if (presentation.music?.operation == "rename") null else parser()?.let(::romDigest)
-        pending = MusicCatalogPlan(presentation, editorState.project.projectId, before, after, revision, preset)
+        val current = if (draft.music?.operation == "rename") null else requireNotNull(parser()) { "The music ROM is unavailable." }
+        val revision = current?.let(::romDigest)
+        val reviewedProject = if (current != null && musicProjectValidator == null) projectFingerprint(before.musicTrialInput()) else null
+        val review = when {
+            current == null -> null
+            musicProjectValidator != null -> {
+                musicProjectValidator.invoke(current, after)
+                null
+            }
+            else -> reviewMusicRom(editorState.buildSourceParser(current), before, after, draft.musicData, footprint)
+        }
+        val presentation = if (review == null) draft else draft.copy(warnings = draft.warnings + review.summary())
+        pending = MusicCatalogPlan(presentation, editorState.project.projectId, before, after, revision, preset, reviewedProject)
         return SmeditMutationPlanningResult(
             result = SmeditToolResult(buildJsonObject {
                 put("ok", true)
@@ -5763,6 +5763,7 @@ internal class DesktopSmeditMutationController(
                 put("tool", presentation.toolName)
                 put("track_id", presentation.music?.targetTrackId ?: "")
                 if (revision != null) put("preview_available", true)
+                if (review != null) put("sound_rom", review.json())
                 if (presentation.warnings.isNotEmpty()) put("warnings", JsonArray(presentation.warnings.map(::JsonPrimitive)))
                 presentation.music?.instrumentChanges?.singleOrNull()?.let { change ->
                     put("instrument", change.index)
@@ -5782,7 +5783,7 @@ internal class DesktopSmeditMutationController(
         )
     }
 
-    private fun checkMusic(plan: MusicCatalogPlan, pendingReview: Boolean): RomParser? {
+    private fun checkMusic(plan: MusicCatalogPlan, pendingReview: Boolean, redo: Boolean = false): RomParser? {
         requireProject(plan.projectId)
         val current = parser()
         if (plan.romRevision != null) require(current != null && romDigest(current) == plan.romRevision) {
@@ -5794,6 +5795,11 @@ internal class DesktopSmeditMutationController(
                 require(presetLibrary.load().presets.singleOrNull { it.id == preset.id } == preset) {
                     "The preset changed or was removed. Reject this plan and inspect the library again."
                 }
+            }
+        }
+        if ((pendingReview || redo) && plan.reviewedProject != null) {
+            require(projectFingerprint(editorState.project.musicTrialInput()) == plan.reviewedProject) {
+                "The project changed after the ROM space check. Stage the music change again."
             }
         }
         return current
@@ -6604,7 +6610,7 @@ internal class DesktopSmeditMutationController(
                 replaceRoomContent(action.plan.before, action.plan.after)
             }
             is AppliedMusicCatalogAction -> {
-                checkMusic(action.plan, pendingReview = false)
+                checkMusic(action.plan, pendingReview = false, redo = true)
                 editorState.replaceMusicCatalog(action.plan.before, action.plan.after)
             }
         }

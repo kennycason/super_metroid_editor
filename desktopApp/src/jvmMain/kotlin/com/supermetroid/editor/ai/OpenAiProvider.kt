@@ -272,6 +272,11 @@ class OpenAiProvider internal constructor(
                     "Report per-voice results and remaining work. For multi-step tasks maintain the user's goal, state the next concrete step after approval, and stop when complete. " +
                     "On Continue, check local approval outcomes and inspect live state before proposing only unfinished work. Never repeat rejected or undone work unless asked. " +
                     "For sound design use inspect_music_bank and get_music_instruments first. " +
+                    "For a remix, prefer editing the requested track in place after checking affected rooms and bank sharing. " +
+                    "Only clone when the user wants a separate version or to preserve the original. Prefer same_bank for arrangement-only copies. " +
+                    "Use independent_bank only for isolation. Inspect the source bank first and explain the ROM cost of copying it. " +
+                    "Report the ROM reservation change and any full bank upload. Distinguish ROM allocation failures from SPC RAM limits. " +
+                    "Never shorten audio, remove tracks or expand the ROM to solve a space conflict without permission. " +
                     "Call list_sound_presets with the target track to check exact reuse, fit and compact options. " +
                     "Use apply_sound_preset with the exact preset id and revision. Only request compact=true for a lossy copy when allowed. " +
                     "Preserve project recordings by default. If the user wants to replace an exclusive project sample, check list_sound_presets with replace_sample first and use the same source number when staging. " +

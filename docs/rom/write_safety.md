@@ -22,6 +22,21 @@ partial plan. **Allowed** lists the request's banks in order of their largest us
 including exhausted banks. **All** shows the rest of the ROM. If source compilation stopped before
 the export allocator started, check the build error. There may be no partial plan.
 
+**Music** lists individual sound reservations by size. Select one to open its
+ROM bank. When music competes with graphics or another music upload, the
+desktop exporter retries once from a fresh transaction, preferring smaller
+compatible gaps for uploads. Both attempts enforce the same bank, alignment
+and ownership rules. Only the final attempt supplies the planner snapshot.
+The export log separates music bytes in the failed request's banks from the
+project-wide total and identifies the largest uploads.
+
+Small sequence extensions can use the checked continuation loader if the
+arrangement encoder owns every missing byte in low song RAM
+(`$582C` through `$6BFF`). Existing transfer bytes still require exclusive
+write ownership. Imported data and unverified gaps cannot use this shortcut.
+The exporter reparses the serialized streams and checks bank contents and
+transitions before publishing any writes.
+
 Use **Open source** in Problems, Build Output or the space planner to jump to a checked helper, managed asset marker or authored resource macro. The same action appears on resolvable reservations and placements. For combined bank `$8F` code choose a contributing predicate or arrival routine. Source links use typed allocation metadata and resolve again in the current project buffer when clicked. Missing, ambiguous and anonymous allocations have no guessed destination. A compiler allocation can have a source link even before a bank snapshot exists.
 
 Read the segment ID, owner, requested size, alignment and pointer constraint together. Each block

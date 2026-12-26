@@ -110,6 +110,9 @@ internal fun AsmRomSpacePlannerCanvas(
     }
     val selectedBank = plan.banks.firstOrNull { it.bank == selectedBankId }
     val largest = plan.largestRemainingBank?.takeIf { it.largestAfter > 0 }
+    val music = remember(plan) {
+        plan.placements.filter { it.owner == "music:project" }.sortedByDescending { it.size }
+    }
 
     Column(modifier.fillMaxSize()) {
         AsmNavigationHeader(
@@ -148,6 +151,28 @@ internal fun AsmRomSpacePlannerCanvas(
                 SpaceFact("ROM size", "${plan.romBodySize / (1024 * 1024)} MiB")
                 SpaceFact("Placements", "${plan.placements.size} · ${plannerBytes(plan.allocationBytes)}")
                 SpaceFact("Consumed", plannerBytes(plan.consumedBytes))
+                if (music.isNotEmpty()) {
+                    var open by remember(plan) { mutableStateOf(false) }
+                    Box {
+                        OutlinedButton(onClick = { open = true }, contentPadding = PaddingValues(6.dp),
+                            modifier = Modifier.testTag("rom-space-music")) {
+                            Text("Music · ${music.sumOf { it.size }} B ▾", fontSize = fs.body)
+                        }
+                        DropdownMenu(open, onDismissRequest = { open = false }) {
+                            Text("Music reservations · largest first", fontSize = fs.body,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+                            for (placement in music) DropdownMenuItem(
+                                modifier = Modifier.testTag("rom-space-music-${placement.pcOffset}"),
+                                text = { Text("\$${placement.bank.hex2()} · ${placement.size} B · ${placement.label}", fontSize = fs.detail) },
+                                onClick = {
+                                    showAllBanks = true
+                                    selectedBankId = placement.bank
+                                    open = false
+                                },
+                            )
+                        }
+                    }
+                }
                 SpaceFact(if (failure != null) "All banks remaining" else "Total remaining", plannerBytes(plan.remainingAfter))
                 SpaceFact(
                     if (failure != null) "Largest across all banks" else "Largest block",

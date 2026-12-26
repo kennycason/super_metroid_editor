@@ -52,7 +52,12 @@ internal object MusicTransferLoader {
 
     /** Owned BRR allocations and reserved directory cells; never engine or common sample bytes. */
     fun samplePrefix(entries: Map<Int, ByteArray>, continuationPointer: Int): ByteArray {
-        require(entries.isNotEmpty()) { "A sample prefix needs data" }
+        return uploadPrefix(entries, emptyMap(), continuationPointer)
+    }
+
+    /** Sequence spans come only from the checked encoder and exclude every byte loaded by the retained stream. */
+    fun uploadPrefix(entries: Map<Int, ByteArray>, sequences: Map<Int, ByteArray>, continuationPointer: Int): ByteArray {
+        require(entries.isNotEmpty() || sequences.isNotEmpty()) { "A music prefix needs data" }
         requireRomPointer(continuationPointer)
         require((continuationPointer and 0xFFFF) != 0xFFFF) { "Music continuation size word cannot straddle a ROM bank" }
         for ((at, data) in entries) require(data.isNotEmpty() && when {
@@ -62,7 +67,14 @@ internal object MusicTransferLoader {
                 (at - SpcData.SAMPLE_DIRECTORY) % 4 == 0 && data.size == 4
             else -> false
         }) { "A sample prefix must contain owned BRR data, complete instruments or reserved sample directory cells" }
-        return encodePrefix(entries, continuationPointer)
+        var next = MusicSequenceBudget.SEQUENCE_ALLOC_MIN
+        for ((at, data) in sequences.toSortedMap()) {
+            require(data.isNotEmpty() && at >= next && data.size <= MusicSequenceBudget.LOW_SEQUENCE_MAX - at &&
+                entries.none { (start, resource) -> at < start + resource.size && start < at + data.size }
+            ) { "A sequence prefix must use separate spans in song RAM outside sound resources" }
+            next = at + data.size
+        }
+        return encodePrefix(entries + sequences, continuationPointer)
     }
 
     private fun encodePrefix(entries: Map<Int, ByteArray>, continuationPointer: Int): ByteArray {

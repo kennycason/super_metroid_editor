@@ -237,6 +237,21 @@ arrangement replacement, and note/command edits preserve validated native
 limits. Cross-bank arrangement replacement is rejected because instrument and
 sample numbers have bank-local meaning.
 
+For a remix, inspect consumers and shared sounds before editing the requested
+track. Create a separate version only when the user wants one. Prefer
+`same_bank` when sharing the palette is appropriate. Check the full upload
+cost of `independent_bank` before choosing it.
+
+`inspect_music_bank` separates free SPC RAM from the extra ROM reservations
+for sound, the current bank and its full upload. A failed estimate returns
+`romCheckProblem`. Music proposals that affect playback report the proposed
+ROM cost and, when measurable, the previous total and difference in
+`sound_rom`. The approval card shows these costs too. Patched-ROM projects
+run a detached trial build before staging, including in Auto. Allocation
+conflicts block staging. An existing unrelated build error limits the check
+to sound. ASM source projects need a compiled build to verify placement.
+Approval and redo check that the reviewed project and ROM still match.
+
 `edit_music_track` accepts `master_volume` (0–255) for the track-wide level at
 tick 0. `get_music_track` reports the starting level and whether fades or later
 master-volume events can change it during playback. Those events stay on the

@@ -400,6 +400,48 @@ Gate patterns are 1×4 tiles (the gate extends downward from the PLM position).
 
 ### Implementation: `EditorState.seedBuiltInPatterns()` — gate pattern definitions
 
+### Remote shot switches
+
+For a gate with a distant button, right-click the top of the gate and choose
+**+ Add Station / Gate → Gate Body (closed)**. Right-click a clear tile anywhere
+in the same room and choose **+ Add Shot Switch**. Select the target by its
+one-based anchor coordinates and choose **Place switch**. Right-click the
+button again and choose **Edit shot switch** or the pencil beside **✕** on
+the **Shot switch** row under **Items / PLMs**. Select another gate or door
+under **When shot** and choose **Apply**. White outlines mark the switch and
+the full door cap or gate. Changing the target in the dropdown moves the
+outline immediately. **Cancel** restores the saved link and appearance.
+The target also lists its linked switches.
+For a target present in only one room state, choose **This state** before placing.
+
+- A beam, missile or super missile opens the selected closed gate or door cap.
+  Another shot leaves the gate open. Native adjacent gate switches keep working.
+- A plain locked grey cap (`$9000`) makes a switch-controlled door that resets on
+  room entry. Red, green and yellow caps retain their usual weapon reactions
+  and saved door flags. Blue doors, boss locks and custom grey conditions are
+  excluded.
+- The four standard appearances use the room's `$DB..$D8` metatiles. Choose
+  **CRE…** to browse the common tiles in the room palette, or **Use brush tile**
+  to copy a single tile and its flips. Flip either axis and preview the result
+  before placing or applying. Tilesets without a common table can use the brush.
+  The appearance has no effect on which shots activate the switch.
+- The PLM draws a solid, shootable tile over the room layout. Choosing art
+  leaves the layout and graphics unchanged. To redraw an existing switch,
+  right-click it and choose **Edit switch pixels**. Pixel edits affect every use
+  of the shared graphics, potentially across tilesets. **Edit underlying tile
+  pixels** opens the room tile revealed when the switch is removed.
+
+Managed object source uses `%SmeditShotSwitch($60DB, $17, $04, $0703)` for
+a blue button at zero-based (23, 4) opening a gate at (3, 7). The high nibble
+selects gate (`6`) or door (`7`). Bits 0–11 encode metatile and flips. The
+parameter packs target Y in the high byte and X in the low byte. These IDs
+are project values only. The planner emits allocated bank `$84` PLM headers
+and ordinary six-byte bank `$8F` rows. Setup uses the existing type C / BTS
+`$44` reaction and stores the target block index in the switch's own PLM
+slot. The handler checks the target's active instruction before signaling it.
+At least one of the 40 PLM slots must remain available for shot reactions.
+The build rechecks links after state-local edits and camera triggers.
+
 ---
 
 ## Other Common PLM IDs

@@ -49,6 +49,10 @@ internal object MusicBankTransitions {
 
     /** Detach mutable sound containers before background UI validation. No save migrations. */
     fun snapshot(project: SmEditProject): SmEditProject = project.copy(
+        // Sound-only ROM estimates also read the capacity setting, intro patch and sprite source.
+        asmWorkspace = project.asmWorkspace.copy(),
+        patches = project.patches.mapTo(mutableListOf()) { it.copy() },
+        customGfx = project.customGfx.copy(),
         musicBanks = project.musicBanks.mapValues { (_, bank) -> bank.copy(sourceBlocks = bank.sourceBlocks.map { it.copy() }.toMutableList()) }.toMutableMap(),
         musicTracks = project.musicTracks.mapValues { (_, track) -> copyDefinition(track) }.toMutableMap(),
         archivedMusicTracks = project.archivedMusicTracks.mapTo(mutableListOf()) {

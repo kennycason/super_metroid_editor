@@ -11,6 +11,23 @@ import kotlin.test.*
 class MusicTransferLoaderTest {
     @TempDir lateinit var directory: File
 
+    @Test fun `sequence continuations never include engine pointers instrument table or scratch memory`() {
+        val pointer = 0xD0E20D
+        val bytes = byteArrayOf(1, 2)
+        for (at in listOf(0, 0x582B, 0x6BFF, 0x6C00, 0x6D00, 0xFFFE)) {
+            assertFailsWith<IllegalArgumentException> {
+                MusicTransferLoader.uploadPrefix(emptyMap(), mapOf(at to bytes), pointer)
+            }
+        }
+        assertFailsWith<IllegalArgumentException> {
+            MusicTransferLoader.uploadPrefix(emptyMap(), mapOf(0x582C to bytes, 0x582D to bytes), pointer)
+        }
+        assertContentEquals(
+            byteArrayOf(2, 0, 0x2C, 0x58, 1, 2, -1, -1, 0x0D, 0xE2.toByte(), 0xD0.toByte()),
+            MusicTransferLoader.uploadPrefix(emptyMap(), mapOf(0x582C to bytes), pointer),
+        )
+    }
+
     @Test fun `hook bytes match independently assembled 65816 source`() {
         val parser = TestRomHelper.requireRomParser()
         val compiled = NativeMusicUploadFixture.assembleResource(directory, parser.copyRomData(), "/sound/transfer-continuation.asm").readBytes()

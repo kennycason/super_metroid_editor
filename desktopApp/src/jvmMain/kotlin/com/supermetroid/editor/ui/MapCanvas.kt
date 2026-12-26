@@ -1589,6 +1589,7 @@ internal fun MapCanvas(
                             var propsBtsMixed by remember { mutableStateOf(false) }
                             var propsMetatile by remember { mutableStateOf(0) }
                             var placementGuide by remember(currentRoomId) { mutableStateOf<EnemyPlacementGuide?>(null) }
+                            var switchGuide by remember { mutableStateOf<ShotSwitchGuide?>(null) }
                             var propsPanelOnLeft by remember { mutableStateOf(false) }
                             var propsPanelDragOffset by remember {
                                 mutableStateOf(androidx.compose.ui.geometry.Offset.Zero)
@@ -1669,7 +1670,9 @@ internal fun MapCanvas(
 
                             val overflowSpecies = if (TileOverlay.ENEMIES in activeOverlays)
                                 rememberEnemyGraphicsSlots(editorState, currentRoomId)?.overflow.orEmpty() else emptySet()
-                            val compositeForEdit = remember(effectiveRenderData, overflowSpecies, activeOverlays, showLayer1, showGrid, scrollDataForOverlay?.contentHashCode(), scrollVer, displayedLayer2Data, liquidBg2ShimmerPhase, customItems, customEnemyNames, showItemNames, showMetaNames, highlightItems, showEnemyNames, showFlatSlopeSurfaces, editingLibraryLayer2, crispMetadata) {
+                            val switchLabel = if (TileOverlay.ITEMS in activeOverlays && editorState != null)
+                                switchGuide?.labelOverride(editorState.workingPlms) else null
+                            val compositeForEdit = remember(effectiveRenderData, switchLabel, overflowSpecies, activeOverlays, showLayer1, showGrid, scrollDataForOverlay?.contentHashCode(), scrollVer, displayedLayer2Data, liquidBg2ShimmerPhase, customItems, customEnemyNames, showItemNames, showMetaNames, highlightItems, showEnemyNames, showFlatSlopeSurfaces, editingLibraryLayer2, crispMetadata) {
                                 if (editingLibraryLayer2) return@remember null
                                 val annotations = if (crispMetadata) mutableListOf<RoomAnnotation>() else null
                                 val image = buildCompositeImage(
@@ -1690,6 +1693,7 @@ internal fun MapCanvas(
                                     roomId = room?.getRoomIdAsInt(),
                                     overflowEnemySpecies = overflowSpecies,
                                     showLayer1 = showLayer1,
+                                    switchLabel = switchLabel,
                                     annotations = annotations,
                                 )
                                 RoomCanvasComposite(image, annotations.orEmpty())
@@ -2353,7 +2357,7 @@ internal fun MapCanvas(
                                         }
                                     }
                                     // Right-click selection border
-                                    if (propsExpanded && propsBlockX >= 0) {
+                                    if (propsExpanded && propsBlockX >= 0 && switchGuide == null) {
                                         Canvas(
                                             modifier = Modifier
                                                 .requiredWidth((data.width * layoutZoom).dp)
@@ -2429,6 +2433,13 @@ internal fun MapCanvas(
                                             drawRect(Color.Black, origin, tile, style = androidx.compose.ui.graphics.drawscope.Stroke(5f))
                                             drawRect(Color.Yellow, origin, tile, style = androidx.compose.ui.graphics.drawscope.Stroke(2.5f))
                                         }
+                                    }
+                                    if (propsExpanded && editorState != null) switchGuide?.let { guide ->
+                                        ShotSwitchGuideOverlay(
+                                            guide, editorState.tileGraphics.takeIf { showLayer1 }, editorState.editVersion,
+                                            data.blocksWide, data.blocksTall, displayedLayer2Data.takeIf { TileOverlay.LAYER2 in activeOverlays },
+                                            Modifier.requiredWidth((data.width * layoutZoom).dp).requiredHeight((data.height * layoutZoom).dp),
+                                        )
                                     }
                                     // Live Samus tracker (emulator overlay)
                                     if (samusTracker != null) {
@@ -2590,8 +2601,10 @@ internal fun MapCanvas(
                                     onNavigateToEnemyPlacement = onNavigateToEnemyPlacement,
                                     onDismiss = { propsExpanded = false; mapFocusReq.requestFocus() },
                                     onPlacementGuide = { placementGuide = it },
-                                    onEditTilePixels = {
-                                        val draft = RoomTilePixelDraft.open(editorState, romParser, propsBlockX, propsBlockY, propsPanelOnLeft)
+                                    onShotSwitchGuide = { switchGuide = it },
+                                    onEditTilePixels = { shotSwitch ->
+                                        val draft = RoomTilePixelDraft.open(editorState, romParser, propsBlockX, propsBlockY,
+                                            propsPanelOnLeft, shotSwitch)
                                         if (draft == null) editorState.postStatus("This tile has no editable graphics in the room’s tileset.")
                                         else {
                                             tilePanelHasFocus = false

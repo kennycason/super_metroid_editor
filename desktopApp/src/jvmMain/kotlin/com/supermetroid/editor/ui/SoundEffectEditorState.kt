@@ -47,7 +47,7 @@ internal class SoundEffectEditorState(private val player: SoundPlayer = SoundPla
         if (next == frame(editor)) return
         val project = MusicBankTransitions.snapshot(editor.project).copy(soundEffectEdits = next.edits.toMutableMap(), soundEffectPrograms = SoundEffectPrograms.copyMap(next.programs))
         // The same full transaction used by Save/Build checks SPC space, banks and ROM allocations.
-        MusicRomExporter(project, {}).applyMusicEditsToRom(parser.copyRomData())
+        MusicRomExporter(project, {}).preview(parser)
         undo.addLast(frame(editor)); if (undo.size > 100) undo.removeFirst(); redo.clear()
         commit(editor, next); history()
     }

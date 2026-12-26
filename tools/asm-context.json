@@ -67,7 +67,8 @@
             "com.supermetroid.editor.asm.AsmRoomObjectSourceTest"
         ],
         "cold": [
-            "com.supermetroid.editor.asm.AsmProjectCompilerTest"
+            "com.supermetroid.editor.asm.AsmProjectCompilerTest",
+            "com.supermetroid.editor.asm.AsmShotSwitchCompilerTest"
         ]
     },
     "doors-arrivals-saves": {

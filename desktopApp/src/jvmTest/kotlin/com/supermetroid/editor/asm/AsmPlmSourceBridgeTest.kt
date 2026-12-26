@@ -7,6 +7,7 @@ import com.supermetroid.editor.data.ProjectRomBuildMode
 import com.supermetroid.editor.data.RoomInfo
 import com.supermetroid.editor.data.SmEditProject
 import com.supermetroid.editor.rom.RomParser
+import com.supermetroid.editor.rom.ShotSwitch
 import com.supermetroid.editor.rom.LZ5Compressor
 import com.supermetroid.editor.rom.ensureStateManifest
 import com.supermetroid.editor.ui.EditorState
@@ -386,6 +387,29 @@ class AsmPlmSourceBridgeTest {
             com.supermetroid.editor.rom.projectRoomStateCondition(com.supermetroid.editor.data.ProjectRoomStateConditionKind.EVENT_SET, 63), bridge.catalog.parser)
         assertTrue(bridge.managedView(0x91F8, added).document!!.entries.containsAll(additions))
         assertTrue(room.plmChanges.isEmpty() && room.states.all { it.plmChanges.isEmpty() })
+    }
+
+    @Test fun `remote switch edits fork the list and undo restores the original shared switch`() = runBlocking<Unit> {
+        val (workspace, bridge, project) = fixture(withLevelData = true)
+        bridge.migrateRoom(0x91F8, "Landing Site")
+        val editor = scopeEditor(bridge, project)
+        editor.addPlm(0xC82A, 8, 8, 0x8000)
+        val button = ShotSwitch.create(3, 4, editor.workingPlms.single { it.id == 0xC82A })
+        editor.addPlm(button.id, button.x, button.y, button.param)
+        assertTrue(button in editor.workingPlms, editor.statusMessage)
+        assertTrue(editor.plmStateMembership(button).allStates)
+        val original = bridge.sourceText()
+        assertContains(original, "%SmeditShotSwitch(")
+        val flipped = button.copy(id = button.id xor 0x400)
+        editor.addPlm(flipped.id, flipped.x, flipped.y, flipped.param, ItemStateScope.THIS_STATE)
+        assertEquals(listOf(flipped), editor.getPlmsAt(3, 4), editor.statusMessage)
+        val other = project.rooms.getValue("91F8").states.first { it.id != editor.currentPlmStateId() }
+        assertTrue(button in bridge.managedView(0x91F8, other.id).document!!.entries)
+        assertTrue(editor.undo())
+        assertEquals(original, bridge.sourceText())
+        assertTrue(editor.redo())
+        assertTrue(workspace.saveAllSources())
+        assertTrue(flipped in bridge.managedView(0x91F8, editor.currentPlmStateId()!!).document!!.entries)
     }
 
     @Test fun `existing private gates stay private when the new placement preference is all states`() = runBlocking {

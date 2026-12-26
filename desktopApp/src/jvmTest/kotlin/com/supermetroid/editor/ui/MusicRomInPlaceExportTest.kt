@@ -12,6 +12,33 @@ import org.junit.jupiter.api.Test
 import kotlin.test.*
 
 class MusicRomInPlaceExportTest {
+    @Test fun `an empty copied palette shares only identical uploads and splits on a later sound change`() {
+        val parser = TestRomHelper.requireRomParser()
+        val original = SmEditProject("palette.sfc").also { edit(parser, it, 12) }
+        val project = MusicCreation.plan(parser, original, "Variant", 12, "Palette", null).after
+        val removed = project.musicTracks.remove("4B:05")!!
+        project.archivedMusicTracks += com.supermetroid.editor.data.ArchivedMusicTrack(75, 5, removed)
+        fun build(shared: Boolean) {
+            val rom = parser.copyRomData()
+            val plan = MusicRomExporter(project, {}).planMusicEdits(rom)
+            val cost = plan.bankCosts.getValue(75)
+            if (shared) {
+                assertEquals(12, cost.sharedWith)
+                assertEquals(0, cost.reservedBytes)
+            } else assertTrue(cost.uploadBytes > 0)
+            plan.writes.forEach { (at, data) -> data.copyInto(rom, at) }
+            val output = RomParser(rom)
+            assertEquals(shared, SpcData.readSongSetPointer(output, 12) == SpcData.readSongSetPointer(output, 75))
+            for (set in listOf(12, 75)) {
+                assertContentEquals(MusicBankResolver.resolve(parser, project, set).ram, bankRam(output, set))
+            }
+        }
+        build(shared = true)
+        edit(parser, project, 12, 25)
+        build(shared = false)
+        assertEquals(removed, project.archivedMusicTracks.single().definition)
+    }
+
     private fun bankRam(parser: RomParser, songSet: Int) = SpcData.buildInitialSpcRam(parser).also {
         SpcData.applyTransferBlocks(it, SpcData.findSongSetTransferData(parser, songSet))
     }
@@ -28,6 +55,29 @@ class MusicRomInPlaceExportTest {
 
     private fun pointer(rom: ByteArray, at: Int, value: Int) {
         repeat(3) { rom[at + it] = (value ushr (it * 8)).toByte() }
+    }
+
+    @Test fun `small authored sequence overflow keeps native upload and reproduces the entire resolved bank`() {
+        val parser = TestRomHelper.requireRomParser()
+        val project = SmEditProject(romPath = "remix.sfc")
+        val track = requireNotNull(MusicAiSupport.track(parser, project, "0C:05"))
+        track.song.channels.first { it.notes.isNotEmpty() }.notes.first().noteValue += 1
+        val title = "Surface remix"
+        project.musicEdits["0C:05"] = MusicEditConversion.toProjectEdit(track.info.copy(name = title), track.song)
+        assertEquals(title, MusicAiSupport.resolveTrackInfo(project, track.info.name)?.name)
+        assertEquals(track.info.id, MusicAiSupport.resolveTrackInfo(project, title)?.id)
+        val expected = MusicBankResolver.resolve(parser, project, 12)
+        val rom = parser.copyRomData()
+        val plan = MusicRomExporter(project, {}).planMusicEdits(rom)
+        val cost = plan.bankCosts.getValue(12)
+        assertTrue(cost.sequenceBytes in 1..128, cost.summary())
+        assertEquals(0, cost.uploadBytes)
+        assertTrue(cost.patchedBytes > 0)
+        assertEquals(cost.prefixBytes + MusicTransferLoader.code.size, plan.reservedBytes)
+        plan.writes.forEach { (offset, bytes) -> bytes.copyInto(rom, offset) }
+        val output = RomParser(rom)
+        assertContentEquals(expected.ram, bankRam(output, 12))
+        assertNotNull(SpcTransferStream.installedCodePointer(output))
     }
 
     @Test fun `all native banks can edit an existing sound without allocating or repointing any chain`() {

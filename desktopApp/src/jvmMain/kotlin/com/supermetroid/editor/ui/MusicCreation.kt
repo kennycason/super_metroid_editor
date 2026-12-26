@@ -6,7 +6,7 @@ import java.util.Base64
 
 internal object MusicCreation {
     data class Plan(val before: SmEditProject, val after: SmEditProject, val track: SpcData.TrackInfo, val bankCreated: Boolean,
-        val sequenceBytes: Int, val gapBytes: Int)
+        val sequenceBytes: Int, val gapBytes: Int, val footprint: MusicRomExporter.Footprint)
 
     fun sameMusic(a: SmEditProject, b: SmEditProject) = a.projectId == b.projectId && a.romPath == b.romPath &&
         a.musicBanks == b.musicBanks && a.musicTracks == b.musicTracks && a.musicEdits == b.musicEdits &&
@@ -66,11 +66,10 @@ internal object MusicCreation {
             MusicNativeBaselineEdit(data.tempo, data.channels, data.looping),
         )
         val resolved = MusicBankResolver.resolve(parser, after, set)
-        MusicBankTransitions.inspect(parser, after).requireSafe()
         // A ready form must also fit the current ROM allocator and upload format.
-        MusicRomExporter(after, {}).applyMusicEditsToRom(parser.copyRomData())
+        val footprint = MusicRomExporter(after, {}).preview(parser)
         val bytes = NspcSequence.encodedSequenceSize(song)
-        return Plan(before, after, track, newBankName != null, bytes, resolved.largestSequenceGap)
+        return Plan(before, after, track, newBankName != null, bytes, resolved.largestSequenceGap, footprint)
     }
 
     fun requireUnusedByRooms(project: SmEditProject, removed: Set<String>) {

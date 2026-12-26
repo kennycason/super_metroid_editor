@@ -23,8 +23,10 @@ internal object MusicAiSupport {
         parseTrackId(identifier)?.let { (songSet, playIndex) ->
             return tracks.singleOrNull { it.songSet == songSet && it.playIndex == playIndex }
         }
-        val exact = tracks.filter { it.name.equals(identifier.trim(), ignoreCase = true) }
-        return exact.singleOrNull()
+        // A native arrangement may have an authored title. Keep its original name as a lookup alias.
+        val name = identifier.trim()
+        val nativeIds = SpcData.KNOWN_TRACKS.filter { it.name.equals(name, ignoreCase = true) }.map { it.id }
+        return tracks.singleOrNull { it.name.equals(name, ignoreCase = true) || it.id in nativeIds }
     }
 
     fun tracks(parser: RomParser, project: SmEditProject): List<Track> {

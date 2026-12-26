@@ -806,7 +806,8 @@ class RomParser(
     /**
      * Parse the PLM set for a room. plmSetPtr is a 16-bit pointer in bank $8F.
      * Each PLM entry is 6 bytes: 2-byte ID, 1-byte X, 1-byte Y, 2-byte param.
-     * Terminated by ID == 0x0000.
+     * Terminated by ID == 0x0000. Pass decodeGreyDoors = false for raw physical
+     * IDs of all generated headers (grey doors and shot switches).
      */
     fun parsePlmSet(plmSetPtr: Int, decodeGreyDoors: Boolean = true): List<PlmEntry> {
         if (plmSetPtr == 0 || plmSetPtr == 0xFFFF) return emptyList()
@@ -821,7 +822,7 @@ class RomParser(
             val y = romData[pc + 3].toInt() and 0xFF
             val param = readUInt16At(pc + 4)
             val raw = PlmEntry(id, x, y, param)
-            entries.add(if (decodeGreyDoors) SmEditGreyDoors.decode(this, raw) else raw)
+            entries.add(if (decodeGreyDoors) ShotSwitch.decode(this, SmEditGreyDoors.decode(this, raw)) else raw)
             pc += 6
             safety++
         }
@@ -1992,6 +1993,7 @@ class RomParser(
         fun doorCapNameForPlm(plmId: Int): String? = doorCapDefFor(plmId)?.let { "Door Cap: ${it.name}" }
 
         fun plmDisplayName(plmId: Int, param: Int = 0): String {
+            if (ShotSwitch.isSwitch(plmId)) return "Shot switch"
             itemNameForPlm(plmId)?.let { return it }
             stationNameForPlm(plmId)?.let { return it }
             gateNameForPlm(plmId, param)?.let { return it }

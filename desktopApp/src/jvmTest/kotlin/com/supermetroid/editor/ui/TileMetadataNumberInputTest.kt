@@ -19,6 +19,7 @@ import com.supermetroid.editor.data.EnemyChange
 import com.supermetroid.editor.data.RoomInfo
 import com.supermetroid.editor.data.SmEditProject
 import com.supermetroid.editor.rom.RomParser
+import com.supermetroid.editor.rom.ShotSwitch
 import com.supermetroid.editor.rom.TestRomHelper
 import com.supermetroid.editor.rom.enemyEntryFromFields
 import com.supermetroid.editor.rom.ensureStateManifest
@@ -34,6 +35,125 @@ import kotlin.test.assertTrue
 
 @OptIn(ExperimentalComposeUiApi::class)
 class TileMetadataNumberInputTest {
+    @Test
+    fun `shot switch row pencil reveals the current link and retargets without changing its tile`() = runBlocking<Unit> {
+        val parser = TestRomHelper.requireRomParser()
+        val editor = EditorState().apply {
+            testMode = true
+            initTestLevel(32, 32)
+            addPlm(0xC82A, 3, 7, 0x8000)
+            addPlm(0xC832, 17, 12, 0x8000)
+        }
+        val down = editor.workingPlms.single { it.id == 0xC82A }
+        val up = editor.workingPlms.single { it.id == 0xC832 }
+        val original = ShotSwitch.create(23, 4, up, 0x47B)
+        editor.addPlm(original.id, original.x, original.y, original.param)
+        val history = editor.undoStack.size
+        var guide: ShotSwitchGuide? = null
+        withHeadlessComposeScene(Constraints.fixed(520, 360), content = {
+            MaterialTheme { panel(editor, parser, 23, 4, onShotSwitchGuide = { guide = it }) }
+        }) { scene, render ->
+            fun scroller() = scene.nodes().first { it.config.contains(SemanticsProperties.VerticalScrollAxisRange) }
+            fun scrollY() = scroller().config[SemanticsProperties.VerticalScrollAxisRange].value()
+            assertTrue(scroller().config[SemanticsActions.ScrollBy].action!!.invoke(0f, 220f))
+            repeat(3) { render() }
+            assertTrue(scrollY() > 0)
+            val pencil = scene.described("Edit shot switch")
+            val remove = scene.button("✕")
+            assertTrue(pencil.boundsInRoot.height > 0 && pencil.boundsInRoot.right <= remove.boundsInRoot.left)
+            pencil.click()
+            render()
+            assertEquals(0f, scrollY())
+            assertTrue(scene.nodes().single { it.hasText("When shot") }.boundsInRoot.height > 0)
+            assertEquals(ShotSwitchGuide(original, up, false), guide)
+            scene.button("Open gate ↑ · (18, 13)").click()
+            render()
+            scene.menuItem("Open gate ↓ · (4, 8)").click()
+            render()
+            val changed = ShotSwitch.create(23, 4, down, 0x47B)
+            assertEquals(ShotSwitchGuide(changed, down, false), guide)
+            assertEquals(listOf(original), editor.getPlmsAt(23, 4))
+            assertEquals(history, editor.undoStack.size)
+            scene.button("Apply").click()
+            render()
+            assertEquals(listOf(changed), editor.getPlmsAt(23, 4))
+            assertEquals(history + 1, editor.undoStack.size)
+            assertTrue(editor.undo())
+            render()
+            assertEquals(listOf(original), editor.getPlmsAt(23, 4))
+            assertEquals(ShotSwitchGuide(original, up, false), guide)
+        }
+        assertNull(guide)
+    }
+
+    @Test
+    fun `tile panel places a remote switch and edits its target and art together`() = runBlocking<Unit> {
+        val parser = TestRomHelper.requireRomParser()
+        val editor = EditorState().apply {
+            testMode = true
+            initTestLevel(32, 32)
+            addPlm(0xC82A, 3, 7, 0x8000)
+            addPlm(0xC842, 28, 10, 0x9000)
+            setBrushForTest(TileBrush.single(123).copy(hFlip = true))
+        }
+        val gate = editor.workingPlms.single { it.id == 0xC82A }
+        val cap = editor.workingPlms.single { it.id == 0xC842 }
+        var guide: ShotSwitchGuide? = null
+        withHeadlessComposeScene(Constraints.fixed(640, 1200), content = {
+            MaterialTheme { panel(editor, parser, 23, 4, onShotSwitchGuide = { guide = it }) }
+        }) { scene, render ->
+            assertNull(guide)
+            scene.button("+ Add Shot Switch").click()
+            render()
+            assertEquals(IntRect(23, 4, 24, 5), guide?.switchBounds)
+            assertEquals(IntRect(3, 7, 4, 12), guide?.targetBounds)
+            assertTrue(assertNotNull(guide).previewArt)
+            scene.button("Place switch").click()
+            render()
+            val first = ShotSwitch.create(23, 4, gate)
+            assertEquals(ShotSwitchGuide(first, gate, false), guide)
+            assertEquals(listOf(first), editor.getPlmsAt(23, 4), editor.statusMessage)
+            scene.button("Edit shot switch").click()
+            render()
+            scene.button("Open gate ↓ · (4, 8)").click()
+            render()
+            scene.menuItem("Open grey door · (29, 11)").click()
+            render()
+            assertEquals(IntRect(28, 10, 29, 14), guide?.targetBounds)
+            assertEquals(28 or (10 shl 8), guide?.labelOverride(editor.workingPlms)?.param)
+            assertEquals(listOf(first), editor.getPlmsAt(23, 4))
+            scene.button("Cancel").click()
+            render()
+            assertEquals(ShotSwitchGuide(first, gate, false), guide)
+            scene.described("Edit shot switch").click()
+            render()
+            scene.button("Open gate ↓ · (4, 8)").click()
+            render()
+            scene.menuItem("Open grey door · (29, 11)").click()
+            render()
+            scene.button("Use brush tile").click()
+            render()
+            val changed = ShotSwitch.create(23, 4, cap, 0x47B)
+            assertEquals(ShotSwitchGuide(changed, cap, true), guide)
+            scene.button("Apply").click()
+            render()
+            assertEquals(ShotSwitchGuide(changed, cap, false), guide)
+            assertNull(guide?.labelOverride(editor.workingPlms))
+            assertEquals(listOf(changed), editor.getPlmsAt(23, 4), editor.statusMessage)
+            assertTrue(editor.undo())
+            assertEquals(listOf(first), editor.getPlmsAt(23, 4))
+            assertTrue(editor.redo())
+            editor.removePlm(cap.x, cap.y, cap.id)
+            assertTrue(cap in editor.workingPlms)
+            assertTrue(editor.statusMessage.contains("Retarget"))
+            editor.removePlm(23, 4, changed.id)
+            assertTrue(editor.getPlmsAt(23, 4).isEmpty())
+            assertEquals(0, editor.readBlockWord(23, 4))
+            assertTrue(cap in editor.workingPlms && gate in editor.workingPlms)
+        }
+        assertNull(guide)
+    }
+
     @Test
     fun `Turtle family picker matches Mama Turtle Room and stages baby offsets directions and all imported words together`() = runBlocking<Unit> {
         val parser = TestRomHelper.requireRomParser()
@@ -3935,11 +4055,13 @@ class TileMetadataNumberInputTest {
 
     @Composable
     private fun panel(editor: EditorState, parser: RomParser, x: Int = 0, y: Int = 0, mixed: Boolean = false,
+                      onShotSwitchGuide: (ShotSwitchGuide?) -> Unit = {},
                       onPlacementGuide: (EnemyPlacementGuide?) -> Unit = {}) {
         TilePropertiesPanel(x, y, 0, 0, editor.readBts(x, y), initialBtsMixed = mixed,
             selectionEndX = if (mixed) 1 else x, selectionTileCount = if (mixed) 2 else 1,
             editorState = editor, romParser = parser, rooms = emptyList(), roomHeader = null,
-            roomId = editor.currentRoomId, emulatorConnected = false, onMoveSamusHere = null, onDismiss = {}, onPlacementGuide = onPlacementGuide)
+            roomId = editor.currentRoomId, emulatorConnected = false, onMoveSamusHere = null, onDismiss = {},
+            onShotSwitchGuide = onShotSwitchGuide, onPlacementGuide = onPlacementGuide)
     }
 
     private fun ComposeScene.nodes() = roots.flatMap { walk(it.semanticsOwner.unmergedRootSemanticsNode) }

@@ -71,6 +71,69 @@ class AiSoundToolsTest {
         controller.approve(plan.id)
         return plan.music!!.targetTrackId
     }
+
+    @Test fun `clone shows ROM cost apart from SPC space and rechecks the project before approval and redo`() {
+        val before = inspect("0C:05")
+        assertEquals(0, before.getValue("musicRomReservedBytes").jsonPrimitive.int)
+        val result = controller.plan("clone_music_track", buildJsonObject {
+            put("source_track", "0C:05"); put("bank_mode", "independent_bank"); put("name", "Chill")
+        })
+        val plan = assertNotNull(result.plan, result.result.outputJson())
+        val cost = result.result.output.getValue("sound_rom").jsonObject
+        assertEquals(0, cost.getValue("before_bytes").jsonPrimitive.int)
+        assertEquals(cost.getValue("after_bytes"), cost.getValue("delta_bytes"))
+        assertTrue(cost.getValue("bank_full_upload_bytes").jsonPrimitive.int > 10000)
+        assertContains(plan.warnings.last(), "full bank upload")
+        assertContains(plan.warnings.last(), "trial build passed")
+        editor.project.asmWorkspace.expandRomTo4MiB = true
+        assertContains(assertFails { controller.approve(plan.id) }.message!!, "ROM space check")
+        assertTrue(editor.project.musicTracks.isEmpty())
+        editor.project.asmWorkspace.expandRomTo4MiB = false
+        controller.approve(plan.id)
+        val bank = inspect(plan.music!!.targetTrackId)
+        assertEquals(cost["after_bytes"], bank["musicRomReservedBytes"])
+        assertEquals(cost["bank_full_upload_bytes"], bank["bankRomUploadBytes"])
+        controller.undo()
+        editor.project.asmWorkspace.expandRomTo4MiB = true
+        assertContains(assertFails { controller.redo() }.message!!, "ROM space check")
+        assertTrue(editor.project.musicTracks.isEmpty())
+    }
+
+    @Test fun `music proposal cannot silently displace an existing tileset allocation`() {
+        val source = MusicAiSupport.resolveTrackInfo(editor.project, "0C:05")!!
+        editor.applyMusicCreation(MusicCreation.plan(parser, editor.project, "First", 12, "First bank", source))
+        editor.applyMusicCreation(MusicCreation.plan(parser, editor.project, "Second", 12, "Second bank", source))
+        val tiles = kotlin.random.Random(7).nextBytes(TileGraphics.STANDARD_VAR_GFX_MAX_BYTES)
+        editor.project.customGfx.varGfx["0"] = Base64.getEncoder().encodeToString(tiles)
+        assertNotNull(RomExporter(ProjectFileService.snapshotProject(editor.project), parser).build())
+        val before = SmEditProjectFormat.encode(editor.project)
+        val result = controller.plan("clone_music_track", buildJsonObject {
+            put("source_track", "0C:05"); put("bank_mode", "independent_bank"); put("name", "Chill")
+        })
+        assertNull(result.plan)
+        assertContains(result.result.outputJson(), "tileset 0 variable graphics")
+        assertContains(result.result.outputJson(), "largest compatible block")
+        assertEquals(before, SmEditProjectFormat.encode(editor.project))
+        assertFalse(controller.canUndo)
+    }
+
+    @Test fun `review flags a copied palette that would need a separate upload when the original changes`() {
+        val original = editor.project
+        val source = MusicBankResolver.sourceRam(parser, original, 12)
+        val instrument = NspcRenderer.readInstrumentTable(source)[24]
+        val entry = MusicInstrumentBanks.entry(instrument.copy(gain = instrument.gain xor 1))
+        original.musicInstrumentBanks["0C"] = com.supermetroid.editor.data.MusicInstrumentBankEdit(mutableMapOf(24 to entry))
+        val before = MusicCreation.plan(parser, original, "Version", 12, "Saved palette", null).after
+        before.musicTracks.clear()
+        before.asmWorkspace.buildMode = com.supermetroid.editor.data.ProjectRomBuildMode.ASM_SOURCE
+        val after = MusicBankTransitions.snapshot(before)
+        after.musicInstrumentBanks.getValue("0C").instruments[24] = entry.copy(gain = entry.gain xor 2)
+        val review = reviewMusicRom(parser, before, after, 12)
+        assertTrue(review.otherUploads.single().uploadBytes > 10000)
+        assertContains(review.summary(), "Also affected · 4B · Saved palette")
+        assertContains(review.summary(), "Build from ASM")
+    }
+
     private fun generate(track: String, slot: Int, extra: JsonObjectBuilder.() -> Unit = {}) = buildJsonObject {
         put("track", track); put("instrument", slot); put("expected_bank_revision", inspect(track).getValue("revision"))
         put("name", "Chill triangle"); put("waveform", "triangle"); put("period_frames", 48); put("native_pitch", 756)

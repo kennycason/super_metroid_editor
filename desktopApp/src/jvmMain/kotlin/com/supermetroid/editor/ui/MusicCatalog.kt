@@ -9,7 +9,13 @@ internal object MusicCatalog {
     fun tracks(project: SmEditProject): List<SpcData.TrackInfo> {
         validate(project)
         val disabled = project.archivedMusicTracks.filter { it.definition == null }.map { it.key }.toSet()
-        return SpcData.KNOWN_TRACKS.filterNot { MusicTrackEdit.key(it.songSet, it.playIndex) in disabled } +
+        val native = SpcData.KNOWN_TRACKS.mapNotNull { track ->
+            val key = MusicTrackEdit.key(track.songSet, track.playIndex)
+            if (key in disabled) return@mapNotNull null
+            val title = project.musicEdits[key]?.trackName?.takeIf { it.isNotBlank() && it != track.name }
+            if (title == null) track else track.copy(name = title)
+        }
+        return native +
             project.musicTracks.values.sortedWith(compareBy<MusicTrackDefinition> { it.songSet }.thenBy { it.playIndex })
             .map { SpcData.TrackInfo(it.songSet, it.playIndex, it.name, project.musicBanks[MusicInstrumentBanks.key(it.songSet)]?.name ?: "Project") }
     }

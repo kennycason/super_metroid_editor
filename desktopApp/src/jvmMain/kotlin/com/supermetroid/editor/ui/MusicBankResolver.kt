@@ -8,7 +8,9 @@ import com.supermetroid.editor.rom.SpcData
 /** The bank that the game actually loads, shared by previews and ROM export. */
 internal object MusicBankResolver {
     data class Resolved(val ram: ByteArray, val writes: Map<Int, ByteArray>, val patchedTracks: Int, val hasNativePayload: Boolean,
-        val largestSequenceGap: Int = 0) {
+        val largestSequenceGap: Int = 0,
+        /** Only ranges claimed by the checked arrangement encoder, never imported bytes or pointer cells. */
+        val sequenceRanges: List<MusicSequenceBudget.SpcRange> = emptyList()) {
         val blocks get() = writes.map { (at, data) -> SpcData.TransferBlock(at, data) }
     }
 
@@ -76,6 +78,7 @@ internal object MusicBankResolver {
             merge(bytes, owners, pointers.associateWith { pointer } + (end.start to ByteArray(2)), "disabled tracks")
         }
         var patched = 0
+        val sequences = mutableListOf<MusicSequenceBudget.SpcRange>()
         for ((key, edit) in edits) {
             val writes = if (edit.nativePayload != null) {
                 val resolved = ImportedMusicResolver.resolve(parser, edit, occupied, protected, project)
@@ -96,6 +99,7 @@ internal object MusicBankResolver {
                         "Music edit '$key' (${edit.trackName}) exceeds safe SPC RAM: export would discard ${patch.fit.removedNotes} note(s) and ${patch.fit.removedCommands} command(s). Shorten the arrangement before exporting."
                     }
                     occupied += patch.allocation
+                    sequences += patch.allocation
                 }.writes
             }
             merge(bytes, owners, writes, "'$key' (${edit.trackName})")
@@ -111,7 +115,8 @@ internal object MusicBankResolver {
         val ram = original.copyOf().also { result -> writes.forEach { (at, data) -> data.copyInto(result, at) } }
         val gap = MusicSequenceBudget.largestAvailableRange(occupied + MusicSequenceBudget.buildProtectedSpcOccupancy(
             baseBlocks, songBlocks, ram, known) + writes.map { (at, data) -> MusicSequenceBudget.SpcRange(at, at + data.size) })
-        return Resolved(ram, writes, if (writes.isEmpty()) 0 else maxOf(1, patched), edits.values.any { it.nativePayload != null }, gap?.size ?: 0)
+        return Resolved(ram, writes, if (writes.isEmpty()) 0 else maxOf(1, patched), edits.values.any { it.nativePayload != null },
+            gap?.size ?: 0, sequences)
     }
 
     private fun sourceWrites(project: SmEditProject, songSet: Int): Map<Int, ByteArray> {

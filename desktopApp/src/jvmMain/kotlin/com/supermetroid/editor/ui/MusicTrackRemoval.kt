@@ -54,7 +54,7 @@ internal object MusicTrackRemoval {
             } catch (_: IllegalArgumentException) { null }
             catch (_: IllegalStateException) { null }
             val new = MusicBankResolver.resolve(parser, after, track.songSet)
-            MusicRomExporter(after, {}).applyMusicEditsToRom(parser.copyRomData())
+            MusicRomExporter(after, {}).preview(parser)
             return Capacity(this, old, new.largestSequenceGap)
         }
     }

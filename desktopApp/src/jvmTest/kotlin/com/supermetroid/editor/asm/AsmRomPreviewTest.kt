@@ -3,6 +3,7 @@ package com.supermetroid.editor.asm
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.Constraints
@@ -226,6 +227,35 @@ class AsmRomPreviewTest {
         assertEquals(0x180, placement.size)
         assertEquals(0, space.consumedBytes, "The compiler placement was already removed from both allocator snapshots")
         assertEquals(0x0E80, space.remainingAfter)
+    }
+
+    @OptIn(ExperimentalComposeUiApi::class)
+    @Test
+    fun `music menu shows total reservations and opens a bank outside the failure list`() = runBlocking<Unit> {
+        val placement = AsmRomSpacePlacement(0x81, 0x8000, 0x818000, 120, "music prefix 0C · Surface", "music:project")
+        val request = RomSegmentRequest("tiles", "test", RomSegmentKind.GRAPHICS, "tiles", 64, allowedBanks = listOf(0x80))
+        val plan = AsmRomSpacePlan(0x10000, listOf(
+            AsmRomSpaceBank(0x80, 0, 0x8000, 0, 0, 0xFF, emptyList(), emptyList()),
+            AsmRomSpaceBank(0x81, 0x8000, 0x8000, 120, 0, 0xFF, listOf(placement), emptyList()),
+        ), RomSegmentFailure(request, listOf(RomSegmentBankCapacity(0x80, 0, 0, null, emptyList()))))
+        val workspace = AsmWorkspaceState()
+        withHeadlessComposeScene(Constraints.fixed(1160, 780), content = {
+            MaterialTheme { AsmRomSpacePlannerCanvas(workspace, plan, planFits = false) }
+        }) { scene, render ->
+            fun walk(n: SemanticsNode): List<SemanticsNode> = listOf(n) + n.children.flatMap(::walk)
+            fun nodes() = scene.roots.flatMap { walk(it.semanticsOwner.unmergedRootSemanticsNode) }
+            fun text() = nodes().flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty() }.map { it.text }
+            suspend fun click(tag: String) {
+                nodes().single { it.config.getOrNull(SemanticsProperties.TestTag) == tag }
+                    .config[SemanticsActions.OnClick].action!!.invoke()
+                render()
+            }
+            assertTrue(text().any { "Music · 120 B" in it })
+            click("rom-space-music")
+            assertTrue(text().any { "120 B · music prefix 0C · Surface" in it })
+            click("rom-space-music-${placement.pcOffset}")
+            assertTrue("Bank \$81" in text())
+        }
     }
 
     @OptIn(ExperimentalComposeUiApi::class)

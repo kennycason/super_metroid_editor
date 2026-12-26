@@ -5,6 +5,7 @@ import com.supermetroid.editor.rom.flattened
 import com.supermetroid.editor.data.ProjectRomBuildMode
 import com.supermetroid.editor.data.ProjectPaths
 import com.supermetroid.editor.rom.RomParser
+import com.supermetroid.editor.rom.ShotSwitch
 import com.supermetroid.editor.data.ScrollCommand
 import com.supermetroid.editor.rom.SourceSaveResource
 import com.supermetroid.editor.rom.words
@@ -455,6 +456,7 @@ internal class AsmPlmSourceBridge(
         val source = managedSource()
         val (width, height) = dimensions(roomId)
         val inputs = source.resources(room, width * height)
+        inputs.forEach { (id, list) -> ShotSwitch.validate(list.entries, width * 16, height * 16, "State $id") }
         validateSourceSaveLinks(roomId, saveArea(room),
             inputs.values.flatMap { it.entries }, source.saveResources(roomId), room.saveStationSpawns, context.parser)
         source.saveResources(roomId).forEach { save ->

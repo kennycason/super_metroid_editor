@@ -2,21 +2,62 @@ package com.supermetroid.editor.ui
 
 import com.supermetroid.editor.data.SmEditProject
 import com.supermetroid.editor.rom.RomAllocation
+import com.supermetroid.editor.rom.RomConstants
 import com.supermetroid.editor.rom.RomFreeSpaceAllocator
 import com.supermetroid.editor.rom.RomParser
+import com.supermetroid.editor.rom.RomSegmentAllocationException
 import com.supermetroid.editor.rom.SpcData
 import com.supermetroid.editor.rom.SpcTransferStream
 import com.supermetroid.editor.rom.SpcMusicBankTable
 
+internal fun SmEditProject.expandedSoundPreview() = asmWorkspace.expandRomTo4MiB ||
+    customGfx.samusCommunitySource?.injectionArtifact != null ||
+    patches.any { it.enabled && it.configType == INTRO_SEQUENCE_CONFIG_TYPE }
+
 /** Reserve, serialize and validate the complete transaction before changing the caller's ROM. */
 internal class MusicRomExporter(private val project: SmEditProject, private val onLog: (String) -> Unit) {
+    internal data class BankCost(
+        val name: String, val uploadBytes: Int, val prefixBytes: Int, val sequenceBytes: Int, val patchedBytes: Int,
+        val sharedWith: Int? = null,
+    ) {
+        val reservedBytes get() = uploadBytes + prefixBytes
+        fun summary() = buildString {
+            append("$name · $reservedBytes B reserved")
+            if (sharedWith != null) append(" · shares identical upload with ${MusicInstrumentBanks.key(sharedWith)}")
+            if (uploadBytes > 0) append(" · full bank upload $uploadBytes B")
+            if (prefixBytes > 0) append(" · prefix $prefixBytes B")
+            if (sequenceBytes > 0) append(" ($sequenceBytes B extra sequence data)")
+            if (patchedBytes > 0) append(" · $patchedBytes B patched in place")
+        }
+    }
+
     internal data class Plan(
         val patchedCount: Int,
         val writes: Map<Int, ByteArray>,
         val allocations: List<RomAllocation>,
         /** Pointer cells intentionally replaced after the bank-table setup snapshot was written. */
         val managedPointerCells: List<IntRange> = emptyList(),
-    )
+        val bankCosts: Map<Int, BankCost> = emptyMap(),
+    ) {
+        val reservedBytes get() = allocations.sumOf { it.size }
+    }
+
+    /** Keep only the costs in long-lived UI and AI state, never the generated ROM writes. */
+    internal data class Footprint(val reservedBytes: Int, val bankCosts: Map<Int, BankCost>)
+
+    /** Sound-only validation. The complete build also accounts for other consumers of the same banks. */
+    fun preview(parser: RomParser): Footprint {
+        val base = parser.copyRomData()
+        val header = if (base.size % 0x8000 == RomConstants.SMC_HEADER_SIZE) RomConstants.SMC_HEADER_SIZE else 0
+        val rom = if (project.expandedSoundPreview()) managedExpandedRomBase(base, header) else base
+        val plan = try {
+            planMusicEdits(rom)
+        } catch (error: RomSegmentAllocationException) {
+            if (error.failure.exceedsBank || "music:project" !in error.failure.blockingOwners) throw error
+            planMusicEdits(rom, packUploads = true)
+        }
+        return Footprint(plan.reservedBytes, plan.bankCosts)
+    }
 
     private data class BankPlan(
         val songSet: Int,
@@ -25,7 +66,12 @@ internal class MusicRomExporter(private val project: SmEditProject, private val 
         val patches: List<Pair<Int, ByteArray>>,
         val relocated: MusicTransferChainLayout.Layout?,
         val prefix: Map<Int, ByteArray>,
-    )
+        val sequencePrefix: Map<Int, ByteArray>,
+        val name: String,
+    ) {
+        val needsPrefix get() = prefix.isNotEmpty() || sequencePrefix.isNotEmpty()
+        fun encodePrefix(pointer: Int) = MusicTransferLoader.uploadPrefix(prefix, sequencePrefix, pointer)
+    }
 
     private data class WriteGroup(
         val label: String,
@@ -42,10 +88,11 @@ internal class MusicRomExporter(private val project: SmEditProject, private val 
     internal fun planMusicEdits(
         romData: ByteArray,
         freeSpaceAllocator: RomFreeSpaceAllocator? = null,
+        packUploads: Boolean = false,
     ): Plan {
         MusicCatalog.validate(project)
         if (project.soundEffectEdits.isEmpty() && project.soundEffectPrograms.isEmpty() && project.musicBanks.isEmpty()) {
-            return planMusicOnly(romData, freeSpaceAllocator)
+            return planMusicOnly(romData, freeSpaceAllocator, packUploads = packUploads)
         }
         val original = RomParser(romData)
         val allocator = (freeSpaceAllocator ?: RomFreeSpaceAllocator(
@@ -66,7 +113,7 @@ internal class MusicRomExporter(private val project: SmEditProject, private val 
         val boot = SpcData.buildInitialSpcRam(RomParser(staged))
         check(boot.contentEquals(SoundEffects.bootRam(original, project))) { "Effect boot upload differs from the preview" }
         val music = MusicRomExporter(project.copy(soundEffectEdits = mutableMapOf()), onLog)
-            .planMusicOnly(staged, allocator, setup.allocation, effects.allocations)
+            .planMusicOnly(staged, allocator, setup.allocation, effects.allocations, packUploads)
         val allWrites = mergeWrites(
             listOf(
                 WriteGroup("sound-effect edits", SpcData.packSpcBytesToWrites(patches.mapValues { it.value.toInt() and 0xFF })),
@@ -84,6 +131,7 @@ internal class MusicRomExporter(private val project: SmEditProject, private val 
             allocations = (effects.allocations + listOfNotNull(setup.allocation) + music.allocations)
                 .distinctBy { it.pcOffset to it.size },
             managedPointerCells = music.managedPointerCells,
+            bankCosts = music.bankCosts,
         )
     }
 
@@ -92,6 +140,7 @@ internal class MusicRomExporter(private val project: SmEditProject, private val 
         freeSpaceAllocator: RomFreeSpaceAllocator? = null,
         ownedTable: RomAllocation? = null,
         ownedEffects: List<RomAllocation> = emptyList(),
+        packUploads: Boolean = false,
     ): Plan {
         val parser = RomParser(romData)
         val songSets = MusicBankTransitions.editedSongSets(project)
@@ -138,11 +187,27 @@ internal class MusicRomExporter(private val project: SmEditProject, private val 
         proposed.requireSafe()
         check(proposed.instrumentRestorations.isEmpty()) { "Instrument restoration plan is incomplete" }
         check(proposed.sampleDirectoryRestorations.isEmpty()) { "Sample directory restoration plan is incomplete" }
+        // An empty project bank can survive track deletion. Preserve its ID and palette, but let
+        // it follow the source's final pointer only when every upload (including resets) matches.
+        // Equal cold RAM alone is insufficient: another song may have left stale bytes behind.
+        val shared = project.musicBanks.values.mapNotNull { definition ->
+            val set = definition.songSet
+            val root = definition.sourceSongSet
+            val copy = banks[set] ?: return@mapNotNull null
+            val source = banks[root] ?: return@mapNotNull null
+            if (pointers[set] != pointers[root] || project.musicTracks.values.any { it.songSet == set } ||
+                project.musicEdits.values.any { it.songSet == set } || !copy.ram.contentEquals(source.ram) ||
+                copy.writes.keys != source.writes.keys ||
+                copy.writes.any { (at, bytes) -> !bytes.contentEquals(source.writes[at]) }
+            ) return@mapNotNull null
+            set to root
+        }.toMap()
         // A new project bank starts with its source's pointer. Plan clones first. Once
         // a clone has a complete independent stream, its old alias no longer forces
         // the source to relocate too. Prefix-only uploads still read their source.
         val detached = mutableSetOf<Int>()
-        val plans = banks.filterValues { it.writes.isNotEmpty() }.entries
+        val canContinue by lazy { runCatching { SpcTransferStream.requireSupportedLoader(parser) }.isSuccess }
+        val plans = banks.filter { (set, bank) -> set !in shared && bank.writes.isNotEmpty() }.entries
             .sortedByDescending { MusicInstrumentBanks.key(it.key) in project.musicBanks }.map { (songSet, bank) ->
             val pointer = pointers.getValue(songSet)
             val source = sources.getValue(pointer)
@@ -157,7 +222,16 @@ internal class MusicRomExporter(private val project: SmEditProject, private val 
                     (SpcData.SAMPLE_DIRECTORY + (at - SpcData.SAMPLE_DIRECTORY) / 4 * 4).let { it until it + 4 }
                 else -> samples.firstOrNull { at in it }
             }
-            val canPrefix = missing.all { unit(it) != null }
+            // Only add bytes the native stream never uploads. Pointer cells, imported payloads and
+            // unknown gaps still require a complete relocation. Keep the original alias checks below.
+            val extra = missing.filter { unit(it) == null }
+            val canPrefix = extra.isEmpty() || (canContinue && extra.all { at ->
+                at in MusicSequenceBudget.SEQUENCE_ALLOC_MIN until MusicSequenceBudget.LOW_SEQUENCE_MAX &&
+                    bank.sequenceRanges.any { at >= it.start && at < it.endExclusive }
+            })
+            val sequencePrefix = if (canPrefix && extra.isNotEmpty())
+                SpcData.packSpcBytesToWrites(extra.associateWith { bank.ram[it].toInt() and 255 })
+            else emptyMap()
             val prefix = if (canPrefix) missing.mapNotNull(::unit).distinct().associate {
                 it.first to bank.ram.copyOfRange(it.first, it.last + 1)
             } else emptyMap()
@@ -170,7 +244,7 @@ internal class MusicRomExporter(private val project: SmEditProject, private val 
                 }
                 SpcData.packSpcBytesToWrites(bytes)
             } else bank.writes
-            val aliases = pointers.filterKeys { it != songSet && it !in detached }.values.flatMap { sources.getValue(it).romRanges } +
+            val aliases = pointers.filterKeys { it != songSet && shared[it] != songSet && it !in detached }.values.flatMap { sources.getValue(it).romRanges } +
                 sources.getValue(0xCF8000).romRanges + metadata
             val patches = if (source.covers(covered)) SpcData.buildRomWritesForSpcRamWrites(parser, songSet, covered)
                 .flatMap { (at, data) -> data.indices.mapNotNull { i ->
@@ -181,25 +255,33 @@ internal class MusicRomExporter(private val project: SmEditProject, private val 
             else null
             val relocated = if (patches == null) {
                 detached += songSet
-                MusicTransferChainLayout.plan(MusicTransferChainBudget.mergeBlocks(source.blocks, covered), source.entryAddress)
+                // An isolated copy can carry the sequence itself. Do not install another loader
+                // or reserve a separate prefix solely for its extra sequence bytes.
+                MusicTransferChainLayout.plan(MusicTransferChainBudget.mergeBlocks(source.blocks, covered + sequencePrefix), source.entryAddress)
             } else null
-            BankPlan(songSet, tableCells.getValue(songSet), pointer, patches.orEmpty(), relocated, prefix)
+            val key = MusicInstrumentBanks.key(songSet)
+            val titles = project.musicEdits.values.filter { it.songSet == songSet }.map { it.trackName }
+            val name = titles.ifEmpty { listOf(MusicCatalog.bankName(project, songSet)) }
+                .distinct().joinToString(", ").replace('\n', ' ').replace('\r', ' ').take(100)
+            BankPlan(songSet, tableCells.getValue(songSet), pointer, patches.orEmpty(), relocated, prefix,
+                if (relocated == null) sequencePrefix else emptyMap(), "$key · $name")
         }.sortedBy { it.songSet }
-        val needsContinuation = plans.any { it.prefix.isNotEmpty() || it.relocated?.continued == true }
+        val needsContinuation = plans.any { it.needsPrefix || it.relocated?.continued == true }
         if (needsContinuation) SpcTransferStream.requireSupportedLoader(parser)
         // Reserve the complete transaction; none of these allocations have been written yet.
         val allowedBanks = musicTransferBanks(parser, romData)
-        fun reserve(size: Int, label: String, alignment: Int): RomAllocation =
-            allocator.reserve(size, allowedBanks, label, alignment) ?: error("not enough contiguous free ROM space for $size-byte $label")
+        fun reserve(size: Int, label: String, alignment: Int, upload: Boolean = false): RomAllocation {
+            val order = if (packUploads && upload) packedMusicBanks(allocator, allowedBanks, alignment) else allowedBanks
+            return allocator.reserveOrThrow(size, order, label, alignment)
+        }
         val hook = if (needsContinuation && installed == null) reserve(MusicTransferLoader.code.size, "music continuation code", 16) else null
         val relocated = plans.filter { it.relocated != null }.associateWith { plan ->
             requireNotNull(plan.relocated).segments.mapIndexed { index, segment ->
-                reserve(segment.size, "music upload ${MusicInstrumentBanks.key(plan.songSet)} segment ${index + 1}", 16)
+                reserve(segment.size, "music upload ${plan.name} · segment ${index + 1}", 16, upload = true)
             }
         }
-        val prefixes = plans.filter { it.prefix.isNotEmpty() }.associateWith {
-            reserve(prefix(it.prefix, it.originalPointer).size,
-                "instrument prefix for bank ${MusicInstrumentBanks.key(it.songSet)}", 2)
+        val prefixes = plans.filter { it.needsPrefix }.associateWith {
+            reserve(it.encodePrefix(it.originalPointer).size, "music prefix ${it.name}", 2, upload = true)
         }
         val allocated = mutableListOf<Pair<RomAllocation, ByteArray>>()
         val writes = mutableListOf<Pair<Int, ByteArray>>()
@@ -215,13 +297,16 @@ internal class MusicRomExporter(private val project: SmEditProject, private val 
                 pointer = segments.first().snesAddress
             }
             prefixes[plan]?.let { allocation ->
-                allocated += allocation to prefix(plan.prefix, pointer)
+                allocated += allocation to plan.encodePrefix(pointer)
                 pointer = allocation.snesAddress
             }
             if (pointer != plan.originalPointer) {
-                require(sourceRanges.none { plan.pointerEntry <= it.last && plan.pointerEntry + 3 > it.first }) { "Music pointer overlaps live transfer data" }
-                writes += plan.pointerEntry to byteArrayOf(pointer.toByte(), (pointer ushr 8).toByte(), (pointer ushr 16).toByte())
-                managedPointerCells += plan.pointerEntry until plan.pointerEntry + 3
+                val followers = shared.filterValues { it == plan.songSet }.keys.map { tableCells.getValue(it) }
+                for (entry in listOf(plan.pointerEntry) + followers) {
+                    require(sourceRanges.none { entry <= it.last && entry + 3 > it.first }) { "Music pointer overlaps live transfer data" }
+                    writes += entry to byteArrayOf(pointer.toByte(), (pointer ushr 8).toByte(), (pointer ushr 16).toByte())
+                    managedPointerCells += entry until entry + 3
+                }
             }
         }
         if (hook != null) {
@@ -260,16 +345,20 @@ internal class MusicRomExporter(private val project: SmEditProject, private val 
         check(checked.sampleDirectoryRestorations.isEmpty()) { "Serialized sample directory restorations are incomplete" }
         // Publish only after every stream, bank, transition and allocation has passed.
         for ((allocation, data) in allocated) allocator.validateWrite(allocation, data)
-        for (plan in plans) onLog("[EXPORT] Bank ${MusicInstrumentBanks.key(plan.songSet)}: " + when {
-            plan.prefix.isNotEmpty() -> "resource prefix (${plan.prefix.size} entries) + retained music"
-            plan.relocated != null -> "relocated SPC transfer chain (${plan.relocated.size} bytes, ${plan.relocated.segments.size} ROM segment(s))"
-            else -> "updated in place (${plan.patches.sumOf { it.second.size }} changed bytes; no bank copy)"
-        })
+        val costs = plans.associate { plan ->
+            val cost = BankCost(plan.name, plan.relocated?.size ?: 0, prefixes[plan]?.size ?: 0,
+                plan.sequencePrefix.values.sumOf { it.size }, plan.patches.sumOf { it.second.size })
+            plan.songSet to cost
+        } + shared.mapValues { (set, root) ->
+            BankCost("${MusicInstrumentBanks.key(set)} · ${MusicCatalog.bankName(project, set)}", 0, 0, 0, 0, root)
+        }
+        for (cost in costs.values) onLog("[EXPORT] Bank ${cost.summary()}")
         return Plan(
             patchedCount = songSets.sumOf { banks.getValue(it).patchedTracks },
             writes = SpcData.packSpcBytesToWrites(physical.mapValues { it.value.toInt() and 0xFF }),
             allocations = allocated.map { it.first },
             managedPointerCells = managedPointerCells.distinct(),
+            bankCosts = costs,
         )
     }
 
@@ -291,10 +380,6 @@ internal class MusicRomExporter(private val project: SmEditProject, private val 
         return SpcData.packSpcBytesToWrites(bytes)
     }
 
-    private fun prefix(entries: Map<Int, ByteArray>, pointer: Int): ByteArray =
-        if (entries.keys.all { it in 0x6C00 until 0x6CFC }) MusicTransferLoader.instrumentPrefix(entries, pointer)
-        else MusicTransferLoader.samplePrefix(entries, pointer)
-
     private fun musicTransferBanks(parser: RomParser, rom: ByteArray): List<Int> {
         return musicTransferBankPriority().filter {
             val start = parser.snesToPc((it shl 16) or 0x8000)
@@ -310,4 +395,21 @@ internal fun musicTransferBankPriority(): List<Int> {
     val levelDataFallback = (0xC0..0xCE) + (0xE0..0xFF)
     val general = (0x80..0xFF).filterNot { it in preferred || it in levelDataFallback }
     return preferred + general + levelDataFallback
+}
+
+/** Retry only. Prefer the tightest aligned hole, keeping scarce door/PLM, room and level
+ * banks as fallbacks. The typed allocator still decides whether each address is usable. */
+internal fun packedMusicBanks(allocator: RomFreeSpaceAllocator, allowed: List<Int>, alignment: Int): List<Int> {
+    val capacities = allocator.snapshot(allowed).banks.associate { bank ->
+        bank.bank to (bank.ranges.maxOfOrNull { range ->
+            range.length - (alignment - range.pcStart % alignment) % alignment
+        } ?: 0)
+    }
+    return allowed.sortedWith(compareBy<Int> {
+        when (it) {
+            in 0xC0..0xCE, in 0xE0..0xFF -> 2
+            0x83, 0x84, 0x8C, 0x8F, 0xA1, 0xB4 -> 1
+            else -> 0
+        }
+    }.thenBy { capacities[it] ?: 0 })
 }

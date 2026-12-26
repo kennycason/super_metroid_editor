@@ -410,6 +410,13 @@ internal object AsmEditorAnalyzer {
     ) {
         parseCompleteMacroCalls(code).forEach { call ->
             // Managed object rows are lowered by the room planner before Asar emits their bytes.
+            if (managedObjects && call.name == "SmeditShotSwitch") {
+                if (call.argumentCount != 4) {
+                    problem(lineIndex, AsmDiagnosticSeverity.ERROR,
+                        "%SmeditShotSwitch expects a switch ID, X, Y and a packed target coordinate.")
+                }
+                return@forEach
+            }
             if (managedObjects && call.name == "SmeditGreyDoor") {
                 if (call.argumentCount != 6) {
                     problem(lineIndex, AsmDiagnosticSeverity.ERROR,

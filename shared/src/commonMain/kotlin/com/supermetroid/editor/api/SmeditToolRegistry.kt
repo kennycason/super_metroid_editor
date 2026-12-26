@@ -2098,7 +2098,7 @@ class SmeditToolRegistry(
         ),
         SmeditToolDefinition(
             name = "clone_music_track",
-            description = "Stage creation of a new editable track copied from an inspected source arrangement. same_bank shares instruments and samples with the source bank; independent_bank copies the bank palette into a new bank. The full SPC/ROM exporter is validated before approval.",
+            description = "Create a separate version only when requested. Prefer editing the existing track for a remix in place. same_bank shares instruments and samples. independent_bank isolates them and can require a full bank copy in ROM. Check inspect_music_bank first and report the proposed ROM cost.",
             inputSchema = objectSchema(
                 properties = mapOf(
                     "source_track" to stringSchema("Stable source track id from list_music_tracks."),
@@ -2967,7 +2967,7 @@ class SmeditToolRegistry(
             )
             val required = listOf("track", "instrument", "expected_bank_revision")
             return arrayOf(
-                SmeditToolDefinition("inspect_music_bank", "Check SPC memory, available sample and instrument slots, sharing and revision.",
+                SmeditToolDefinition("inspect_music_bank", "Check SPC RAM (freeBytes and gaps), sample and instrument slots, sharing, revision and additional sound-only ROM reservations. bankRomUploadBytes measures full bank copies. romCheckProblem means ROM cost is unknown.",
                     objectSchema(mapOf("track" to track), listOf("track")), SmeditToolEffect.READ_ONLY),
                 SmeditToolDefinition("list_sound_presets", "Search local preset metadata. Include track for sample fit and optional lossy compact size.",
                     objectSchema(mapOf("track" to track, "query" to stringSchema("Name filter."), "replace_sample" to replace,

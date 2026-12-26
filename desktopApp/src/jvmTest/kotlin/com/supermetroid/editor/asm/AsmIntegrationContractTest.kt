@@ -206,6 +206,7 @@ class AsmIntegrationContractTest {
             AsmCheckedHookTest::class.java,
             AsmLibraryTest::class.java,
             AsmProjectCompilerTest::class.java,
+            AsmShotSwitchCompilerTest::class.java,
             AsmManagedAssetCompilerTest::class.java,
             AsmManagedAssetPointerTest::class.java,
             AsmNativeSpriteCompilerTest::class.java,

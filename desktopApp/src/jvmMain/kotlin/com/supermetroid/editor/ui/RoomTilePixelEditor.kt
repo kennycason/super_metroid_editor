@@ -14,18 +14,22 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.supermetroid.editor.rom.RomConstants
 import com.supermetroid.editor.rom.RomParser
+import com.supermetroid.editor.rom.ShotSwitch
 import com.supermetroid.editor.rom.TileGraphics
+import kotlin.math.round
 
 /** A private working copy keeps in-progress strokes out of saves, exports and the Tiles tab. */
 internal class RoomTilePixelDraft private constructor(
     val x: Int, val y: Int, val word: Int, val graphics: TileGraphics,
     val defaults: Map<Int, IntArray>, val openOnLeft: Boolean,
+    private val shotSwitch: RomParser.PlmEntry?,
 ) {
     val metatile = word and 0x3FF
     fun sourceX(x: Int) = if (word and 0x400 != 0) 15 - x else x
@@ -46,13 +50,18 @@ internal class RoomTilePixelDraft private constructor(
     fun matches(editor: EditorState): Boolean =
         x in 0 until editor.workingBlocksWide && y in 0 until editor.workingBlocksTall &&
         editor.currentTilesetId == graphics.getCachedTilesetId() &&
-        editor.readBlockWord(x, y) and 0xFFF == word &&
+        (if (shotSwitch == null) editor.readBlockWord(x, y) and 0xFFF == word
+         else shotSwitch in editor.getPlmsAt(x, y)) &&
         graphics.getMetatileWords(metatile).contentEquals(editor.tileGraphics?.getMetatileWords(metatile))
 
     companion object {
-        fun open(editor: EditorState, parser: RomParser, x: Int, y: Int, openOnLeft: Boolean): RoomTilePixelDraft? {
+        fun open(editor: EditorState, parser: RomParser, x: Int, y: Int, openOnLeft: Boolean,
+                 shotSwitch: RomParser.PlmEntry? = null): RoomTilePixelDraft? {
             if (x !in 0 until editor.workingBlocksWide || y !in 0 until editor.workingBlocksTall) return null
-            val word = editor.readBlockWord(x, y) and 0xFFF
+            val word = if (shotSwitch == null) editor.readBlockWord(x, y) and 0xFFF else {
+                if (!ShotSwitch.isSwitch(shotSwitch.id) || shotSwitch.x != x || shotSwitch.y != y) return null
+                ShotSwitch.art(shotSwitch.id)
+            }
             val id = editor.currentTilesetId
             val current = editor.tileGraphics ?: return null
             val index = word and 0x3FF
@@ -64,7 +73,7 @@ internal class RoomTilePixelDraft private constructor(
             // Restore those slots only, leaving the current composition and palette intact.
             val defaults = pieces.associateWith { copy.readTileIndices(it) ?: return null }
             editor.applyCustomGfxToTileGraphics(copy, id)
-            return RoomTilePixelDraft(x, y, word, copy, defaults, openOnLeft).takeIf { it.matches(editor) }
+            return RoomTilePixelDraft(x, y, word, copy, defaults, openOnLeft, shotSwitch).takeIf { it.matches(editor) }
         }
     }
 }
@@ -92,18 +101,26 @@ internal fun RoomTilePixelPreview(
     draft: RoomTilePixelDraft, roomWidth: Int, roomHeight: Int, background: IntArray?, modifier: Modifier,
 ) {
     Canvas(modifier) {
-        val dx = size.width / roomWidth
-        val dy = size.height / roomHeight
-        val origin = Offset(draft.x * 16 * dx, draft.y * 16 * dy)
-        draft.preview?.forEachIndexed { index, argb ->
-            val x = index % 16
-            val y = index / 16
-            val color = if (argb != 0) argb else {
-                val behind = background?.getOrNull((draft.y * 16 + y) * roomWidth + draft.x * 16 + x)
-                behind?.takeIf { it != 0 } ?: RomConstants.ROM_BG_COLOR
-            }
-            drawRect(Color(color), origin + Offset(x * dx, y * dy), Size(dx, dy))
-        }
-        drawRect(Color.Yellow, origin, Size(16 * dx, 16 * dy), style = Stroke(1.dp.toPx()))
+        val tile = Size(16 * size.width / roomWidth, 16 * size.height / roomHeight)
+        draft.preview?.let { drawRoomTilePreview(draft.x, draft.y, it, tile, roomWidth, background) }
+        drawRect(Color.Yellow, Offset(draft.x * tile.width, draft.y * tile.height), tile, style = Stroke(1.dp.toPx()))
+    }
+}
+
+/** Transparent pixels reveal Layer 2, including when replacing an existing PLM drawing. */
+internal fun DrawScope.drawRoomTilePreview(
+    blockX: Int, blockY: Int, pixels: IntArray, tile: Size, roomWidth: Int, background: IntArray?,
+) {
+    val pixel = Size(tile.width / 16, tile.height / 16)
+    pixels.forEachIndexed { index, argb ->
+        val x = blockX * 16 + index % 16
+        val y = blockY * 16 + index / 16
+        val color = if (argb != 0) argb else background?.getOrNull(y * roomWidth + x)
+            ?.takeIf { it != 0 } ?: RomConstants.ROM_BG_COLOR
+        // Snap shared edges once so fractional zoom cannot reveal the old tile between pixels.
+        val left = round(x * pixel.width)
+        val top = round(y * pixel.height)
+        drawRect(Color(color), Offset(left, top),
+            Size(round((x + 1) * pixel.width) - left, round((y + 1) * pixel.height) - top))
     }
 }

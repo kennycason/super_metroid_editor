@@ -134,6 +134,7 @@ import com.supermetroid.editor.rom.PickupSprite
 import com.supermetroid.editor.rom.PatchPickups
 import com.supermetroid.editor.rom.LongBeamPatch
 import com.supermetroid.editor.rom.ShotGate
+import com.supermetroid.editor.rom.ShotSwitch
 import com.supermetroid.editor.rom.SCROLL_EXTENSION_DIRECTIONS
 import com.supermetroid.editor.rom.scrollExtensionConnectsToTrigger
 import com.supermetroid.editor.rom.flattened
@@ -8094,6 +8095,7 @@ class EditorState(
         val family = itemFamilyName(plm.id) ?: when {
             RomParser.isDoorCapPlm(plm.id) -> "door-cap"
             RomParser.isGatePlm(plm.id) -> "gate"
+            ShotSwitch.isSwitch(plm.id) -> "shot-switch"
             else -> plm.id.toString()
         }
         return "$currentRoomId:${currentPlmStateId()}:${plm.x}:${plm.y}:$family"
@@ -8305,6 +8307,7 @@ class EditorState(
         if (isEditorItemPlm(plm.id)) plmStateMembership(plm).editScope else null
 
     private fun samePlmFamily(first: Int, second: Int): Boolean = first == second ||
+        (ShotSwitch.isSwitch(first) && ShotSwitch.isSwitch(second)) ||
         (RomParser.isRefillStationPlm(first) && RomParser.isRefillStationPlm(second)) ||
         (itemFamilyName(first)?.let { it == itemFamilyName(second) } == true) ||
         (RomParser.isDoorCapPlm(first) && RomParser.isDoorCapPlm(second)) ||
@@ -8339,6 +8342,16 @@ class EditorState(
         if (removedChanges.isEmpty()) return false
         room.plmChanges.removeAll(::matches)
         room.states.forEach { it.plmChanges.removeAll(::matches) }
+        val problem = runCatching {
+            for ((name, entries) in effectiveAuthoredStatePlms()) {
+                ShotSwitch.validate(entries, workingBlocksWide, workingBlocksTall, name)
+            }
+        }.exceptionOrNull()
+        if (problem != null) {
+            restoreItemScopeSnapshot(before)
+            postStatus(problem.message ?: "Review the linked shot switch.")
+            return false
+        }
 
         val selectedState = currentStateEdits()
         val sourceIndex = selectedState?.baseSourceStateIndex() ?: currentStateIndex
@@ -8399,6 +8412,21 @@ class EditorState(
             effectiveAuthoredStatePlms()
         } else {
             listOf("This state" to _workingPlms.toList())
+        }
+        val placingSwitch = ShotSwitch.isSwitch(plmId)
+        val placement = RomParser.PlmEntry(plmId, x, y, param, greyDoorUnlock)
+        if (placingSwitch) {
+            ShotSwitch.tileProblem(currentTilesetId, readBlockWord(x, y) ushr 12, readBts(x, y))?.let { error(it) }
+            require(lists.isNotEmpty()) { "Load the room objects before placing a shot switch." }
+        }
+        for ((stateName, entries) in lists) {
+            if (!placingSwitch && entries.none { ShotSwitch.isSwitch(it.id) }) continue
+            val after = entries.filterNot { it.x == x && it.y == y && samePlmFamily(it.id, plmId) } + placement
+            ShotSwitch.validate(after, workingBlocksWide, workingBlocksTall, stateName)
+            if (placingSwitch && scope == ItemStateScope.ALL_STATES) {
+                val target = entries.single { ShotSwitch.pointsTo(placement, it) }
+                require(target in _workingPlms) { "The target differs in $stateName. Select This state to link it here." }
+            }
         }
         if (plmId in SCROLL_RUNTIME_PLM_IDS) {
             val warnings = linkedSetOf<String>()
@@ -8487,6 +8515,7 @@ class EditorState(
     /** The same coordinates must not silently target a different doorway/obstruction in another state. */
     private fun validatePlmSharedGeometry(plmId: Int, x: Int, y: Int, allStates: Boolean, geometryReference: ByteArray?) {
         val offsets = when {
+            ShotSwitch.isSwitch(plmId) -> listOf(0 to 0)
             RomParser.isDoorCapPlm(plmId) -> if (RomParser.doorCapIsHorizontal(plmId))
                 (0..3).map { it to 0 } else (0..3).map { 0 to it }
             plmId in setOf(0xC836, 0xC826, 0xC82A) -> (0..5).map { 0 to it }
@@ -8511,7 +8540,8 @@ class EditorState(
             val other = effectiveLevelDataForState(room, state, parser, prospectiveLayoutEdits = preview)
                 ?: error("State layout is unavailable.")
             require(points.all { collision(selected, it) == collision(other, it) }) {
-                "Gate/door-cap geometry differs in ${stateDisplayName(state)}. Use This state or align the layouts first."
+                val kind = if (ShotSwitch.isSwitch(plmId)) "Switch tile" else "Gate/door-cap geometry"
+                "$kind differs in ${stateDisplayName(state)}. Use This state or align the layouts first."
             }
         }
     }
@@ -9199,7 +9229,8 @@ class EditorState(
                     val family = itemFamilyName(plmId)
                     val existing = _workingPlms.filter {
                         it.x == tx && it.y == ty &&
-                            (it.id == plmId || (family != null && itemFamilyName(it.id) == family) ||
+                            (it.id == plmId || (ShotSwitch.isSwitch(plmId) && ShotSwitch.isSwitch(it.id)) ||
+                                (family != null && itemFamilyName(it.id) == family) ||
                                 (RomParser.isRefillStationPlm(it.id) && RomParser.isRefillStationPlm(plmId)))
                     }
                     // Repainting an existing save-station pattern must retain its
@@ -10059,6 +10090,7 @@ class EditorState(
             val replacesAtResolvedAnchor = plm.x == targetX && plm.y == targetY &&
                 (
                     plm.id == plmId ||
+                        (ShotSwitch.isSwitch(plmId) && ShotSwitch.isSwitch(plm.id)) ||
                         (family != null && itemFamilyName(plm.id) == family) ||
                         (isDoorCap && RomParser.isDoorCapPlm(plm.id))
                 )
@@ -10214,6 +10246,13 @@ class EditorState(
         val scope = plmEditScope(cap)
         val problem = runCatching {
             unlock?.condition?.let(SmEditGreyDoors::validateCondition)
+            if (unlock != null && ShotSwitch.isTarget(cap)) {
+                val states = if (scope == ItemStateScope.ALL_STATES) effectiveAuthoredStatePlms()
+                    else listOf("This state" to _workingPlms.toList())
+                require(states.none { (_, entries) -> entries.any { ShotSwitch.pointsTo(it, cap) } }) {
+                    "Retarget or remove the linked shot switch before adding a grey door condition."
+                }
+            }
             if (scope == ItemStateScope.ALL_STATES) {
                 val placements = effectiveAuthoredStatePlms().map { (stateName, entries) ->
                     val caps = entries.filter(::atCap)
@@ -10375,6 +10414,17 @@ class EditorState(
         val removed = _workingPlms.filter { it.x == x && it.y == y && (it.id == plmId || it.id in bodyIds) }
         if (removed.isEmpty()) return
         val scope = itemScopeOverride ?: plmEditScope(removed.first { it.id == plmId })
+        if (RomParser.isGatePlm(plmId) || RomParser.isDoorCapPlm(plmId)) {
+            val lists = if (scope == ItemStateScope.ALL_STATES) {
+                runCatching { effectiveAuthoredStatePlms() }.getOrElse { postStatus("Review the room objects before removal."); return }
+            } else listOf("This state" to _workingPlms.toList())
+            for ((state, entries) in lists) {
+                val targets = entries.filter { it.x == x && it.y == y && (it.id == plmId || it.id in bodyIds) }
+                val linked = entries.firstOrNull { button -> targets.any { ShotSwitch.pointsTo(button, it) } } ?: continue
+                postStatus("$state · Retarget or remove the shot switch at (${linked.x + 1}, ${linked.y + 1}) first.")
+                return
+            }
+        }
         if (!validateScrollPlmRemoval(plmId, x, y, scope)) return
         if (!ensureProjectObjectEdit()) return
         if (!hasManagedPlms() && blockLinkedPlmMutation(scope == ItemStateScope.ALL_STATES)) return
@@ -13143,7 +13193,7 @@ class EditorState(
     private fun isBiomeAnchorPlm(plmId: Int): Boolean =
         !RomParser.isScrollPlm(plmId) &&
             !RomParser.isDoorCapPlm(plmId) &&
-            (isEditorItemPlm(plmId) || RomParser.isStationPlm(plmId) || RomParser.isGatePlm(plmId))
+            (isEditorItemPlm(plmId) || RomParser.isStationPlm(plmId) || RomParser.isGatePlm(plmId) || ShotSwitch.isSwitch(plmId))
 
     private fun buildGeneratedRoomScrollResetEdits(): List<ScrollChange> {
         val roomWidthScreens = workingBlocksWide / 16

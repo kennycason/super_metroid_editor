@@ -207,6 +207,7 @@ val asmFastProofSuites = listOf(
 
 val asmColdBuildProofSuites = listOf(
     "com.supermetroid.editor.asm.AsmProjectCompilerTest",
+    "com.supermetroid.editor.asm.AsmShotSwitchCompilerTest",
     "com.supermetroid.editor.asm.AsmManagedAssetCompilerTest",
     "com.supermetroid.editor.asm.AsmManagedAssetPointerTest",
     "com.supermetroid.editor.asm.AsmNativeSpriteCompilerTest",
