@@ -19,12 +19,14 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -53,6 +55,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -205,6 +208,7 @@ class AiWorkspaceState(
     private val toolRegistry: SmeditToolRegistry? = null,
     private val mutationController: SmeditMutationController? = null,
     private val requestTimeoutMillis: Long = DEFAULT_AI_REQUEST_TIMEOUT_MILLIS,
+    private val currentProjectId: () -> String = { "" },
 ) {
     private val providers = providerList.associateBy(AiProvider::id)
     private var credentialRevision by mutableStateOf(0)
@@ -226,6 +230,16 @@ class AiWorkspaceState(
     var promptDraft by mutableStateOf("")
     var pendingMutation by mutableStateOf<SmeditMutationPlan?>(null)
         private set
+    // Permission belongs to the open conversation and project. Never restore it from chat history.
+    private var autoProjectId by mutableStateOf<String?>(null)
+    internal val autoEnabled: Boolean get() = autoProjectId != null && autoProjectId == currentProjectId()
+    internal val canToggleAuto: Boolean get() = autoEnabled || (!interactionInFlight && pendingMutation == null)
+
+    internal fun setAutoEnabled(enabled: Boolean) {
+        if (enabled && !canToggleAuto) return
+        autoProjectId = if (enabled) currentProjectId() else null
+    }
+
     internal val roomDraftAccess = mutationController as? RoomDraftAccess
     internal val musicPreviewAccess = mutationController as? com.supermetroid.editor.api.MusicPreviewAccess
     private var pendingRoomInput: RoomRevisionInput? = null
@@ -421,6 +435,7 @@ class AiWorkspaceState(
     }
 
     private fun clearConversationMemory() {
+        autoProjectId = null
         clearPendingMutation()
         mutationActionInFlight = null
         previousResponseId = null
@@ -1210,40 +1225,53 @@ class AiWorkspaceState(
         val revision = if (revisingRoom) RoomRevisionTurn(
             requireNotNull(pendingMutation), requireNotNull(roomDraftAccess), requireNotNull(pendingRoomInput), draftSelection,
         ) else null
-        requestProgress = "Thinking…"
+        // A previous proposal (including a revision) stays under manual review.
+        val automatic = autoEnabled && pendingMutation == null
+        val projectId = currentProjectId()
+        fun checkProject() {
+            check(currentProjectId() == projectId) { "The project changed. Send a new request in the current project." }
+        }
         requestInFlight = true
         errorMessage = null
         if (conversationModelId != modelId) previousResponseId = null
         conversationModelId = modelId
-        val history = messages.toList()
-        addChatMessage(AiChatRole.USER, normalized)
-        val plansCreatedAfterSequence = nextConversationSequence
-        try {
-            val definitions = toolRegistry?.definitions.orEmpty()
+        val definitions = toolRegistry?.definitions.orEmpty()
+
+        suspend fun requestTurn(turn: Int): Boolean {
+            currentCoroutineContext().ensureActive()
+            checkProject()
+            val prefix = if (automatic) "Auto · Turn $turn · " else ""
+            requestProgress = prefix + "Thinking…"
+            val history = messages.toList()
+            val message = if (turn == 1) normalized else "Continue"
+            if (turn == 1) addChatMessage(AiChatRole.USER, normalized)
+            val plansCreatedAfterSequence = nextConversationSequence
             val reply = withTimeout(requestTimeoutMillis) {
                 var toolCalls = 0
                 suspend fun request() = provider.createResponse(
                     apiKey = credential.value,
                     modelId = modelId,
-                    prompt = revision?.prompt(normalized) ?: if (AiConversationProgress.isContinuation(normalized) ||
+                    prompt = revision?.prompt(message) ?: if (AiConversationProgress.isContinuation(message) ||
                         (previousResponseId == null && history.any { it.role == AiChatRole.ASSISTANT })) {
-                        AiConversationProgress.resumePrompt(history, normalized)
-                    } else normalized,
+                        AiConversationProgress.resumePrompt(history, message)
+                    } else message,
                     previousResponseId = previousResponseId,
-                    runtimeContext = providerRuntimeContext(plansCreatedAfterSequence, revision),
+                    runtimeContext = providerRuntimeContext(plansCreatedAfterSequence, revision, automatic),
                     toolDefinitions = revision?.tools(definitions) ?: definitions,
                     executeTool = toolRegistry?.let { registry ->
                         { call ->
+                            currentCoroutineContext().ensureActive()
+                            checkProject()
                             toolCalls++
                             val action = call.name.take(64).replace('_', ' ')
-                            requestProgress = "Tool $toolCalls · $action…"
+                            requestProgress = prefix + "Tool $toolCalls · $action…"
                             executeToolCall(registry, call, revision).also { result ->
                                 val status = when {
                                     result.isError -> "Failed"
                                     pendingMutation != null -> "Plan ready"
                                     else -> "Done"
                                 }
-                                requestProgress = "Tool $toolCalls · $action · $status"
+                                requestProgress = prefix + "Tool $toolCalls · $action · $status"
                             }
                         }
                     },
@@ -1255,11 +1283,13 @@ class AiWorkspaceState(
                     previousResponseId = null
                     // A provider may lose its stored chain. Never replay a turn that ran a tool.
                     if (toolCalls > 0) throw error
-                    requestProgress = "Resuming from recent messages…"
+                    checkProject()
+                    requestProgress = prefix + "Resuming from recent messages…"
                     request()
                 }
             }
             currentCoroutineContext().ensureActive()
+            checkProject()
             if (revision != null) {
                 val candidate = revision.candidate
                 if (candidate != null) {
@@ -1272,14 +1302,35 @@ class AiWorkspaceState(
             }
             previousResponseId = reply.responseId
             commitAssistantReply(reply.text, plansCreatedAfterSequence, reply.toolBudgetExhausted)
+            if (!automatic || !autoEnabled) return false
+            // Only a successful turn can authorize the plan it just staged. Never infer
+            // unfinished work from free-form assistant text or a historical approval.
+            val plan = pendingMutation ?: return reply.toolBudgetExhausted
+            requestProgress = prefix + "Applying ${plan.title}…"
+            return applyPendingMutation(plan, automatic = true)
+        }
+
+        try {
+            var turn = 1
+            while (requestTurn(turn) && autoEnabled) {
+                if (turn >= MAX_AUTO_TURNS) {
+                    autoProjectId = null
+                    errorMessage = "Auto paused after $turn turns. Choose Continue to resume."
+                    break
+                }
+                turn++
+            }
         } catch (_: TimeoutCancellationException) {
+            autoProjectId = null
             addRequestNotice(
                 "The request timed out after ${formatRequestTimeout(requestTimeoutMillis)}. " +
                     "SMEDIT stopped waiting; try again or ask for a smaller bounded step.",
             )
         } catch (e: CancellationException) {
+            autoProjectId = null
             throw e
         } catch (e: Exception) {
+            autoProjectId = null
             addRequestNotice(e.message ?: "The AI request failed.")
         } finally {
             if (revision != null && pendingMutation?.id == revision.original.id) {
@@ -1293,8 +1344,9 @@ class AiWorkspaceState(
 
     fun requestCancelled() {
         if (!requestInFlight) return
+        autoProjectId = null
         // Keep the composer locked until the cancelled job has discarded any revision candidate.
-        addRequestNotice("The request was cancelled. No unapproved project changes were applied.", isError = false)
+        addRequestNotice("Request cancelled. Any edits already applied can be reversed with Undo.", isError = false)
     }
 
     private fun approvalRuntimeContext(): String = pendingMutation?.let { plan ->
@@ -1305,8 +1357,17 @@ class AiWorkspaceState(
         "it must not block a new mutation tool call. A mutation tool successfully called during this request may " +
         "create a new pending plan."
 
-    private fun providerRuntimeContext(currentUserSequence: Long, revision: RoomRevisionTurn?): String {
-        val context = revision?.context() ?: (approvalRuntimeContext() + AiConversationProgress.outcomes(mutationPlans, mutationNotices))
+    private fun providerRuntimeContext(currentUserSequence: Long, revision: RoomRevisionTurn?, automatic: Boolean): String {
+        val context = revision?.context() ?: buildString {
+            append(approvalRuntimeContext())
+            if (automatic) append(
+                "\nAuto is enabled for this task. Stage at most one validated plan per turn. SMEDIT will check and apply it " +
+                    "after your reply, then continue with its actual outcome. Report the planned step without asking for approval. " +
+                    "Only call an edit applied after seeing APPLIED. Reinspect live state and do only unfinished work. " +
+                    "When finished, blocked or needing user input, answer without staging another plan."
+            )
+            append(AiConversationProgress.outcomes(mutationPlans, mutationNotices))
+        }
         val lastAssistantSequence = messages.asSequence()
             .filter { it.role == AiChatRole.ASSISTANT }
             .maxOfOrNull(AiChatMessage::sequence)
@@ -1390,19 +1451,27 @@ class AiWorkspaceState(
     suspend fun approvePendingMutation(planId: String? = pendingMutation?.id) {
         if (interactionInFlight) return
         val plan = pendingMutation?.takeIf { it.id == planId } ?: return
+        applyPendingMutation(plan, automatic = false)
+    }
+
+    private suspend fun applyPendingMutation(plan: SmeditMutationPlan, automatic: Boolean): Boolean {
         mutationActionInFlight = AiMutationAction.APPLYING
         try {
             delay(MUTATION_ACTION_FEEDBACK_DELAY_MS)
+            if (pendingMutation?.id != plan.id || (automatic && !autoEnabled)) return false
             val transition = requireNotNull(mutationController) { "SMEDIT mutation approval is unavailable." }.approve(plan.id)
             clearPendingMutation()
             updatePlanStatus(plan.id, AiToolActivityStatus.APPLIED)
-            addMutationNotice(plan.id, transition.summary)
+            addMutationNotice(plan.id, transition.summary, title = if (automatic) "Applied by Auto" else null)
             updateActivity(plan.id, AiToolActivityStatus.APPLIED)
             syncMutationHistory()
+            return true
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (problem: Exception) {
+            if (automatic) autoProjectId = null
             addMutationNotice(plan.id, problem.message ?: "The AI action could not be applied.", isError = true)
+            return false
         } finally {
             mutationActionInFlight = null
         }
@@ -1624,7 +1693,8 @@ fun AiSettingsTab(state: AiWorkspaceState, fontSize: FontSize) {
                 color = MaterialTheme.colorScheme.onSecondaryContainer,
             )
             Text(
-                "Each edit needs your approval and supports guarded Undo/Redo. Continue sends another request. Approving an edit alone never sends one.",
+                "Review each plan by default. Auto applies validated edits and sends billed follow-ups for you. " +
+                    "Each edit supports guarded Undo/Redo.",
                 fontSize = fontSize.detail,
                 color = MaterialTheme.colorScheme.onSecondaryContainer,
             )
@@ -1855,7 +1925,7 @@ fun AiWorkspaceCanvas(
                                     fontSize = fs.body,
                                 )
                                 Text(
-                                    "It can stage room creation/cloning, state lifecycle, tile and actor edits, existing-door fields, palettes, patches, whole music voices, preset imports and new samples. Compare audio on the approval card. Every mutation requires your approval and supports guarded Undo/Redo.",
+                                    "It can stage room creation/cloning, state lifecycle, tile and actor edits, existing-door fields, palettes, patches, whole music voices, preset imports and new samples. Leave Auto off to review plans and compare audio before applying. Each edit supports guarded Undo/Redo.",
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     fontSize = fs.detail,
                                 )
@@ -1959,6 +2029,13 @@ fun AiWorkspaceCanvas(
                 }
             }
         }
+        if (state.autoEnabled && !state.requestInFlight) {
+            Text(
+                "Auto applies edits and sends billed follow-ups for up to $MAX_AUTO_TURNS turns per task.",
+                fontSize = fs.detail,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
         Row(
             modifier = Modifier.fillMaxWidth().heightIn(min = 96.dp).testTag("ai-composer"),
             verticalAlignment = Alignment.CenterVertically,
@@ -1974,32 +2051,54 @@ fun AiWorkspaceCanvas(
                 minLines = 3,
                 maxLines = 10,
             )
-            if (state.requestInFlight) {
-                OutlinedButton(
-                    onClick = {
-                        sendJob?.cancel()
-                        sendJob = null
-                        state.requestCancelled()
-                    },
-                    shape = AI_CONTROL_SHAPE,
-                ) { Text("Cancel", fontSize = fs.body) }
-            } else if (state.canContinue) {
-                Button(
-                    onClick = { sendJob = actionScope.launch { state.send("Continue") } },
-                    enabled = state.selectedModelId != null,
-                    modifier = Modifier.testTag("ai-continue"),
-                    shape = AI_CONTROL_SHAPE,
-                ) { Text("Continue", fontSize = fs.body) }
-            } else {
-                Button(
-                    onClick = {
-                        val message = state.promptDraft
-                        state.promptDraft = ""
-                        sendJob = actionScope.launch { state.send(message) }
-                    },
-                    enabled = state.promptDraft.isNotBlank() && state.selectedModelId != null && !state.interactionInFlight,
-                    shape = AI_CONTROL_SHAPE,
-                ) { Text(if (state.revisingRoom) "Revise draft" else "Send", fontSize = fs.body) }
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                if (state.requestInFlight) {
+                    OutlinedButton(
+                        onClick = {
+                            sendJob?.cancel()
+                            sendJob = null
+                            state.requestCancelled()
+                        },
+                        modifier = Modifier.testTag("ai-cancel"),
+                        shape = AI_CONTROL_SHAPE,
+                    ) { Text("Cancel", fontSize = fs.body) }
+                } else if (state.canContinue) {
+                    Button(
+                        onClick = { sendJob = actionScope.launch { state.send("Continue") } },
+                        enabled = state.selectedModelId != null,
+                        modifier = Modifier.testTag("ai-continue"),
+                        shape = AI_CONTROL_SHAPE,
+                    ) { Text("Continue", fontSize = fs.body) }
+                } else {
+                    Button(
+                        onClick = {
+                            val message = state.promptDraft
+                            state.promptDraft = ""
+                            sendJob = actionScope.launch { state.send(message) }
+                        },
+                        enabled = state.promptDraft.isNotBlank() && state.selectedModelId != null && !state.interactionInFlight,
+                        modifier = Modifier.testTag("ai-send"),
+                        shape = AI_CONTROL_SHAPE,
+                    ) { Text(if (state.revisingRoom) "Revise draft" else "Send", fontSize = fs.body) }
+                }
+                val hint = when {
+                    state.autoEnabled -> "Uncheck to stop before the next approval or follow-up."
+                    state.pendingMutation != null -> "Review the current plan before enabling Auto."
+                    else -> "Apply validated edits and continue automatically. Follow-ups use your API credits."
+                }
+                ProjectActionTooltip(hint) {
+                    Row(
+                        Modifier.testTag("ai-auto").toggleable(
+                            value = state.autoEnabled, enabled = state.canToggleAuto,
+                            role = Role.Checkbox, onValueChange = state::setAutoEnabled,
+                        ).padding(horizontal = 6.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Checkbox(checked = state.autoEnabled, onCheckedChange = null, enabled = state.canToggleAuto)
+                        Text("Auto", fontSize = fs.detail)
+                    }
+                }
             }
         }
         }
@@ -2019,7 +2118,7 @@ private fun AiConversationTabs(state: AiWorkspaceState) {
             color = if (historySelected) MaterialTheme.colorScheme.primaryContainer
                 else MaterialTheme.colorScheme.surfaceVariant,
             shape = AI_CONTROL_SHAPE,
-            modifier = Modifier.clickable(enabled = !historySelected) {
+            modifier = Modifier.clickable(enabled = !historySelected && !state.interactionInFlight) {
                 state.showConversationHistory()
             }.testTag("ai-history-tab"),
         ) {
@@ -2184,12 +2283,13 @@ private fun AiMutationApprovalCard(
     val plan = message.plan
     val awaitingApproval = message.status == AiToolActivityStatus.AWAITING_APPROVAL &&
         state.pendingMutation?.id == plan.id
+    val awaitingAuto = awaitingApproval && state.requestInFlight && state.autoEnabled
     val mutationAction = state.mutationActionInFlight.takeIf { awaitingApproval }
     val statusLabel = when (mutationAction) {
         AiMutationAction.APPLYING -> "Applying approved plan…"
         AiMutationAction.REJECTING -> "Rejecting plan…"
         null -> when (message.status) {
-            AiToolActivityStatus.AWAITING_APPROVAL -> "Approval required"
+            AiToolActivityStatus.AWAITING_APPROVAL -> if (awaitingAuto) "Auto · Plan staged" else "Approval required"
             AiToolActivityStatus.APPLIED -> "Approved plan"
             AiToolActivityStatus.REJECTED -> "Rejected plan"
             AiToolActivityStatus.SUPERSEDED -> "Replaced draft"
@@ -2716,7 +2816,13 @@ private fun AiMutationApprovalCard(
                     color = if (layoutDetails) LocalContentColor.current else MaterialTheme.colorScheme.error,
                 )
             }
-            if (awaitingApproval) {
+            if (awaitingAuto) {
+                Text(
+                    "Auto will check and apply this plan after the reply. Uncheck Auto to review it first.",
+                    fontSize = fs.detail,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                )
+            } else if (awaitingApproval) {
                 val audio = state.musicPreviewAccess
                 if (audio != null && plan.music != null && plan.music.operation != "rename") {
                     DisableSelection { key(plan.id) { AiMusicAudition(plan, audio, mutationAction == null) } }
@@ -2813,6 +2919,7 @@ private fun formatRequestTimeout(timeoutMillis: Long): String = when {
 }
 
 private const val DEFAULT_AI_REQUEST_TIMEOUT_MILLIS = 4 * 60 * 1_000L
+private const val MAX_AUTO_TURNS = 32
 
 @Composable
 internal fun AiCompactModelPicker(state: AiWorkspaceState) {

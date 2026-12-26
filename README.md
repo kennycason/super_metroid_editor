@@ -50,7 +50,7 @@ Focus the emulator for keyboard input, or use an SDL-compatible controller.
 - **ASM Workspace** — Annotated disassembly, code completion, definitions and usages, split views, custom modules, an instruction library, and integrated Asar builds.
 - **Emulator & Hex Editor** — Play with controller support and save states; inspect and edit live game memory with named bookmarks.
 - **Sound & Text** — Browse and preview SPC music and edit in-game text.
-- **AI Assistant (Beta)** — Inspect project/room/ASM context and stage guarded room, state, tile, actor, palette, patch, and music edits through OpenAI with explicit approval and AI Undo/Redo.
+- **AI Assistant (Beta)** — Inspect project, room and ASM context through OpenAI. Review each edit or enable [Auto](docs/ai/README.md#auto) for multi-step tasks. Both modes support AI Undo/Redo.
 - **Projects & Export** — Non-destructive `.smedit` projects, Undo/Redo, validation, and ROM or IPS export.
 
 ## Screenshots

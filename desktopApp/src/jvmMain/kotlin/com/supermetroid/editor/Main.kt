@@ -65,7 +65,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isCtrlPressed
@@ -75,6 +74,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.IntSize
@@ -121,6 +121,7 @@ import com.supermetroid.editor.ui.BossTabCanvas
 import com.supermetroid.editor.ui.BossTabSidebar
 import com.supermetroid.editor.ui.DraggableDividerVertical
 import com.supermetroid.editor.ui.EditorState
+import com.supermetroid.editor.ui.EditorStatusBar
 import com.supermetroid.editor.ui.EditorTheme
 import com.supermetroid.editor.ui.EditorThemeState
 import com.supermetroid.editor.ui.EnemySpriteCache
@@ -549,7 +550,9 @@ fun main() = application {
         ) {
             AsmBankLogWindow(asmWorkspaceState)
             var emulatorEnabled by remember { mutableStateOf(false) }
-            val emulatorWorkspaceState = remember { EmulatorWorkspaceState() }
+            val emulatorWorkspaceState = remember {
+                EmulatorWorkspaceState(onStatus = { editorState.logHistory.record("[EMU] $it", isStatus = true) })
+            }
             val aiCredentialStore = remember { AiCredentialStore() }
             val aiWorkspaceState = remember(editorState, asmWorkspaceState, aiCredentialStore) {
                 val workspaceAccess = DesktopSmeditWorkspaceAccess(
@@ -580,6 +583,7 @@ fun main() = application {
                         controller.musicPreview(planId).compare(instrument, note)
                     },
                     mutationController = controller,
+                    currentProjectId = { editorState.project.projectId },
                 )
             }
             var aiWindowFloating by remember { mutableStateOf(false) }
@@ -1968,13 +1972,9 @@ fun main() = application {
                                     }
                                 }
 
-                                Surface(
-                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-                                    shape = RectangleShape,
-                                    modifier = Modifier.fillMaxWidth().height(24.dp)
-                                ) {
+                                EditorStatusBar(es.logHistory) {
                                     Row(
-                                        modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp),
+                                        modifier = Modifier.fillMaxSize(),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
@@ -1993,6 +1993,7 @@ fun main() = application {
                                                     fontSize = fs.statusBar,
                                                     fontFamily = monoFont,
                                                     color = MaterialTheme.colorScheme.primary,
+                                                    overflow = TextOverflow.Ellipsis,
                                                     maxLines = 1,
                                                 )
                                             }
@@ -2001,6 +2002,7 @@ fun main() = application {
                                                 es.statusMessage,
                                                 fontSize = fs.statusBar,
                                                 fontFamily = monoFont,
+                                                overflow = TextOverflow.Ellipsis,
                                                 color = if (statusIsError) {
                                                     MaterialTheme.colorScheme.error
                                                 } else {
@@ -2013,6 +2015,7 @@ fun main() = application {
                                                 "[EMU] $emuStatus",
                                                 fontSize = fs.statusBar,
                                                 fontFamily = monoFont,
+                                                overflow = TextOverflow.Ellipsis,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 maxLines = 1
                                             )

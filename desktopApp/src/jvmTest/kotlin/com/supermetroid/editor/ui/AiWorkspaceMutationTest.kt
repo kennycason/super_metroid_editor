@@ -109,6 +109,150 @@ class AiWorkspaceMutationTest {
     private val finished = AiHttpResponse(200, """{"id":"r3","output_text":"All done."}""")
 
     @Test
+    fun `Auto below Send and Continue applies a new plan and resumes until the final reply`() = runBlocking<Unit> {
+        val requests = mutableListOf<JsonObject>()
+        val state = conversationWithResponses(requests, proposeMusic, nextStep, finished)
+        val goal = "Set the music and check the remaining rooms."
+        state.addChatMessage(AiChatRole.USER, goal)
+        state.commitAssistantReply("Still checking.", 0, toolBudgetExhausted = true)
+        withHeadlessComposeScene(Constraints.fixed(420, 520), content = {
+            CompositionLocalProvider(LocalEditorTheme provides EditorThemeState()) {
+                MaterialTheme { AiWorkspaceCanvas(state, Modifier.fillMaxSize(), showHeader = false) }
+            }
+        }) { scene, render ->
+            fun tagged(tag: String) = semanticsNodes(scene).single {
+                it.config.contains(SemanticsProperties.TestTag) && it.config[SemanticsProperties.TestTag] == tag
+            }
+            fun click(tag: String) = assertTrue(tagged(tag).config[SemanticsActions.OnClick].action!!.invoke())
+            assertFalse(state.autoEnabled)
+            assertTrue(tagged("ai-auto").boundsInRoot.top >= tagged("ai-continue").boundsInRoot.bottom)
+            click("ai-auto")
+            render()
+            assertTrue(state.autoEnabled)
+            assertTrue(semanticsNodes(scene).any { semanticsText(it).contains("billed follow-ups") })
+            assertTrue(requests.isEmpty())
+            click("ai-continue")
+            awaitComposeValue(render, "Auto did not reach the final reply") {
+                Unit.takeIf { !state.requestInFlight && state.messages.last().text == "All done." }
+            }
+            render()
+            assertTrue(tagged("ai-auto").boundsInRoot.top >= tagged("ai-send").boundsInRoot.bottom)
+        }
+        assertEquals(3, requests.size)
+        assertTrue(requests.last().getValue("input").jsonPrimitive.content.contains(goal))
+        assertTrue(requests.last().getValue("instructions").jsonPrimitive.content.contains("set_room_music plan-1 APPLIED"))
+        assertEquals("r2", requests.last().getValue("previous_response_id").jsonPrimitive.content)
+        assertEquals(AiToolActivityStatus.APPLIED, state.toolActivity.single().status)
+        assertTrue(state.canUndoAiMutation)
+        assertFalse(state.canContinue)
+        assertFalse(conversationWithResponses(requests).autoEnabled)
+        state.newConversation()
+        assertFalse(state.autoEnabled)
+    }
+
+    @Test
+    fun `Cancel in the Auto composer interrupts the follow up and retains the applied step`() = runBlocking<Unit> {
+        var calls = 0
+        val transport = AiHttpTransport { method, _, _, _ ->
+            if (method == "GET") return@AiHttpTransport AiHttpResponse(200, """{"data":[{"id":"gpt-5.2"}]}""")
+            when (++calls) {
+                1 -> proposeMusic
+                2 -> nextStep
+                else -> awaitCancellation()
+            }
+        }
+        val state = AiWorkspaceState(
+            credentialStore = AiCredentialStore(temporary) { null }.also { it.save(AiProviderId.OPENAI, "test-key") },
+            conversationStore = AiConversationStore(temporary),
+            providerList = listOf(OpenAiProvider(transport, "https://example.invalid/v1")),
+            toolRegistry = SmeditToolRegistry(EmptyWorkspace()),
+            mutationController = FakeMutationController(),
+        )
+        state.refreshModels()
+        state.selectModel("gpt-5.2")
+        state.promptDraft = "Set music and review the rooms"
+        withHeadlessComposeScene(Constraints.fixed(420, 420), content = {
+            CompositionLocalProvider(LocalEditorTheme provides EditorThemeState()) {
+                MaterialTheme { AiWorkspaceCanvas(state, Modifier.fillMaxSize(), showHeader = false) }
+            }
+        }) { scene, render ->
+            fun click(tag: String) {
+                val action = semanticsNodes(scene).single {
+                    it.config.contains(SemanticsProperties.TestTag) && it.config[SemanticsProperties.TestTag] == tag
+                }.config[SemanticsActions.OnClick]
+                assertTrue(action.action!!.invoke())
+            }
+            click("ai-auto")
+            render()
+            click("ai-send")
+            awaitComposeValue(render, "Expected Auto follow-up") { Unit.takeIf { calls == 3 } }
+            render()
+            assertTrue(state.requestProgress.contains("Turn 2"))
+            click("ai-cancel")
+            awaitComposeValue(render, "Cancel did not stop Auto") { Unit.takeIf { !state.interactionInFlight } }
+            assertEquals(3, calls)
+            assertFalse(state.autoEnabled)
+            assertTrue(state.canUndoAiMutation)
+            assertEquals(AiToolActivityStatus.APPLIED, state.toolActivity.single().status)
+            assertEquals("Request cancelled", (state.conversationItems.last() as AiMutationNotice).title)
+        }
+    }
+
+    @Test
+    fun `Auto resumes a tool budget stop and stops on a normal question`() = runBlocking<Unit> {
+        val requests = mutableListOf<JsonObject>()
+        val reads = (0..8).map { n -> AiHttpResponse(200,
+            """{"id":"r$n","output":[{"type":"function_call","call_id":"c$n","name":"get_workspace_summary","arguments":"{}"}]}""") }
+        val question = AiHttpResponse(200, """{"id":"last","output_text":"Which rooms should I edit?"}""")
+        val state = conversationWithResponses(requests, *reads.toTypedArray(), nextStep, question)
+        state.setAutoEnabled(true)
+        state.send("Check the remaining rooms.")
+        assertEquals(11, requests.size)
+        assertEquals(List(8) { AiToolActivityStatus.SUCCEEDED }, state.toolActivity.map { it.status })
+        assertTrue(state.messages[1].toolBudgetExhausted)
+        assertEquals("Which rooms should I edit?", state.messages.last().text)
+        assertFalse(state.canContinue)
+        assertNull(state.pendingMutation)
+        assertFalse(state.canUndoAiMutation)
+    }
+
+    @Test
+    fun `Auto bounds repeated billed turns and leaves Continue available`() = runBlocking<Unit> {
+        var turns = 0
+        val state = AiWorkspaceState(
+            credentialStore = AiCredentialStore(temporary) { null }.also { it.save(AiProviderId.OPENAI, "test-key") },
+            conversationStore = AiConversationStore(temporary),
+            providerList = listOf(TestProvider { _, _ ->
+                check(++turns <= 32)
+                AiChatReply("r$turns", "Still inspecting", toolBudgetExhausted = true)
+            }),
+        )
+        state.refreshModels()
+        state.selectModel("test-model")
+        state.setAutoEnabled(true)
+        state.send("Inspect the project")
+        assertEquals(32, turns)
+        assertFalse(state.autoEnabled)
+        assertTrue(state.canContinue)
+        assertTrue(state.errorMessage.orEmpty().contains("Auto paused"))
+    }
+
+    @Test
+    fun `Auto leaves a staged plan untouched when the provider fails before replying`() = runBlocking<Unit> {
+        val requests = mutableListOf<JsonObject>()
+        val error = AiHttpResponse(500, """{"error":{"message":"Lost connection"}}""")
+        val state = conversationWithResponses(requests, proposeMusic, error, finished)
+        state.setAutoEnabled(true)
+        state.send("Set the music")
+        assertEquals(2, requests.size)
+        assertFalse(state.autoEnabled)
+        assertEquals("plan-1", state.pendingMutation?.id)
+        assertTrue((state.conversationItems.last() as AiMutationNotice).isError)
+        assertFalse(state.canUndoAiMutation)
+        state.rejectPendingMutation()
+    }
+
+    @Test
     fun `approval waits for Continue and a restored chat carries its goal and current plan status`() = runBlocking<Unit> {
         val requests = mutableListOf<JsonObject>()
         val state = conversationWithResponses(requests, proposeMusic, nextStep)

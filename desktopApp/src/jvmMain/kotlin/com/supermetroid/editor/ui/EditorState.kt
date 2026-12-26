@@ -166,8 +166,8 @@ import java.io.File
 
 private val editorStateLog = KotlinLogging.logger {}
 
-internal fun editorLog(message: Any? = "") {
-    val text = message?.toString() ?: ""
+internal fun EditorLogHistory.log(text: String) {
+    record(text)
     when {
         text.startsWith("ERROR") || text.contains(" ERROR:") -> editorStateLog.error { text }
         text.startsWith("WARN") || text.contains(" WARN:") -> editorStateLog.warn { text }
@@ -897,13 +897,13 @@ class EditorState(
         }.onSuccess { it?.let { reference -> project.sourceImages["samus:community"] = reference } }
             .onFailure {
                 postStatus("Samus was imported, but its source image could not be archived: ${it.message}")
-                editorStateLog.warn { "Could not archive Samus source ${source.sourceName}. ${it.message.orEmpty()}" }
+                logHistory.log("WARN: Could not archive Samus source ${source.sourceName}. ${it.message.orEmpty()}")
             }
         dirty = true
         samusSourceVersion++
         syncAutomaticCredits()
         val status = if (source.injectionArtifact != null) "ROM ready" else "preview source"
-        editorStateLog.info { "Selected community Samus ${source.displayName} for the project ($status)" }
+        logHistory.log("Selected community Samus ${source.displayName} for the project ($status)")
         return true
     }
 
@@ -917,7 +917,7 @@ class EditorState(
         dirty = true
         samusSourceVersion++
         syncAutomaticCredits()
-        editorStateLog.info { "Restored Samus from the project's base ROM" }
+        logHistory.log("Restored Samus from the project's base ROM")
         return true
     }
 
@@ -1085,34 +1085,31 @@ class EditorState(
     var hoverTileWord by mutableStateOf(0)
         private set
 
+    internal var logHistory by mutableStateOf(EditorLogHistory())
+        private set
+
+    private fun resetProjectHistory() {
+        saves.resetBuildHistory()
+        logHistory = EditorLogHistory()
+        statusMessage = ""
+        statusMessageTimestamp = 0L
+        statusIsError = false
+    }
+
     /** Transient status message shown in the bottom bar (auto-clears). */
     var statusMessage by mutableStateOf("")
         private set
     var statusMessageTimestamp by mutableStateOf(0L)
         private set
-    val statusIsError: Boolean get() = statusMessage.startsWith("Export failed", ignoreCase = true) ||
-        statusMessage.startsWith("Export blocked", ignoreCase = true) ||
-        statusMessage.startsWith("Save failed", ignoreCase = true) ||
-        statusMessage.startsWith("Enemy edit blocked", ignoreCase = true) ||
-        statusMessage.startsWith("Beam edit blocked", ignoreCase = true) ||
-        statusMessage.startsWith("Boss stats edit blocked", ignoreCase = true) ||
-        statusMessage.startsWith("Environmental edit blocked", ignoreCase = true) ||
-        statusMessage.startsWith("Patch edit blocked", ignoreCase = true) ||
-        statusMessage.startsWith("Patch toggle blocked", ignoreCase = true) ||
-        statusMessage.startsWith("Patch synchronization blocked", ignoreCase = true) ||
-        statusMessage.startsWith("Source edit blocked", ignoreCase = true) ||
-        statusMessage.startsWith("Source Undo/Redo blocked", ignoreCase = true) ||
-        statusMessage.startsWith("Text edit blocked", ignoreCase = true) ||
-        statusMessage.startsWith("Text restore blocked", ignoreCase = true) ||
-        statusMessage.startsWith("Palette edit blocked", ignoreCase = true) ||
-        statusMessage.startsWith("Rotation blocked", ignoreCase = true) ||
-        statusMessage.startsWith("Object edit blocked", ignoreCase = true)
+    var statusIsError by mutableStateOf(false)
+        private set
 
     /** Long-running ROM build state stays visible instead of expiring like a transient status. */
     val romBuildInProgress get() = saves.romBuildInProgress
     val romBuildStatus get() = saves.romBuildStatus
 
     fun postStatus(msg: String) {
+        statusIsError = logHistory.record(msg, isStatus = true)
         statusMessage = msg
         statusMessageTimestamp = System.currentTimeMillis()
     }
@@ -5318,7 +5315,7 @@ class EditorState(
             } finally { patch.enabled = true }
             if (dependency != null) {
                 val message = "Cannot disable '${patch.name}': ${dependency.message}"
-                editorLog("WARN: $message")
+                logHistory.log("WARN: $message")
                 postStatus(message)
                 return
             }
@@ -6288,7 +6285,7 @@ class EditorState(
                 PatternCell(0x049),
             ))
         } catch (e: Exception) {
-            editorLog("Failed to seed some built-in patterns: ${e.message}")
+            logHistory.log("Failed to seed some built-in patterns: ${e.message}")
         }
 
         dirty = true
@@ -6443,7 +6440,7 @@ class EditorState(
                             })
                             refreshed++
                             if (patch.id.startsWith("bundled_spider_ball")) {
-                                editorLog("[PATCH-SEED] Refreshed Spider Ball bundled writes: ${patch.writes.size} records, sha256=$newHash")
+                                logHistory.log("[PATCH-SEED] Refreshed Spider Ball bundled writes: ${patch.writes.size} records, sha256=$newHash")
                             }
                         } else {
                             val expectedByWrite = patch.writes.associateBy { write -> write.offset to write.bytes }
@@ -6462,7 +6459,7 @@ class EditorState(
                 }
             }
         } catch (e: Exception) {
-            editorLog("Failed to load bundled patches: ${e.message}")
+            logHistory.log("Failed to load bundled patches: ${e.message}")
         }
 
         // Insert new patches at position 0 so they appear before any user patches
@@ -6488,7 +6485,7 @@ class EditorState(
         }
         if (count > 0) {
             dirty = true
-            editorLog("[PATCH-SEED] Enabled $count configured enemy/boss patch(es) for export")
+            logHistory.log("[PATCH-SEED] Enabled $count configured enemy/boss patch(es) for export")
         }
         return count
     }
@@ -6893,7 +6890,7 @@ class EditorState(
 
     internal fun initForProject(file: File, loaded: SmEditProject) {
         autoCreditsProblem = null
-        saves.resetBuildHistory()
+        resetProjectHistory()
         layouts.reset()
         roomReskinUndo.clear()
         roomReskinRedo.clear()
@@ -6905,7 +6902,7 @@ class EditorState(
         project = loaded
         invalidateAsmTilesetState()
         resetForLoadedProject(seedPatches = true)
-        editorLog("Loaded project: ${file.absolutePath} (${project.rooms.size} rooms, ${project.patches.size} patches)")
+        logHistory.log("Loaded project: ${file.absolutePath} (${project.rooms.size} rooms, ${project.patches.size} patches)")
     }
 
     fun initForRom(romPath: String) {
@@ -6919,7 +6916,7 @@ class EditorState(
     }
 
     fun initForReadOnlyRom(romPath: String) {
-        saves.resetBuildHistory()
+        resetProjectHistory()
         layouts.reset()
         roomReskinUndo.clear()
         roomReskinRedo.clear()
@@ -6950,7 +6947,7 @@ class EditorState(
             project = project,
             parser = RomParser(data),
             romData = data,
-            onLog = ::editorLog,
+            onLog = logHistory::log,
             allowUnresolvedArrivals = true,
         ).materialize()
 
@@ -7897,7 +7894,7 @@ class EditorState(
             if (makeLayoutUniqueForState(roomEdits, state, romParser)) migrated++
         }
         if (migrated > 0) {
-            editorLog("Migrated $migrated legacy state layout overlay(s) to complete layout resources")
+            logHistory.log("Migrated $migrated legacy state layout overlay(s) to complete layout resources")
             editVersion++
         }
     }
@@ -8608,7 +8605,7 @@ class EditorState(
                 undoStack.add(op)
             }
             undoVersion++
-            editorLog("Replayed $count saved edits for room 0x$roomKey")
+            logHistory.log("Replayed $count saved edits for room 0x$roomKey")
         }
         _workingPlms.replayPlmChanges(savedRoom.plmChanges)
         // Replay saved door changes (last change per index wins)
@@ -8662,7 +8659,7 @@ class EditorState(
                 }
                 if (resourceOperations.isNotEmpty()) undoVersion++
                 if (resourceTileCount > 0) {
-                    editorLog(
+                    logHistory.log(
                         "Replayed $resourceTileCount layout-resource edits for room 0x$roomKey " +
                             "resource ${stateEdits.resources.level}"
                     )
@@ -8740,7 +8737,7 @@ class EditorState(
             }
         }
         if (tileCount > 0) {
-            editorLog("Replayed $tileCount state-specific edits for room 0x$roomKey state ${stateEdits.id}")
+            logHistory.log("Replayed $tileCount state-specific edits for room 0x$roomKey state ${stateEdits.id}")
         }
     }
 
@@ -8767,7 +8764,7 @@ class EditorState(
         currentStateIndex = baseStateIndex
         currentStateId = selectedState.id
         installRoomState(room, roomEdits, romParser, entering = false)
-        editorLog(
+        logHistory.log(
             "Switched to state '${selectedState.id}' (source $baseStateIndex): " +
                 "${stateDisplayName(selectedState)} (enemies=${_workingEnemies.size}, PLMs=${_workingPlms.size})"
         )
@@ -9977,7 +9974,7 @@ class EditorState(
             while (idx in usedIndices && idx <= 0x1FF) idx++
             if (idx > 0x1FF) {
                 val message = "Cannot add item: all 431 safe item collection bits (0x51-0x1FF) are in use."
-                editorLog("ERROR: $message")
+                logHistory.log("ERROR: $message")
                 postStatus(message)
                 null
             } else {
@@ -10017,7 +10014,7 @@ class EditorState(
             if (idx >= slotCount) {
                 val areaName = MinimapData.AREA_NAMES.getOrNull(currentArea) ?: "area $currentArea"
                 val message = "Cannot add save station in $areaName: all $slotCount runtime save slots are in use."
-                editorLog("ERROR: $message")
+                logHistory.log("ERROR: $message")
                 postStatus(message)
                 null
             } else {
@@ -12754,7 +12751,7 @@ class EditorState(
         if (activeRoom != null) loadRoom(currentRoomId, romParser, activeRoom)
         dirty = true
         editVersion++
-        editorLog(
+        logHistory.log(
             "Generated biome for $generated rooms ($changedTiles tile edits), skipped $skipped rooms" +
                 if (manualSkipped > 0) " ($manualSkipped with manual edits)" else ""
         )
@@ -12791,7 +12788,7 @@ class EditorState(
             dirty = true
             editVersion++
         }
-        editorLog("Reset generated biome edits in $resetRooms rooms ($removedTiles tile edits removed)")
+        logHistory.log("Reset generated biome edits in $resetRooms rooms ($removedTiles tile edits removed)")
         if (sourceSkipped > 0) postStatus("Skipped $sourceSkipped source-owned room(s). Use Undo in ASM to reverse their complete generated-room edits.")
         return BulkBiomeResult(resetRooms, sourceSkipped, removedTiles, manualSkippedRooms = sourceSkipped)
     }
@@ -13354,7 +13351,7 @@ class EditorState(
         _editVersionState.value++
         _roomEditOrder.remove(roomId)
         if (removedEdits) dirty = true
-        editorLog("Reset room 0x$roomKey to original ROM state")
+        logHistory.log("Reset room 0x$roomKey to original ROM state")
         return true
     }
 

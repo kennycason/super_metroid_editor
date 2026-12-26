@@ -18,6 +18,9 @@ internal object MusicTrackInterchange {
     private const val MIDI_PPQ = 96
     private const val NSPC_VERSION = 2
     private const val SMEDIT_MIDI_INSTRUMENT_PREFIX = "SMEDIT:INST"
+    private val gatePattern = Regex("""SMEDIT:GATE ch=([0-7]) key=(\d{1,3}) len=(\d{1,5}) q=([0-6])""")
+    private data class GateKey(val channel: Int, val tick: Int, val pitch: Int)
+    private data class Gate(val duration: Int, val quantize: Int)
     private val NSPC_MAGIC = byteArrayOf(
         'S'.code.toByte(), 'M'.code.toByte(), 'E'.code.toByte(), 'D'.code.toByte(),
         'I'.code.toByte(), 'T'.code.toByte(), '_'.code.toByte(), 'N'.code.toByte(),
@@ -73,8 +76,12 @@ internal object MusicTrackInterchange {
         val sequence = Sequence(Sequence.PPQ, MIDI_PPQ)
         val metaTrack = sequence.createTrack()
         metaTrack.add(MidiEvent(trackNameMessage(song.title.ifBlank { file.nameWithoutExtension }), 0))
-        metaTrack.add(MidiEvent(tempoMessage(song.tempo), 0))
-        for ((tick, tempo) in MusicExpression.Timing(song).tempoChanges) metaTrack.add(MidiEvent(tempoMessage(tempo), tick.toLong()))
+        val changes = MusicExpression.Timing(song).tempoChanges
+        if (changes.firstOrNull()?.first != 0) metaTrack.add(MidiEvent(tempoMessage(song.tempo), 0))
+        for ((tick, tempo) in changes) metaTrack.add(MidiEvent(tempoMessage(tempo), tick.toLong()))
+        MidiPerformance.writeMetadata(song, metaTrack)
+        // A short final gate should leave the trailing rest in the MIDI timeline.
+        metaTrack.add(MidiEvent(MetaMessage(0x2F, byteArrayOf(), 0), song.totalTicks.toLong()))
         val programMap = buildMidiProgramMap(song, instruments)
 
         for (channelIndex in 0 until 8) {
@@ -82,11 +89,7 @@ internal object MusicTrackInterchange {
             if (channel.notes.isEmpty()) continue
             val track = sequence.createTrack()
             track.add(MidiEvent(trackNameMessage("Channel ${channelIndex + 1}"), 0))
-            for (command in channel.commands.sortedBy { it.tick }) {
-                val value = command.params.firstOrNull() ?: continue
-                if (command.command == 0xED) track.add(MidiEvent(short(ShortMessage.CONTROL_CHANGE, channelIndex, 7, (value * 127.0 / 255).roundToInt()), command.tick.toLong()))
-                if (command.command == 0xE1) track.add(MidiEvent(short(ShortMessage.CONTROL_CHANGE, channelIndex, 10, ((20 - (value and 31)) * 127.0 / 20).roundToInt().coerceIn(0, 127)), command.tick.toLong()))
-            }
+            MidiPerformance.write(song, channelIndex, track)
             var lastInstrument = -1
             for (note in channel.notes.sortedBy { it.tick }) {
                 val mapping = programMap[note.instrument] ?: midiProgramForInstrument(note.instrument, null, null)
@@ -104,9 +107,14 @@ internal object MusicTrackInterchange {
                     lastInstrument = note.instrument
                 }
                 val midiNote = nspcToMidi(note.noteValue)
-                val velocity = ((note.velocity.coerceIn(1, 15) * 127) / 15).coerceIn(1, 127)
+                val velocity = MidiPerformance.midiVelocity(note.velocity)
+                val end = note.tick + MidiPerformance.gateTicks(note.duration, note.quantize)
+                if (note.quantize < 7) {
+                    val gate = "SMEDIT:GATE ch=$channelIndex key=$midiNote len=${note.duration} q=${note.quantize}"
+                    track.add(MidiEvent(textMessage(gate), note.tick.toLong()))
+                }
                 track.add(MidiEvent(short(ShortMessage.NOTE_ON, channelIndex, midiNote, velocity), note.tick.toLong()))
-                track.add(MidiEvent(short(ShortMessage.NOTE_OFF, channelIndex, midiNote, 0), note.endTick.toLong()))
+                track.add(MidiEvent(short(ShortMessage.NOTE_OFF, channelIndex, midiNote, 0), end.toLong()))
             }
         }
 
@@ -128,6 +136,9 @@ internal object MusicTrackInterchange {
         val programs = IntArray(16)
         val nativeSlots = IntArray(16) { -1 }
         val metadata = readSmeditInstrumentEvents(sequence)
+        val gates = mutableMapOf<GateKey, Gate>()
+        val automation = MidiPerformance.Recovery()
+        var expressionEvents = 0
         // Pair by original channel and unclamped pitch: neither folded channels nor
         // two out-of-range pitches may consume one another's note-off events.
         val active = mutableMapOf<Pair<Int, Int>, ArrayDeque<ActiveNote>>()
@@ -177,12 +188,17 @@ internal object MusicTrackInterchange {
         for (event in events) {
             val meta = event.message as? MetaMessage
             if (meta != null) {
+                if (tickScale == 1.0 && automation.read(meta, event.tick)) continue
                 if (meta.type == 0x51 && meta.data.size >= 3) {
                     val micros = ((meta.data[0].toInt() and 255) shl 16) or ((meta.data[1].toInt() and 255) shl 8) or (meta.data[2].toInt() and 255)
                     if (micros > 0) song.channels[0].commands += NspcSequence.ControlCommand(midiTickToNspc(event.tick, tickScale), 0xE7,
                         intArrayOf((512000.0 * MIDI_PPQ / micros).roundToInt().coerceIn(1, 255)))
                 }
-                if (meta.type !in listOf(0x03, 0x2F, 0x51) && parseSmeditInstrumentMeta(meta) == null) ignoredMetadata++
+                val gate = if (meta.type == 0x01) gatePattern.matchEntire(meta.data.decodeToString()) else null
+                if (gate != null) {
+                    val (channel, key, length, q) = gate.destructured
+                    gates[GateKey(channel.toInt(), midiTickToNspc(event.tick, tickScale), key.toInt())] = Gate(length.toInt(), q.toInt())
+                } else if (meta.type !in listOf(0x03, 0x2F, 0x51) && parseSmeditInstrumentMeta(meta) == null) ignoredMetadata++
                 continue
             }
             val message = event.message as? ShortMessage ?: continue
@@ -196,10 +212,12 @@ internal object MusicTrackInterchange {
                 ShortMessage.NOTE_ON -> if (message.data2 == 0) finish(key, tick) else {
                     if (midiToNspc(message.data1) != midiToNspcUnchecked(message.data1)) clamped++
                     active.getOrPut(key) { ArrayDeque() }.addLast(ActiveNote(tick,
-                        (message.data2 * 15 / 127).coerceIn(1, 15), slot(message.channel)))
+                        MidiPerformance.nativeVelocity(message.data2), slot(message.channel)))
                 }
                 ShortMessage.NOTE_OFF -> finish(key, tick)
+                ShortMessage.PITCH_BEND -> expressionEvents++
                 ShortMessage.CONTROL_CHANGE -> when (message.data1) {
+                    11 -> expressionEvents++
                     64 -> { val wasDown = pedal[message.channel]; pedal[message.channel] = message.data2 >= 64
                         if (wasDown && !pedal[message.channel]) releasePedal(message.channel, tick) }
                     7 -> controls += MidiControl(message.channel, tick, 0xED, (message.data2 * 255 / 127))
@@ -232,7 +250,22 @@ internal object MusicTrackInterchange {
             assignments += Triple(source, target, note)
             freeAt[target] = note.endTick
         }
-        if (controls.isNotEmpty()) for (target in 0 until 8) {
+        // Recover the written length only if the actual MIDI note-off still matches.
+        // External edits and notes added in the release gap must take precedence.
+        if (gates.isNotEmpty()) for ((channel, voice) in song.channels.withIndex()) {
+            for ((i, note) in voice.notes.withIndex()) {
+                val gate = gates[GateKey(channel, note.tick, nspcToMidi(note.noteValue))] ?: continue
+                val next = voice.notes.getOrNull(i + 1)?.tick ?: end
+                if (gate.duration in 1..(next - note.tick) &&
+                    MidiPerformance.gateTicks(gate.duration, gate.quantize) == note.duration) {
+                    note.duration = gate.duration
+                    note.quantize = gate.quantize
+                }
+            }
+        }
+        val restored = repacked == 0 && dropped == 0 && automation.restore(song, events)
+        if (!restored) ignoredEvents += expressionEvents
+        if (!restored && controls.isNotEmpty()) for (target in 0 until 8) {
             val last = mutableMapOf(0xED to 255, 0xE1 to 10)
             for ((source, _, note) in assignments.filter { it.second == target }) {
                 for (command in listOf(0xED, 0xE1)) {

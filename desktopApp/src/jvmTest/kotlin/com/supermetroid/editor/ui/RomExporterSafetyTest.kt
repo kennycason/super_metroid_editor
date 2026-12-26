@@ -193,6 +193,30 @@ class RomExporterSafetyTest {
     }
 
     @Test
+    fun `the graphics capacity hint leads to an expanded build with the requested tiles intact`() {
+        val parser = TestRomHelper.requireRomParser()
+        val input = File(tempDir, "graphics.smc").apply { writeBytes(parser.copyRomData()) }
+        val project = SmEditProject(input.absolutePath)
+        val replacements = listOf(0, 2).associateWith { id ->
+            Random(7 + id).nextBytes(TileGraphics.STANDARD_VAR_GFX_MAX_BYTES).also {
+                project.customGfx.varGfx[id.toString()] = Base64.getEncoder().encodeToString(it)
+            }
+        }
+        val logs = mutableListOf<String>()
+        val blocked = RomExporter(project, parser, onLog = logs::add).build()
+        assertTrue(blocked == null, logs.filter { "Relocated" in it }.joinToString())
+        assertTrue(logs.last().contains("ROM capacity → 4 MiB expanded"), logs.last())
+        project.asmWorkspace.expandRomTo4MiB = true
+        val built = requireNotNull(RomExporter(project, parser).build())
+        val exported = RomParser(built.resultRom)
+        for ((id, bytes) in replacements) {
+            val pointer = readU24(built.resultRom, parser.snesToPc(TileGraphics.TILESET_TABLE_SNES) + 9 * id + 3)
+            assertTrue(pointer ushr 16 in 0xE0..0xFF)
+            assertArrayEquals(bytes, exported.decompressLZ2(pointer))
+        }
+    }
+
+    @Test
     fun `ordinary tileset graphics cannot overwrite the CRE region`() {
         val original = TestRomHelper.loadRomBytes()
         assumeTrue(original != null, "Test ROM not found")

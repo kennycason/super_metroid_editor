@@ -26,7 +26,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Brush
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Delete
@@ -35,13 +34,10 @@ import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Redo
 import androidx.compose.material.icons.filled.Remove
-import androidx.compose.material.icons.filled.SaveAlt
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Undo
 import androidx.compose.material3.Button
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -67,7 +63,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isCtrlPressed
@@ -148,46 +143,6 @@ internal fun pianoRollZoomIndexForScale(scale: Float): Int {
     return (ln(safeScale.toDouble()) / ln(2.0)).roundToInt().coerceIn(ZOOM_SCALES.indices)
 }
 
-private data class ToolbarMenuAction(
-    val label: String,
-    val onClick: () -> Unit
-)
-
-@Composable
-private fun ToolbarMenuButton(
-    label: String,
-    icon: ImageVector,
-    contentDescription: String,
-    actions: List<ToolbarMenuAction>
-) {
-    var expanded by remember { mutableStateOf(false) }
-    Box {
-        OutlinedButton(shape = SoundControlShape,
-            onClick = { expanded = true },
-            contentPadding = PaddingValues(horizontal = 8.dp),
-            modifier = Modifier.height(28.dp)
-        ) {
-            Icon(icon, contentDescription, Modifier.size(14.dp))
-            Spacer(Modifier.width(2.dp))
-            Text(label, fontSize = 10.sp)
-            Icon(Icons.Default.ArrowDropDown, null, Modifier.size(14.dp))
-        }
-        DropdownMenu(
-            expanded = expanded,
-            onDismissRequest = { expanded = false }
-        ) {
-            actions.forEach { action ->
-                DropdownMenuItem(
-                    text = { Text(action.label, fontSize = 12.sp) },
-                    onClick = {
-                        expanded = false
-                        action.onClick()
-                    }
-                )
-            }
-        }
-    }
-}
 private const val BASE_NOTE_HEIGHT = 20f  // base note height at zoom index 0
 private const val NOTE_RESIZE_HANDLE_PX = 7f
 private const val NOTE_TICK_STEP = 12
@@ -302,6 +257,8 @@ fun PianoRollEditor(
     onStop: () -> Unit,
     onImportMidi: () -> Unit = {},
     onImportImpulseTracker: () -> Unit = {},
+    onExportWav: () -> Unit = {},
+    canExportWav: Boolean = true,
     onExportMidi: () -> Unit = {},
     onImportNative: () -> Unit = {},
     onExportNative: () -> Unit = {},
@@ -621,25 +578,23 @@ fun PianoRollEditor(
                 }
             }
 
-            ToolbarMenuButton(
+            SoundToolbarMenu(
                 label = "Import",
                 icon = Icons.Default.Add,
                 contentDescription = "Import music",
                 actions = listOf(
-                    ToolbarMenuAction("MIDI (.mid, .midi)", onImportMidi),
-                    ToolbarMenuAction("Impulse Tracker (.it)", onImportImpulseTracker),
-                    ToolbarMenuAction("SPC / N-SPC (.spc, .nspc)", onImportNative)
+                    SoundMenuAction("MIDI (.mid, .midi)", onImportMidi),
+                    SoundMenuAction("Impulse Tracker (.it)", onImportImpulseTracker),
+                    SoundMenuAction("SPC / N-SPC (.spc, .nspc)", onImportNative)
                 )
             )
 
-            ToolbarMenuButton(
-                label = "Export",
-                icon = Icons.Default.SaveAlt,
-                contentDescription = "Export music",
-                actions = listOf(
-                    ToolbarMenuAction("MIDI (.mid)", onExportMidi),
-                    ToolbarMenuAction("SPC / N-SPC (.spc, .nspc)", onExportNative)
-                )
+            SoundExportMenu(
+                compact = true,
+                canExportWav = canExportWav && encoding.canEncode && song.totalTicks > 0,
+                onExportWav = onExportWav,
+                onExportNative = onExportNative,
+                onExportMidi = onExportMidi,
             )
 
             Row(

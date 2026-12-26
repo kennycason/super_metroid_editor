@@ -103,7 +103,7 @@ internal class ProjectSaveCoordinator(private val editor: EditorState) {
             projectFilePath = projectFilePath,
             romParser = romParser,
             savePatternLibrary = !editor.testMode,
-            onLog = ::editorLog,
+            onLog = editor.logHistory::log,
         )
         if (saved) {
             recordDirty(false)
@@ -133,8 +133,9 @@ internal class ProjectSaveCoordinator(private val editor: EditorState) {
                 editor.seedDefaultPatches(forceRefreshBundled = savePatternLibrary)
                 val revision = revisionNumber
                 val text = ProjectFileService.serializeProject(owner)
+                val history = editor.logHistory
                 val saved = if (persist != null) persist(text, path) else withContext(Dispatchers.IO) {
-                    ProjectFileService.saveSerializedProject(text, path, ::editorLog, romParser, savePatternLibrary && !editor.testMode)
+                    ProjectFileService.saveSerializedProject(text, path, history::log, romParser, savePatternLibrary && !editor.testMode)
                 }
                 if (project === owner && projectFilePath == path) {
                     val current = revisionNumber == revision
@@ -185,8 +186,11 @@ internal class ProjectSaveCoordinator(private val editor: EditorState) {
                 return false
             }
             if (workspace.unsavedSourceFileIds.isNotEmpty()) editor.setProjectRomBuildMode(ProjectRomBuildMode.ASM_SOURCE)
-            if (!workspace.saveAllSources() || !current()) {
-                postStatus("Could not save the current ASM sources.")
+            val saved = workspace.saveAllSources()
+            if (project !== owner || projectFilePath != path) return false
+            if (!saved || !current()) {
+                val detail = workspace.error?.takeIf { !saved && current() }?.let { " $it" }.orEmpty()
+                postStatus("Could not save the current ASM sources.$detail")
                 return false
             }
         }
@@ -207,6 +211,7 @@ internal class ProjectSaveCoordinator(private val editor: EditorState) {
         val path: String,
         val snapshot: SmEditProject,
         val parser: RomParser,
+        val history: EditorLogHistory,
     )
 
     @Synchronized
@@ -214,7 +219,7 @@ internal class ProjectSaveCoordinator(private val editor: EditorState) {
         val owner = project
         val path = projectFilePath
         return BuildRequest(++buildSerial, buildStamp, owner, path,
-            ProjectFileService.snapshotProject(owner), editor.buildSourceParser(parser))
+            ProjectFileService.snapshotProject(owner), editor.buildSourceParser(parser), editor.logHistory)
     }
 
     private fun finishBuild(request: BuildRequest, result: RomBuildResult?, message: String) {
@@ -257,7 +262,7 @@ internal class ProjectSaveCoordinator(private val editor: EditorState) {
         var latest = ""
         var result: RomBuildResult? = null
         val path = ProjectFileService.export(
-            request.snapshot, request.parser, ::editorLog,
+            request.snapshot, request.parser, request.history::log,
             { latest = it; report(it) }, request.path, ips,
         ) { result = it }
         finishBuild(request, result, latest)
@@ -291,12 +296,12 @@ internal class ProjectSaveCoordinator(private val editor: EditorState) {
             request.parser,
             { message ->
                 recordBuildOutput(message)
-                editorLog(message)
+                request.history.log(message)
             },
             { message ->
                 latestStatus = message
                 recordBuildOutput(message)
-                postStatus(message)
+                if (editor.logHistory === request.history) postStatus(message)
             },
             request.path,
             onCompilerAllocationFailure = { compilerFailure = it },

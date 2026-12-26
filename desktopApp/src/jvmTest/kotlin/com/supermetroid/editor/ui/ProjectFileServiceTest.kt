@@ -7,6 +7,7 @@ import com.supermetroid.editor.rom.TestRomHelper
 import com.supermetroid.editor.data.PatchSortOrder
 import com.supermetroid.editor.data.ProjectPaths
 import com.supermetroid.editor.data.ProjectRomBuildMode
+import com.supermetroid.editor.data.RoomHeaderChange
 import com.supermetroid.editor.data.SmEditProject
 import com.supermetroid.editor.rom.RomParser
 import com.supermetroid.editor.rom.RomWritePlan
@@ -45,7 +46,37 @@ class ProjectFileServiceTest {
         assertTrue(failure.exceedsBank)
         assertEquals(listOf(0xA0), plan.blockedBanks().map { it.bank })
         assertTrue(result.error.orEmpty().contains(failure.request.id))
+        assertTrue(editor.logHistory.snapshot().any { it.isError && failure.request.id in it.message })
         assertTrue(parser.copyRomData().contentEquals(base.readBytes()))
+        assertTrue(tempDir.listFiles().orEmpty().none { it != base && it.extension in listOf("sfc", "smc", "ips") })
+    }
+
+    @Test
+    fun `both async exports keep every room blocker and the build context after the status changes`() = runBlocking<Unit> {
+        val parser = TestRomHelper.requireRomParser()
+        val base = File(tempDir, "base.sfc").apply { writeBytes(parser.copyRomData()) }
+        val project = SmEditProject(base.path)
+        project.getOrCreateRoom(0x91F8).roomHeaderChange = RoomHeaderChange(mapX = 100)
+        project.getOrCreateRoom(0x92FD).roomHeaderChange = RoomHeaderChange(mapX = 101)
+        val editor = EditorState().apply {
+            testMode = true
+            initForProject(File(tempDir, "blocked.smedit"), project)
+        }
+        for (ips in listOf(false, true)) {
+            val start = editor.logHistory.snapshot().size
+            assertNull(if (ips) editor.exportToIpsAsync(parser) else editor.exportToRomAsync(parser))
+            assertTrue(editor.statusIsError)
+            val summary = editor.statusMessage
+            assertTrue(summary.startsWith("Export blocked by 2 preflight error"), summary)
+            editor.postStatus("Another action")
+            val entries = editor.logHistory.snapshot().drop(start)
+            assertTrue(entries.any { it.message.startsWith("[EXPORT] Starting export") })
+            val errors = entries.filter { it.isError }.map { it.message }
+            assertTrue(errors.any { "[\$91F8]" in it && "Map rectangle (100," in it })
+            assertTrue(errors.any { "[\$92FD]" in it && "Map rectangle (101," in it })
+            assertEquals(1, errors.count { summary in it })
+            assertEquals("Another action", entries.last().message)
+        }
         assertTrue(tempDir.listFiles().orEmpty().none { it != base && it.extension in listOf("sfc", "smc", "ips") })
     }
 
@@ -158,6 +189,7 @@ class ProjectFileServiceTest {
         assertNull(state.exportToIps(parser))
         assertNull(state.exportToIpsAsync(parser))
         assertFalse(state.romBuildInProgress)
+        assertTrue(state.logHistory.snapshot().any { it.isError && it.message.startsWith("Save failed: ") })
         assertTrue(state.dirty)
         val output = ProjectPaths(File(state.projectFilePath)).romOutput(state.project)
         assertFalse(output.exists())
@@ -193,9 +225,13 @@ class ProjectFileServiceTest {
         val first = File(tempDir, "First.smedit").apply { writeText("{}") }
         val second = File(tempDir, "Second.smedit").apply { writeText("{}") }
         val state = EditorState().apply { testMode = true; initForProject(first, SmEditProject("one.smc")) }
+        val oldHistory = state.logHistory
         val output = state.exportToRomAsync(RomParser(ByteArray(0x8000))) {
             state.initForProject(second, SmEditProject("two.smc"))
         }
+        oldHistory.log("ERROR: from previous project")
+        assertTrue(state.logHistory.snapshot().none { it.isError || "First.smedit" in it.message || "Preparing ROM" in it.message })
+        assertTrue(state.statusMessage.isEmpty())
         assertNull(output)
         assertFalse(state.romBuildInProgress)
         assertEquals(second.absolutePath, state.projectFilePath)
@@ -229,6 +265,27 @@ class ProjectFileServiceTest {
         assertEquals(ProjectRomBuildMode.ASM_SOURCE, ProjectFileService.loadProject(file).asmWorkspace.buildMode)
         assertFalse(sources.hasUnsavedSourceChanges(bank))
         assertFalse(state.dirty)
+    }
+
+    @Test
+    fun `the export log preserves the reason an ASM source could not be saved`() = runBlocking<Unit> {
+        val sources = asmEditorTestWorkspace(tempDir, "; original")
+        val state = EditorState().apply {
+            testMode = true
+            initForProject(File(tempDir, "Test.smedit"), SmEditProject("base.sfc").apply { asmWorkspace.enabled = true })
+            attachAsmWorkspaceState(sources)
+        }
+        val bank = "bank_8F.asm"
+        sources.openSource(bank, 0)
+        assertTrue(sources.updateSourceEditText(bank, "; draft"))
+        val outside = File(sources.projectWorkspace!!.root, "overrides/src/$bank")
+        outside.parentFile.mkdirs()
+        outside.writeText("; external edit")
+        assertNull(state.exportToRomAsync(RomParser(ByteArray(0x8000))))
+        val reason = requireNotNull(sources.error)
+        assertTrue(reason.contains(bank))
+        assertTrue(state.logHistory.snapshot().any { it.isError && reason in it.message })
+        assertEquals("; external edit", outside.readText())
     }
 
     @Test

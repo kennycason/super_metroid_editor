@@ -120,6 +120,119 @@ class SoundRoadmapUiTest {
         }
     }
 
+    @Test fun `piano roll export puts WAV first and MIDI last and opens the stereo level options`() = runBlocking<Unit> {
+        val song = NspcSequence.Song().apply { channels[0].notes += NspcSequence.Note(0, 24, 164) }
+        var showOptions by mutableStateOf(false)
+        var chosen: MusicWav.Mode? = null
+        withHeadlessComposeScene(Constraints.fixed(1100, 760), content = {
+            CompositionLocalProvider(LocalEditorTheme provides EditorThemeState()) {
+                MaterialTheme {
+                    PianoRollEditor(song, activeChannel = 0, onActiveChannelChanged = {}, onSongChanged = { _, _ -> },
+                        onPlay = {}, onStop = {}, onDone = {}, onReset = {}, isPlaying = false,
+                        onExportWav = { showOptions = true })
+                    if (showOptions) TrackWavDialog("Lower Norfair", null, { showOptions = false }) { chosen = it }
+                }
+            }
+        }) { scene, render ->
+            fun hasLabel(node: SemanticsNode, label: String): Boolean =
+                node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == label } ||
+                    node.children.any { hasLabel(it, label) }
+            fun button(label: String) = nodes(scene).single { it.config.contains(SemanticsActions.OnClick) && hasLabel(it, label) }
+            fun click(label: String) = assertTrue(button(label).config[SemanticsActions.OnClick].action!!.invoke())
+            click("Export")
+            render()
+            val labels = listOf("WAV (.wav)", "SPC / N-SPC (.spc, .nspc)", "MIDI (.mid)")
+            val tops = labels.map { button(it).boundsInRoot.top }
+            assertTrue(tops.zipWithNext().all { (a, b) -> a < b })
+            click(labels.first())
+            render()
+            assertTrue(showOptions)
+            assertTrue(button("Listening copy · stereo").config[SemanticsProperties.Selected])
+            assertFalse(nodes(scene).any { hasLabel(it, "Current waveform · mono") })
+            click("Original level · stereo")
+            render()
+            click("Save WAV…")
+            assertEquals(MusicWav.Mode.ORIGINAL, chosen)
+        }
+    }
+
+    @Test fun `waveform timeline labels match the rendered audio and leave room for both endpoints`() = runBlocking<Unit> {
+        val sample = SpcData.SampleDirEntry(0, 0x6E00, 0x6E00)
+        for ((width, font, theme) in listOf(Triple(420, FontSize.LARGER, EditorTheme.LIGHT),
+                Triple(1120, FontSize.MEDIUM, EditorTheme.DARK))) {
+            val state = SoundEditorState()
+            val editor = EditorState()
+            val samples = ShortArray(4_000) { (kotlin.math.sin(it * .03) * 18_000).toInt().toShort() }
+            state.selectSample(SoundEditorState.DecodedSample(sample, samples, -1))
+            panel("waveform-timeline", font, theme, width, {
+                SoundEditorCanvas(null, editor, state, Modifier.fillMaxSize())
+            }) { scene, render ->
+                fun checkAxis(start: String, end: String) {
+                    val axis = tag(scene, "sound-waveform-ruler")
+                    val labels = axis.children.filter { it.boundsInRoot.width > 0 }.sortedBy { it.boundsInRoot.left }
+                    assertTrue(labels.size >= 3, "Missing intermediate labels at $width")
+                    assertEquals(start, labels.first().config[SemanticsProperties.Text].single().text)
+                    assertEquals(end, labels.last().config[SemanticsProperties.Text].single().text)
+                    assertEquals(axis.boundsInRoot.left, labels.first().boundsInRoot.left)
+                    assertEquals(axis.boundsInRoot.right, labels.last().boundsInRoot.right)
+                    assertTrue(labels.zipWithNext().all { (a, b) -> a.boundsInRoot.right < b.boundsInRoot.left },
+                        labels.joinToString { "${it.config[SemanticsProperties.Text]} ${it.boundsInRoot}" })
+                }
+                checkAxis("0 ms", "125 ms")
+                tag(scene, "sound-rate-16000").config[SemanticsActions.OnClick].action!!.invoke()
+                render()
+                checkAxis("0 ms", "250 ms")
+                val clip = ShortArray(1_968_000) { (samples[it % samples.size] * ((it / 2048) % 20) / 20).toShort() }
+                state.selectSample(SoundEditorState.DecodedSample(sample, clip, -1))
+                state.seekTo(0.5f)
+                render()
+                checkAxis("0:00", "2:03")
+                assertEquals("1:01.500 / 2:03.000", tag(scene, "sound-waveform-clock").config[SemanticsProperties.Text].single().text)
+            }
+        }
+    }
+
+    @Test fun `a sample offers only WAV and export is disabled while loading`() = runBlocking<Unit> {
+        val state = SoundEditorState()
+        val editor = EditorState()
+        val pcm = ShortArray(16)
+        val sample = SoundEditorState.DecodedSample(SpcData.SampleDirEntry(0, 0x6E00, 0x6E00), pcm, -1)
+        var loading by mutableStateOf(true)
+        withHeadlessComposeScene(Constraints(maxWidth = 600, maxHeight = 480), content = {
+            MaterialTheme { SoundTransportToolbar(state, editor, null, null, sample, pcm, loading) }
+        }) { scene, render ->
+            assertTrue(tag(scene, "sound-export").config.contains(SemanticsProperties.Disabled))
+            loading = false
+            render()
+            tag(scene, "sound-export").config[SemanticsActions.OnClick].action!!.invoke()
+            render()
+            val formats = nodes(scene).mapNotNull { it.config.getOrNull(SemanticsProperties.TestTag) }
+                .filter { it.startsWith("sound-export-") }
+            assertEquals(listOf("sound-export-wav"), formats)
+        }
+    }
+
+    @Test fun `the waveform clock follows short samples and rate changes during loop playback`() = runBlocking<Unit> {
+        val duration = waveformDurationUs(16, 32_000)
+        assertEquals("0.5 ms", waveformTimeLabel(duration, duration))
+        val clips = mutableListOf<DeferredSoundClip>()
+        val state = SoundEditorState(player = SoundPlayer { DeferredSoundClip().also { clips += it }.clip })
+        val sample = SoundEditorState.DecodedSample(SpcData.SampleDirEntry(0, 0x6E00, 0x6E00), ShortArray(128), 0)
+        state.selectSample(sample)
+        state.loopEnabled = true
+        state.playSample(sample, state.loopEnabled, 0.5f)
+        try {
+            for (rate in listOf(32_000, 16_000, 8_000)) {
+                state.changePreviewRate(rate)
+                val frames = requireNotNull(state.currentWaveform).size
+                assertEquals(rate * 4, frames)
+                assertEquals(frames, clips.last().clip.frameLength)
+                assertEquals(frames / 2, clips.last().position)
+                assertTrue(clips.last().looping)
+            }
+        } finally { state.stopPlayback() }
+    }
+
     @Test fun `Crateria Surface plays from waveform and ruler clicks and follows the next pass`() = runBlocking<Unit> {
         val parser = TestRomHelper.requireRomParser()
         val editor = EditorState()
@@ -142,9 +255,29 @@ class SoundRoadmapUiTest {
             withTimeout(30_000) { while (state.currentWaveform == null || state.isLoadingTrack) render() }
             render()
             val width = tag(scene, "sound-waveform").boundsInRoot.width
-            tap("sound-waveform", width / 4)
+            assertEquals(width, tag(scene, "sound-waveform-ruler").boundsInRoot.width)
+            click("sound-export")
+            val choices = listOf("sound-export-wav", "sound-export-spc", "sound-export-midi")
+            val tops = choices.map { tag(scene, it).boundsInRoot.top }
+            assertTrue(tops.zipWithNext().all { (a, b) -> a < b })
+            if (NativeSpcEmulator.isAvailable()) {
+                click("sound-export-wav")
+                assertTrue(state.showTrackWavOptions)
+                assertTrue(nodes(scene).any { node ->
+                    node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == "Current waveform · mono" }
+                })
+                state.showTrackWavOptions = false
+                render()
+            } else {
+                tap("sound-stop", 4f)
+                render()
+            }
+            tap("sound-waveform-ruler", width / 4)
             render()
             assertEquals(0.25f, state.playbackPosition, 0.001f)
+            val duration = waveformDurationUs(requireNotNull(state.currentWaveform).size, state.sampleRate)
+            val clock = tag(scene, "sound-waveform-clock").config[SemanticsProperties.Text].single().text
+            assertTrue(clock.startsWith(waveformTimeLabel(duration / 4, duration, precise = true)), clock)
             click("sound-play")
             val waveform = clips.single()
             assertTrue(waveform.looping)

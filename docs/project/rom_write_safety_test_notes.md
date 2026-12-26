@@ -41,9 +41,9 @@ that unit tests cannot fully prove.
   errors.
 - Desktop and headless ROM builds now run the same project preflight and staged-
   ROM structural postflight around their shared transactional write plan.
-- Export blockers appear in the status bar as errors for 12 seconds. The first
-  actionable error is user-facing; the complete blocker/ownership list remains
-  in the log. A dedicated blocker panel is still a worthwhile UX follow-up.
+- Export blockers appear in the status bar as errors for 12 seconds. Click the
+  message or **Log** to open **SMEDIT Log**. Check that **Errors** lists each
+  blocker and **Copy all** includes the surrounding build output.
 
 ## Restrictions That Are Intentional
 
@@ -188,8 +188,7 @@ expected output file.
   room edits can successively rebuild shared door-dependent background data.
   Converting that legacy aggregate writer to narrower direct intents is the next
   way to make accidental same-subsystem overlaps easier to detect.
-- Desktop currently surfaces only the first blocker in a transient status line;
-  all blockers are logged. A persistent, clickable preflight panel should group
-  errors by feature and take the user to the relevant editor.
+- The log lists blockers in build order. Grouping them by feature and linking
+  each one to the relevant editor remains a possible improvement.
 - Fixed CRE relocation, special boss DMA relocation, new-room creation, and
   managed ROM growth remain blocked or unfinished rather than being guessed.

@@ -1,11 +1,9 @@
 package com.supermetroid.editor.ui
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,7 +18,10 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -29,10 +30,11 @@ import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.QueueMusic
 import androidx.compose.material.icons.filled.PublishedWithChanges
-import androidx.compose.material.icons.filled.SaveAlt
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Undo
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -54,17 +56,15 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toComposeImageBitmap
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.DialogProperties
 import com.supermetroid.editor.rom.NspcRenderer
 import com.supermetroid.editor.rom.NspcSequence
 import com.supermetroid.editor.rom.RomParser
@@ -582,6 +582,15 @@ fun SoundEditorCanvas(
     val loopStart = state.currentLoopStart
     val status = state.statusMessage
 
+    if (state.showTrackWavOptions && track != null && romParser != null) {
+        TrackWavDialog(track.name, state.sampleRate.takeIf {
+            !state.isPianoRollOpen && waveform != null && waveform.isNotEmpty() && !loading
+        }, onDismiss = { state.showTrackWavOptions = false }) { mode ->
+            state.showTrackWavOptions = false
+            scope.launch { state.exportTrackWav(romParser, mode) }
+        }
+    }
+
     val viewMode = when {
         track != null -> 1
         sample != null -> 2
@@ -766,6 +775,8 @@ fun SoundEditorCanvas(
                 onImportImpulseTracker = {
                     if (romParser != null) state.importPianoRollImpulseTracker(romParser, editorState)
                 },
+                onExportWav = { state.showTrackWavOptions = true },
+                canExportWav = romParser != null && state.canRenderStereoWav && !state.exportingWav,
                 onExportMidi = {
                     state.exportPianoRollMidi()
                 },
@@ -815,6 +826,45 @@ fun SoundEditorCanvas(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+internal fun TrackWavDialog(name: String, waveformRate: Int?, onDismiss: () -> Unit, onSave: (MusicWav.Mode) -> Unit) {
+    var mode by remember(name, waveformRate) { mutableStateOf(MusicWav.Mode.LISTENING) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+        modifier = Modifier.widthIn(max = 560.dp),
+        title = { Text("Export WAV") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(name, fontWeight = FontWeight.SemiBold)
+                Text("Stereo renders one pass from the start at 32 kHz, 16-bit. It includes all voices and ignores preview solos and the Loop switch.")
+                Column(Modifier.selectableGroup()) {
+                    WavChoice("Listening copy · stereo", "Targets ${MusicWav.TARGET_LUFS} LUFS with gentle peak limiting. Only the exported audio changes.",
+                        mode == MusicWav.Mode.LISTENING) { mode = MusicWav.Mode.LISTENING }
+                    WavChoice("Original level · stereo", "Native SPC output with no level changes.",
+                        mode == MusicWav.Mode.ORIGINAL) { mode = MusicWav.Mode.ORIGINAL }
+                    if (waveformRate != null) WavChoice("Current waveform · mono", "Save the displayed audio at $waveformRate Hz without the playback boost.",
+                        mode == MusicWav.Mode.WAVEFORM) { mode = MusicWav.Mode.WAVEFORM }
+                }
+            }
+        },
+        confirmButton = { Button({ onSave(mode) }, Modifier.testTag("wav-save"), shape = SoundControlShape) { Text("Save WAV…") } },
+        dismissButton = { OutlinedButton(onDismiss, shape = SoundControlShape) { Text("Cancel") } },
+    )
+}
+
+@Composable
+private fun WavChoice(label: String, detail: String, selected: Boolean, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().selectable(selected, role = Role.RadioButton, onClick = onClick).padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        RadioButton(selected, onClick = null)
+        Column(Modifier.weight(1f)) {
+            Text(label, fontWeight = FontWeight.SemiBold)
+            Text(detail, fontSize = LocalEditorTheme.current.fontSize.value.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
@@ -922,14 +972,17 @@ internal fun SoundTransportToolbar(
             Modifier.testTag("sound-loop"), icon = Icons.Default.Loop)
         if (track != null && romParser != null) SoundToolbarButton("Edit Track", { state.openPianoRoll(romParser, editorState) },
             Modifier.testTag("sound-edit-track"), primary = true, icon = Icons.Default.MusicNote)
-        SoundToolbarButton("Export WAV", { scope.launch { state.exportCurrentWav() } },
-            Modifier.testTag("sound-export-wav"), enabled = waveform != null && waveform.isNotEmpty() && !loading, icon = Icons.Default.SaveAlt)
-        if (track != null && romParser != null) {
-            SoundToolbarButton("Export MIDI", { state.exportSelectedTrackMidi(romParser, editorState) },
-                Modifier.testTag("sound-export-midi"), enabled = !loading, icon = Icons.Default.MusicNote)
-            SoundToolbarButton("Export SPC", { state.exportSelectedTrackNative(romParser, editorState) },
-                Modifier.testTag("sound-export-spc"), enabled = !loading, icon = Icons.Default.SaveAlt)
-        }
+        val trackParser = romParser?.takeIf { track != null }
+        SoundExportMenu(
+            enabled = !loading,
+            canExportWav = waveform != null && waveform.isNotEmpty() && !state.exportingWav,
+            onExportWav = {
+                if (trackParser != null && state.canRenderStereoWav) state.showTrackWavOptions = true
+                else state.exportCurrentWav()
+            },
+            onExportNative = trackParser?.let { { state.exportSelectedTrackNative(it, editorState) } },
+            onExportMidi = trackParser?.let { { state.exportSelectedTrackMidi(it, editorState) } },
+        )
         if (sample != null && romParser != null) {
             SoundToolbarButton("Replace WAV", { state.replaceSampleInRom(romParser, editorState, sample.dirEntry.index) },
                 Modifier.testTag("sound-replace-wav"), primary = true, icon = Icons.Default.PublishedWithChanges,
@@ -942,7 +995,7 @@ internal fun SoundTransportToolbar(
         Row(Modifier.height(SoundToolbarHeight), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Rate:", fontSize = LocalEditorTheme.current.fontSize.value.body, color = MaterialTheme.colorScheme.onSurfaceVariant)
             for (rate in listOf(8000, 16000, 32000)) SoundToolbarToggle("${rate / 1000}k", state.sampleRate == rate,
-                { state.sampleRate = rate }, Modifier.testTag("sound-rate-$rate"), minWidth = 48.dp)
+                { state.changePreviewRate(rate) }, Modifier.testTag("sound-rate-$rate"), minWidth = 48.dp)
         }
     }
 }
@@ -983,39 +1036,25 @@ private fun SoundEditorActiveContent(
                 val waveImg = remember(waveform, loopStart) {
                     renderWaveformBars(waveform, 900, 240, loopStart).toComposeImageBitmap()
                 }
-                Image(bitmap = waveImg, contentDescription = "Waveform",
-                    contentScale = ContentScale.FillBounds,
-                    modifier = Modifier.fillMaxSize()
-                        .testTag("sound-waveform")
-                        .drawWithContent {
-                            drawContent()
-                            val fraction = state.playbackPosition
-                            if (state.isPlaying || fraction > 0f) {
-                                val x = fraction * size.width
-                                drawLine(Color(0xDDFF2222), Offset(x, 0f), Offset(x, size.height), 2.dp.toPx())
-                            }
-                        }
-                        .pointerInput(waveform) {
-                            detectTapGestures { offset ->
-                                val frac = (offset.x / size.width).coerceIn(0f, 1f)
-                                state.seekTo(frac)
-                            }
-                        })
-
-                val durationMs = waveform.size * 1000L / state.sampleRate
+                val durationUs = waveformDurationUs(waveform.size, state.sampleRate)
                 val peak = remember(waveform) { waveform.maxOf { abs(it.toInt()) } }
-                Row(
-                    modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth()
-                        .background(Color(0x88000000)).padding(horizontal = 8.dp, vertical = 2.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Text("${durationMs}ms", fontSize = LocalEditorTheme.current.fontSize.value.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text("${waveform.size} samples", fontSize = LocalEditorTheme.current.fontSize.value.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text("${state.sampleRate}Hz", fontSize = LocalEditorTheme.current.fontSize.value.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text("peak: $peak", fontSize = LocalEditorTheme.current.fontSize.value.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (loopStart >= 0) {
-                        Spacer(Modifier.weight(1f))
-                        Text("loop @ $loopStart", fontSize = LocalEditorTheme.current.fontSize.value.detail, color = Color(0xFFFDCB6E))
+                val font = LocalEditorTheme.current.fontSize.value
+                Column(Modifier.fillMaxSize()) {
+                    WaveformTimeline(waveImg, durationUs, state, Modifier.fillMaxWidth().weight(1f))
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        WaveformClock(state, durationUs)
+                        Text(
+                            "${waveform.size} samples  ·  ${state.sampleRate} Hz  ·  peak $peak",
+                            modifier = Modifier.weight(1f), fontSize = font.detail, maxLines = 1,
+                            overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (loopStart >= 0) {
+                            Text("loop @ $loopStart", fontSize = font.detail, color = MaterialTheme.colorScheme.primary)
+                        }
                     }
                 }
             } else if (loading) {

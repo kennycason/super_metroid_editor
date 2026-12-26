@@ -50,6 +50,7 @@ class AiRoomDraftTest {
             credentialStore = AiCredentialStore(temporary) { null }.also { it.save(AiProviderId.OPENAI, "test-key") },
             conversationStore = AiConversationStore(temporary),
             providerList = listOf(client), toolRegistry = registry, mutationController = controller,
+            currentProjectId = { editor.project.projectId },
         )
         state.refreshModels()
         state.selectModel(state.models.single().id)
@@ -59,6 +60,111 @@ class AiRoomDraftTest {
     private fun call(id: String, bts: Int): AiToolCall {
         val json = """{"room_id":"91F8","state_scope":"all_states","tile_edits":[{"x":1,"y":2,"bts":$bts}]}"""
         return AiToolCall(id, "set_room_tiles", Json.parseToJsonElement(json).jsonObject, json)
+    }
+
+    @Test fun `Auto applies each finished turn before the next inspection and retains independent undo steps`() = runBlocking<Unit> {
+        val state = workspace(RomParser(roomTileTestRom()), synthetic = true)
+        var turn = 0
+        provider.action = { execute ->
+            assertTrue(state.requestInFlight)
+            assertNull(state.pendingMutation)
+            assertContains(provider.context, "Auto is enabled")
+            if (turn > 0) {
+                assertContains(provider.context, "APPLIED")
+                assertContains(provider.prompt, "Two tile changes")
+                assertEquals(turn, editor.project.rooms.getValue("91F8").levelResourceOperations.values.single().size)
+            }
+            if (++turn <= 2) {
+                assertFalse(execute(call("edit-$turn", 32 + turn)).isError)
+                assertNotNull(state.pendingMutation)
+                assertEquals(turn - 1, editor.project.rooms["91F8"]?.levelResourceOperations?.values?.single()?.size ?: 0)
+            }
+        }
+        state.setAutoEnabled(true)
+        state.send("Two tile changes")
+        assertEquals(3, turn)
+        assertFalse(state.interactionInFlight)
+        assertNull(state.pendingMutation)
+        assertFalse(state.canContinue)
+        assertEquals(1, state.messages.count { it.role == AiChatRole.USER })
+        assertEquals(List(2) { AiToolActivityStatus.APPLIED }, state.toolActivity.map { it.status })
+        assertEquals(2, state.conversationItems.filterIsInstance<AiMutationNotice>().count { it.title == "Applied by Auto" })
+        state.undoAiMutation()
+        assertEquals(1, editor.project.rooms.getValue("91F8").levelResourceOperations.values.single().size)
+        state.undoAiMutation()
+        assertTrue(editor.project.rooms.isEmpty())
+        state.redoAiMutation()
+        assertTrue(editor.project.rooms.isNotEmpty())
+    }
+
+    @Test fun `Auto stops at a stale edit and leaves the current plan for manual review`() = runBlocking<Unit> {
+        val state = workspace(RomParser(roomTileTestRom()), synthetic = true)
+        var turns = 0
+        provider.action = { execute ->
+            turns++
+            assertFalse(execute(call("stale", 33)).isError)
+            editor.project.getOrCreateRoom(0x91F8).stateDataChange =
+                com.supermetroid.editor.data.StateDataChange(musicTrack = 5)
+        }
+        state.setAutoEnabled(true)
+        state.send("One tile change")
+        assertEquals(1, turns)
+        assertTrue((state.conversationItems.last() as AiMutationNotice).isError)
+        assertFalse(state.autoEnabled)
+        assertNotNull(state.pendingMutation)
+        assertFalse(controller.canUndo)
+        assertTrue(editor.project.rooms.getValue("91F8").levelResourceOperations.isEmpty())
+        state.setAutoEnabled(true)
+        assertFalse(state.autoEnabled)
+        state.rejectPendingMutation()
+        assertEquals(5, editor.project.rooms.getValue("91F8").stateDataChange?.musicTrack)
+    }
+
+    @Test fun `turning off Auto or cancelling while a proposal is pending prevents application and follow ups`() = runBlocking<Unit> {
+        val state = workspace(RomParser(roomTileTestRom()), synthetic = true)
+        for (cancel in listOf(false, true)) {
+            state.setAutoEnabled(true)
+            val ready = CompletableDeferred<Unit>()
+            val finish = CompletableDeferred<Unit>()
+            provider.action = { execute ->
+                assertFalse(execute(call("draft-$cancel", 33)).isError)
+                ready.complete(Unit)
+                finish.await()
+            }
+            val job = launch { state.send("Edit the tile") }
+            withTimeout(5_000) { ready.await() }
+            if (cancel) {
+                state.requestCancelled()
+                job.cancelAndJoin()
+            } else {
+                state.setAutoEnabled(false)
+                state.setAutoEnabled(true)
+                finish.complete(Unit)
+                job.join()
+            }
+            assertFalse(state.autoEnabled)
+            assertFalse(state.interactionInFlight)
+            assertNotNull(state.pendingMutation)
+            assertFalse(controller.canUndo)
+            assertTrue(editor.project.rooms.isEmpty())
+            state.rejectPendingMutation()
+        }
+    }
+
+    @Test fun `Auto cannot stage a later tool call in a different project`() = runBlocking<Unit> {
+        val state = workspace(RomParser(roomTileTestRom()), synthetic = true)
+        state.setAutoEnabled(true)
+        provider.action = { execute ->
+            editor.installDetachedAiPlanningProject(SmEditProject(romPath = "another.sfc"))
+            execute(call("wrong-project", 33))
+        }
+        state.send("Edit the tile")
+        assertContains((state.conversationItems.last() as AiMutationNotice).text, "project changed")
+        assertFalse(state.autoEnabled)
+        assertTrue(state.toolActivity.isEmpty())
+        assertNull(state.pendingMutation)
+        assertFalse(controller.canUndo)
+        assertTrue(editor.project.rooms.isEmpty())
     }
 
     @Test fun `inspection uses the drawn bounds after fitting panning and zoom`() {

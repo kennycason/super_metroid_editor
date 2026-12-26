@@ -2,9 +2,9 @@
 
 SMEDIT AI is an optional OpenAI-powered workspace assistant. It can inspect the
 open project through structured tools, answer questions about SMEDIT and Super
-Metroid data, and stage validated edits. The model never writes a mutation
-directly: SMEDIT builds a frozen approval plan, shows its exact scope, and only
-applies it after explicit approval.
+Metroid data, and stage validated edits. SMEDIT builds a frozen plan and checks
+it again before applying it. Review each plan by default or enable **Auto**
+to let SMEDIT apply and continue through a task.
 
 ## Setup
 
@@ -28,8 +28,8 @@ permissions. Environment variables avoid storing the key in SMEDIT.
 OpenAI API usage is billed to the account that owns the configured key. One
 message can require multiple provider requests. SMEDIT allows eight rounds
 of tool calls per turn, then asks the model to summarize its progress.
-**Continue** starts another billed turn. Approving a plan alone makes no
-provider request.
+**Continue** starts another billed turn. A manual approval makes no provider
+request. **Auto** can start further billed turns without another click.
 
 Depending on the request, SMEDIT may send these inputs to OpenAI.
 
@@ -87,7 +87,7 @@ Project notes have separate project-file tools.
 
 `write_asm_module` can propose creating a module or replacing a unique text
 match at an inspected revision. `copy_asm_module` can propose copying a
-module with its dependencies. Both require approval. New project modules
+module with its dependencies. Both use the same approval flow. New project modules
 start disabled. Changes to existing project modules enter the shared draft.
 
 Approval-backed mutations include:
@@ -189,6 +189,28 @@ accepts further tile regions. Attach a fresh rectangle to copy from the
 updated draft. To change the room size, tileset or clone source at that point,
 reject the proposal and request a new one.
 
+## Auto
+
+Check **Auto** below **Send** or **Continue**, then press the button above it.
+Checking the box alone has no effect on the project or API usage. Auto starts
+off in new and reopened conversations. It stays on for further requests in
+the current chat and project until you turn it off or a run fails or is cancelled.
+
+After a successful reply, SMEDIT applies the newly staged plan and sends a
+follow-up with the outcome. Each applied plan is marked **Applied by Auto**
+and has its own **Undo** step. Auto also continues when a turn reaches the
+tool limit. A regular answer or question without a plan ends the run.
+Keep Auto off when you want to audition a sound, review shared changes or
+revise a room before applying it.
+
+- Uncheck **Auto** to let the current turn finish and review its proposal manually.
+- Choose **Cancel** to stop the request. Earlier applied edits remain available
+  in AI Undo. Existing proposals always stay under manual review.
+- A failed request, timeout or blocked approval stops the run. Check any
+  remaining proposal before continuing. A project switch stops the existing task.
+- To limit unexpected API charges, a run pauses after 32 turns. Check Auto again
+  and choose **Continue** to resume automatically. Each turn can use multiple API requests.
+
 ## Approval and recovery
 
 Read tools leave the workspace unchanged. SMEDIT holds one pending proposal.
@@ -198,7 +220,7 @@ available if you cancel, the request fails, or the assistant asks a question.
 Previewing, revising and rejecting preserve the project and both undo and redo
 history. Only the final approved version creates an AI undo entry.
 
-For a request with several steps, check the proposed next step after
+With Auto off, check the proposed next step after
 approval. With an empty message box, choose **Continue** to pick up the
 same request. You can also type a correction. Continue is available after
 approval, redo or the tool limit. Each new proposal still needs approval.

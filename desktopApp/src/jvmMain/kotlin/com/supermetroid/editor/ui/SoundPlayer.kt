@@ -3,6 +3,9 @@ package com.supermetroid.editor.ui
 import io.github.oshai.kotlinlogging.KotlinLogging
 import java.io.ByteArrayInputStream
 import java.io.File
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import javax.sound.sampled.AudioFileFormat
 import javax.sound.sampled.AudioFormat
 import javax.sound.sampled.AudioInputStream
@@ -130,10 +133,21 @@ fun pcmToBytes(pcm: ShortArray): ByteArray {
     return bytes
 }
 
-fun exportWav(pcm: ShortArray, sampleRate: Int, file: File) {
-    val format = AudioFormat(sampleRate.toFloat(), 16, 1, true, false)
-    val bytes = pcmToBytes(pcm)
-    val bais = ByteArrayInputStream(bytes)
-    val ais = AudioInputStream(bais, format, pcm.size.toLong())
-    AudioSystem.write(ais, AudioFileFormat.Type.WAVE, file)
+fun exportWav(pcm: ShortArray, sampleRate: Int, file: File, channels: Int = 1) {
+    require(channels in 1..2 && pcm.isNotEmpty() && pcm.size % channels == 0 && sampleRate > 0)
+    val format = AudioFormat(sampleRate.toFloat(), 16, channels, true, false)
+    val target = file.absoluteFile.toPath()
+    val temp = Files.createTempFile(target.parent, ".smedit-", ".wav")
+    try {
+        AudioInputStream(ByteArrayInputStream(pcmToBytes(pcm)), format, pcm.size.toLong() / channels).use {
+            AudioSystem.write(it, AudioFileFormat.Type.WAVE, temp.toFile())
+        }
+        try {
+            Files.move(temp, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        } catch (_: AtomicMoveNotSupportedException) {
+            Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING)
+        }
+    } finally {
+        Files.deleteIfExists(temp)
+    }
 }

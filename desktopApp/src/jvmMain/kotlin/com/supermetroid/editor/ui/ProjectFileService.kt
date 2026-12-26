@@ -203,6 +203,8 @@ internal object ProjectFileService {
         } catch (problem: Exception) {
             generateSequence<Throwable>(problem) { it.cause }.filterIsInstance<RomSegmentAllocationException>()
                 .firstOrNull()?.failure?.let(onCompilerAllocationFailure)
+            // The exception summary can contain only the tail of Asar's output.
+            if (problem is AsmCompilationException) problem.compilerOutput.forEach(onLog)
             val message = "$failurePrefix: ${problem.message ?: problem::class.simpleName}"
             onLog("ERROR: $message")
             status(message)
@@ -520,7 +522,8 @@ internal object ProjectFileService {
         ).build() ?: throw AsmCompilationException(
             planningLog.lastOrNull { it.startsWith("ERROR:") }
                 ?.removePrefix("ERROR: ")
-                ?: "Could not validate editor data against the compiled ASM source"
+                ?: "Could not validate editor data against the compiled ASM source",
+            compilerOutput = planningLog,
         )
         // Pointer discovery must use the same source branch order as the private ROM encoder,
         // including on a headless build with no GUI preview caches. Never reorder persisted identities.

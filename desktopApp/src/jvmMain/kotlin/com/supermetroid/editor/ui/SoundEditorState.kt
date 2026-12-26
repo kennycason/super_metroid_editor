@@ -104,6 +104,12 @@ class SoundEditorState(private val instrumentPlayer: SoundPlayer = SoundPlayer()
     var currentLoopStart by mutableStateOf(-1)
         private set
     var sampleRate by mutableStateOf(32000)
+    internal var showTrackWavOptions by mutableStateOf(false)
+    internal var exportingWav by mutableStateOf(false)
+        private set
+    internal val canRenderStereoWav: Boolean get() = selectedTrack?.let {
+        (it.playIndex != 5 || it.songSet !in VOICE_CLIP_SONG_SETS) && NativeSpcEmulator.isAvailable()
+    } == true
     internal val sampleWorkbench = SampleWorkbenchState()
     private var loopTracks by mutableStateOf(true)
     private var loopSamples by mutableStateOf(false)
@@ -1406,8 +1412,12 @@ class SoundEditorState(private val instrumentPlayer: SoundPlayer = SoundPlayer()
         val track = selectedTrack ?: return project
         val live = song ?: editingSong?.takeIf { isPianoRollOpen }
         if (live == null) return project
+        // An unchanged native song must remain protected when a sibling is relocated.
+        // Passing a synthetic edit would release its space even if encoding skips the no-op.
+        val key = MusicEditConversion.key(track.songSet, track.playIndex)
+        if (live == originalPianoRollSong && pianoRollNativeSource == null && key !in project.musicEdits) return project
         return project.copy(musicEdits = project.musicEdits.toMutableMap().also {
-            it[MusicEditConversion.key(track.songSet, track.playIndex)] = currentNativeImportEdit(live)
+            it[key] = currentNativeImportEdit(live)
         })
     }
 
@@ -1981,6 +1991,7 @@ class SoundEditorState(private val instrumentPlayer: SoundPlayer = SoundPlayer()
     }
 
     fun selectTrack(track: SpcData.TrackInfo) {
+        showTrackWavOptions = false
         soundSection = 0
         effects.stop()
         instrumentAuditionOriginal = false
@@ -2087,14 +2098,13 @@ class SoundEditorState(private val instrumentPlayer: SoundPlayer = SoundPlayer()
         editorStateRef = editorState
 
         val musicVersion = editorState?.musicEditVersion ?: 0
-        if (track.songSet == lastLoadedSongSet && trackSamples.isNotEmpty() && lastLoadedMusicEditVersion == musicVersion) {
-            buildCompositeWaveform(track, version)
-            return
-        }
         isLoadingTrack = true
-        statusMessage = "Loading instruments for ${track.name}..."
-
         try {
+            if (track.songSet == lastLoadedSongSet && trackSamples.isNotEmpty() && lastLoadedMusicEditVersion == musicVersion) {
+                buildCompositeWaveform(track, version)
+                return
+            }
+            statusMessage = "Loading instruments for ${track.name}..."
             val result = withContext(Dispatchers.Default) {
                 val baseRam = spcRam ?: SpcData.buildInitialSpcRam(romParser)
                 val ram = editorState?.project?.let { MusicBankResolver.sourceRam(romParser, it, track.songSet) } ?: baseRam.copyOf()
@@ -2155,6 +2165,8 @@ class SoundEditorState(private val instrumentPlayer: SoundPlayer = SoundPlayer()
             trackUniqueSamples = uniqueSamples
             statusMessage = "${uniqueSamples.size} unique / ${allSamples.size} total instruments ($blockCount blocks) for ${track.name}"
             buildCompositeWaveform(track, version)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             if (version == loadVersion) {
                 statusMessage = "Error loading track: ${e.message}"
@@ -2321,13 +2333,7 @@ class SoundEditorState(private val instrumentPlayer: SoundPlayer = SoundPlayer()
         }
         // Invalid or overlapping source data must not substitute a different bank or stock song.
         val ram = bank?.ram ?: MusicBankResolver.sourceRam(parser, project, track.songSet)
-        val baseline = MusicCatalog.baseline(project, track.songSet, track.playIndex)
-        val song = project.musicEdits[MusicEditConversion.key(track.songSet, track.playIndex)]?.let {
-            MusicEditConversion.toSong(
-                it,
-                fallbackLooping = baseline?.looping ?: NspcSequence.parse(ram, track.playIndex).looping,
-            )
-        } ?: baseline ?: NspcSequence.parse(ram, track.playIndex)
+        val song = resolvedTrackSong(project, track, ram)
         if (bank != null && NativeSpcEmulator.isAvailable()) {
             try {
                 return nativeTrackWaveform(ram, track, song, rate)
@@ -2461,6 +2467,24 @@ class SoundEditorState(private val instrumentPlayer: SoundPlayer = SoundPlayer()
         if (isPlaying) player.seekFraction(playbackPosition)
     }
 
+    internal fun changePreviewRate(rate: Int) {
+        if (rate == sampleRate) return
+        sampleRate = rate
+        if (selectedTrack != null) {
+            // SoundEditorCanvas renders the track again. Don't time the previous PCM at the new rate.
+            currentWaveform = null
+            return
+        }
+        val sample = selectedSample
+        if (sample != null && currentLoopStart >= 0) {
+            // The four-second loop preview needs a different number of samples at each rate.
+            currentWaveform = extendWithLoop(sample.pcmData, currentLoopStart, rate, 4.0)
+        }
+        if (isPlaying && currentWaveform != null) {
+            if (sample != null) playSample(sample, loopEnabled, playbackPosition) else playTrackPreview()
+        }
+    }
+
     fun updatePlaybackPosition() {
         if (isPlaying) playbackPosition = player.positionFraction()
     }
@@ -2484,6 +2508,65 @@ class SoundEditorState(private val instrumentPlayer: SoundPlayer = SoundPlayer()
 
     private fun advanceToNextTrack() {
         pendingNextTrack = true
+    }
+
+    private fun resolvedTrackSong(project: SmEditProject, track: SpcData.TrackInfo, ram: ByteArray): NspcSequence.Song {
+        val baseline = MusicCatalog.baseline(project, track.songSet, track.playIndex)
+        val edit = project.musicEdits[MusicEditConversion.key(track.songSet, track.playIndex)]
+        return edit?.let {
+            MusicEditConversion.toSong(it, fallbackLooping = baseline?.looping ?: NspcSequence.parse(ram, track.playIndex).looping)
+        } ?: baseline ?: NspcSequence.parse(ram, track.playIndex)
+    }
+
+    internal suspend fun renderTrackWav(parser: RomParser, mode: MusicWav.Mode): MusicWav.Render {
+        val track = requireNotNull(selectedTrack) { "Select a music track first." }
+        val draft = if (isPianoRollOpen) PianoRollPreviewLogic.deepCopySong(requireNotNull(editingSong)) else null
+        val project = projectForBank(draft)?.let(MusicBankTransitions::snapshot)
+        val standalone = if (project == null && draft != null) buildPianoRollSpcSnapshotRam(parser, draft) else null
+        return withContext(Dispatchers.Default) {
+            val ram = when {
+                project != null -> MusicBankResolver.resolve(parser, project, track.songSet).ram
+                standalone != null -> standalone
+                else -> SpcData.buildInitialSpcRam(parser).also {
+                    SpcData.applyTransferBlocks(it, SpcData.findSongSetTransferData(parser, track.songSet))
+                }
+            }
+            val song = draft ?: project?.let { resolvedTrackSong(it, track, ram) } ?: NspcSequence.parse(ram, track.playIndex)
+            require(song.totalTicks > 0) { "No note timeline. Use the mono waveform export for clips." }
+            require(song.totalTicks <= 65535) { "The track exceeds the 65,535-tick timing limit. No partial WAV was saved." }
+            val frames = MusicExpression.Timing(song).millis(Int.MAX_VALUE) * MusicWav.RATE / 1000
+            // Native rendering and WAV encoding each need two stereo buffers at their peak.
+            require(frames * 4 < Int.MAX_VALUE - 44 && frames * 8 < Runtime.getRuntime().maxMemory() / 2) {
+                "This track is too long to render in memory."
+            }
+            MusicWav.render(ram, track.playIndex, frames.toInt(), mode)
+        }
+    }
+
+    internal suspend fun exportTrackWav(parser: RomParser, mode: MusicWav.Mode) {
+        val track = selectedTrack ?: return
+        if (exportingWav) return
+        if (mode == MusicWav.Mode.WAVEFORM) return exportCurrentWav()
+        val suffix = if (mode == MusicWav.Mode.LISTENING) "listening" else "stereo"
+        val file = chooseMusicSaveFile("Export stereo WAV", "${musicFileStem(track.name)}-$suffix.wav", "wav") ?: return
+        if (track.id != selectedTrackId) return
+        exportingWav = true
+        statusMessage = "Rendering ${track.name} in stereo…"
+        try {
+            require(file.extension.equals("wav", ignoreCase = true)) { "Choose a .wav filename." }
+            val rendered = renderTrackWav(parser, mode)
+            withContext(Dispatchers.IO) { rendered.save(file) }
+            val levels = listOfNotNull(rendered.inputLufs, rendered.outputLufs).distinct()
+                .joinToString(" → ") { "%.1f".format(it) }
+            statusMessage = "Saved ${file.name} · stereo" + if (levels.isEmpty()) "" else " · $levels LUFS"
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (problem: Exception) {
+            statusMessage = "WAV export failed · ${problem.message}"
+            soundEditorLog.error(problem) { "Stereo WAV export failed" }
+        } finally {
+            exportingWav = false
+        }
     }
 
     fun exportCurrentWav() {

@@ -10,7 +10,11 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.Constraints
 import com.supermetroid.editor.ai.AiConversationStore
 import com.supermetroid.editor.ai.AiCredentialStore
+import com.supermetroid.editor.ai.AiHttpResponse
+import com.supermetroid.editor.ai.AiHttpTransport
+import com.supermetroid.editor.ai.AiProviderId
 import com.supermetroid.editor.ai.AiToolCall
+import com.supermetroid.editor.ai.OpenAiProvider
 import com.supermetroid.editor.asm.AsmWorkspaceState
 import com.supermetroid.editor.data.SmEditProject
 import com.supermetroid.editor.data.SmEditProjectFormat
@@ -76,6 +80,54 @@ class AiSoundToolsTest {
         val sample = SampleAuthoring.encode(SampleAuthoring.generate(SampleAuthoring.Shape.TRIANGLE, period).copy(loopStart = period))
         return SoundPreset(UUID.randomUUID().toString(), "Soft keys", 184, 166, 184, 44292,
             Base64.getEncoder().encodeToString(sample.brr), sample.loopByteOffset)
+    }
+
+    @Test fun `Auto follows up with fresh music revisions and both mix changes undo separately`() = runBlocking<Unit> {
+        val track = clone()
+        val before = MusicBankTransitions.snapshot(editor.project)
+        var step = 0
+        val revisions = mutableListOf<String>()
+        val transport = AiHttpTransport { method, _, _, body ->
+            if (method == "GET") return@AiHttpTransport AiHttpResponse(200, """{"data":[{"id":"gpt-5.2"}]}""")
+            val request = Json.parseToJsonElement(body!!).jsonObject
+            step++
+            fun tool(name: String, args: String) =
+                """{"id":"r$step","output":[{"type":"function_call","call_id":"c$step","name":"$name","arguments":${JsonPrimitive(args)}}]}"""
+            val reply = when (step) {
+                1, 4, 7 -> {
+                    if (step > 1) assertContains(request["instructions"]!!.jsonPrimitive.content, "APPLIED · track $track")
+                    tool("get_music_track", """{"track":"$track","note_limit":0,"command_limit":0}""")
+                }
+                2, 5, 8 -> {
+                    val output = request.getValue("input").jsonArray.single().jsonObject.getValue("output").jsonPrimitive.content
+                    val revision = Json.parseToJsonElement(output).jsonObject.getValue("data").jsonObject.getValue("revision")
+                    revisions += revision.jsonPrimitive.content
+                    if (step == 8) """{"id":"done","output_text":"Mix checked."}"""
+                    else tool("edit_music_track", """{"track":"$track","expected_track_revision":$revision,"voice_edits":[{"voice":${if (step == 2) 5 else 6},"operation":"mute"}]}""")
+                }
+                3, 6 -> """{"id":"r$step","output_text":"One voice staged."}"""
+                else -> error("Unexpected extra follow-up")
+            }
+            AiHttpResponse(200, reply)
+        }
+        val state = AiWorkspaceState(
+            AiCredentialStore(directory) { null }.also { it.save(AiProviderId.OPENAI, "test-key") },
+            AiConversationStore(directory), listOf(OpenAiProvider(transport, "https://example.invalid/v1")), registry, controller,
+        )
+        state.refreshModels()
+        state.selectModel("gpt-5.2")
+        state.setAutoEnabled(true)
+        state.send("Mute voice 5 then voice 6 on $track and check the mix.")
+        assertEquals("Mix checked.", state.messages.last().text)
+        assertEquals(3, revisions.distinct().size)
+        fun volume(channel: Int) = PianoRollVoiceVolume.state(MusicAiSupport.track(parser, editor.project, track)!!.song.channels[channel]).maximum
+        assertEquals(0, volume(4))
+        assertEquals(0, volume(5))
+        state.undoAiMutation()
+        assertEquals(0, volume(4))
+        assertTrue(volume(5) > 0)
+        state.undoAiMutation()
+        assertTrue(MusicCreation.sameMusic(before, editor.project))
     }
 
     @Test fun `Crateria voices five through eight clear in one approval with exact counts and one undo`() = runBlocking<Unit> {

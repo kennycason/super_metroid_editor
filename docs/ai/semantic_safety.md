@@ -5,6 +5,21 @@ SMEDIT AI operates through the same provider-neutral semantic API intended for t
 For user setup, provider data disclosure, supported workflows, and current Beta
 limits, see the [AI Assistant guide](README.md).
 
+## Desktop Auto mode
+
+The checkbox in the desktop composer grants permission for new plans in
+the active conversation and project. History cannot enable it. A staged
+tool result still describes an unapplied proposal. After a successful turn
+the desktop checks that Auto is still enabled and passes the pending ID to
+the same controller approval used by the manual card. All snapshot checks,
+resource guards, rollback and undo records remain in force. Other clients
+and the tool registry have no new write permissions.
+
+Only a successful approval or an explicit tool-budget signal starts another
+turn. Assistant prose never authorizes a continuation. Cancel, timeout,
+provider failure or a blocked approval leaves any pending plan for review.
+See [Auto](README.md#auto) for billing, limits and controls.
+
 ## Explaining a room build
 
 Call `explain_tile_build` with a stable state ID and zero-based block coordinates to compare the working, saved and last built values. The [inspector guide](../project/explain_build.md) describes freshness, sharing and address conventions. Report an older build or unavailable tile explicitly. A compressed stream address identifies the layout as a whole.

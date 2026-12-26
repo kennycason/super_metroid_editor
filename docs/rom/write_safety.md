@@ -1,6 +1,6 @@
 # ROM Write Safety
 
-Updated 2026-12-16
+Updated 2026-12-25
 
 SMEDIT exports through a shared transactional write plan. The planner exists to
 prevent patches, generated code, room relocation, graphics, music, text, and
@@ -9,7 +9,15 @@ unexpected base ROM.
 
 ## Diagnose an allocation failure
 
-Open **ASM → ROM Space Planner** and refresh **SMEDIT Result**. A failed export can still supply a
+Click the export error in the bottom bar to read the full request in **SMEDIT Log**.
+After the message fades, click **Log** at the right end of the bar.
+
+In **ASM**, expand the project section at the bottom of the sidebar. **ROM capacity** and
+**Open ROM Space Planner…** are available to loaded ROM projects even when Project ASM is disabled.
+Select **4 MiB expanded** to allow eligible assets to use managed banks `$E0–$FF` on the next build.
+This saves a project setting and leaves the base ROM intact.
+
+Open **ROM Space Planner** and refresh **SMEDIT Result**. A failed export can still supply a
 partial plan. **Allowed** lists the request's banks in order of their largest usable aligned block,
 including exhausted banks. **All** shows the rest of the ROM. If source compilation stopped before
 the export allocator started, check the build error. There may be no partial plan.
@@ -194,6 +202,16 @@ Every successful plan reports:
 
 The headless/service result exposes this as structured `writePlan` data. Desktop
 export emits the same ownership summary to the export log.
+
+Click the bottom status bar in any editor tab to open **SMEDIT Log**. **All messages**
+includes editor and emulator status messages, saves, build previews and ROM and IPS
+export output. **Errors** filters the log to diagnostics such as individual preflight
+blockers. Select text to copy an excerpt, or use **Copy all** or **Copy errors** to
+include entries outside the visible area. Review local file paths before sharing.
+
+The log stays in memory until you open another project or ROM or close SMEDIT.
+It keeps up to 10,000 recent messages or two million characters, whichever limit
+comes first, and preserves the newest message in full.
 
 ## Spike Olympics Result
 

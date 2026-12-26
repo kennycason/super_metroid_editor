@@ -400,17 +400,49 @@ subroutines, common tracks, effect references and all 42 sound-table slots are i
 the inventory. Each operation has one Undo step and uses the checked bank/export path.
 Existing ROM recordings and nonzero sound slots are not automatically reclaimed.
 
-MIDI import retains sustain (CC64), volume (CC7), pan (CC10), note/sound-off controllers
-and tempo changes while assigning notes to the eight SNES voices. Export includes tempo
-changes and direct volume/pan controllers. Native DSP effects and volume/pan fades are
-not fully represented in MIDI; N-SPC/SPC retains the native commands.
+### Export a track as WAV
 
-SMEDIT exposes import/export from the main track page next to **Export WAV**, and from the
-piano-roll editor toolbar `Import` and `Export` dropdowns:
+Choose **Export → WAV** above the waveform or in **Edit Track**.
+Both views can render one complete pass in native 32 kHz, 16-bit stereo with
+all voices, including current edits. Playback position, preview gain, solo
+and Loop settings have no effect on the file. Choose a level, then **Save WAV…**.
+
+- **Listening copy** is the default for sharing. It measures integrated loudness,
+  targets −16 LUFS and applies up to 18 dB of gain. A stereo-linked limiter keeps
+  sample peaks at or below −1.5 dBFS. Very quiet or dynamic tracks may finish below
+  target. The status shows measured levels after export.
+- **Original level** preserves the native SPC output for mixing or archival use.
+- **Current waveform** saves the displayed mono audio at its preview rate without
+  playback gain. This option is available in the waveform view and includes the
+  four-minute preview limit. Clips, samples and systems without native SPC playback
+  use the mono export directly.
+
+Stereo export requires a playable native bank and a note timeline within the
+editor's 65,535-tick timing limit. If native rendering fails, the editor
+reports the error and leaves the destination alone.
+All level changes are confined to the listening copy. The project and game mix
+stay unchanged.
+
+### Track interchange
+
+MIDI import retains sustain (CC64), volume (CC7), pan (CC10), note/sound-off controllers
+and tempo changes while assigning notes to the eight SNES voices. Export uses
+the preview's velocity curve and times each note-off according to the note's
+gate. It includes tempo changes, volume and pan fades, master volume as
+expression (CC11) and pitch slides as bends within the usual ±2 semitones.
+SMEDIT metadata preserves written note lengths and gates when note-offs still
+match and there is space before the next note. Unchanged controller and bend
+events can return as compact native commands. Editing those events or repacking
+voices falls back to standard import, which reports unsupported expression and bends.
+
+The waveform and **Edit Track** share one **Export** menu with **WAV**, **SPC / N-SPC**,
+then **MIDI**. For samples and standalone audio, the menu offers WAV only.
+**Edit Track** also has a separate **Import** menu.
 
 | Format | Extension | Direction | Purpose | Caveats |
 |--------|-----------|-----------|---------|---------|
-| MIDI | `.mid`, `.midi` | Import/export | Common editable interchange for DAWs and trackers | Loses SNES-specific command detail. Export maps SMEDIT instrument IDs to best-effort General MIDI programs for more plausible generic playback, and writes SMEDIT text metadata so reimport can restore the original Super Metroid instrument IDs. It still cannot carry BRR samples, ADSR, echo, pitch modulation, or DSP state. Import packs chords/all source channels into eight non-overlapping SNES voices, pairs stops before clamping pitch to C1-B6, maps external GM programs approximately to playable bank sounds, and reports excess notes, missing stops, and unsupported events. Native long notes export with ties; editable percussion uses the actual global base. |
+| WAV | `.wav` | Track export | Stereo listening copy or original level, or mono waveform | Rendered audio contains no editable notes or bank data. |
+| MIDI | `.mid`, `.midi` | Import/export | Editable notes and performance controls for DAWs and trackers | General MIDI programs approximate the bank sounds. SMEDIT metadata can restore original sound slots. MIDI cannot carry BRR samples, ADSR, echo or DSP state. Import packs chords into eight voices, pairs stops before clamping pitch to C1–B6, maps external programs to playable bank sounds, and reports excess notes, missing stops and unsupported events. |
 | Impulse Tracker | `.it` | Import | Tracker module import path used by mITroid-style workflows | The importer parses IT headers, instrument keyboard maps, sample metadata, orders, packed patterns, speed-adjusted note timing, tempo commands, note stops, and all 64 IT pattern channels, then deduplicates/voice-packs them into Super Metroid's 8 music voices. For modules with embedded mono uncompressed PCM samples that fit in SPC RAM, it converts samples to BRR and stores a native payload containing N-SPC sequence data, mITroid-style C5-derived instrument pitch bytes, instrument table bytes, sample directory entries, and BRR sample blocks. IT-compressed samples, stereo samples, invalid instrument headers, over-budget sample payloads, and most tracker effects are reported and fall back to editable sequence import without a custom BRR payload. |
 | SPC snapshot | `.spc` | Import/export | Native SNES SPC-700 snapshot for playback/testing | Export is a playable snapshot of the current editable song and retained imported samples when native `libspc` is available, or a static ARAM image fallback. Import is sequence-only: compatible N-SPC data must be found in SPC RAM, and its custom sample bank is not retained. Arbitrary SPC dumps may not map back to piano-roll data. |
 | SMEDIT N-SPC bundle / raw transfer payload | `.nspc` | Import/export | Lossless editable bundle for SMEDIT track round-trips, or raw transfer blocks when a preserved native payload exists | The normal `.nspc` export is SMEDIT's native editable track bundle, not a universal SNES music standard. Raw N-SPC and supported IT imports retain their source sample/instrument blocks after note/instrument edits and project save/reopen. Their `.nspc` export combines retained blocks with the latest edits as raw transfer blocks. |
@@ -454,17 +486,17 @@ exhaustive gameplay or effect/dependency certification. See `docs/sound/sound_en
 
 | Area | File | Role |
 |------|------|------|
-| Track/sample browser UI | `desktopApp/src/jvmMain/kotlin/com/supermetroid/editor/ui/SoundEditor.kt` | Track list, sample list, waveform view, Edit Track / Replace WAV actions |
+| Track/sample browser UI | `desktopApp/src/jvmMain/kotlin/com/supermetroid/editor/ui/SoundEditor.kt`, `SoundEditorControls.kt`, `WaveformTimeline.kt` | Track list, sample list, waveform time ruler, shared Export menu, Edit Track / Replace WAV actions |
 | Standalone sample authoring | `desktopApp/src/jvmMain/kotlin/com/supermetroid/editor/ui/SampleAuthoring.kt`, `SampleWorkbench.kt`, `SampleWorkbenchState.kt` | Waveform/WAV creation, loop/trim, native encoded audition, reusable draft assets and raw BRR export; no bank insertion |
 | Bank-aware sample tryout | `desktopApp/src/jvmMain/kotlin/com/supermetroid/editor/ui/MusicSamplePlacement.kt` | Conservative contiguous data-space planning and private audition through a selected native sound; no unused-slot claim, project writes or export permission |
 | Sound state | `desktopApp/src/jvmMain/kotlin/com/supermetroid/editor/ui/SoundEditorState.kt` | Selected track/sample state, native SPC previews, WAV import/export, sample replacement patch creation, piano-roll playback state |
 | Piano roll UI | `desktopApp/src/jvmMain/kotlin/com/supermetroid/editor/ui/PianoRollEditor.kt` | Virtualized track visualization/editing, 1x-8x zoom, seek bar, note insertion/removal/move/resize, right-click note properties, playback cursor |
-| Track interchange | `desktopApp/src/jvmMain/kotlin/com/supermetroid/editor/ui/MusicTrackInterchange.kt` | MIDI read/write, SMEDIT `.nspc` editable bundle read/write, and compatible `.spc` snapshot import reports |
+| Track interchange | `desktopApp/src/jvmMain/kotlin/com/supermetroid/editor/ui/MusicTrackInterchange.kt`, `MidiPerformance.kt` | MIDI notes, performance controls and round-trip metadata, SMEDIT `.nspc` editable bundle read/write, and compatible `.spc` snapshot import reports |
 | Retained native imports | `desktopApp/src/jvmMain/kotlin/com/supermetroid/editor/ui/ImportedMusicResolver.kt` | Low-level retained-source/baseline decoding and safe sequence relocation; project-wide composition belongs to the bank resolver |
 | Shared bank resolution | `desktopApp/src/jvmMain/kotlin/com/supermetroid/editor/ui/MusicBankResolver.kt`, `MusicInstrumentBanks.kt` | Combine bank sources and arrangements, validate shared settings, and apply one bank-owned override per slot |
 | Bank-transition safety | `desktopApp/src/jvmMain/kotlin/com/supermetroid/editor/ui/MusicBankTransitions.kt`, `MusicBankSafetyStatus.kt` | Check incoming/outgoing resource lifetimes, derive instrument resets, and show compact export-blocking details |
 | Music ROM transaction | `desktopApp/src/jvmMain/kotlin/com/supermetroid/editor/ui/MusicRomExporter.kt`, `MusicTransferLoader.kt` | Protect source spans, reserve compact prefixes/isolated chains, verify and install the native loader, re-read serialized results before committing |
-| Audio playback | `desktopApp/src/jvmMain/kotlin/com/supermetroid/editor/ui/SoundPlayer.kt` | JVM `Clip` playback for mono 16-bit PCM and WAV export helpers |
+| Audio playback and export | `desktopApp/src/jvmMain/kotlin/com/supermetroid/editor/ui/SoundPlayer.kt`, `MusicWav.kt` | JVM `Clip` playback, native stereo rendering, loudness measurement, limiting and mono/stereo WAV writing |
 | ROM/SPC transfer data | `shared/src/commonMain/kotlin/com/supermetroid/editor/rom/SpcData.kt` | Song set pointer table, transfer block parsing, ARAM snapshots, sample directory parsing, BRR decode/encode, in-place sample replacement writes |
 | Strict ROM transfer reader | `shared/src/commonMain/kotlin/com/supermetroid/editor/rom/SpcTransferStream.kt` | Validate native/continued streams and the exact loader profile; preserve physical source ownership and last-writer mapping |
 | N-SPC sequence model | `shared/src/commonMain/kotlin/com/supermetroid/editor/rom/NspcSequence.kt` | Editable song model, piano-roll parser, simplified encoder back to N-SPC writes |
@@ -493,17 +525,18 @@ offset and renders only visible ticks/notes. Zoom currently exposes `1x`, `2x`, 
 `8x`, so Lower Norfair no longer asks Compose to measure an unrepresentable width.
 The N-SPC piano-roll parser also now ends synchronized song blocks when a participating
 channel reaches its block end marker, matching the preview parser and avoiding the old
-46,469-tick Lower Norfair stretch. Current Lower Norfair parses to about 7,397 ticks
-at tempo 27, which exports as roughly 2.3 minutes of MIDI instead of about 15 minutes.
+46,469-tick Lower Norfair stretch. Lower Norfair parses to 7,296 ticks
+at tempo 27, which exports as roughly 2.3 minutes of MIDI.
 
 Current piano-roll editing behavior:
 
 - Switching tracks while playback is active stops the old clip and auto-plays the newly rendered track.
 - Entering or leaving Edit Track stops current playback and disables Play All to avoid overlapping waveform and piano-roll previews.
 - Reset reparses original N-SPC data, discards added notes, stops playback, and leaves the cursor at tick `0`.
-- Click the piano-roll ruler or the waveform to set the start position for **Play**. During playback the same click seeks immediately. The ruler uses the song's tempo changes and fades. **Stop** returns to the beginning. Closing the piano roll hides its cursor.
+- Click the waveform or either view's ruler to set the start position for **Play**. During playback the same click seeks immediately. The piano-roll ruler follows the song's tempo changes and fades. **Stop** returns to the beginning. Closing the piano roll hides its cursor.
+- The waveform ruler shows minutes and seconds across the displayed preview, switching to milliseconds for audio shorter than one second. The clock below it shows the cursor position and total duration at the selected preview rate.
 - Track previews share a **Loop** toggle, on by default. Playback starts at the cursor, then repeats from the beginning. Edit Track wraps at the end of the sequence or the available preview, whichever comes first. The waveform repeats the displayed audio. **Play All** temporarily suspends looping. Samples have their own Loop setting, off by default. These controls only affect previews and leave the song's native loop setting unchanged.
-- For native music with a parsed timeline, the waveform and **Export WAV** now cover one pass from the opening attack, up to the editor's four-minute preview limit. Voice clips and sequences without notes still use silence trimming. The approximate renderer can produce a shorter preview.
+- For native music with a parsed timeline, the waveform and its mono export cover one pass from the opening attack, up to the editor's four-minute preview limit. Stereo WAV renders the song timeline independently. Voice clips and sequences without notes still use silence trimming. The approximate renderer can produce a shorter preview.
 - Right-clicking a note opens a compact inspector with its musical pitch, sound, and right-aligned Delete/Close actions. **Note details** reveals Start/Length in ticks, musical pitch (C1–B6), Velocity (0–15), and Gate (the native quantize field: 0 short, 7 full note length). These edits retain the existing undo history.
 - The note property panel is a bottom overlay, so right-clicking a note does not push the piano roll down.
 - The note inspector shows a sound card with **Play**, **Choose sound**, **Rename**, and **Edit sound**. Its searchable browser reports the filtered/available sound counts, used count, and source (**ROM bank** or **ROM + import**, including sibling imports). These are the instruments loaded into the current bank, not General MIDI presets. Zero-filled instrument slots and unavailable samples are excluded; the current sound and sounds used by the track come first. A scrollbar exposes the rest of the list. Generic descriptions such as “Short one-shot” describe sample/envelope metadata, not curated instrument names. Browsing and audition do not edit the arrangement; **Use sound** changes only the selected note and uses the existing undo history.
@@ -525,7 +558,7 @@ Current piano-roll editing behavior:
 - Left-drag moves notes, right-edge drag resizes note length, arrow keys move/transposes the selected note, and Delete/Backspace removes it.
 - Drag operations use transient preview state and commit note data once on release; SPC re-encode/render should stay on explicit playback/export paths.
 - Resize snaps the drag delta rather than a native note's original length. Click jitter and drags returned to their starting position do not change notes or create undo entries. Drafts with overlapping notes remain editable: an inline voice-conflict warning replaces the budget meter and disables track playback until repaired. Undo/Redo, moving, shortening and deleting notes still work; native encoding/ROM export continues to reject overlaps rather than silently shifting or discarding notes.
-- Waveform preview and piano-roll preview use RMS-aware preview normalization before JVM playback. Raw rendered waveform storage is kept separate so exported WAV data is not silently mastered. Edit Track monitor playback additionally applies `EDIT_TRACK_PREVIEW_GAIN` to compensate for quiet piano-roll renders.
+- Waveform preview and piano-roll preview use RMS-aware normalization before JVM playback. The monitor boost, including `EDIT_TRACK_PREVIEW_GAIN`, respects the peak limit. WAV export uses the selected level independently of playback gain.
 - In **Paint**, click a note to sample its sound, exact duration, velocity and gate. Click empty grid positions to reuse those values at a new pitch and start tick. The toolbar shows the current sample. Click **×** to resume using nearby notes as defaults. Sampling creates no undo entry. Each placement creates one. Short, off-grid and tied notes retain their lengths.
 - `NspcSequence.parse` applies `E0` instrument and `EA` transpose state to parsed notes.
 - Modified native SPC preview uses protected-range allocation and fail-fast sequence encoding. If an edited sequence cannot fit, an approximate renderer can retain the imported sample bank without writing across protected assets. Quiet or muted native import output is valid and does not trigger an audible fallback.

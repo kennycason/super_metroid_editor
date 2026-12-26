@@ -23,6 +23,74 @@ class MusicTrackInterchangeTest {
     lateinit var tempDir: File
 
     @Test
+    fun `MIDI note offs follow gates and all native velocities survive a round trip`() {
+        val song = NspcSequence.Song(tempo = 27)
+        val notes = song.channels[0].notes
+        repeat(16) { notes += NspcSequence.Note(it * 24, 24, 164, velocity = it, quantize = 6 - it % 7, instrument = 24) }
+        val file = File(tempDir, "gates.mid")
+        MusicTrackInterchange.writeMidi(song, file)
+        val midi = MidiSystem.getSequence(file)
+        val voice = midi.tracks[1]
+        val velocities = (0 until voice.size()).mapNotNull { voice.get(it).message as? ShortMessage }
+            .filter { it.command == ShortMessage.NOTE_ON }.map { it.data2 }
+        assertEquals(13, velocities.first())
+        assertEquals(127, velocities.last())
+        assertTrue(velocities.zipWithNext().all { (a, b) -> a < b })
+        val off = (0 until voice.size()).map { voice.get(it) }.filter {
+            (it.message as? ShortMessage)?.command == ShortMessage.NOTE_OFF
+        }
+        assertEquals(21L, off.first().tick)
+        assertEquals(song.totalTicks.toLong(), midi.tickLength)
+        assertEquals(notes, MusicTrackInterchange.readMidi(file).channels[0].notes)
+        off.first().tick = 12
+        MidiSystem.write(midi, 1, file)
+        assertEquals(12, MusicTrackInterchange.readMidi(file).channels[0].notes.first().duration)
+    }
+
+    @Test
+    fun `volume pan master and pitch ramps play in MIDI and unchanged automation returns as compact native commands`() {
+        val song = NspcSequence.Song(tempo = 27)
+        song.channels[0].notes += NspcSequence.Note(0, 96, 164)
+        song.channels[0].notes += NspcSequence.Note(96, 96, 164)
+        val commands = song.channels[0].commands
+        fun add(tick: Int, opcode: Int, vararg params: Int) {
+            commands += NspcSequence.ControlCommand(tick, opcode, params)
+        }
+        add(0, 0xED, 255)
+        add(0, 0xE1, 0)
+        add(0, 0xE6, 48, 128)
+        add(0, 0xF9, 3, 11, 163)
+        add(12, 0xEE, 48, 0)
+        add(12, 0xE2, 48, 20)
+        add(36, 0xED, 200)
+        val file = File(tempDir, "controls.mid")
+        MusicTrackInterchange.writeMidi(song, file)
+        val midi = MidiSystem.getSequence(file)
+        val track = midi.tracks[1]
+        val events = (0 until track.size()).mapNotNull { i ->
+            val event = track.get(i)
+            (event.message as? ShortMessage)?.let { event.tick to it }
+        }
+        val cc = events.filter { it.second.command == ShortMessage.CONTROL_CHANGE }
+        assertTrue(cc.any { (tick, m) -> tick == 48L && m.data1 == 11 && m.data2 == 64 })
+        assertTrue(cc.any { (tick, m) -> tick == 60L && m.data1 == 10 && m.data2 == 0 })
+        assertTrue(cc.none { (tick, m) -> tick > 36L && m.data1 == 7 })
+        val bends = events.filter { it.second.command == ShortMessage.PITCH_BEND }
+        assertTrue(bends.any { (tick, m) -> tick == 14L && m.data2 == 32 })
+        assertEquals(96L, bends.last().first)
+        assertEquals(64, bends.last().second.data2)
+        val restored = MusicTrackInterchange.readMidiWithReport(file)
+        assertTrue(restored.report.warnings.isEmpty())
+        assertEquals(commands, restored.song.channels[0].commands.filter { it.command != 0xE7 })
+        // An external mix edit takes precedence over the native metadata.
+        cc.last { it.second.data1 == 7 }.second.setMessage(ShortMessage.CONTROL_CHANGE, 0, 7, 0)
+        MidiSystem.write(midi, 1, file)
+        val updated = MusicTrackInterchange.readMidi(file).channels[0].commands
+        assertTrue(updated.any { it.command == 0xED && it.tick == 36 && it.params.single() == 0 })
+        assertTrue(updated.none { it.command == 0xEE })
+    }
+
+    @Test
     fun `midi export imports back into editable song notes`() {
         val song = NspcSequence.Song(tempo = 48, title = "Round Trip")
         song.channels[0].notes += NspcSequence.Note(

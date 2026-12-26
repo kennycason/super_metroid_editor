@@ -127,7 +127,8 @@ internal fun normalizePreviewPcm(pcm: ShortArray, extraGain: Double = 1.0): Shor
     val peakLimitedGain = PREVIEW_TARGET_PEAK / peak
     val rmsGain = PREVIEW_TARGET_RMS / rms
     val baseGain = minOf(PREVIEW_MAX_GAIN, peakLimitedGain, rmsGain).coerceAtLeast(1.0)
-    val gain = (baseGain * extraGain).coerceAtMost(PREVIEW_MAX_GAIN * extraGain)
+    // Monitor compensation must respect the same peak limit as the initial boost.
+    val gain = minOf(baseGain * extraGain, peakLimitedGain)
     if (gain <= 1.02) return pcm
     return ShortArray(pcm.size) { (pcm[it] * gain).toInt().coerceIn(-32768, 32767).toShort() }
 }

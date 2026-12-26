@@ -554,7 +554,7 @@ internal class RomExporter(
         )
         for (issue in preflightIssues) {
             val origin = if (issue in baselineIssues) "BASE-ROM " else "PROJECT "
-            onLog("[PREFLIGHT] $origin${issue.severity}: ${issue.category}: ${issue.message}")
+            onLog("[PREFLIGHT] $origin${issue.severity}: ${issue.category}: ${issue.roomContext()}${issue.message}")
         }
         // A known issue already present in the input ROM is useful diagnostic
         // context, but cannot make every unrelated project export impossible.
@@ -564,8 +564,7 @@ internal class RomExporter(
         }
         if (preflightErrors.isNotEmpty()) {
             val first = preflightErrors.first()
-            val context = first.roomId?.let { "${first.roomName} [\$${it.toString(16).uppercase()}]: " }.orEmpty()
-            val message = "Export blocked by ${preflightErrors.size} preflight error(s): $context${first.message}"
+            val message = "Export blocked by ${preflightErrors.size} preflight error(s): ${first.roomContext()}${first.message}"
             onLog("ERROR: $message")
             onStatus(message)
             return null
@@ -758,7 +757,14 @@ internal class RomExporter(
         } catch (e: Exception) {
             allocationFailure = generateSequence<Throwable>(e) { it.cause }
                 .filterIsInstance<RomSegmentAllocationException>().firstOrNull()?.failure
-            val message = "Export failed safely: ${e.message ?: e::class.simpleName}"
+            // Only relocatable graphics gain extra placement banks in validAllocationBanks.
+            val hint = if (allocationFailure?.request?.kind == RomSegmentKind.GRAPHICS &&
+                !allocationFailure.exceedsBank && exportBase.size - headerSize == RomConstants.ROM_SIZE
+            ) {
+                "\nTo give these graphics more space, open ASM, expand the project section and " +
+                    "choose ROM capacity → 4 MiB expanded. Then retry the export."
+            } else ""
+            val message = "Export failed safely: ${e.message ?: e::class.simpleName}$hint"
             onLog("ERROR: $message")
             onStatus(message)
             return null
@@ -893,7 +899,7 @@ internal class RomExporter(
             issue.severity == RomValidator.Severity.ERROR && issue !in baselineIssues
         }
         for (issue in postflightErrors) {
-            onLog("[POSTFLIGHT] ERROR: ${issue.category}: ${issue.message}")
+            onLog("[POSTFLIGHT] ERROR: ${issue.category}: ${issue.roomContext()}${issue.message}")
         }
         if (postflightErrors.isNotEmpty()) {
             val first = postflightErrors.first()
@@ -941,6 +947,9 @@ internal class RomExporter(
             )
         }
     }
+
+    private fun RomValidator.Issue.roomContext(): String =
+        roomId?.let { "$roomName [\$${it.toString(16).uppercase()}]: " }.orEmpty()
 
     /** IPS is derived from the same verified bytes as the ROM. Never read
      * back an intermediate output that another export could have replaced. */

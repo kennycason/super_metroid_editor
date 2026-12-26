@@ -1307,6 +1307,20 @@ private fun AsmWorkspaceControls(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(top = 5.dp),
                     )
+                } else if (referenceReady) {
+                    Spacer(Modifier.height(7.dp))
+                    Text(
+                        if (projectAsmEnabled) {
+                            "Repair recreates the local working tree and reapplies saved source overrides."
+                        } else {
+                            "Enable Project ASM to create an isolated editable workspace for this project."
+                        },
+                        fontSize = fs.detail,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                // Loaded ROM exports use the same allocator, even without a Project ASM workspace.
+                if (romAvailable && projectFilePath.isNotBlank()) {
                     Spacer(Modifier.height(7.dp))
                     Text("ROM capacity", fontSize = fs.detail, fontWeight = FontWeight.Bold)
                     val effectiveRomExpansion = projectRomExpanded || projectRomExpansionForced
@@ -1343,17 +1357,6 @@ private fun AsmWorkspaceControls(
                     ) {
                         Text("Open ROM Space Planner…", fontSize = fs.detail)
                     }
-                } else if (referenceReady) {
-                    Spacer(Modifier.height(7.dp))
-                    Text(
-                        if (projectAsmEnabled) {
-                            "Repair recreates the local working tree and reapplies saved source overrides."
-                        } else {
-                            "Enable Project ASM to create an isolated editable workspace for this project."
-                        },
-                        fontSize = fs.detail,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
                 }
             }
         }

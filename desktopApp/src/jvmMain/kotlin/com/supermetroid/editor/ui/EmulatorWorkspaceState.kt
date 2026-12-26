@@ -180,6 +180,7 @@ data class LoadedNavGraph(
 class EmulatorWorkspaceState(
     private val backendFactory: (() -> EmulatorBackend)? = null,
     private val roomRepository: com.supermetroid.editor.data.RoomRepository = com.supermetroid.editor.data.RoomRepository(),
+    private val onStatus: (String) -> Unit = {},
 ) {
     private val json = Json { ignoreUnknownKeys = true }
     private var backend: EmulatorBackend? = null
@@ -222,6 +223,7 @@ class EmulatorWorkspaceState(
     internal fun setStatus(msg: String) {
         statusMessage = msg
         statusMessageTimestamp = System.nanoTime()
+        if (msg.isNotBlank()) onStatus(msg)
     }
     var capabilities by mutableStateOf<EmulatorCapabilities?>(null)
         private set
