@@ -37,9 +37,11 @@ class AiSoundToolsTest {
         installDetachedAiPlanningProject(SmEditProject(romPath = "private.sfc"))
     } }
     private val parser by lazy { TestRomHelper.requireRomParser() }
-    private val workspace by lazy {
-        DesktopSmeditWorkspaceAccess(editor, AsmWorkspaceState(), { parser }, { emptyList() }, { null }, presetLibrary = library)
-    }
+    private fun workspaceFor(rom: RomParser?) =
+        DesktopSmeditWorkspaceAccess(editor, AsmWorkspaceState(), { rom }, { emptyList() }, { null }, presetLibrary = library)
+
+    // Resolve the fixture before tool handlers can turn JUnit's missing-ROM abort into a tool error.
+    private val workspace by lazy { workspaceFor(parser) }
     private val controller by lazy { DesktopSmeditMutationController(editor, workspace, parser = { parser }) }
     private val registry by lazy { SmeditToolRegistry(workspace) { id, slot, note -> controller.musicPreview(id).compare(slot, note) } }
     private val ai by lazy { AiWorkspaceState(AiCredentialStore(directory) { null }, AiConversationStore(directory),
@@ -287,6 +289,7 @@ class AiSoundToolsTest {
     }
 
     @Test fun `listing is bounded metadata only and ignores broken files without requiring a ROM`() {
+        val registry = SmeditToolRegistry(workspaceFor(null))
         assertEquals(0, registry.execute("list_sound_presets", buildJsonObject {}).data()["matchingCount"]!!.jsonPrimitive.int)
         val folder = File(directory, "library")
         assertFalse(folder.exists())

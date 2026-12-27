@@ -107,8 +107,9 @@ class SmeditBuildServiceTest {
         val project = SmEditProject("source.sfc").apply {
             archivedMusicTracks += com.supermetroid.editor.data.ArchivedMusicTrack(3, 5)
         }
+        val input = ByteArray(RomConstants.ROM_SIZE)
         val failure = assertFailsWith<IllegalArgumentException> {
-            SmeditBuildService().build(TestRomHelper.requireRomBytes(), SmeditBuildRequest(), project)
+            SmeditBuildService().build(input, SmeditBuildRequest(), project)
         }
         assertTrue(failure.message.orEmpty().contains("music edits"))
         assertTrue(SmeditBuildService().buildPatch(SmeditBuildRequest(), project).report.warnings.any { "music track removals" in it })
