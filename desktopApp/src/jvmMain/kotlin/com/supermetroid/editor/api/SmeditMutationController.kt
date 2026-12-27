@@ -26,6 +26,7 @@ import com.supermetroid.editor.data.MusicInstrumentEdit
 import com.supermetroid.editor.data.MusicTrackEdit
 import com.supermetroid.editor.data.SmPatch
 import com.supermetroid.editor.data.SmEditProject
+import com.supermetroid.editor.data.SwitchOptions
 import com.supermetroid.editor.data.SmEditProjectFormat
 import com.supermetroid.editor.data.StateDataChange
 import com.supermetroid.editor.data.TILE_EDIT_LAYER_1
@@ -47,6 +48,7 @@ import com.supermetroid.editor.rom.SpritePalettes
 import com.supermetroid.editor.rom.NativeLiquidOptions
 import com.supermetroid.editor.rom.MinimapData
 import com.supermetroid.editor.rom.RomParser
+import com.supermetroid.editor.rom.ShotSwitch
 import com.supermetroid.editor.rom.LongBeamPatch
 import com.supermetroid.editor.rom.NspcSequence
 import com.supermetroid.editor.rom.NspcRenderer
@@ -2111,6 +2113,7 @@ internal class DesktopSmeditMutationController(
                     else -> objectEntry.parameter
                 },
                 greyDoorUnlock = objectEntry.greyDoorUnlock,
+                switchOptions = objectEntry.switchOptions,
             )
         }.toMutableList()
         val camera = detached.project.rooms[detached.project.roomKey(sourceRoomId)]
@@ -2120,7 +2123,7 @@ internal class DesktopSmeditMutationController(
             val entries = com.supermetroid.editor.rom.cameraTriggerEntries(trigger, preset, runtime.widthScreens, runtime.heightScreens, 0)
             require(entries.all { occupied.add(it.x to it.y) }) { "The camera trigger overlaps another object. Move its activation area before cloning this state." }
             scrollCommands[plms.size] = preset.values.mapIndexed { index, value -> ScrollCommand(index, value) }
-            plms.addAll(entries.map { ProjectPlmEntry(it.id, it.x, it.y, it.param) })
+            plms.addAll(entries.map { ProjectPlmEntry(it.id, it.x, it.y, it.param, it.greyDoorUnlock, it.switchOptions) })
         }
         val enemies = sourceRuntime.enemies.sortedBy(SmeditPlacedEnemy::index).map { enemy ->
             ProjectEnemyEntry(
@@ -3433,7 +3436,7 @@ internal class DesktopSmeditMutationController(
                 } != 1) {
                 return failure("ambiguous_room_object", "This state contains exact duplicate objects. Resolve them in the room/ASM editor before AI mutation.")
             }
-            oldEntry = RomParser.PlmEntry(current.plmId, current.x, current.y, current.parameter, current.greyDoorUnlock)
+            oldEntry = RomParser.PlmEntry(current.plmId, current.x, current.y, current.parameter, current.greyDoorUnlock, current.switchOptions)
             replacement = if (operation == "update") {
                 val mutationFields = setOf("plm_id", "x", "y", "parameter")
                 if (arguments.keys.none { it in mutationFields }) {
@@ -3452,7 +3455,13 @@ internal class DesktopSmeditMutationController(
                     return failure("invalid_coordinates", "Object coordinate ($x,$y) is outside ${objects.widthBlocks}x${objects.heightBlocks} room blocks.")
                 }
                 val unlock = current.greyDoorUnlock.takeIf { com.supermetroid.editor.rom.SmEditGreyDoors.isGreyCap(plmId) }
-                val entry = RomParser.PlmEntry(plmId, x, y, parameter, unlock)
+                val entry = RomParser.PlmEntry(plmId, x, y, parameter, unlock,
+                    if (ShotSwitch.isSwitch(plmId)) current.switchOptions else SwitchOptions.DEFAULT)
+                try {
+                    ShotSwitch.validateOptions(entry)
+                } catch (problem: IllegalArgumentException) {
+                    return failure("room_object_plan_blocked", problem.message ?: "Invalid switch settings.")
+                }
                 if (entry == oldEntry) return failure("no_changes", "The object already has every requested value.")
                 if (state.objects.withIndex().any { (index, other) ->
                         index != objectIndex && other.plmId == plmId && other.x == x && other.y == y
@@ -3732,6 +3741,7 @@ internal class DesktopSmeditMutationController(
             parameterHex = formatWord(entry.param),
             genericEditable = !item && !saveStation && !scrollTrigger,
             greyDoorUnlock = entry.greyDoorUnlock,
+            switchOptions = entry.switchOptions,
             mutationTool = when {
                 item -> EDIT_ROOM_ITEM
                 saveStation -> "room_editor_save_station"

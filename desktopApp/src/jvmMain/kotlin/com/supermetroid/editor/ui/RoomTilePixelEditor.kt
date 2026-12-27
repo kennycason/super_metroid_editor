@@ -35,17 +35,7 @@ internal class RoomTilePixelDraft private constructor(
     fun sourceX(x: Int) = if (word and 0x400 != 0) 15 - x else x
     fun sourceY(y: Int) = if (word and 0x800 != 0) 15 - y else y
     var preview by mutableStateOf<IntArray?>(null)
-    val sharing = run {
-        val count = (0 until graphics.definedMetatileCount()).count { index ->
-            index != metatile && graphics.getMetatileWords(index)?.any { (it and 0x3FF) in defaults } == true
-        }
-        when {
-            defaults.keys.any { graphics.tileSource(it) == TileGraphics.TileSource.CRE } ->
-                "Shared graphics · Changes can affect other tilesets"
-            count > 0 -> "Shares graphics with $count other tile${if (count == 1) "" else "s"}"
-            else -> "Changes affect every use of tile #$metatile"
-        }
-    }
+    val sharing = graphics.pixelSharingNotice(metatile, defaults.keys)
 
     fun matches(editor: EditorState): Boolean =
         x in 0 until editor.workingBlocksWide && y in 0 until editor.workingBlocksTall &&
@@ -56,11 +46,12 @@ internal class RoomTilePixelDraft private constructor(
 
     companion object {
         fun open(editor: EditorState, parser: RomParser, x: Int, y: Int, openOnLeft: Boolean,
-                 shotSwitch: RomParser.PlmEntry? = null): RoomTilePixelDraft? {
+                 shotSwitch: RomParser.PlmEntry? = null, pressed: Boolean = false): RoomTilePixelDraft? {
             if (x !in 0 until editor.workingBlocksWide || y !in 0 until editor.workingBlocksTall) return null
             val word = if (shotSwitch == null) editor.readBlockWord(x, y) and 0xFFF else {
                 if (!ShotSwitch.isSwitch(shotSwitch.id) || shotSwitch.x != x || shotSwitch.y != y) return null
-                ShotSwitch.art(shotSwitch.id)
+                if (pressed) shotSwitch.switchOptions.pressedArt ?: ShotSwitch.pressedArt(shotSwitch.id)
+                else ShotSwitch.art(shotSwitch.id)
             }
             val id = editor.currentTilesetId
             val current = editor.tileGraphics ?: return null

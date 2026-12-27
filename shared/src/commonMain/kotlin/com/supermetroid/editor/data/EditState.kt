@@ -143,7 +143,21 @@ data class PlmChange(
     val y: Int,
     val param: Int = 0,
     val greyDoorUnlock: GreyDoorUnlock? = null,
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val switchOptions: SwitchOptions = SwitchOptions.DEFAULT,
 )
+
+/** Optional appearance and behaviour of a managed switch. Art includes both flip bits. */
+@Serializable
+data class SwitchOptions(
+    val pressedArt: Int? = null,
+    val toggle: Boolean = false,
+    val halfHeight: Boolean = false,
+) {
+    init { require(pressedArt == null || pressedArt in 0..0xFFF) { "Pressed art must be a metatile with optional flips." } }
+    companion object { val DEFAULT = SwitchOptions() }
+}
 
 @Serializable
 data class GreyDoorUnlock(
@@ -289,6 +303,9 @@ data class ProjectPlmEntry(
     val y: Int,
     val param: Int = 0,
     val greyDoorUnlock: GreyDoorUnlock? = null,
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val switchOptions: SwitchOptions = SwitchOptions.DEFAULT,
 )
 
 /** Complete initial state payload for a project-owned room. */

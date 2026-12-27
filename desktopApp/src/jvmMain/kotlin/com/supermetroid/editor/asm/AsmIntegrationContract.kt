@@ -135,7 +135,7 @@ internal object AsmIntegrationContracts {
             id = "placed-objects",
             title = "Placed objects and PLM populations",
             authority = "Typed bank_8F PLM records and managed object macros",
-            shape = "Six-byte entries, state aliases, managed shot switches and supported relocatable macro envelopes",
+            shape = "Six-byte entries, state aliases, shot, pressure and collision switches with pressed art, gate and cap toggles, visible pickups and supported relocatable macro envelopes",
             boundary = "Custom handwritten population shapes remain ASM only",
             location = location(AsmIntegrationVisualEditor.ROOM_OBJECTS, setOf("bank_8F.asm", "macros.asm"),
                 implementation(AsmPlmSourceBridge::class), implementation(AsmRoomObjectSource::class)),

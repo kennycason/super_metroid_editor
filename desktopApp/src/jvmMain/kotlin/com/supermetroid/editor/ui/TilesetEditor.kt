@@ -36,6 +36,8 @@ import androidx.compose.material.icons.filled.Brush
 import androidx.compose.material.icons.filled.GetApp
 import androidx.compose.material.icons.filled.Publish
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Divider
@@ -45,13 +47,13 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
@@ -91,6 +93,7 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import com.supermetroid.editor.asm.formatSnesAddress
 import com.supermetroid.editor.asm.snesLoRomToPc
+import com.supermetroid.editor.rom.BeamAmmoPatch
 import com.supermetroid.editor.rom.RomParser
 import com.supermetroid.editor.rom.TileGraphics
 import com.supermetroid.editor.rom.TilesetGridData
@@ -102,14 +105,9 @@ import java.awt.Frame
 import java.awt.event.MouseEvent
 import java.awt.image.BufferedImage
 
-private val EDITABLE_BLOCK_TYPES = listOf(
-    0x0 to "Air", 0x1 to "Slope", 0x2 to "X-Ray Air", 0x3 to "Treadmill",
-    0x4 to "Shootable Air", 0x5 to "H-Extend", 0x8 to "Solid",
-    0x9 to "Door", 0xA to "Spike", 0xB to "Crumble",
-    0xC to "Shot Block", 0xD to "V-Extend", 0xE to "Grapple", 0xF to "Bomb Block"
-)
-
 private enum class TilePickerScope { ALL, AREA, CRE }
+
+internal data class CrePasteOffer(val paste: MetatilePaste, val reason: String)
 
 // ─── Shared tileset loading state ──────────────────────────────────────
 
@@ -126,8 +124,11 @@ class TilesetEditorState {
         private set
     internal val pasteUndo = mutableStateListOf<MetatilePaste>()
     internal val pasteRedo = mutableStateListOf<MetatilePaste>()
+    internal var crePasteOffer by mutableStateOf<CrePasteOffer?>(null)
+        private set
 
     internal fun copyTile(editor: EditorState): Boolean {
+        crePasteOffer = null
         val graphics = editor.editorTileGraphics ?: return false
         copiedTile = captureMetatile(graphics, editor.editorSelectedMetatile,
             editor.getEffectiveTileDefault(editor.editorTilesetId, editor.editorSelectedMetatile)) ?: return false
@@ -136,16 +137,57 @@ class TilesetEditorState {
     }
 
     internal fun pasteTile(editor: EditorState): Boolean {
+        crePasteOffer = null
         val graphics = editor.editorTileGraphics ?: return false
         val copied = copiedTile ?: return false
-        val paste = try { planMetatilePaste(graphics, editor.editorSelectedMetatile, copied,
-            editor.project.getTileDefault(editor.editorTilesetId, editor.editorSelectedMetatile)) }
-        catch (problem: Exception) { editor.postStatus("Paste blocked: ${problem.message}"); return false }
+        val selected = editor.editorSelectedMetatile
+        val common = graphics.isCreMetatileIndex(selected)
+        val beam = BeamAmmoPatch.enabled(editor.project.patches) != null
+        val paste = try {
+            val problem = if (common) creSlotProblem(graphics, selected, beam) else null
+            val index = if (problem == null) selected else {
+                (graphics.creMetatileCount() - 1 downTo 0).firstOrNull {
+                    graphics.isPlaceholderMetatile(it) && creSlotProblem(graphics, it, beam) == null
+                } ?: error("$problem No empty CRE placeholder is available.")
+            }
+            val conflict = when {
+                !common -> null
+                !hasOriginalCreSparePixels(graphics) || usesCreSparePixels(requireNotNull(graphics.getRawCreTileTable())) ->
+                    "The spare CRE graphics are already in use."
+                else -> editor.crePasteConflict()
+            }
+            val plan = planMetatilePaste(graphics, index, copied, editor.project.getTileDefault(editor.editorTilesetId, index),
+                linked = conflict != null, beamAmmo = beam)
+            if (problem != null || conflict != null) {
+                crePasteOffer = CrePasteOffer(plan, listOfNotNull(problem, conflict).joinToString(" "))
+                return false
+            }
+            plan
+        } catch (problem: Exception) { editor.postStatus("Paste blocked: ${problem.message}"); return false }
+        return commitPaste(editor, paste)
+    }
+
+    internal fun resolveCrePaste(editor: EditorState, accept: Boolean): Boolean {
+        val offer = crePasteOffer ?: return false
+        crePasteOffer = null
+        return accept && commitPaste(editor, offer.paste)
+    }
+
+    private fun commitPaste(editor: EditorState, paste: MetatilePaste): Boolean {
+        val history = if (paste.common) paste.copy(
+            createdCreGraphics = !paste.linked && editor.project.customGfx.creGfx == null,
+            createdCreTable = editor.project.customGfx.creTileTable == null,
+        ) else paste
         if (!editor.applyMetatilePaste(paste)) return false
-        pasteUndo += paste
+        if (editor.editorSelectedMetatile != paste.index) editor.selectEditorMetatile(paste.index)
+        pasteUndo += history
         pasteRedo.clear()
-        refreshGrid(graphics)
-        editor.postStatus("Pasted an independent copy into tile #${paste.index}")
+        refreshGrid(editor.editorTileGraphics)
+        editor.postStatus(when {
+            paste.linked -> "CRE #${paste.index} shares pixels with the original across tilesets."
+            paste.common -> "Pasted into CRE #${paste.index} across tilesets. You can edit the copy's pixels independently."
+            else -> "Pasted an independent copy into tile #${paste.index}"
+        })
         return true
     }
 
@@ -176,6 +218,7 @@ class TilesetEditorState {
         pixelSwatchAction = null
         loadedFor = null
         copiedTile = null
+        crePasteOffer = null
         pasteUndo.clear()
         pasteRedo.clear()
     }
@@ -408,6 +451,27 @@ fun TilesetCanvas(
     }
 
     LaunchedEffect(graphics, tilesetId) { showPixelEditor = false }
+
+    tilesetEditorState.crePasteOffer?.let { offer ->
+        val paste = offer.paste
+        fun cancel() { tilesetEditorState.resolveCrePaste(editorState, false) }
+        AlertDialog(
+            onDismissRequest = ::cancel,
+            title = { Text("Paste into CRE #${paste.index}?") },
+            text = {
+                Text(offer.reason + "\n\n" + if (paste.linked)
+                    "This copy will share pixels with the original. Painting either tile changes both across tilesets. " +
+                        "For independent pixels, paste into an area tile."
+                else "CRE #${paste.index} is a placeholder. The new tile will appear across tilesets with its own editable pixels.")
+            },
+            confirmButton = {
+                Button(onClick = { tilesetEditorState.resolveCrePaste(editorState, true) }) {
+                    Text(if (paste.linked) "Paste with shared pixels" else "Paste into #${paste.index}")
+                }
+            },
+            dismissButton = { TextButton(onClick = ::cancel) { Text("Cancel") } },
+        )
+    }
 
     if (showComposer && editorState.editorTileGraphics != null && selectedMeta >= 0) {
         MetatileComposer(
@@ -1493,8 +1557,6 @@ private fun TileToolbarInfo(
 ) {
     val fs = LocalEditorTheme.current.fontSize.value
     val eff = editorState.getEffectiveTileDefault(tilesetId, metatileIndex)
-    var blockType by remember(tilesetId, metatileIndex, eff) { mutableStateOf(eff.blockType) }
-    var bts by remember(tilesetId, metatileIndex, eff) { mutableStateOf(eff.bts) }
     val hasOverride = editorState.hasProjectOverride(tilesetId, metatileIndex)
     val hardcoded = TilesetDefaults.get(metatileIndex)
     val vanilla = VanillaTileDefaults.get(tilesetId, metatileIndex)
@@ -1546,27 +1608,18 @@ private fun TileToolbarInfo(
         )
     }
 
-    TileToolbarPicker(
-        label = "0x${blockType.toString(16).uppercase()} ${blockTypeName(blockType)}",
-        selected = blockType,
-        options = EDITABLE_BLOCK_TYPES,
-        hexDigits = 1,
-    ) { value ->
-        blockType = value
-        editorState.setTileDefault(tilesetId, metatileIndex, value, bts)
-    }
-
-    val btsOptions = btsOptionsForBlockType(blockType)
-    if (btsOptions.isNotEmpty()) {
-        TileToolbarPicker(
-            label = btsOptions.find { it.first == bts }?.second
-                ?: "0x${bts.toString(16).uppercase().padStart(2, '0')}",
-            selected = bts,
-            options = btsOptions,
-            hexDigits = 2,
-        ) { value ->
-            bts = value
-            editorState.setTileDefault(tilesetId, metatileIndex, blockType, value)
+    key(tilesetId, metatileIndex) {
+        TileBlockTypePicker(eff.blockType, compact = true) { type ->
+            // A subtype belongs to its block type. Start fresh just like Tile Meta.
+            editorState.setTileDefault(tilesetId, metatileIndex, type, 0)
+        }
+        // A door connection is specific to a room placement.
+        if (eff.blockType != 0x9) {
+            key(eff.blockType) {
+                TileBtsControls(eff.blockType, eff.bts, compact = true) { value ->
+                    editorState.setTileDefault(tilesetId, metatileIndex, eff.blockType, value)
+                }
+            }
         }
     }
 
@@ -1574,64 +1627,11 @@ private fun TileToolbarInfo(
 
     if (hasOverride) {
         TextButton(
-            onClick = {
-                editorState.clearTileDefault(tilesetId, metatileIndex)
-                val reverted = editorState.getEffectiveTileDefault(tilesetId, metatileIndex)
-                blockType = reverted.blockType
-                bts = reverted.bts
-            },
+            onClick = { editorState.clearTileDefault(tilesetId, metatileIndex) },
             contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
             modifier = Modifier.height(28.dp),
         ) {
             Text("Reset", fontSize = fs.detail, softWrap = false)
-        }
-    }
-}
-
-@Composable
-private fun TileToolbarPicker(
-    label: String,
-    selected: Int,
-    options: List<Pair<Int, String>>,
-    hexDigits: Int,
-    onSelect: (Int) -> Unit,
-) {
-    val fs = LocalEditorTheme.current.fontSize.value
-    var expanded by remember { mutableStateOf(false) }
-    Box {
-        Surface(
-            modifier = Modifier.heightIn(min = 28.dp).clickable { expanded = true },
-            shape = MaterialTheme.shapes.small,
-            color = MaterialTheme.colorScheme.surfaceVariant,
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Text(label, fontSize = fs.body, modifier = Modifier.weight(1f, fill = false))
-                Text("▾", fontSize = fs.detail)
-            }
-        }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            for ((value, name) in options) {
-                DropdownMenuItem(
-                    text = {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            RadioButton(selected = selected == value, onClick = null, modifier = Modifier.size(14.dp))
-                            Text("0x${value.toString(16).uppercase().padStart(hexDigits, '0')} $name", fontSize = fs.body)
-                        }
-                    },
-                    onClick = {
-                        expanded = false
-                        onSelect(value)
-                    },
-                    modifier = Modifier.height(32.dp),
-                )
-            }
         }
     }
 }

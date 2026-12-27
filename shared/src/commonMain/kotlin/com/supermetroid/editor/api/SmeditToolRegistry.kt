@@ -635,6 +635,9 @@ data class SmeditRoomObject(
     /** Present only for B703 scroll triggers; null means the stream could not be decoded safely. */
     val scrollCommands: List<SmeditScrollTriggerCommand>? = null,
     val greyDoorUnlock: com.supermetroid.editor.data.GreyDoorUnlock? = null,
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val switchOptions: com.supermetroid.editor.data.SwitchOptions = com.supermetroid.editor.data.SwitchOptions.DEFAULT,
 )
 
 @Serializable

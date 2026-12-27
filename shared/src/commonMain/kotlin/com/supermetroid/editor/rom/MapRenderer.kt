@@ -241,7 +241,7 @@ class MapRenderer(private val romParser: RomParser, customTileGraphics: TileGrap
     private fun plmBlockWords(plms: List<RomParser.PlmEntry>): Map<Long, Int> = buildMap {
         for (plm in plms) {
             if (ShotSwitch.isSwitch(plm.id)) {
-                put(packXY(plm.x, plm.y), 0xC000 or ShotSwitch.art(plm.id))
+                put(packXY(plm.x, plm.y), ShotSwitch.blockWord(plm.id))
                 continue
             }
             if (plm.id == 0xB76F) {

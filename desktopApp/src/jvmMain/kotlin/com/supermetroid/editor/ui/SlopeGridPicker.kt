@@ -8,11 +8,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -30,6 +31,11 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.onPointerEvent
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -52,79 +58,102 @@ private val SLOPE_GRID_GROUPS = listOf(
     SlopeGroup("Other", listOf(0x05, 0x06, -1, 0x0E, 0x0F, 0x10, 0x11)),
 )
 
-internal val SLOPE_BTS_NAMES: Map<Int, String> by lazy {
+private val SLOPE_BTS_NAMES: Map<Int, String> by lazy {
     btsOptionsForBlockType(0x1).associate { it.first to it.second }
+}
+
+internal fun slopeName(bts: Int): String? = SLOPE_BTS_NAMES[bts and 0x40.inv()]?.let {
+    if (bts and 0x40 != 0) "$it [X-Flipped]" else it
+}
+
+@Composable
+internal fun SlopePreview(bts: Int, modifier: Modifier = Modifier) {
+    Canvas(modifier) { drawSlopeCell(bts, Color(0xFFEE7700)) }
 }
 
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 internal fun SlopeGridPicker(
-    selectedBts: Int,
+    selectedBts: Int?,
     onSelect: (Int) -> Unit,
-    onHoverBts: (Int?) -> Unit = {},
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    // Seven cells, a divider and gaps inside the panel's horizontal padding.
+    cellSize: Dp = (tilePropertiesPanelWidth() - 48.dp) / 7,
 ) {
-    val cellSize = 26.dp
-    val slopeColor = Color(0xFFEE7700)
-    val selectedBorder = Color(0xFF44AAFF)
-    val separatorColor = MaterialTheme.colorScheme.outlineVariant
-    var hoveredBts by remember { mutableStateOf(-1) }
-
-    val xFlip = (selectedBts and 0x40) != 0
+    val font = LocalEditorTheme.current.fontSize.value
+    val colors = MaterialTheme.colorScheme
+    var hoveredBts by remember { mutableStateOf<Int?>(null) }
+    val xFlip = selectedBts != null && (selectedBts and 0x40) != 0
+    fun effectiveBts(bts: Int) = if (xFlip) bts or 0x40 else bts
+    val display = hoveredBts?.let(::effectiveBts) ?: selectedBts
 
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("Slope Shape", fontSize = font.body, modifier = Modifier.weight(1f))
+            Row(
+                Modifier.toggleable(xFlip, enabled = selectedBts != null, role = Role.Checkbox) {
+                    if (selectedBts != null) onSelect(selectedBts xor 0x40)
+                }.padding(2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Checkbox(checked = xFlip, onCheckedChange = null, enabled = selectedBts != null,
+                    modifier = Modifier.size(18.dp))
+                Text("X-Flip", fontSize = font.detail)
+            }
+        }
+        // Keep the grid still when hovering a long flipped name.
+        Text(
+            display?.let { "${hex8(it)} ${slopeName(it) ?: "Custom"}" } ?: "Mixed BTS values — choose one",
+            fontSize = font.detail, lineHeight = font.detail * 1.25f, minLines = 2,
+            color = if (hoveredBts != null) colors.primary else colors.onSurfaceVariant,
+        )
         for (group in SLOPE_GRID_GROUPS) {
-            Text(group.label, fontSize = 8.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = 2.dp))
+            Text(group.label, fontSize = font.detail, lineHeight = font.detail * 1.2f, color = colors.onSurfaceVariant)
             Row(
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 for (bts in group.entries) {
                     if (bts == -1) {
-                        Box(Modifier.width(4.dp).height(cellSize).background(separatorColor))
+                        Box(Modifier.width(4.dp).height(cellSize))
                         continue
                     }
-                    val effectiveBts = if (xFlip) bts or 0x40 else bts
-                    val isSelected = effectiveBts == selectedBts
+                    val value = effectiveBts(bts)
+                    val isSelected = value == selectedBts
                     val isHovered = bts == hoveredBts
                     Box(
                         modifier = Modifier
                             .size(cellSize)
                             .background(
                                 when {
-                                    isSelected -> selectedBorder.copy(alpha = 0.2f)
-                                    isHovered -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
-                                    else -> Color.Transparent
+                                    isSelected -> colors.primary.copy(alpha = 0.2f)
+                                    isHovered -> colors.onSurface.copy(alpha = 0.10f)
+                                    else -> colors.surface
                                 },
                                 MaterialTheme.shapes.extraSmall
                             )
                             .border(
                                 width = if (isSelected) 2.dp else 1.dp,
-                                color = if (isSelected) selectedBorder
-                                        else if (isHovered) MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
-                                        else MaterialTheme.colorScheme.outline.copy(alpha = 0.3f),
+                                color = if (isSelected || isHovered) colors.primary else colors.outline,
                                 shape = MaterialTheme.shapes.extraSmall
                             )
-                            .clickable { onSelect(effectiveBts) }
-                            .onPointerEvent(PointerEventType.Enter) {
-                                hoveredBts = bts
-                                onHoverBts(effectiveBts)
+                            .semantics {
+                                selected = isSelected
+                                contentDescription = "${hex8(value)} ${slopeName(value) ?: "Custom"}"
                             }
+                            .clickable { onSelect(value) }
+                            .onPointerEvent(PointerEventType.Enter) { hoveredBts = bts }
                             .onPointerEvent(PointerEventType.Exit) {
-                                if (hoveredBts == bts) {
-                                    hoveredBts = -1
-                                    onHoverBts(null)
-                                }
+                                if (hoveredBts == bts) hoveredBts = null
                             }
                     ) {
-                        Canvas(modifier = Modifier.fillMaxSize().padding(2.dp)) {
-                            drawSlopeCell(effectiveBts, slopeColor)
-                        }
+                        SlopePreview(value, Modifier.align(Alignment.BottomCenter).padding(bottom = 3.dp).size(cellSize * 0.56f))
                         Text(
-                            "0x${effectiveBts.toString(16).uppercase().padStart(2, '0')}",
-                            fontSize = 7.sp,
-                            color = Color.Black,
+                            hex8(value),
+                            fontSize = (cellSize.value * 0.27f).sp,
+                            lineHeight = (cellSize.value * 0.32f).sp,
+                            color = colors.onSurface,
                             modifier = Modifier
                                 .align(Alignment.TopCenter)
                                 .padding(top = 1.dp)
@@ -132,22 +161,6 @@ internal fun SlopeGridPicker(
                     }
                 }
             }
-        }
-
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            modifier = Modifier.padding(start = 2.dp, top = 4.dp)
-        ) {
-            Checkbox(
-                checked = xFlip,
-                onCheckedChange = { flip ->
-                    val newBts = if (flip) selectedBts or 0x40 else selectedBts and 0x40.inv()
-                    onSelect(newBts)
-                },
-                modifier = Modifier.size(18.dp)
-            )
-            Text("X-Flip", fontSize = 9.sp)
         }
     }
 }
@@ -158,9 +171,10 @@ private fun DrawScope.drawSlopeCell(bts: Int, color: Color) {
     val isCeiling = (bts and 0x80) != 0
     val xFlip = (bts and 0x40) != 0
 
-    if (shape >= SLOPE_HEIGHTS.size) return
     val heights = SLOPE_HEIGHTS[shape]
-    if (heights.all { it == 0 }) {
+    fun heightAt(x: Int) = heights[if (xFlip) x else 15 - x]
+    val first = heights.indices.firstOrNull { heightAt(it) > 0 }
+    if (first == null) {
         drawRect(color.copy(alpha = 0.5f))
         drawRect(color, style = Stroke(width = 1.5f))
         return
@@ -169,25 +183,18 @@ private fun DrawScope.drawSlopeCell(bts: Int, color: Color) {
     val path = Path()
     val scale = s / 16f
 
-    if (!isCeiling) {
-        path.moveTo(0f, s)
-        for (screenX in 0 until 16) {
-            val col = if (xFlip) screenX else (15 - screenX)
-            val h = heights[col].coerceIn(0, 16)
-            path.lineTo(screenX * scale, s - h * scale)
-        }
-        path.lineTo(s, s)
-        path.close()
-    } else {
-        path.moveTo(0f, 0f)
-        for (screenX in 0 until 16) {
-            val col = if (xFlip) screenX else (15 - screenX)
-            val h = heights[col].coerceIn(0, 16)
-            path.lineTo(screenX * scale, h * scale)
-        }
-        path.lineTo(s, 0f)
-        path.close()
+    // Outline only occupied columns so a quarter block has no line across its empty half.
+    val last = heights.indices.last { heightAt(it) > 0 }
+    val base = if (isCeiling) 0f else s
+    path.moveTo(first * scale, base)
+    for (screenX in first..last) {
+        val h = heightAt(screenX) * scale
+        val edge = if (isCeiling) h else s - h
+        path.lineTo(screenX * scale, edge)
+        path.lineTo((screenX + 1) * scale, edge)
     }
+    path.lineTo((last + 1) * scale, base)
+    path.close()
 
     drawPath(path, color.copy(alpha = 0.5f))
     drawPath(path, color, style = Stroke(width = 1.5f))

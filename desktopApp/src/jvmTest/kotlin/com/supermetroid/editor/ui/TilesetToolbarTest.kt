@@ -16,12 +16,15 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.unit.Constraints
 import com.supermetroid.editor.rom.TestRomHelper
 import kotlinx.coroutines.runBlocking
 import java.awt.Canvas
 import java.awt.event.KeyEvent as AwtKeyEvent
+import java.io.File
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.test.Test
@@ -31,6 +34,173 @@ import kotlin.test.assertTrue
 
 @OptIn(ExperimentalComposeUiApi::class)
 class TilesetToolbarTest {
+    @Test
+    fun `slope picker previews and flips collision for new placements without editing existing tiles`() = runBlocking<Unit> {
+        val editor = EditorState().apply {
+            testMode = true
+            initTestLevel(2, 1)
+            setRoomTileGraphicsForTest(null, tilesetId = 0)
+            selectEditorMetatile(0x10E)
+            selectMetatile(0x10E)
+            beginStroke()
+            assertTrue(paintAt(0, 0))
+            endStroke()
+        }
+        val tileset = TilesetEditorState()
+        val theme = EditorThemeState().apply { fontSize.value = FontSize.LARGER }
+        withHeadlessComposeScene(Constraints(maxWidth = 1200, maxHeight = 860), content = {
+            CompositionLocalProvider(LocalEditorTheme provides theme) {
+                MaterialTheme(colorScheme = EditorTheme.DARK.colorScheme, typography = FontSize.LARGER.materialTypography()) {
+                    TilesetCanvas(null, editor, tileset, Modifier.fillMaxSize())
+                }
+            }
+        }, afterTest = { surface ->
+            val file = File("build/test-output/tileset-slope.png").apply { parentFile.mkdirs() }
+            surface.makeImageSnapshot().use { image -> image.encodeToData()!!.use { file.writeBytes(it.bytes) } }
+        }) { scene, render ->
+            val history = editor.undoStack.size
+            scene.click("Steep floor (1 tile)")
+            render()
+            assertTrue(nodes(scene).any { it.hasText("Slope Shape") })
+            assertTrue(nodes(scene).any { it.hasText("Gentle Ceiling") })
+            assertFalse(nodes(scene).any { it.hasText("0x99 Gentle ceiling (tile 2/3)") })
+            val center = scene.button("0x99").boundsInWindow.center
+            scene.sendPointerEvent(PointerEventType.Move, center)
+            render()
+            assertTrue(nodes(scene).any { it.hasText("0x99 Gentle ceiling (tile 2/3)") })
+            assertEquals(center, scene.button("0x99").boundsInWindow.center)
+            assertFalse(editor.hasProjectOverride(0, 0x10E))
+            scene.sendPointerEvent(PointerEventType.Press, center, button = PointerButton.Primary)
+            scene.sendPointerEvent(PointerEventType.Release, center, button = PointerButton.Primary)
+            render()
+            assertEquals(TileDefault(1, 0x99), editor.getEffectiveTileDefault(0, 0x10E))
+            scene.sendPointerEvent(PointerEventType.Move, scene.button("X-Flip").boundsInWindow.center)
+            scene.click("X-Flip")
+            render()
+            assertTrue(scene.button("0xD9").config[SemanticsProperties.Selected])
+            assertTrue(nodes(scene).any { it.hasText("Gentle ceiling (tile 2/3) [X-Flipped]") })
+            assertEquals("\$D9", scene.btsField().config[SemanticsProperties.EditableText].text)
+            assertEquals(TileDefault(1, 0xD9), editor.getEffectiveTileDefault(0, 0x10E))
+            assertEquals(history, editor.undoStack.size)
+            editor.selectMetatile(0x10E)
+            editor.beginStroke()
+            assertTrue(editor.paintAt(1, 0))
+            editor.endStroke()
+            assertEquals(0x12, editor.readBts(0, 0))
+            assertEquals(0xD9, editor.readBts(1, 0))
+        }
+    }
+
+    @Test
+    fun `toolbar shares room block types presets and validated BTS input and scopes drafts to a tile`() = runBlocking<Unit> {
+        val editor = EditorState().apply {
+            testMode = true
+            initTestLevel(1, 1)
+            selectEditorMetatile(0x10E)
+        }
+        val tileset = TilesetEditorState()
+        withHeadlessComposeScene(Constraints(maxWidth = 500, maxHeight = 420), content = {
+            MaterialTheme { TilesetCanvas(null, editor, tileset, Modifier.fillMaxSize()) }
+        }) { scene, render ->
+            scene.click("Steep floor (1 tile)")
+            render()
+            val scroller = nodes(scene).single {
+                it.config.contains(SemanticsProperties.VerticalScrollAxisRange) && descendants(it).any { child -> child.hasText("Slope Shape") }
+            }
+            assertTrue(scroller.config[SemanticsActions.ScrollBy].action!!.invoke(0f, 800f))
+            awaitComposeValue(render, "The last shape must be reachable in a short window") {
+                scene.button("0x11").boundsInWindow.takeIf { it.height > 30 && it.bottom <= 420 }
+            }
+            assertTrue(scroller.config[SemanticsActions.ScrollBy].action!!.invoke(0f, -800f))
+            render()
+            scene.click("DEC")
+            render()
+            assertEquals("18", scene.btsField().config[SemanticsProperties.EditableText].text)
+            assertFalse(editor.hasProjectOverride(0, 0x10E))
+            selectComposeText(TextRange(0, 2), render) { scene.btsField() }
+            scene.setBts("256")
+            render()
+            assertFalse(editor.hasProjectOverride(0, 0x10E))
+            assertTrue(nodes(scene).any { it.hasText("Enter a number from 0 to 255.") })
+            editor.selectEditorMetatile(0x117)
+            render()
+            assertFalse(nodes(scene).any { it.hasText("Slope Shape") })
+            scene.click("Steep floor (1 tile)")
+            render()
+            assertEquals("\$12", scene.btsField().config[SemanticsProperties.EditableText].text)
+            scene.setBts("D4")
+            render()
+            assertTrue(scene.button("0xD4").config[SemanticsProperties.Selected])
+            assertEquals(TileDefault(1, 0xD4), editor.getEffectiveTileDefault(0, 0x117))
+            editor.selectEditorMetatile(0x10E)
+            render()
+            scene.click("0x1 Slope")
+            render()
+            scene.click("0x7 Air (Bomb)")
+            render()
+            assertEquals(TileDefault(7, 0), editor.getEffectiveTileDefault(0, 0x10E))
+            scene.click("Bomb Air (reform, 1x1)")
+            render()
+            scene.click("0x07 Bomb Air (permanent, 2x2)")
+            render()
+            assertEquals(TileDefault(7, 7), editor.getEffectiveTileDefault(0, 0x10E))
+            scene.click("Reset")
+            render()
+            assertFalse(editor.hasProjectOverride(0, 0x10E))
+            assertTrue(nodes(scene).any { it.hasText("Steep floor (1 tile)") })
+            scene.click("0x1 Slope")
+            render()
+            scene.click("0x9 Door")
+            render()
+            assertEquals(TileDefault(9, 0), editor.getEffectiveTileDefault(0, 0x10E))
+            assertFalse(nodes(scene).any { it.hasText("BTS 0x00") })
+        }
+    }
+
+    @Test
+    fun `large toolbar handles custom bytes without presets and keeps long preset labels on one line`() = runBlocking<Unit> {
+        val editor = EditorState().apply {
+            testMode = true
+            initTestLevel(1, 1)
+            selectEditorMetatile(0x44)
+        }
+        val tileset = TilesetEditorState()
+        val theme = EditorThemeState().apply { fontSize.value = FontSize.LARGER }
+        withHeadlessComposeScene(Constraints(maxWidth = 500, maxHeight = 420), content = {
+            CompositionLocalProvider(LocalEditorTheme provides theme) {
+                MaterialTheme(colorScheme = EditorTheme.LIGHT.colorScheme, typography = FontSize.LARGER.materialTypography()) {
+                    TilesetCanvas(null, editor, tileset, Modifier.fillMaxSize())
+                }
+            }
+        }) { scene, render ->
+            scene.click("BTS 0x00")
+            render()
+            scene.click("BIN")
+            render()
+            scene.setBts("11111111")
+            render()
+            assertEquals(TileDefault(8, 255), editor.getEffectiveTileDefault(0, 0x44))
+            assertTrue(nodes(scene).any { it.hasText("BTS 0xFF") })
+            editor.selectEditorMetatile(0x45)
+            render()
+            scene.click("0x8 Solid")
+            render()
+            scene.click("0xA Spike")
+            render()
+            scene.click("Spike (normal, \$003C dmg)")
+            render()
+            val label = "0x0E Invisible Bridge (solid, X-Ray reveals)"
+            val item = nodes(scene).single { it.hasText(label) }
+            val result = mutableListOf<TextLayoutResult>()
+            assertTrue(item.config[SemanticsActions.GetTextLayoutResult].action!!.invoke(result))
+            assertEquals(1, result.single().lineCount)
+            assertFalse(result.single().hasVisualOverflow)
+            scene.click(label)
+            render()
+            assertEquals(TileDefault(0xA, 0x0E), editor.getEffectiveTileDefault(0, 0x45))
+        }
+    }
+
     @Test
     fun `tileset viewport pans with middle drag and both wheel axes while clicks keep the scrolled tile coordinates`() = runBlocking<Unit> {
         val parser = TestRomHelper.requireRomParser()
@@ -203,4 +373,23 @@ class TilesetToolbarTest {
 
     private fun nodes(scene: ComposeScene) =
         scene.roots.flatMap { descendants(it.semanticsOwner.unmergedRootSemanticsNode) }
+
+    private fun SemanticsNode.hasText(label: String) =
+        config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == label }
+
+    private fun ComposeScene.button(label: String) = nodes(this).first { node ->
+        node.config.contains(SemanticsActions.OnClick) && descendants(node).any { it.hasText(label) }
+    }
+
+    private fun ComposeScene.click(label: String) {
+        assertTrue(button(label).config[SemanticsActions.OnClick].action!!.invoke())
+    }
+
+    private fun ComposeScene.btsField() = nodes(this).single {
+        "BTS" in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
+    }
+
+    private fun ComposeScene.setBts(value: String) {
+        assertTrue(btsField().config[SemanticsActions.SetText].action!!.invoke(AnnotatedString(value)))
+    }
 }

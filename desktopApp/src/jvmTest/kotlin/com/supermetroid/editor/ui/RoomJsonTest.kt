@@ -53,7 +53,14 @@ class RoomJsonTest {
         editor.loadRoom(id, parser, requireNotNull(parser.readRoomHeader(id)))
         editor.applyBulkEdits("Both", listOf(TileEdit(0, 0, editor.readBlockWord(0, 0), 0x8112),
             TileEdit(0, 0, 0, 0x42, layer = TILE_EDIT_LAYER_2)))
+        val gate = RomParser.PlmEntry(0xC82A, 5, 4, 0x8000)
+        val plate = ShotSwitch.create(8, 3, gate, trigger = ShotSwitch.Trigger.PRESSURE,
+            options = SwitchOptions(0x486, toggle = true, halfHeight = true))
+        editor.addPlm(gate.id, gate.x, gate.y, gate.param)
+        editor.addPlm(plate.id, plate.x, plate.y, plate.param, switchOptions = plate.switchOptions)
+        assertTrue(plate in editor.workingPlms, editor.statusMessage)
         val data = RoomJson.decode(editor.exportRoomToJson(id, parser))
+        assertEquals(plate.switchOptions, data.plms.single { it.id == plate.id.toString(16).uppercase() }.switchOptions)
         val (x, y) = requireNotNull(editor.suggestRoomPosition(parser, 0, 1, 1))
         val request = NewRoomCreationRequest("Imported", false, area = 0, mapX = x, mapY = y, width = 1,
             height = 1, tileset = 6, imported = data)
@@ -70,6 +77,7 @@ class RoomJsonTest {
         val built = RomParser(rom)
         val result = ProjectRoomExporter(reloaded, built, rom).exportRooms()
         val header = requireNotNull(built.readRoomHeader(result.newRoomIds.getValue(copy.id)))
+        assertTrue(plate in built.parsePlmSet(header.plmSetPtr))
         val layout = built.decompressLZ2(header.levelDataPtr)
         assertEquals(0x8112, levelWordAt(layout, 0, 0, 1, 16, 16))
         assertEquals(0x42, levelWordAt(layout, 0, 0, 2, 16, 16))

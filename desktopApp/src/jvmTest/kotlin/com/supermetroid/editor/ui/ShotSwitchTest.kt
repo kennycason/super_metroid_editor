@@ -7,6 +7,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntRect
+import com.supermetroid.editor.data.SwitchOptions
 import com.supermetroid.editor.data.ItemStateScope
 import com.supermetroid.editor.data.SmEditProject
 import com.supermetroid.editor.headless.SmeditBuildRequest
@@ -21,6 +22,78 @@ import kotlin.test.*
 
 class ShotSwitchTest {
     @TempDir lateinit var directory: File
+
+    @Test
+    fun `old switch headers decode without options and malformed draw words stay raw`() {
+        val rom = ByteArray(0x300000)
+        val parser = RomParser(rom)
+        val population = parser.snesToPc(0x8F8000)
+        val header = parser.snesToPc(0x84F000)
+        fun word(offset: Int, value: Int) {
+            rom[offset] = value.toByte()
+            rom[offset + 1] = (value ushr 8).toByte()
+        }
+        word(population, 0xF000)
+        word(population + 4, 0x0201)
+        word(header + 2, 0xF00D)
+        word(header + 6, 0x64DB)
+        byteArrayOf(0x53, 0x4D, 0x53, 0x57, 1).copyInto(rom, header + 8)
+        word(header + 25, 0xC4DB)
+        assertEquals(PlmEntry(0x64DB, 0, 0, 0x0201), parser.parsePlmSet(0x8000).single())
+        word(header + 25, 0xC4DA)
+        assertEquals(0xF000, parser.parsePlmSet(0x8000).single().id)
+    }
+
+    @Test
+    fun `automatic feedback preserves flips and only plates sink and only gates and doors toggle`() {
+        assertEquals(0xCD6, ShotSwitch.pressedArt(0x6CDB))
+        assertEquals(0x4AB, ShotSwitch.pressedArt(0x34AB))
+        val cap = PlmEntry(0xC896, 3, 4, 0x8000)
+        val item = PlmEntry(0xEEDB, 8, 4, 10)
+        for (trigger in ShotSwitch.Trigger.entries) {
+            assertFailsWith<IllegalArgumentException> {
+                ShotSwitch.create(1, 1, item, trigger = trigger, options = SwitchOptions(toggle = true))
+            }
+            if (trigger != ShotSwitch.Trigger.PRESSURE) assertFailsWith<IllegalArgumentException> {
+                ShotSwitch.create(1, 1, cap, trigger = trigger, options = SwitchOptions(halfHeight = true))
+            }
+        }
+        assertFailsWith<IllegalArgumentException> { SwitchOptions(0x1000) }
+        assertFailsWith<IllegalArgumentException> { ShotSwitch.validateOptions(cap.copy(switchOptions = SwitchOptions(0))) }
+        val links = ShotSwitch.Trigger.entries.mapIndexed { n, kind ->
+            ShotSwitch.create(1, n, cap, trigger = kind, options = SwitchOptions(0, toggle = true))
+        }
+        val guide = assertNotNull(linkedSwitchGuide(links + cap, emptyList(), 6, 4))
+        assertEquals(links, listOf(guide.button) + guide.otherButtons)
+        assertEquals(IntRect(3, 4, 7, 5), guide.targetBounds)
+        assertNull(linkedSwitchGuide(links + cap, emptyList(), 7, 4))
+    }
+
+    @Test
+    fun `activation and art are independent of the target and dormant items must have exclusive tiles`() {
+        val item = PlmEntry(0xEEDB, 4, 3, 0x1FF)
+        val gate = PlmEntry(0xC82A, 6, 9, 0x8000)
+        val door = PlmEntry(0xC88A, 8, 5, 0x8000)
+        for (trigger in ShotSwitch.Trigger.entries) {
+            for (target in listOf(item, gate, door)) {
+                val button = ShotSwitch.create(1, 1, target, 0xFFF, trigger)
+                assertEquals(trigger, ShotSwitch.trigger(button.id))
+                assertEquals(0xFFF, ShotSwitch.art(button.id))
+                assertTrue(ShotSwitch.pointsTo(button, target))
+                assertEquals(target == item, ShotSwitch.revealsItem(button.id))
+                ShotSwitch.validate(listOf(button, target), 16, 16, "Test")
+            }
+        }
+        val buttons = ShotSwitch.Trigger.entries.mapIndexed { i, kind -> ShotSwitch.create(1, i, item, trigger = kind) }
+        ShotSwitch.validate(buttons + item, 16, 16, "Test")
+        for (invalid in listOf(item.copy(id = 0xEF2F), item.copy(id = 0xEF83), item.copy(param = 512),
+            gate.copy(x = item.x, y = item.y))) {
+            assertFailsWith<IllegalArgumentException> { ShotSwitch.validate(buttons + invalid, 16, 16, "Test") }
+        }
+        assertFailsWith<IllegalArgumentException> {
+            ShotSwitch.validate(buttons + item + door.copy(x = item.x, y = 1), 16, 16, "Test")
+        }
+    }
 
     @OptIn(ExperimentalComposeUiApi::class)
     @Test
@@ -42,6 +115,26 @@ class ShotSwitchTest {
                 }
             } }
         }) { _, _ -> }
+    }
+
+    @Test
+    fun `new rewards skip vanilla flags in other rooms above the first free range`() {
+        val parser = TestRomHelper.requireRomParser()
+        val project = SmEditProject("fixture.sfc")
+        val editor = EditorState().apply {
+            testMode = true
+            initForProject(File(directory, "flags.smedit"), project)
+            loadRoom(0x91F8, parser, assertNotNull(parser.readRoomHeader(0x91F8)))
+        }
+        for (flag in 0x51..0x7F) {
+            project.getOrCreateRoom(0x92FD).plmChanges += PlmEntry(0xEEDB, flag, 1, flag).change("add")
+        }
+        editor.addPlm(0xEEDB, 68, 75, 0)
+        val reward = editor.getPlmsAt(68, 75).single()
+        assertTrue(reward.param > 0x80, "Flag $80 belongs to an original missile tank")
+        assertTrue(parser.roomCatalog.rooms.none { room ->
+            parser.getAllPlmEntriesForRoom(room.getRoomIdAsInt()).any { RomParser.isItemPlm(it.id) && it.param == reward.param }
+        })
     }
 
     @Test
@@ -92,12 +185,23 @@ class ShotSwitchTest {
             loadRoom(0x91F8, parser, header)
         }
         val gate = PlmEntry(0xC82A, 62, 72, 0x8000)
-        val button = ShotSwitch.create(74, 75, gate, 0x47B)
+        val button = ShotSwitch.create(74, 75, gate, 0x47B, options = SwitchOptions(0xFFD, toggle = true))
+        val item = PlmEntry(0xEEDB, 68, 75, 0x102)
+        val plate = ShotSwitch.create(72, 73, item, trigger = ShotSwitch.Trigger.PRESSURE,
+            options = SwitchOptions(halfHeight = true))
+        editor.addPlm(item.id, item.x, item.y, item.param, ItemStateScope.ALL_STATES)
+        editor.addPlm(plate.id, plate.x, plate.y, plate.param, ItemStateScope.THIS_STATE, switchOptions = plate.switchOptions)
+        assertTrue(plate in editor.workingPlms, editor.statusMessage)
+        val before = editor.workingPlms.toList()
+        assertFails {
+            editor.updateRoomObjectFields(0x91F8, editor.currentPlmStateId(), before, before.indexOf(item), item.copy(x = 67))
+        }
+        assertEquals(before, editor.workingPlms)
         editor.addPlm(gate.id, gate.x, gate.y, gate.param, ItemStateScope.THIS_STATE)
         assertTrue(gate in editor.workingPlms, editor.statusMessage)
-        editor.addPlm(button.id, button.x, button.y, button.param, ItemStateScope.ALL_STATES)
+        editor.addPlm(button.id, button.x, button.y, button.param, ItemStateScope.ALL_STATES, switchOptions = button.switchOptions)
         assertFalse(button in editor.workingPlms)
-        editor.addPlm(button.id, button.x, button.y, button.param, ItemStateScope.THIS_STATE)
+        editor.addPlm(button.id, button.x, button.y, button.param, ItemStateScope.THIS_STATE, switchOptions = button.switchOptions)
         assertTrue(button in editor.workingPlms, editor.statusMessage)
         assertTrue(editor.saveProject(parser))
         val saved = ProjectFileService.loadProject(file)
@@ -107,9 +211,17 @@ class ShotSwitchTest {
             loadRoom(0x91F8, parser, header)
         }
         assertTrue(button in reopened.workingPlms)
+        assertTrue(plate in reopened.workingPlms && item in reopened.workingPlms)
         val output = RomParser(SmeditBuildService().build(parser.copyRomData(), SmeditBuildRequest(), saved).romBytes)
         val states = output.parseRoomStatesWithData(0x91F8)
         assertEquals(1, states.count { button in output.parsePlmSet(it.plmSetPtr) })
+        for (branch in states) {
+            val logical = output.parsePlmSet(branch.plmSetPtr)
+            assertTrue(item in logical)
+            assertEquals(button in logical, plate in logical)
+            val raw = output.parsePlmSet(branch.plmSetPtr, decodeGreyDoors = false).single { it.x == item.x && it.y == item.y }
+            if (plate in logical) assertTrue(ShotSwitch.isCompiled(output, raw.id)) else assertEquals(item, raw)
+        }
         val state = saved.getOrCreateRoom(0x91F8).states.single { button.change("add") in it.plmChanges }
         state.plmChanges += gate.change("remove")
         val problem = assertFails { ProjectRoomExporter(saved, parser, parser.copyRomData()).exportRooms() }

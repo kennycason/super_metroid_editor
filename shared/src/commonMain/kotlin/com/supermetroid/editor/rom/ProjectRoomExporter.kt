@@ -117,8 +117,8 @@ class ProjectRoomExporter(
     private val outputParser by lazy { if (romParser.romData === romData) romParser else RomParser(romData) }
     private val greyDoors by lazy { SmEditGreyDoors.Compiler(outputParser, roomDataAllocator, greyDoorAsmSymbols) }
     private val shotSwitches by lazy { ShotSwitch.Compiler(outputParser, roomDataAllocator) }
-    private fun compilePlm(entry: RomParser.PlmEntry) =
-        if (ShotSwitch.isSwitch(entry.id)) shotSwitches.materialize(entry) else greyDoors.materialize(entry)
+    private fun compilePlms(entries: List<RomParser.PlmEntry>) =
+        shotSwitches.materialize(entries).map(greyDoors::materialize)
     private val levelDataAllocator = allocationSession
     private val enemyAllocator = allocationSession
     private val enemyGfxAllocator = allocationSession
@@ -613,7 +613,15 @@ class ProjectRoomExporter(
                     val block = button.y * header.width * 16 + button.x
                     val type = (level[3 + 2 * block].toInt() and 0xF0) ushr 4
                     val bts = level[2 + readU16(level, 0) + block].toInt() and 255
-                    ShotSwitch.tileProblem(state.tileset, type, bts)?.let { error("$context · Shot switch · $it") }
+                    ShotSwitch.tileProblem(state.tileset, type, bts)?.let { error("$context · Switch · $it") }
+                    if (ShotSwitch.revealsItem(button.id)) {
+                        val x = ShotSwitch.targetX(button)
+                        val y = ShotSwitch.targetY(button)
+                        val item = y * header.width * 16 + x
+                        val itemType = (level[3 + 2 * item].toInt() and 0xF0) ushr 4
+                        val itemBts = level[2 + readU16(level, 0) + item].toInt() and 255
+                        ShotSwitch.pickupTileProblem(x, y, itemType, itemBts)?.let { error("$context · $it") }
+                    }
                 }
             }
         }
@@ -678,7 +686,7 @@ class ProjectRoomExporter(
                 require(existing.second == entries) { "Shared object source ${resource.identity} has inconsistent values." }
                 existing.first
             } else {
-                val bytes = RomParser.serializePlmSet(entries.map(::compilePlm)).map(Int::toByte).toByteArray()
+                val bytes = RomParser.serializePlmSet(compilePlms(entries)).map(Int::toByte).toByteArray()
                 val allocation = roomDataAllocator.allocate(bytes, listOf(0x8F), "Room $roomKey source PLMs ${resource.identity}",
                     sourceMacro = resource.identity)
                     ?: failExport("Room $roomKey object source does not fit in bank \$8F")
@@ -1143,7 +1151,7 @@ class ProjectRoomExporter(
                     )
                 }
             }
-            val serialized = RomParser.serializePlmSet(plmSet.plms.map(::compilePlm))
+            val serialized = RomParser.serializePlmSet(compilePlms(plmSet.plms))
             val plmPc = romParser.snesToPc(RomConstants.BANK_ROOM_DATA or plmSet.plmSetPtr)
             val writePc: Int
 

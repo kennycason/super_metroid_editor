@@ -79,7 +79,7 @@ internal fun EditorState.exportSelectedRoom(parser: RomParser, base: RomParser =
         omittedSaveStations = workingPlms.count { it.id == 0xB76F },
         enemies = state.enemies.map { EnemyExport(it.id.toString(16).uppercase(), it.x, it.y, it.initParam,
             it.properties, it.extra1, it.extra2, it.extra3) },
-        plms = state.plms.map { PlmExport(it.id.toString(16).uppercase(), it.x, it.y, it.param, it.greyDoorUnlock) },
+        plms = state.plms.map { PlmExport(it.id.toString(16).uppercase(), it.x, it.y, it.param, it.greyDoorUnlock, it.switchOptions) },
         doors = doorEntries.map { DoorExport(it.destRoomPtr.toString(16).uppercase(), it.bitflag, it.direction,
             it.doorCapCode, it.screenX, it.screenY, it.distFromDoor, it.entryCode, project.newRoomForPreviewId(it.destRoomPtr)?.id) },
         fx = state.fxEntries.last().let { FxExport(it.fxType, it.liquidSurfaceStart, it.liquidSurfaceNew, it.liquidSpeed,
@@ -137,7 +137,7 @@ internal fun EditorState.importSeed(data: RoomExportData, parser: RomParser, lay
     validateEnemyGraphicsTransfers(base, graphics)
     val plms = data.plms.mapIndexedTo(mutableListOf()) { index, entry ->
         val id = entry.id.toInt(16)
-        require(id in 0x8000..0xFFFE && id != 0xB76F && entry.greyDoorUnlock?.asmPredicate == null) {
+        require((id in 0x8000..0xFFFE || ShotSwitch.isSwitch(id)) && id != 0xB76F && entry.greyDoorUnlock?.asmPredicate == null) {
             "Save stations and executable conditions require project authoring."
         }
         require(entry.x in 0 until data.width * 16 && entry.y in 0 until data.height * 16) {
@@ -146,8 +146,10 @@ internal fun EditorState.importSeed(data: RoomExportData, parser: RomParser, lay
         if (id == 0xB703) validateScrollCommands(requireNotNull(data.scrollCommands[index]) {
             "Scroll trigger $index needs its commands."
         }, data.width * data.height)
-        ProjectPlmEntry(id, entry.x, entry.y, entry.param, entry.greyDoorUnlock)
+        ProjectPlmEntry(id, entry.x, entry.y, entry.param, entry.greyDoorUnlock, entry.switchOptions)
     }
+    ShotSwitch.validate(plms.map { RomParser.PlmEntry(it.id, it.x, it.y, it.param, it.greyDoorUnlock, it.switchOptions) },
+        data.width * 16, data.height * 16, "Imported room")
     val knownArrivals by lazy {
         base.roomCatalog.rooms.flatMap { info -> base.readRoomHeader(info.getRoomIdAsInt())?.let { base.parseDoorList(it.doorOut) }.orEmpty() }
             .mapTo(hashSetOf()) { it.entryCode }

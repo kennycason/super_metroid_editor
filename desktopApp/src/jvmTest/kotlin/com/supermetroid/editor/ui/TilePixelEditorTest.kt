@@ -14,6 +14,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.pointer.PointerButton
+import androidx.compose.ui.input.pointer.PointerButtons
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
@@ -24,6 +25,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import com.supermetroid.editor.data.RoomInfo
 import com.supermetroid.editor.data.SmEditProject
+import com.supermetroid.editor.data.SwitchOptions
 import com.supermetroid.editor.rom.MapRenderer
 import com.supermetroid.editor.rom.RomParser
 import com.supermetroid.editor.rom.RomConstants
@@ -52,6 +54,144 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalComposeUiApi::class)
 class TilePixelEditorTest {
     @TempDir lateinit var temporary: File
+
+    @Test
+    fun `pixel copy survives closing a tile and pastes across four CRE pieces as one draft edit`() = runBlocking<Unit> {
+        val parser = TestRomHelper.requireRomParser()
+        val editor = EditorState().apply {
+            testMode = true
+            assertTrue(loadEditorTileset(0, parser))
+            selectEditorMetatile(0xDB)
+        }
+        val graphics = assertNotNull(editor.editorTileGraphics)
+        val tilesets = TilesetEditorState().apply { refreshGrid(graphics) }
+        assertTrue(tilesets.copyTile(editor))
+        val wholeTile = tilesets.copiedTile
+        editor.selectEditorMetatile(0xE0)
+        assertTrue(tilesets.pasteTile(editor), editor.statusMessage)
+        val beforeTable = graphics.getRawCreTileTable()
+        val beforeData = editor.project.customGfx.creGfx
+        fun pixels(id: Int) = IntArray(256) { graphics.readMetatilePixel(id, it % 16, it / 16) }
+        val before = pixels(0xE0)
+        editor.selectEditorMetatile(0xFE)
+        val source = pixels(0xFE)
+        val expected = before.copyOf()
+        for (y in 0..4) for (x in 0..5) expected[(y + 6) * 16 + x + 5] = source[y * 16 + x]
+        assertFalse(expected.contentEquals(before))
+        withHeadlessComposeScene(Constraints.fixed(1200, 760), content = {
+            MaterialTheme(colorScheme = EditorTheme.DARK.colorScheme) {
+                TilesetCanvas(parser, editor, tilesets, Modifier.fillMaxSize())
+            }
+        }, afterTest = { surface ->
+            val output = File(TestRomHelper.outputDir(), "tile-pixel-placement.png")
+            surface.makeImageSnapshot().use { image -> image.encodeToData()!!.use { output.writeBytes(it.bytes) } }
+        }) { scene, render ->
+            click(textNode(scene, "Pixels")); render()
+            pixelKey(scene, AwtKeyEvent.VK_S); render()
+            dragPixels(scene, 5, 4, 0, 0); render()
+            pixelKey(scene, AwtKeyEvent.VK_C, InputEvent.META_DOWN_MASK); render()
+            assertEquals(6, editor.tilePixelClipboard?.size?.width)
+            assertEquals(5, editor.tilePixelClipboard?.size?.height)
+            assertSame(wholeTile, tilesets.copiedTile)
+            click(describedNode(scene, "Close tile pixel editor")); render()
+            editor.selectEditorMetatile(0xE0); render()
+            click(textNode(scene, "Pixels")); render()
+            pixelKey(scene, AwtKeyEvent.VK_V, InputEvent.META_DOWN_MASK); render()
+            dragPixels(scene, 2, 1, 6, 7); render()
+            pixelKey(scene, AwtKeyEvent.VK_RIGHT); render()
+            assertContentEquals(before, pixels(0xE0))
+            pixelKey(scene, AwtKeyEvent.VK_ESCAPE); render()
+            click(describedNode(scene, "Paste pixels")); render()
+            dragPixels(scene, 0, 0, 4, 6); render()
+            pixelKey(scene, AwtKeyEvent.VK_RIGHT); render()
+            pixelKey(scene, AwtKeyEvent.VK_ENTER); render()
+            assertContentEquals(expected, pixels(0xE0))
+            assertEquals(beforeData, editor.project.customGfx.creGfx)
+            pixelKey(scene, AwtKeyEvent.VK_Z, InputEvent.CTRL_DOWN_MASK); render()
+            assertContentEquals(before, pixels(0xE0))
+            pixelKey(scene, AwtKeyEvent.VK_Y, InputEvent.CTRL_DOWN_MASK); render()
+            assertContentEquals(expected, pixels(0xE0))
+            click(describedNode(scene, "Save tile edits")); render()
+            assertNotEquals(beforeData, editor.project.customGfx.creGfx)
+            assertContentEquals(beforeTable, graphics.getRawCreTileTable())
+            assertContentEquals(source, pixels(0xFE))
+            click(describedNode(scene, "Cut pixels")); render()
+            for (y in 6..10) for (x in 5..10) assertEquals(0, pixels(0xE0)[y * 16 + x])
+            click(describedNode(scene, "Undo")); render()
+            assertContentEquals(expected, pixels(0xE0))
+            click(describedNode(scene, "Paste pixels")); render()
+            pixelKey(scene, AwtKeyEvent.VK_LEFT); render()
+        }
+        assertContentEquals(expected, pixels(0xE0), "Closing must discard the preview")
+    }
+
+    @Test
+    fun `room pixel selection follows both flips without sending clipboard commands to the room`() = runBlocking<Unit> {
+        val parser = TestRomHelper.requireRomParser()
+        val room = RoomInfo("0x99BD", "greenPiratesShaft", "Green Pirates Shaft")
+        val editor = EditorState().apply { testMode = true }
+        withHeadlessComposeScene(Constraints.fixed(1150, 800), content = {
+            MaterialTheme(colorScheme = EditorTheme.DARK.colorScheme) { MapCanvas(room, parser, editorState = editor) }
+        }, afterTest = { surface ->
+            val output = File(TestRomHelper.outputDir(), "room-pixel-selection.png")
+            surface.makeImageSnapshot().use { image -> image.encodeToData()!!.use { output.writeBytes(it.bytes) } }
+        }) { scene, render ->
+            val image = awaitComposeValue(render, "Room failed to load") {
+                nodes(scene).firstOrNull { room.name in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() }
+            }
+            editor.setCurrentLayoutEditScope(LayoutEditScope.ALL_SHARING_STATES)
+            val tile = 921
+            val tilesets = TilesetEditorState()
+            assertTrue(editor.loadEditorTileset(editor.currentTilesetId, parser))
+            editor.selectEditorMetatile(696)
+            assertTrue(tilesets.copyTile(editor))
+            editor.selectEditorMetatile(tile)
+            assertTrue(tilesets.pasteTile(editor))
+            editor.setBrushForTest(TileBrush.single(tile).copy(hFlip = true, vFlip = true))
+            editor.beginStroke(); assertTrue(editor.paintAt(1, 1)); assertTrue(editor.endStroke())
+            render()
+            val layout = assertNotNull(editor.workingLevelData).copyOf()
+            val brush = editor.brush
+            val history = editor.undoStack.size
+            fun visiblePixels() = IntArray(256) { assertNotNull(editor.tileGraphics).readMetatilePixel(tile, 15 - it % 16, 15 - it / 16) }
+            val before = visiblePixels()
+            val at = image.positionInRoot + Offset(1.5f, 1.5f) * (image.size.width.toFloat() / editor.workingBlocksWide)
+            scene.sendPointerEvent(PointerEventType.Press, at, button = PointerButton.Secondary)
+            scene.sendPointerEvent(PointerEventType.Release, at, button = PointerButton.Secondary)
+            render()
+            click(textNode(scene, "Edit Tile Pixels")); render()
+            for (label in listOf("Select (S)", "Copy pixels", "Cut pixels", "Paste pixels", "Grid", "Pixel editor shortcuts")) {
+                assertTrue(describedNode(scene, label).boundsInWindow.width >= 14f, "$label clipped")
+            }
+            pixelKey(scene, AwtKeyEvent.VK_A, InputEvent.META_DOWN_MASK); render()
+            pixelKey(scene, AwtKeyEvent.VK_DELETE); render()
+            pixelKey(scene, AwtKeyEvent.VK_Z, InputEvent.META_DOWN_MASK); render()
+            click(describedNode(scene, "Select (S)")); render()
+            dragPixels(scene, 1, 1, 7, 6); render()
+            click(describedNode(scene, "Copy pixels")); render()
+            val clip = assertNotNull(editor.tilePixelClipboard)
+            assertEquals(7, clip.size.width)
+            assertEquals(6, clip.size.height)
+            val notice = textNode(scene, "7×6 copied · Ctrl/⌘+V to paste")
+            val layoutResult = mutableListOf<TextLayoutResult>()
+            assertTrue(notice.config[SemanticsActions.GetTextLayoutResult].action!!.invoke(layoutResult))
+            assertTrue(notice.boundsInWindow.height >= layoutResult.single().size.height - 1, "Copy feedback clipped")
+            for (y in 0..5) for (x in 0..6) assertEquals(before[(y + 1) * 16 + x + 1], clip[x, y])
+            dragPixels(scene, 8, 9, 8, 9); render()
+            pixelKey(scene, AwtKeyEvent.VK_V, InputEvent.CTRL_DOWN_MASK); render()
+            assertContentEquals(before, visiblePixels())
+            click(describedNode(scene, "Cancel placement")); render()
+            pixelKey(scene, AwtKeyEvent.VK_V, InputEvent.CTRL_DOWN_MASK); render()
+            val expected = before.copyOf()
+            for (y in 0..5) for (x in 0..6) expected[(y + 9) * 16 + x + 8] = clip[x, y]
+            assertFalse(before.contentEquals(expected))
+            click(textNode(scene, "Apply")); render()
+            assertContentEquals(expected, visiblePixels())
+            assertEquals(history, editor.undoStack.size)
+            assertSame(brush, editor.brush)
+            assertContentEquals(layout, editor.workingLevelData)
+        }
+    }
 
     @Test
     fun `floating pixel editor keeps tool shortcuts after toolbar palette and title bar interactions`() = runBlocking<Unit> {
@@ -545,7 +685,7 @@ class TilePixelEditorTest {
             }
             val gate = RomParser.PlmEntry(0xC82A, 6, 3, 0x8000)
             val original = ShotSwitch.create(1, 1, gate)
-            val custom = ShotSwitch.create(1, 1, gate, 0xCD6)
+            val custom = ShotSwitch.create(1, 1, gate, 0xCD6, options = SwitchOptions(0x0DA))
             for (plm in listOf(gate, original)) {
                 editor.addPlm(plm.id, plm.x, plm.y, plm.param)
                 assertTrue(plm in editor.workingPlms, editor.statusMessage)
@@ -559,19 +699,42 @@ class TilePixelEditorTest {
             scene.sendPointerEvent(PointerEventType.Press, at, button = PointerButton.Secondary)
             scene.sendPointerEvent(PointerEventType.Release, at, button = PointerButton.Secondary)
             render()
+            assertEquals(null, findTextNode(scene, "Edit pressed pixels"))
             click(textNode(scene, "Edit shot switch")); render()
+            textNode(scene, "Switch tile")
+            assertEquals(null, findTextNode(scene, "Pressed tile"))
+            assertEquals(null, findTextNode(scene, "CRE…"))
+            click(textNode(scene, "Change")); render()
+            fun flipped(label: String) = generateSequence(textNode(scene, label)) { it.parent }
+                .first { it.config.contains(SemanticsProperties.Selected) }.config[SemanticsProperties.Selected]
             click(textNode(scene, "Flip left/right")); render()
             click(textNode(scene, "Flip up/down")); render()
+            assertTrue(flipped("Flip left/right"))
+            assertTrue(flipped("Flip up/down"))
             click(textNode(scene, "CRE…")); render()
             assertEquals(256, nodes(scene).count { node ->
                 node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().any { it.startsWith("CRE tile #") }
             })
             click(describedNode(scene, "CRE tile #214")); render()
             textNode(scene, "Switch tile · #214")
+            click(textNode(scene, "Use tile")); render()
+            click(textNode(scene, "+ Add pressed tile")); render()
+            click(textNode(scene, "CRE…")); render()
+            click(describedNode(scene, "CRE tile #218")); render()
+            assertTrue(flipped("Flip left/right"))
+            assertTrue(flipped("Flip up/down"))
+            click(textNode(scene, "Flip left/right")); render()
+            click(textNode(scene, "Flip up/down")); render()
+            assertFalse(flipped("Flip left/right"))
+            assertFalse(flipped("Flip up/down"))
+            textNode(scene, "Pressed tile · #218")
+            click(textNode(scene, "Use tile")); render()
             assertTrue(original in editor.workingPlms)
             assertEquals(brush, editor.brush)
             click(textNode(scene, "Apply")); render()
-            assertTrue(custom in editor.workingPlms, editor.statusMessage)
+            assertEquals(custom, editor.getPlmsAt(1, 1).single(), editor.statusMessage)
+            textNode(scene, "Edit pressed pixels")
+            assertEquals(0xDA, assertNotNull(RoomTilePixelDraft.open(editor, parser, 1, 1, false, custom, pressed = true)).word)
             val draft = assertNotNull(RoomTilePixelDraft.open(editor, parser, 1, 1, false, custom))
             assertEquals(0xCD6, draft.word)
             assertEquals(15, draft.sourceX(0))
@@ -786,6 +949,21 @@ class TilePixelEditorTest {
             render()
             slider.config[SemanticsActions.SetProgress].action!!.invoke(initial)
         }
+    }
+
+    private fun pixelKey(scene: ComposeScene, code: Int, modifiers: Int = 0) {
+        assertTrue(scene.sendKeyEvent(KeyEvent(AwtKeyEvent(Canvas(), AwtKeyEvent.KEY_PRESSED,
+            0L, modifiers, code, code.toChar()))), "Pixel editor did not handle ${AwtKeyEvent.getKeyText(code)}")
+    }
+
+    private fun dragPixels(scene: ComposeScene, x: Int, y: Int, endX: Int, endY: Int) {
+        val bounds = describedNode(scene, "Metatile pixel canvas").boundsInWindow
+        fun at(col: Int, row: Int) = bounds.topLeft + Offset((col + 0.5f) * bounds.width / 16, (row + 0.5f) * bounds.height / 16)
+        val primary = PointerButtons(isPrimaryPressed = true)
+        scene.sendPointerEvent(PointerEventType.Move, at(x, y))
+        scene.sendPointerEvent(PointerEventType.Press, at(x, y), buttons = primary, button = PointerButton.Primary)
+        scene.sendPointerEvent(PointerEventType.Move, at(endX, endY), buttons = primary)
+        scene.sendPointerEvent(PointerEventType.Release, at(endX, endY), button = PointerButton.Primary)
     }
 
     private fun rightClick(scene: ComposeScene, description: String) {

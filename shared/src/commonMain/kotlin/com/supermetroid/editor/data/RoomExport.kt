@@ -57,6 +57,9 @@ data class PlmExport(
     val x: Int, val y: Int,
     val param: Int = 0,
     val greyDoorUnlock: GreyDoorUnlock? = null,
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val switchOptions: SwitchOptions = SwitchOptions.DEFAULT,
 )
 
 @Serializable

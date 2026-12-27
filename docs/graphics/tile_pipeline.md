@@ -33,8 +33,15 @@ both metatile definitions and graphics share their observations.
 Painting uses the project override first, then the vanilla reference, built-in
 functional defaults, observations from opened rooms of the same tileset, and
 finally air. The Tiles tab labels reference entries **Vanilla default**. Editing
-the type or BTS there saves a project override; **Reset** restores the reference.
+the type or BTS there saves a project override. **Reset** restores the reference.
 Existing room placements are unchanged until edited.
+
+Select a tile in **Tiles** and choose its block type in the top toolbar.
+Changing the type starts the new BTS at zero, just as in the room's **Tile Meta**
+panel. Click the subtype beside **Slope** to see the collision shapes. Hover
+to preview a name, click a shape to select it, and use **X-Flip** to mirror
+the collision. For other types, choose a named preset when available or enter
+the BTS byte in HEX, DEC or BIN. Assign door connections on the placed room tile.
 
 For graphics with multiple vanilla uses, the most common type/BTS combination
 wins; ties prefer non-air, then the lowest type/BTS. Slopes are normalized to the

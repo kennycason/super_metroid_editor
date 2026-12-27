@@ -18,6 +18,7 @@ import com.supermetroid.editor.data.RoomStateResourceLinks
 import com.supermetroid.editor.data.SmPatch
 import com.supermetroid.editor.data.SmEditProject
 import com.supermetroid.editor.data.StateDataChange
+import com.supermetroid.editor.data.SwitchOptions
 import com.supermetroid.editor.data.TileEdit
 import com.supermetroid.editor.rom.EnvironmentalDamagePatch
 import com.supermetroid.editor.rom.LZ5Compressor
@@ -1945,6 +1946,31 @@ class SmeditMutationControllerTest {
         assertFalse(editor.project.rooms.containsKey("91F8"))
         controller.redo()
         assertEquals(0xB6DF, editor.project.rooms.getValue("91F8").states.first().plmChanges.single().plmId)
+    }
+
+    @Test
+    fun `generic object edits retain switch options and reject converting a toggle to a reward`() {
+        val options = SwitchOptions(0x47B, toggle = true, halfHeight = true)
+        val control = SmeditRoomObject(0, 0x30DB, "0x30DB", "Pressure switch", "generic", 2, 3, 0x0604,
+            "0x0604", true, "edit_room_object", switchOptions = options)
+        val gate = SmeditRoomObject(1, 0xC82A, "0xC82A", "Gate", "gate", 4, 6, 0x8000, "0x8000", true, "edit_room_object")
+        val rooms = testRoomObjectsWithTrigger().copy(states = listOf(
+            SmeditRoomObjectState("state-1", 0, "Default", listOf(control, gate))))
+        val controller = DesktopSmeditMutationController(editor(), FakeWorkspace(roomObjectsByRoom = mapOf(0x91F8 to rooms)),
+            parser = { RomParser(objectSourceTestRom()) })
+        fun plan(id: Int) = controller.plan("edit_room_object", buildJsonObject {
+            put("room_id", "91F8")
+            put("state_id", "state-1")
+            put("operation", "update")
+            put("object_index", 0)
+            put("expected_plm_id", control.plmId)
+            put("expected_x", control.x)
+            put("expected_y", control.y)
+            put("expected_parameter", control.parameter)
+            put("plm_id", id)
+        })
+        assertEquals("room_object_plan_blocked", plan(0x40DB).errorCode())
+        assertEquals(options, plan(0x30DA).plan?.objectMutation?.after?.switchOptions)
     }
 
     @Test

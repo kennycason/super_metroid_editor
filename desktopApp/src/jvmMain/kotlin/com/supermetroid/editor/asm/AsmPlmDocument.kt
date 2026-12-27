@@ -18,8 +18,9 @@ internal data class AsmPlmDocument(
     fun replace(index: Int, value: RomParser.PlmEntry): String {
         validateEntry(value)
         val record = records[index]
+        require(value.switchOptions == record.entry.switchOptions) { "Change switch settings in Tile Meta." }
         require(!ShotSwitch.isSwitch(value.id) || ShotSwitch.isSwitch(record.entry.id)) {
-            "Add shot switches through Tile Properties in a managed population."
+            "Add switches through Tile Properties in a managed population."
         }
         val before = record.entry.values()
         val after = value.values()
@@ -54,6 +55,7 @@ internal data class AsmPlmDocument(
         }
 
         fun validateEntry(entry: RomParser.PlmEntry) {
+            ShotSwitch.validateOptions(entry)
             require(entry.id in 1..0xFFFF && entry.x in 0..255 && entry.y in 0..255 && entry.param in 0..0xFFFF) {
                 "PLMs require a nonzero word ID, byte X/Y coordinates, and a word parameter."
             }
@@ -154,7 +156,7 @@ internal data class AsmPlmDocument(
                     }
                     val entry = RomParser.PlmEntry(values[0], values[1], values[2], values[3])
                     validateEntry(entry)
-                    require(!ShotSwitch.isSwitch(entry.id)) { "Shot switch IDs require a managed %SmeditShotSwitch row." }
+                    require(!ShotSwitch.isSwitch(entry.id)) { "Switch IDs require a managed %SmeditShotSwitch row." }
                     records += Record(entry, ranges)
                 }
                 offset = end + 1

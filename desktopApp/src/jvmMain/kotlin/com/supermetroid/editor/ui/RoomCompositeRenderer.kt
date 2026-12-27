@@ -818,7 +818,7 @@ internal fun buildCompositeImage(
                 isDoorCap -> RomParser.doorCapDisplayName(plm.id) ?: continue
                 isSwitch -> {
                     val link = switchLabel?.takeIf { it.x == plm.x && it.y == plm.y } ?: plm
-                    "Switch → " + oneBasedRoomCoordinate(ShotSwitch.targetX(link), ShotSwitch.targetY(link))
+                    "${ShotSwitch.trigger(link.id).label} → " + oneBasedRoomCoordinate(ShotSwitch.targetX(link), ShotSwitch.targetY(link))
                 }
                 else -> RomParser.gateNameForPlm(plm.id, plm.param) ?: continue
             }

@@ -1146,6 +1146,7 @@ internal class DesktopSmeditWorkspaceAccess(
                             )
                         } else null,
                         greyDoorUnlock = entry.greyDoorUnlock,
+                        switchOptions = entry.switchOptions,
                     )
                 },
             )

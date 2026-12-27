@@ -400,46 +400,96 @@ Gate patterns are 1×4 tiles (the gate extends downward from the PLM position).
 
 ### Implementation: `EditorState.seedBuiltInPatterns()` — gate pattern definitions
 
-### Remote shot switches
+### Shot, pressure and collision switches
 
-For a gate with a distant button, right-click the top of the gate and choose
-**+ Add Station / Gate → Gate Body (closed)**. Right-click a clear tile anywhere
-in the same room and choose **+ Add Shot Switch**. Select the target by its
-one-based anchor coordinates and choose **Place switch**. Right-click the
-button again and choose **Edit shot switch** or the pencil beside **✕** on
-the **Shot switch** row under **Items / PLMs**. Select another gate or door
-under **When shot** and choose **Apply**. White outlines mark the switch and
-the full door cap or gate. Changing the target in the dropdown moves the
-outline immediately. **Cancel** restores the saved link and appearance.
-The target also lists its linked switches.
-For a target present in only one room state, choose **This state** before placing.
+1. Place the target first. For a reward, right-click the exact tile where the
+   pickup should appear and choose **+ Add Item → Visible**, then the item name.
+   Use a clear air tile with BTS 0. The 21 standard Visible pickups work here.
+   Chozo orbs, hidden blocks and custom pickups have different setup scripts.
+   For a gate, choose **+ Add Station / Gate → Gate Body (closed)** at its anchor.
+   You can also use an existing compatible door cap.
+2. Right-click a separate tile in the same room and choose **+ Add Switch**.
+   Choose **Shot** for a beam or missile, **Pressure** for a solid plate that
+   activates when Samus stands on top, or **Collision** for a pass-through tile
+   that activates when Samus overlaps it.
+3. Pick **Reveal** or **Open** with the target's one-based coordinates.
+   For a gate or door, **Toggle open / closed** lets the next activation
+   close it. Leave this off for an opening-only control.
+4. Keep the default **Switch tile** or click **Change** to pick another.
+   **+ Add pressed tile** is optional. Both pickers preview the selection
+   in the room. **Use tile** updates the draft and **Cancel** discards the
+   picker selection.
+5. Click **Preview** to see the pressed artwork on the map and read what
+   the switch will do. **End preview** returns to the resting tile. Choose
+   **This state** if the link only belongs in the current room state, then
+   **Place switch**.
 
-- A beam, missile or super missile opens the selected closed gate or door cap.
-  Another shot leaves the gate open. Native adjacent gate switches keep working.
-- A plain locked grey cap (`$9000`) makes a switch-controlled door that resets on
+Right-click a switch and use **Edit** or the pencil beside **✕** in
+**Items / PLMs** to change its activation, target or tile. **Apply** makes
+one undoable edit. **Cancel** restores the saved preview. The target lists
+its switches. Retarget or remove them before deleting the target. Inspect
+any part of the gate or door cap to outline it and all its linked switches
+in white. Tile Meta opens opposite the first selection and keeps its position
+as you inspect other tiles. Drag its header to move it or close it to reset.
+
+- A linked pickup stays hidden and cannot be collected until any linked switch
+  fires. Leaving before collection resets the reveal. Collection uses the
+  pickup's normal saved flag. Removing the last link makes it an ordinary
+  Visible pickup again. States without a link keep the original item behavior.
+- Toggle switches use the actual gate or door position. Shoot again, or leave
+  the tile and step on or touch it again. Holding a contact counts once.
+  The switch ignores requests during motion and checks for Samus in the
+  opening before starting to close. Gates retain their native animations.
+- A door with **any** toggle link is controlled only by switches in that state.
+  It starts closed each visit and neither reads nor writes its saved door flag.
+  Removing the last toggle link restores the cap's usual behavior.
+- With ordinary links, a plain locked grey cap (`$9000`) resets on
   room entry. Red, green and yellow caps retain their usual weapon reactions
   and saved door flags. Blue doors, boss locks and custom grey conditions are
   excluded.
-- The four standard appearances use the room's `$DB..$D8` metatiles. Choose
+- The four standard appearances use the room's `$DB..$D8` metatiles. In the picker, choose
   **CRE…** to browse the common tiles in the room palette, or **Use brush tile**
   to copy a single tile and its flips. Flip either axis and preview the result
   before placing or applying. Tilesets without a common table can use the brush.
-  The appearance has no effect on which shots activate the switch.
-- The PLM draws a solid, shootable tile over the room layout. Choosing art
+  With a single tile, activation gives a brief blink, then a dark tile for
+  the four presets or the original artwork for other tiles. With custom
+  pressed art, **Unpressed tile** and **Pressed tile** can be changed
+  independently. Click **✕** beside **Pressed tile** to restore automatic
+  feedback. **Sink 8 px when pressed** changes a pressure plate's collision
+  to a half-height floor (type 1, BTS 0). Choose art with a clear top half
+  to match. When a lowered toggle plate closes its target, it lifts Samus
+  8 px as it rises. If there isn't room overhead, the plate stays down
+  until Samus steps off. A one-shot plate stays down for the visit.
+- The PLM draws the switch over the room layout. Choosing art
   leaves the layout and graphics unchanged. To redraw an existing switch,
-  right-click it and choose **Edit switch pixels**. Pixel edits affect every use
+  right-click it and choose **Edit switch pixels** or **Edit pressed pixels**
+  when the two tiles differ. Pixel edits affect every use
   of the shared graphics, potentially across tilesets. **Edit underlying tile
   pixels** opens the room tile revealed when the switch is removed.
 
 Managed object source uses `%SmeditShotSwitch($60DB, $17, $04, $0703)` for
-a blue button at zero-based (23, 4) opening a gate at (3, 7). The high nibble
-selects gate (`6`) or door (`7`). Bits 0–11 encode metatile and flips. The
+a blue button at zero-based (23, 4) opening a gate at (3, 7). The same macro
+supports all three activations. The high nibble selects the behavior.
+Optional fifth and sixth arguments select `once`, `toggle`, `sink` or
+`toggleSink` and either `auto` or a pressed metatile including flips.
+For example, `%SmeditShotSwitch($30DB, $17, $04, $0703, toggleSink, $04D6)`
+makes a sinking plate with a horizontally flipped pressed tile.
+
+| Activation | Open gate | Open door | Reveal pickup |
+|---|---|---|---|
+| Shot | `6` | `7` | `5` |
+| Pressure | `3` | `3` | `4` |
+| Collision | `1` | `1` | `2` |
+
+Bits 0–11 encode metatile and flips. The
 parameter packs target Y in the high byte and X in the low byte. These IDs
 are project values only. The planner emits allocated bank `$84` PLM headers
-and ordinary six-byte bank `$8F` rows. Setup uses the existing type C / BTS
-`$44` reaction and stores the target block index in the switch's own PLM
-slot. The handler checks the target's active instruction before signaling it.
-At least one of the 40 PLM slots must remain available for shot reactions.
+and ordinary six-byte bank `$8F` rows. Shot uses the type C / BTS `$44`
+reaction. Pressure and collision use Samus's current hitbox and the switch's
+own PLM storage. The compiler resolves gates and caps from the target anchor.
+A linked pickup has a dormant header in that state's population and resumes
+native setup in the same slot on activation. One of the 40 PLM slots must
+remain available for reactions.
 The build rechecks links after state-local edits and camera triggers.
 
 ---

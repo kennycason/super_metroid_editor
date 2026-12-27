@@ -6,6 +6,7 @@ import com.supermetroid.editor.data.ProjectNewRoom
 import com.supermetroid.editor.data.ProjectNewRoomHeader
 import com.supermetroid.editor.data.ProjectNewRoomOrigin
 import com.supermetroid.editor.data.ProjectNewRoomState
+import com.supermetroid.editor.data.SwitchOptions
 import com.supermetroid.editor.data.ProjectPlmEntry
 import com.supermetroid.editor.data.SmEditProject
 import com.supermetroid.editor.data.SmEditProjectFormat
@@ -24,14 +25,18 @@ class ProjectNewRoomMaterializerTest {
         val rom = TestRomHelper.requireRomBytes().copyOf()
         val room = blankRoom("room-switch", "Switch Room", 2, 1)
         val gate = RomParser.PlmEntry(0xC82A, 4, 6, 0x8000)
-        val button = ShotSwitch.create(25, 2, gate, 0x4DB)
-        room.initialState.plms += listOf(button, gate).map { ProjectPlmEntry(it.id, it.x, it.y, it.param) }
+        val button = ShotSwitch.create(25, 2, gate, 0x4DB, options = SwitchOptions(0xFD0, toggle = true))
+        val pickup = RomParser.PlmEntry(0xEEEB, 16, 3, 0x110)
+        val plate = ShotSwitch.create(20, 2, pickup, 0x8DB, ShotSwitch.Trigger.PRESSURE)
+        val entries = listOf(button, gate, plate, pickup)
+        room.initialState.plms += entries.map { ProjectPlmEntry(it.id, it.x, it.y, it.param, switchOptions = it.switchOptions) }
         val project = SmEditProject("base.smc", newRooms = mutableListOf(room))
         val result = ProjectRoomExporter(project, RomParser(rom), rom).exportRooms()
         val parser = RomParser(rom)
         val ptr = requireNotNull(parser.readRoomHeader(result.newRoomIds.getValue(room.id))).plmSetPtr
         assertTrue(ShotSwitch.isCompiled(parser, parser.parsePlmSet(ptr, decodeGreyDoors = false).first().id))
-        assertEquals(listOf(button, gate), parser.parsePlmSet(ptr))
+        assertTrue(ShotSwitch.isCompiled(parser, parser.parsePlmSet(ptr, decodeGreyDoors = false).last().id))
+        assertEquals(entries, parser.parsePlmSet(ptr))
     }
 
     @Test

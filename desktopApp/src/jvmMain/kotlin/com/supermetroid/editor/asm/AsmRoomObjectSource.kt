@@ -7,6 +7,7 @@ import com.supermetroid.editor.data.RoomStateEdits
 import com.supermetroid.editor.data.ScrollCommand
 import com.supermetroid.editor.rom.RomParser
 import com.supermetroid.editor.rom.ShotSwitch
+import com.supermetroid.editor.data.SwitchOptions
 import com.supermetroid.editor.rom.SourcePlmResource
 import com.supermetroid.editor.rom.SourceScrollResource
 import com.supermetroid.editor.rom.SourceSaveResource
@@ -232,7 +233,11 @@ internal class AsmRoomObjectSource(val text: String, private val symbols: Map<St
             else AsmPlmDocument.literal(token) ?: symbols[token] ?: error("Unsupported or unknown PLM field '$token'.")
         }
         val greyDoor = code.startsWith("%SmeditGreyDoor(")
-        require(greyDoor == (match.groups[5] != null)) { "Grey door rows require a mode and a condition." }
+        val switch = code.startsWith("%SmeditShotSwitch(")
+        val mode = match.groups[5]?.value
+        require(greyDoor == (mode == "shoot" || mode == "auto")) { "Grey door rows require a mode and a condition." }
+        require(mode == null || greyDoor || switch) { "Switch settings require a managed switch row." }
+        val options = if (switch) switchOptions(code) else SwitchOptions.DEFAULT
         val unlock = if (greyDoor) {
             val expression = match.groupValues[6].trim()
             val automatic = match.groupValues[5] == "auto"
@@ -241,10 +246,10 @@ internal class AsmRoomObjectSource(val text: String, private val symbols: Map<St
                 GreyDoorUnlock(condition = null, openAutomatically = automatic, asmPredicate = routine.label)
             } else GreyDoorUnlock(AsmGreyDoorCondition.parse(expression), automatic)
         } else null
-        val entry = RomParser.PlmEntry(values[0], values[1], values[2], values[3], unlock)
+        val entry = RomParser.PlmEntry(values[0], values[1], values[2], values[3], unlock, options)
         AsmPlmDocument.validateEntry(entry)
-        require(code.startsWith("%SmeditShotSwitch(") == ShotSwitch.isSwitch(entry.id)) {
-            "Use %SmeditShotSwitch with a gate ($6xxx) or door ($7xxx) switch ID."
+        require(switch == ShotSwitch.isSwitch(entry.id)) {
+            "Use %SmeditShotSwitch with a switch ID in $1000–$7FFF."
         }
         require(scrollReference == null || entry.id == 0xB703) { "Named scroll commands require a \$B703 trigger." }
         return AsmPlmDocument.Record(entry, fields, scrollReference)
@@ -503,7 +508,7 @@ internal class AsmRoomObjectSource(val text: String, private val symbols: Map<St
         fun referencedHelpers(text: String): Set<String> = if ("SmeditObjects_" !in text) emptySet()
             else HELPER_REFERENCE.findAll(text).map { it.value }.toSet()
         fun defaultDescription(entry: RomParser.PlmEntry): String = RomParser.plmDisplayName(entry.id, entry.param)
-        private val ENTRY = Regex("%(?:PLMPopEntry|SmeditGreyDoor|SmeditShotSwitch)\\(\\s*([^,()]+),\\s*([^,()]+),\\s*([^,()]+),\\s*([^,()]+)(?:,\\s*(shoot|auto)\\s*,\\s*([^,()]+))?\\s*\\)")
+        private val ENTRY = Regex("%(?:PLMPopEntry|SmeditGreyDoor|SmeditShotSwitch)\\(\\s*([^,()]+),\\s*([^,()]+),\\s*([^,()]+),\\s*([^,()]+)(?:,\\s*(shoot|auto|once|toggle|sink|toggleSink)\\s*,\\s*([^,()]+))?\\s*\\)")
         private val CALL = Regex("%(SmeditObjects_[A-Za-z0-9_]+)\\(\\)")
         private val TERMINATOR = Regex("dw\\s+(\\$0+|0+|%0+)", RegexOption.IGNORE_CASE)
         fun prefix(roomId: Int, projectId: String? = null): String = AsmRoomSourceContext.prefix("SmeditObjects", roomId, projectId)
@@ -526,13 +531,37 @@ internal class AsmRoomObjectSource(val text: String, private val symbols: Map<St
             }
             return null
         }
+        /** The projection cache stores spans for only the four population fields. */
+        fun switchOptions(code: String): SwitchOptions {
+            require(code.startsWith("%SmeditShotSwitch("))
+            val match = requireNotNull(ENTRY.matchEntire(code))
+            val mode = match.groups[5]?.value ?: return SwitchOptions.DEFAULT
+            require(mode in setOf("once", "sink", "toggle", "toggleSink")) { "Unsupported switch mode." }
+            val art = match.groupValues[6].trim()
+            val pressed = if (art == "auto") null else requireNotNull(AsmPlmDocument.literal(art)) {
+                "Use auto or a pressed metatile with optional flips."
+            }
+            return SwitchOptions(pressed, mode == "toggle" || mode == "toggleSink", mode == "sink" || mode == "toggleSink")
+        }
+
         fun renderEntry(entry: RomParser.PlmEntry, scrollReference: String? = null): String {
             val fields = listOf(entry.id to 4, entry.x to 2, entry.y to 2, entry.param to 4)
                 .mapIndexed { index, (value, width) ->
                     if (index == 3 && scrollReference != null) "$scrollReference&\$FFFF"
                     else "$" + value.toString(16).uppercase().padStart(width, '0')
                 }.joinToString(", ")
-            if (ShotSwitch.isSwitch(entry.id)) return "%SmeditShotSwitch($fields)"
+            if (ShotSwitch.isSwitch(entry.id)) {
+                val options = entry.switchOptions
+                if (options == SwitchOptions.DEFAULT) return "%SmeditShotSwitch($fields)"
+                val mode = when {
+                    options.toggle && options.halfHeight -> "toggleSink"
+                    options.toggle -> "toggle"
+                    options.halfHeight -> "sink"
+                    else -> "once"
+                }
+                val pressed = options.pressedArt?.let { "$" + it.toString(16).uppercase().padStart(4, '0') } ?: "auto"
+                return "%SmeditShotSwitch($fields, $mode, $pressed)"
+            }
             val unlock = entry.greyDoorUnlock ?: return "%PLMPopEntry($fields)"
             val mode = if (unlock.openAutomatically) "auto" else "shoot"
             val condition = unlock.condition?.let(AsmGreyDoorCondition::render) ?: "ASM:${unlock.asmPredicate}"

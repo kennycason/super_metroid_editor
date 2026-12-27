@@ -1,6 +1,7 @@
 package com.supermetroid.editor.ui
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
@@ -19,15 +20,21 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Brush
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Colorize
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.ContentCut
+import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.FormatColorFill
 import androidx.compose.material.icons.filled.Redo
 import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.SelectAll
+import androidx.compose.material.icons.filled.GridOn
 import androidx.compose.material.icons.filled.Undo
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.DropdownMenu
@@ -60,6 +67,9 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isAltPressed
@@ -69,26 +79,42 @@ import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.sp
 import com.supermetroid.editor.asm.AsmTilesetGraphicsKind
 import com.supermetroid.editor.rom.TileGraphics
 import java.util.LinkedList
 
-private data class PixelEdit(val tileNum: Int, val x: Int, val y: Int, val oldIdx: Int, val newIdx: Int)
 private class AppliedTilePixels(graphics: TileGraphics) {
     var area = graphics.getRawVarGfx()
     var common = graphics.getRawCreGfx()
+}
+
+/** Derive sharing from the live table, including after a project is reopened. */
+internal fun TileGraphics.pixelSharingNotice(index: Int, pieces: Set<Int>): String {
+    val others = (0 until definedMetatileCount()).filter { other ->
+        other != index && getMetatileWords(other)?.any { (it and 0x3FF) in pieces } == true
+    }
+    val common = pieces.any { tileSource(it) == TileGraphics.TileSource.CRE }
+    val scope = if (common) " across tilesets" else ""
+    return when (others.size) {
+        0 -> "Changes affect every use of tile #$index$scope"
+        1 -> "Shares pixels with tile #${others.single()}$scope"
+        else -> "Shares pixels with ${others.size} other tiles$scope"
+    }
 }
 
 @OptIn(ExperimentalComposeUiApi::class, ExperimentalMaterial3Api::class)
@@ -103,8 +129,6 @@ internal fun TilePixelEditor(
     roomDraft: RoomTilePixelDraft? = null,
     onApplied: () -> Unit = {},
 ) {
-    val density = LocalDensity.current.density
-
     // Whole 16x16 metatile being edited
     val compact = roomDraft != null
     val tilesetId = tileGraphics.getCachedTilesetId()
@@ -116,6 +140,7 @@ internal fun TilePixelEditor(
 
     // Drawing state
     var activeTool by remember { mutableStateOf(PixelTool.PENCIL) }
+    val selection = remember(tileGraphics, metatileIdx, roomDraft) { TilePixelSelection() }
     var selectedPalRow by remember(defaultPalRow) { mutableStateOf(defaultPalRow) }
     var selectedColorIdx by remember { mutableStateOf(1) }
     var zoomLevel by zoom
@@ -160,22 +185,33 @@ internal fun TilePixelEditor(
         .joinToString("\n")
         .ifBlank { "These tiles use a custom ASM source shape." }
     // Both canvases use the same 16×16 snapshot, in the orientation seen by the user.
-    val pixelIndices = remember(tileGraphics, metatileIdx, editVersion) {
-        IntArray(256) { i -> tileGraphics.readMetatilePixel(metatileIdx, sourceX(i % 16), sourceY(i / 16)) }
+    val addresses = remember(tileGraphics, metatileIdx, roomDraft) {
+        Array(256) { i -> tileGraphics.metatilePixelToTileCoords(metatileIdx, sourceX(i % 16), sourceY(i / 16)) }
     }
+    fun readPixels() = IntArray(256) { i ->
+        tileGraphics.readMetatilePixel(metatileIdx, sourceX(i % 16), sourceY(i / 16))
+    }
+    val pixelIndices = remember(addresses, editVersion) { readPixels() }
+    val paste = selection.paste
+    val placement = remember(addresses, pixelIndices, paste) {
+        paste?.plan(pixelIndices, addresses)
+    }
+    val visiblePixels = placement?.preview ?: pixelIndices
     var appliedRoomPixels by remember(roomDraft) { mutableStateOf(pixelIndices) }
-    val changedPixels = compact && !pixelIndices.contentEquals(appliedRoomPixels)
+    val changedPixels = compact && !visiblePixels.contentEquals(appliedRoomPixels)
     val hasDraft = changedPixels || paletteDraft.hasChanges
-    val canApply = if (compact) {
-        hasDraft && (!changedPixels || graphicsEditable) && (!paletteDraft.hasChanges || paletteStatus.editable)
-    } else graphicsEditable || (paletteStatus.editable && paletteDraft.hasChanges)
+    val canApply = when {
+        placement?.problem != null || (paste != null && !graphicsEditable) -> false
+        compact -> hasDraft && (!changedPixels || graphicsEditable) && (!paletteDraft.hasChanges || paletteStatus.editable)
+        else -> graphicsEditable || (paletteStatus.editable && paletteDraft.hasChanges)
+    }
     if (roomDraft != null) {
-        val preview = remember(tileGraphics, editVersion, palettes, hasDraft) {
+        val preview = remember(visiblePixels, palettes, hasDraft) {
             if (!hasDraft || palettes == null) null else IntArray(256) { pixel ->
                 val x = sourceX(pixel % 16)
                 val y = sourceY(pixel / 16)
-                val index = pixelIndices[pixel]
-                if (index == 0) 0 else palettes[tileGraphics.getMetatilePixelPaletteRow(metatileIdx, x, y)][index]
+                val index = visiblePixels[pixel]
+                if (index <= 0) 0 else palettes[tileGraphics.getMetatilePixelPaletteRow(metatileIdx, x, y)][index]
             }
         }
         SideEffect { roomDraft.preview = preview }
@@ -229,6 +265,64 @@ internal fun TilePixelEditor(
         return wasDrawing
     }
 
+    fun chooseTool(tool: PixelTool) {
+        stopDrawing()
+        if (tool != PixelTool.SELECT) selection.clear()
+        activeTool = tool
+        focusRequester.requestFocus()
+    }
+
+    fun copyPixels() {
+        stopDrawing()
+        if (selection.paste != null) return
+        val area = selection.area ?: return
+        editorState.tilePixelClipboard = TilePixelClipboard.capture(area, readPixels())
+        selection.feedback = "${area.width}×${area.height} copied · Ctrl/⌘+V to paste"
+        focusRequester.requestFocus()
+    }
+
+    fun pastePixels() {
+        if (!graphicsEditable) return
+        val clip = editorState.tilePixelClipboard ?: return
+        chooseTool(PixelTool.SELECT)
+        selection.preview(clip)
+    }
+
+    fun applyPatch(patch: TilePixelPatch) {
+        if (patch.edits.isEmpty()) return
+        for (e in patch.edits) tileGraphics.writePixelIndex(e.tileNum, e.x, e.y, e.newIdx)
+        undoStack.add(patch.edits)
+        redoStack.clear()
+        editVersion++
+    }
+
+    fun placePixels(): Boolean {
+        stopDrawing()
+        val floating = selection.paste ?: return true
+        if (!graphicsEditable) return false
+        val patch = floating.plan(readPixels(), addresses)
+        if (patch.problem != null) return false
+        applyPatch(patch)
+        selection.placed()
+        focusRequester.requestFocus()
+        return true
+    }
+
+    fun eraseSelection(cut: Boolean) {
+        stopDrawing()
+        if (!graphicsEditable || selection.cancelPaste()) return
+        val area = selection.area ?: return
+        val blank = TilePixelClipboard(area.size, IntArray(area.width * area.height))
+        val patch = TilePixelPaste(blank, area.topLeft).plan(readPixels(), addresses)
+        if (patch.problem != null) {
+            selection.feedback = patch.problem
+            return
+        }
+        if (cut) copyPixels() else selection.feedback = null
+        applyPatch(patch)
+        focusRequester.requestFocus()
+    }
+
     LaunchedEffect(colorEditorOpen, showShortcuts) {
         // Restore focus after the popup has been removed; its disposal can clear an earlier request.
         if (!colorEditorOpen && !showShortcuts) focusRequester.requestFocus()
@@ -236,6 +330,7 @@ internal fun TilePixelEditor(
 
     fun undo() {
         stopDrawing()
+        if (selection.cancelPaste()) return
         if (undoStack.isEmpty()) return
         val batch = undoStack.removeLast()
         for (e in batch.reversed()) tileGraphics.writePixelIndex(e.tileNum, e.x, e.y, e.oldIdx)
@@ -245,6 +340,7 @@ internal fun TilePixelEditor(
 
     fun redo() {
         stopDrawing()
+        if (selection.cancelPaste()) return
         if (redoStack.isEmpty()) return
         val batch = redoStack.removeLast()
         for (e in batch) tileGraphics.writePixelIndex(e.tileNum, e.x, e.y, e.newIdx)
@@ -304,6 +400,7 @@ internal fun TilePixelEditor(
     fun restorePixels() {
         stopDrawing()
         if (!graphicsEditable || roomDraft == null) return
+        selection.clear()
         val batch = mutableListOf<PixelEdit>()
         for ((number, defaults) in roomDraft.defaults) {
             defaults.forEachIndexed { i, original ->
@@ -354,10 +451,11 @@ internal fun TilePixelEditor(
                 return
             }
         }
+        if (!placePixels()) return
         if (graphicsEditable && !persistPixelEdits()) return
         if (!paletteDraft.apply(editorState, roomDraft)) return
         if (roomDraft != null) {
-            appliedRoomPixels = pixelIndices
+            appliedRoomPixels = readPixels()
             // Keep an already loaded Tiles tab current without changing its selection.
             editorState.editorTileGraphics?.let { editorState.applyCustomGfxToTileGraphics(it, it.getCachedTilesetId()) }
             onApplied()
@@ -444,18 +542,36 @@ internal fun TilePixelEditor(
             if (event.type == KeyEventType.KeyDown && !event.isAltPressed) {
                 val ctrl = event.isCtrlPressed || event.isMetaPressed
                 when (event.key) {
-                    Key.P, Key.B, Key.D -> if (!ctrl) { activeTool = PixelTool.PENCIL; true } else false
-                    Key.E -> if (!ctrl) { activeTool = PixelTool.ERASER; true } else false
-                    Key.F, Key.G -> {
-                        if (!ctrl) { activeTool = PixelTool.FILL; true } else false
-                    }
-                    Key.I -> if (!ctrl) { activeTool = PixelTool.EYEDROPPER; true } else false
+                    Key.P, Key.B, Key.D -> if (!ctrl) { chooseTool(PixelTool.PENCIL); true } else false
+                    Key.E -> if (!ctrl) { chooseTool(PixelTool.ERASER); true } else false
+                    Key.F, Key.G -> if (!ctrl) { chooseTool(PixelTool.FILL); true } else false
+                    Key.I -> if (!ctrl) { chooseTool(PixelTool.EYEDROPPER); true } else false
+                    Key.S, Key.Q -> if (!ctrl) { chooseTool(PixelTool.SELECT); true } else false
+                    Key.A -> if (ctrl) { chooseTool(PixelTool.SELECT); selection.selectAll(); true } else false
+                    Key.C -> if (ctrl) { copyPixels(); true } else false
+                    Key.X -> if (ctrl) { eraseSelection(cut = true); true } else false
+                    Key.V -> if (ctrl) { pastePixels(); true } else false
+                    Key.Delete, Key.Backspace -> if (activeTool == PixelTool.SELECT) {
+                        eraseSelection(cut = false)
+                        true
+                    } else false
+                    Key.DirectionLeft -> selection.nudge(-1, 0)
+                    Key.DirectionRight -> selection.nudge(1, 0)
+                    Key.DirectionUp -> selection.nudge(0, -1)
+                    Key.DirectionDown -> selection.nudge(0, 1)
+                    Key.Enter -> if (selection.paste != null) { placePixels(); true } else false
                     Key.Z -> if (ctrl) {
                         if (event.isShiftPressed) redo() else undo()
                         true
                     } else false
                     Key.Y -> if (ctrl) { redo(); true } else false
-                    Key.Escape -> { onClose(); true }
+                    Key.Escape -> {
+                        stopDrawing()
+                        if (!selection.cancelPaste()) {
+                            if (activeTool == PixelTool.SELECT) chooseTool(PixelTool.PENCIL) else onClose()
+                        }
+                        true
+                    }
                     Key.Equals -> { zoomLevel = (zoomLevel + 4).coerceAtMost(48); true }
                     Key.Minus -> { zoomLevel = (zoomLevel - 4).coerceAtLeast(8); true }
                     else -> false
@@ -473,75 +589,86 @@ internal fun TilePixelEditor(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 6.dp)
             ) {
-                // Tools (FilterChip like Rooms)
-                FilterChip(
-                    selected = activeTool == PixelTool.PENCIL,
-                    onClick = { activeTool = PixelTool.PENCIL },
-                    enabled = graphicsEditable,
-                    label = { Icon(Icons.Default.Brush, "Pencil (P)", Modifier.size(14.dp)) },
-                    modifier = Modifier.height(28.dp)
-                )
-                FilterChip(
-                    selected = activeTool == PixelTool.ERASER,
-                    onClick = { activeTool = PixelTool.ERASER },
-                    enabled = graphicsEditable,
-                    label = { Icon(Icons.Default.Clear, "Eraser (E)", Modifier.size(14.dp)) },
-                    modifier = Modifier.height(28.dp)
-                )
-                FilterChip(
-                    selected = activeTool == PixelTool.FILL,
-                    onClick = { activeTool = PixelTool.FILL },
-                    enabled = graphicsEditable,
-                    label = { Icon(Icons.Default.FormatColorFill, "Fill (F)", Modifier.size(14.dp)) },
-                    modifier = Modifier.height(28.dp)
-                )
-                FilterChip(
-                    selected = activeTool == PixelTool.EYEDROPPER,
-                    onClick = { activeTool = PixelTool.EYEDROPPER },
-                    label = { Icon(Icons.Default.Colorize, "Eyedropper", Modifier.size(14.dp)) },
-                    modifier = Modifier.height(28.dp)
-                )
-
-                if (!compact) Text("│", fontSize = 10.sp, color = MaterialTheme.colorScheme.outlineVariant)
-
-                // Undo/Redo (IconButton like Rooms)
-                IconButton(
-                    onClick = {
-                        focusRequester.requestFocus()
-                        undo()
-                    },
-                    enabled = undoStack.isNotEmpty(),
-                    modifier = Modifier.size(28.dp),
-                ) {
-                    Icon(Icons.Default.Undo, "Undo", Modifier.size(16.dp),
-                        tint = if (undoStack.isNotEmpty()) MaterialTheme.colorScheme.onSurface
-                        else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f))
-                }
-                IconButton(
-                    onClick = {
-                        focusRequester.requestFocus()
-                        redo()
-                    },
-                    enabled = redoStack.isNotEmpty(),
-                    modifier = Modifier.size(28.dp),
-                ) {
-                    Icon(Icons.Default.Redo, "Redo", Modifier.size(16.dp),
-                        tint = if (redoStack.isNotEmpty()) MaterialTheme.colorScheme.onSurface
-                        else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f))
+                val iconSize = if (compact) 26.dp else 28.dp
+                @Composable
+                fun Tool(icon: ImageVector, label: String, selected: Boolean, enabled: Boolean = true, onClick: () -> Unit) {
+                    val colors = MaterialTheme.colorScheme
+                    ProjectActionTooltip(label) {
+                        Surface(
+                            modifier = Modifier.size(if (compact) iconSize else 38.dp, 28.dp)
+                                .selectable(selected, enabled, role = Role.RadioButton, onClick = onClick),
+                            shape = MaterialTheme.shapes.small,
+                            color = if (selected) colors.secondaryContainer else Color.Transparent,
+                            border = if (selected) null else BorderStroke(1.dp, colors.outline),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(icon, label, Modifier.size(15.dp), tint = when {
+                                    !enabled -> colors.onSurface.copy(alpha = 0.38f)
+                                    selected -> colors.onSecondaryContainer
+                                    else -> colors.onSurfaceVariant
+                                })
+                            }
+                        }
+                    }
                 }
 
-                if (!compact) Text("│", fontSize = 10.sp, color = MaterialTheme.colorScheme.outlineVariant)
+                @Composable
+                fun Action(icon: ImageVector, label: String, keys: String, enabled: Boolean, onClick: () -> Unit) {
+                    ProjectActionTooltip("$label ($keys)") {
+                        IconButton(onClick = { focusRequester.requestFocus(); onClick() }, enabled = enabled,
+                            modifier = Modifier.size(iconSize)) {
+                            Icon(icon, label, Modifier.size(16.dp))
+                        }
+                    }
+                }
 
-                FilterChip(
-                    selected = showGrid,
-                    onClick = { showGrid = !showGrid },
-                    label = { Text("Grid", fontSize = 9.sp) },
-                    modifier = Modifier.height(28.dp)
-                )
+                Row(
+                    Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 6.dp)
+                ) {
+                    Tool(Icons.Default.Brush, "Pencil (P)", activeTool == PixelTool.PENCIL, graphicsEditable) {
+                        chooseTool(PixelTool.PENCIL)
+                    }
+                    Tool(Icons.Default.Clear, "Eraser (E)", activeTool == PixelTool.ERASER, graphicsEditable) {
+                        chooseTool(PixelTool.ERASER)
+                    }
+                    Tool(Icons.Default.FormatColorFill, "Fill (F)", activeTool == PixelTool.FILL, graphicsEditable) {
+                        chooseTool(PixelTool.FILL)
+                    }
+                    Tool(Icons.Default.Colorize, "Eyedropper", activeTool == PixelTool.EYEDROPPER) {
+                        chooseTool(PixelTool.EYEDROPPER)
+                    }
+                    Tool(Icons.Default.SelectAll, "Select (S)", activeTool == PixelTool.SELECT) {
+                        chooseTool(PixelTool.SELECT)
+                    }
 
-                if (!compact) ZoomControls()
-
-                Spacer(Modifier.weight(1f))
+                    if (paste == null) {
+                        Action(Icons.Default.ContentCopy, "Copy pixels", "Ctrl/⌘+C", selection.area != null) { copyPixels() }
+                        Action(Icons.Default.ContentCut, "Cut pixels", "Ctrl/⌘+X", graphicsEditable && selection.area != null) {
+                            eraseSelection(cut = true)
+                        }
+                        Action(Icons.Default.ContentPaste, "Paste pixels", "Ctrl/⌘+V",
+                            graphicsEditable && editorState.tilePixelClipboard != null) { pastePixels() }
+                    } else {
+                        TextButton(onClick = { placePixels() }, enabled = graphicsEditable && placement?.problem == null,
+                            modifier = Modifier.width(if (compact) 54.dp else 64.dp).height(28.dp)
+                                .semantics { contentDescription = "Place pixels" },
+                            contentPadding = PaddingValues(0.dp)) {
+                            Text("Place", fontSize = 12.sp)
+                        }
+                        Action(Icons.Default.Clear, "Cancel placement", "Esc", true) { selection.cancelPaste() }
+                    }
+                    Action(Icons.Default.Undo, "Undo", "Ctrl/⌘+Z", paste != null || undoStack.isNotEmpty(), ::undo)
+                    Action(Icons.Default.Redo, "Redo", "Ctrl/⌘+Y", redoStack.isNotEmpty(), ::redo)
+                    if (compact) {
+                        Tool(Icons.Default.GridOn, "Grid", showGrid) { showGrid = !showGrid }
+                    } else {
+                        FilterChip(selected = showGrid, onClick = { showGrid = !showGrid },
+                            label = { Text("Grid", fontSize = 9.sp) }, modifier = Modifier.height(28.dp))
+                        ZoomControls()
+                    }
+                }
 
                 Box {
                     IconButton(onClick = { showShortcuts = true }, modifier = Modifier.size(28.dp).semantics { contentDescription = "Pixel editor shortcuts" }) {
@@ -549,7 +676,10 @@ internal fun TilePixelEditor(
                     }
                     DropdownMenu(expanded = showShortcuts, onDismissRequest = { showShortcuts = false }) {
                         for ((keys, action) in listOf("P / B / D" to "Pencil", "E" to "Eraser", "F / G" to "Fill", "I" to "Eyedropper",
-                            "Ctrl/⌘+Z" to "Undo", "Ctrl/⌘+Y" to "Redo", "Shift+Ctrl/⌘+Z" to "Redo", "+/−" to "Zoom",
+                            "S / Q" to "Select an area", "Ctrl/⌘+A" to "Select all pixels",
+                            "Ctrl/⌘+C" to "Copy pixels", "Ctrl/⌘+X" to "Cut pixels", "Ctrl/⌘+V" to "Preview paste",
+                            "Drag / arrows" to "Move paste", "Enter" to "Place pixels", "Esc" to "Cancel or deselect",
+                            "Delete" to "Clear selected pixels", "Ctrl/⌘+Z" to "Undo", "Ctrl/⌘+Y" to "Redo", "Shift+Ctrl/⌘+Z" to "Redo", "+/−" to "Zoom",
                             "Click color" to "Select", "Right-click color" to "Edit palette")) {
                             DropdownMenuItem(text = { Text("$keys   $action") }, onClick = { showShortcuts = false })
                         }
@@ -580,26 +710,33 @@ internal fun TilePixelEditor(
                 ) {
                     Text(
                         "Metatile #$metatileIdx (0x${metatileIdx.toString(16).uppercase().padStart(3, '0')}) — 16×16",
-                        fontSize = 10.sp, color = Color(0xFFB0B8D1)
+                        fontSize = 10.sp, lineHeight = 14.sp, color = Color(0xFFB0B8D1)
                     )
-                    Text("│", fontSize = 10.sp, color = Color(0xFF3A3F5C))
+                    Text("│", fontSize = 10.sp, lineHeight = 14.sp, color = Color(0xFF3A3F5C))
                     Text(
                         "Palette $selectedPalRow",
-                        fontSize = 10.sp, color = Color(0xFFB0B8D1)
+                        fontSize = 10.sp, lineHeight = 14.sp, color = Color(0xFFB0B8D1)
                     )
                     if (graphicsStatuses.isNotEmpty() && graphicsStatuses.values.all { it.sourceManaged }) {
                         if (graphicsEditable) {
-                            Text("ASM data", fontSize = 9.sp, color = Color(0xFF66BB6A))
+                            Text("ASM data", fontSize = 9.sp, lineHeight = 14.sp, color = Color(0xFF66BB6A))
                         } else {
                             AsmOnlyReasonBadge(graphicsProblem, "tile graphics")
                         }
                     }
+                }
+                if (!compact && AsmTilesetGraphicsKind.COMMON_TILES in editedKinds) {
+                    val notice = remember(tileGraphics, metatileIdx) {
+                        tileGraphics.pixelSharingNotice(metatileIdx, requireNotNull(metaWords).map { it and 0x3FF }.toSet())
+                    }
+                    Text(notice, fontSize = 10.sp, lineHeight = 14.sp, color = Color(0xFFFFD180))
                 }
                 Spacer(Modifier.height(if (compact) 4.dp else 8.dp))
 
                 // Pixel canvas (16×16 metatile)
                 val canvasSize = 16 * zoomLevel
                 var hoverPixel by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+                val outline = paste?.bounds ?: selection.area
 
                 Box(
                     modifier = Modifier
@@ -612,11 +749,11 @@ internal fun TilePixelEditor(
                             .semantics { contentDescription = "Metatile pixel canvas" }
                             .pointerHoverIcon(PixelEditorCursors.forPixelTool(activeTool))
                             .onPointerEvent(PointerEventType.Press) { event ->
-                                if (!isPrimaryPointerPress(event.nativeEvent)) return@onPointerEvent
+                                if (event.button != PointerButton.Primary || !isPrimaryPointerPress(event.nativeEvent)) return@onPointerEvent
                                 focusRequester.requestFocus()
                                 val pos = event.changes.first().position
-                                val px = (pos.x / density / zoomLevel).toInt().coerceIn(0, 15)
-                                val py = (pos.y / density / zoomLevel).toInt().coerceIn(0, 15)
+                                val px = (pos.x * 16 / size.width).toInt().coerceIn(0, 15)
+                                val py = (pos.y * 16 / size.height).toInt().coerceIn(0, 15)
                                 when (activeTool) {
                                     PixelTool.PENCIL, PixelTool.ERASER -> {
                                         isDrawing = true
@@ -630,19 +767,24 @@ internal fun TilePixelEditor(
                                         isDrawing = false
                                         eyedrop(sourceX(px), sourceY(py))
                                     }
-                                    PixelTool.SELECT -> {} // SELECT not used in TilePixelEditor
+                                    PixelTool.SELECT -> {
+                                        isDrawing = true
+                                        selection.begin(IntOffset(px, py))
+                                    }
                                 }
                             }
                             .onPointerEvent(PointerEventType.Move) { event ->
                                 val pos = event.changes.first().position
-                                val px = (pos.x / density / zoomLevel).toInt()
-                                val py = (pos.y / density / zoomLevel).toInt()
+                                val px = (pos.x * 16 / size.width).toInt()
+                                val py = (pos.y * 16 / size.height).toInt()
                                 hoverPixel = if (px in 0..15 && py in 0..15) px to py else null
                                 if (isDrawing && !isPrimaryPointerStillDown(event.nativeEvent)) {
                                     stopDrawing()
                                     return@onPointerEvent
                                 }
-                                if (isDrawing && (activeTool == PixelTool.PENCIL || activeTool == PixelTool.ERASER)) {
+                                if (isDrawing && activeTool == PixelTool.SELECT) {
+                                    selection.drag(IntOffset(px.coerceIn(0, 15), py.coerceIn(0, 15)))
+                                } else if (isDrawing && (activeTool == PixelTool.PENCIL || activeTool == PixelTool.ERASER)) {
                                     drawPixel(sourceX(px.coerceIn(0, 15)), sourceY(py.coerceIn(0, 15)))
                                 }
                             }
@@ -660,9 +802,9 @@ internal fun TilePixelEditor(
 
                         for (y in 0..15) {
                             for (x in 0..15) {
-                                val idx = pixelIndices[y * 16 + x]
+                                val idx = visiblePixels[y * 16 + x]
                                 val paletteRow = tileGraphics.getMetatilePixelPaletteRow(metatileIdx, sourceX(x), sourceY(y))
-                                val argb = if (idx == 0) null else pal[paletteRow][idx]
+                                val argb = if (idx <= 0) null else pal[paletteRow][idx]
                                 val left = x * cellW
                                 val top = y * cellH
 
@@ -698,25 +840,46 @@ internal fun TilePixelEditor(
                                 Color.White.copy(alpha = 0.3f),
                                 Offset(hp.first * cellW, hp.second * cellH),
                                 Size(cellW, cellH),
-                                style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx())
+                                style = Stroke(1.dp.toPx())
                             )
+                        }
+                        if (outline != null) {
+                            val inset = 1.5.dp.toPx()
+                            val start = Offset(outline.left * cellW + inset, outline.top * cellH + inset)
+                            val extent = Size(outline.width * cellW - 2 * inset, outline.height * cellH - 2 * inset)
+                            drawRect(Color.Black.copy(alpha = 0.8f), start, extent, style = Stroke(2 * inset))
+                            val dash = 4.dp.toPx()
+                            drawRect(if (paste == null) Color.White else Color.Cyan, start, extent,
+                                style = Stroke(inset, pathEffect = PathEffect.dashPathEffect(floatArrayOf(dash, dash))))
                         }
                     }
                 }
 
                 // Hover info
                 val hp = hoverPixel
-                if (hp != null && metatileIdx >= 0) {
+                if (activeTool == PixelTool.SELECT) {
+                    val hint = selection.feedback ?: when {
+                        placement?.problem != null -> placement.problem
+                        paste != null -> {
+                            val clipped = if (paste.bounds.size != paste.clip.size) " clipped" else ""
+                            "${paste.bounds.width}×${paste.bounds.height}$clipped · Drag or arrows · Enter places · Esc cancels"
+                        }
+                        outline != null -> "${outline.width}×${outline.height} selected · Ctrl/⌘+C to copy · Esc to deselect"
+                        else -> "Drag to select pixels · Ctrl/⌘+A selects all"
+                    }
+                    Text(hint, fontSize = 10.sp, lineHeight = 14.sp, modifier = Modifier.padding(top = 4.dp),
+                        color = if (placement?.problem != null) Color(0xFFFFD180) else Color(0xFFB0E4FF))
+                } else if (hp != null && metatileIdx >= 0) {
                     val idx = tileGraphics.readMetatilePixel(metatileIdx, sourceX(hp.first), sourceY(hp.second))
                     val palRow = tileGraphics.getMetatilePixelPaletteRow(metatileIdx, sourceX(hp.first), sourceY(hp.second))
                     val snBgr = paletteDraft.colorAt(palRow, idx)
                     Text(
                         "Pixel (${hp.first}, ${hp.second})  |  Index: $idx  |  SNES: \$${snBgr.toString(16).uppercase().padStart(4, '0')}",
-                        fontSize = 9.sp, color = Color(0xFF8890A8),
+                        fontSize = 9.sp, lineHeight = 14.sp, color = Color(0xFF8890A8),
                         modifier = Modifier.padding(top = 4.dp)
                     )
                 } else {
-                    Text(" ", fontSize = 9.sp, modifier = Modifier.padding(top = 4.dp))
+                    Text(" ", fontSize = 9.sp, lineHeight = 14.sp, modifier = Modifier.padding(top = 4.dp))
                 }
             }
 
@@ -790,11 +953,12 @@ internal fun TilePixelEditor(
             Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
                 val sharing = when {
                     paletteDraft.hasChanges -> "Palette edits affect every tile using these colors"
+                    AsmTilesetGraphicsKind.COMMON_TILES in editedKinds -> roomDraft.sharing
                     graphicsStatuses.values.any { status -> status.affectedTilesetIds.any { it != tilesetId } } ->
                         "Shared graphics · Changes can affect other tilesets"
                     else -> roomDraft.sharing
                 }
-                Text(sharing, fontSize = 10.sp, color = Color(0xFFB0B8D1),
+                Text(sharing, fontSize = 10.sp, lineHeight = 14.sp, color = Color(0xFFB0B8D1),
                     modifier = Modifier.padding(bottom = 4.dp))
                 PaletteRows(selectedPalRow..selectedPalRow)
                 if (!paletteStatus.editable) AsmOnlyReasonBadge(paletteStatus.message ?: "Palette unavailable", "palette")

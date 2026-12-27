@@ -1,7 +1,9 @@
 package com.supermetroid.editor.asm
 
 import com.supermetroid.editor.data.RoomEdits
+import com.supermetroid.editor.data.SwitchOptions
 import com.supermetroid.editor.rom.RomParser
+import com.supermetroid.editor.rom.ShotSwitch
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import kotlin.test.*
@@ -17,6 +19,19 @@ class AsmRoomProjectionTest {
         room.states.addAll(migration.states)
         room.asmPlmSourceVersion = 1
         return room to migration.text
+    }
+
+    @Test fun `cached room preview retains the optional switch fields from source`() {
+        val (room, original) = roomSource()
+        val gate = RomParser.PlmEntry(0xC82A, 6, 5, 0x8000)
+        val plate = ShotSwitch.create(1, 2, gate, trigger = ShotSwitch.Trigger.PRESSURE,
+            options = SwitchOptions(0x07F, toggle = true, halfHeight = true))
+        val source = AsmRoomObjectSource(original).edit(room, "state-1", false, { false }, plate, companions = listOf(gate))
+        val catalog = catalog()
+        AsmRoomProjectionRepository(directory).load(source, macros, listOf(room), catalog)
+        val warm = AsmRoomProjectionRepository(directory) { _, _ -> error("Unexpected cold parse") }
+        val document = warm.load(source, macros, listOf(room), catalog).getValue(room.roomId).documents.getValue("state-1")
+        assertEquals(plate, document.entries.last())
     }
 
     @Test fun `warm named scroll references retain exact source identity and invalidate for source commands or room bounds`() {

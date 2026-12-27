@@ -2,6 +2,7 @@ package com.supermetroid.editor.asm
 
 import com.supermetroid.editor.data.RoomEdits
 import com.supermetroid.editor.rom.RomParser
+import com.supermetroid.editor.rom.ShotSwitch
 import kotlinx.serialization.Serializable
 import java.io.File
 
@@ -74,7 +75,14 @@ internal class AsmRoomProjectionRepository(
                     return tables.associate { table ->
                         require(table.label.startsWith(AsmRoomObjectSource.prefix(roomId) + "List_") && table.line >= 0)
                         val records = table.rows.map { row ->
-                            val entry = RomParser.PlmEntry(row.id, row.x, row.y, row.param)
+                            val base = RomParser.PlmEntry(row.id, row.x, row.y, row.param)
+                            val entry = if (ShotSwitch.isSwitch(row.id)) {
+                                val offset = row.fields.first().start
+                                val start = text.lastIndexOf('\n', offset) + 1
+                                val end = text.indexOf('\n', offset).takeIf { it >= 0 } ?: text.length
+                                val line = text.substring(start, end).substringBefore(';').trim()
+                                base.copy(switchOptions = AsmRoomObjectSource.switchOptions(line))
+                            } else base
                             AsmPlmDocument.validateEntry(entry)
                             if (entry.id == 0xB76F) {
                                 require((entry.param and 255) in 0..7)

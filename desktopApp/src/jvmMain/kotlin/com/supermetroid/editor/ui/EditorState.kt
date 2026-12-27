@@ -130,6 +130,7 @@ import com.supermetroid.editor.rom.applyEnemyChanges
 import com.supermetroid.editor.rom.enemyGraphicsSizeWord
 import com.supermetroid.editor.rom.inheritedEnemyGraphicsSpecies
 import com.supermetroid.editor.rom.BeamAmmoPatch
+import com.supermetroid.editor.rom.LZ5Compressor
 import com.supermetroid.editor.rom.PickupSprite
 import com.supermetroid.editor.rom.PatchPickups
 import com.supermetroid.editor.rom.LongBeamPatch
@@ -141,6 +142,7 @@ import com.supermetroid.editor.rom.flattened
 import com.supermetroid.editor.rom.SmEditGreyDoors
 import com.supermetroid.editor.rom.toRomPlmEntry
 import com.supermetroid.editor.data.GreyDoorUnlock
+import com.supermetroid.editor.data.SwitchOptions
 import com.supermetroid.editor.rom.RomRoomCatalog
 import com.supermetroid.editor.rom.RomValidator
 import com.supermetroid.editor.rom.ProjectNewRoomMaterializer
@@ -2216,7 +2218,7 @@ class EditorState(
             val edits = project.rooms[project.roomKey(roomId)]
             if ((edits?.asmPlmSourceVersion ?: 0) != 0) return effectiveRoomPlms(roomId, romParser)
             project.newRoomForPreviewId(roomId)?.let { room ->
-                val seed = room.initialState.plms.map { RomParser.PlmEntry(it.id, it.x, it.y, it.param, it.greyDoorUnlock) }
+                val seed = room.initialState.plms.map { RomParser.PlmEntry(it.id, it.x, it.y, it.param, it.greyDoorUnlock, it.switchOptions) }
                 val common = applyPlmChanges(seed, edits?.plmChanges.orEmpty())
                 val states = edits?.effectiveStates.orEmpty()
                 return if (states.isEmpty()) common else states.flatMap { applyPlmChanges(common, it.plmChanges) }.distinct()
@@ -2294,10 +2296,14 @@ class EditorState(
     /** TileGraphics for the tileset editor view (may differ from room's tileGraphics). */
     var editorTileGraphics by mutableStateOf<TileGraphics?>(null)
         private set
+    private var editorTilesetParser: RomParser? = null
 
     /** Currently selected metatile index in the tileset editor (-1 = none). */
     var editorSelectedMetatile by mutableStateOf(-1)
         private set
+
+    /** Shared by the room and Tiles pixel windows, separate from tile and room copies. */
+    internal var tilePixelClipboard by mutableStateOf<TilePixelClipboard?>(null)
 
     internal fun refreshAsmTilesetPaletteAccesses() {
         asmTilesetPaletteAccesses = if (
@@ -3470,6 +3476,7 @@ class EditorState(
         editorTilesetId = tilesetId
         editorSelectedMetatile = -1
         val tg = TileGraphics(romParser)
+        editorTilesetParser = romParser
         if (!tg.loadTileset(tilesetId)) { editorTileGraphics = null; return false }
         applyCustomGfxToTileGraphics(tg, tilesetId)
         editorTileGraphics = tg
@@ -4319,12 +4326,55 @@ class EditorState(
         return false
     }
 
+    /** A piece unused in the open grid can still be referenced by another area's table. */
+    internal fun crePasteConflict(undo: Boolean = false): String? {
+        if (!undo && BeamAmmoPatch.enabled(project.patches) != null) return "Beam Ammo uses the spare CRE graphics for refill stations."
+        val parser = editorTilesetParser ?: return "Reopen the tileset to check CRE graphics."
+        val checked = mutableSetOf<Int>()
+        for ((id, entry) in parser.graphicsCatalog.entries.withIndex()) {
+            if (!entry.valid || id == TileGraphics.KRAID_TILESET || id in TileGraphics.MODE7_CERES_TILESETS) continue
+            val override = project.customGfx.tileTables[id.toString()]
+            val table = if (override != null) java.util.Base64.getDecoder().decode(override) else {
+                when (val access = asmTilesetGraphicsAccess(AsmTilesetGraphicsKind.AREA_METATILES, id)) {
+                    is AsmTilesetGraphicsAccess.AsmOnly -> return "SMEDIT can't verify the table for tileset $id."
+                    is AsmTilesetGraphicsAccess.Editable -> access.rawData
+                    null -> {
+                        if (!checked.add(entry.tileTablePtr)) continue
+                        parser.decompressLZ2(entry.tileTablePtr)
+                    }
+                }
+            }
+            if (table.size % 8 != 0 || usesCreSparePixels(table)) return "Tileset $id needs the spare CRE graphics."
+        }
+        return null
+    }
+
+    private fun validateCrePaste(paste: MetatilePaste, undo: Boolean, graphics: TileGraphics) {
+        val beam = BeamAmmoPatch.enabled(project.patches) != null
+        if (!paste.linked) crePasteConflict(undo)?.let { error(it) }
+        if (!undo) {
+            creSlotProblem(graphics, paste.index, beam)?.let { error(it) }
+            if (beam && paste.linked) {
+                val words = paste.after.table.copyOfRange(paste.index * 8, paste.index * 8 + 8)
+                require(!usesCreSparePixels(words)) { "Beam Ammo has taken over these pixels. Copy a different tile." }
+            }
+        }
+        // A room pixel edit or an ASM reload may have changed the saved tiles since the offer.
+        val current = TileGraphics(requireNotNull(editorTilesetParser))
+        require(current.loadTileset(paste.tileset)) { "Reopen the tileset before pasting." }
+        applyCustomGfxToTileGraphics(current, paste.tileset)
+        val expected = if (undo) paste.after else paste.before
+        require(current.getRawCreGfx().contentEquals(expected.graphics) &&
+            current.getRawCreTileTable().contentEquals(expected.table)) { "CRE artwork changed. Reopen the tileset and try again." }
+    }
+
     internal fun metatilePasteMatches(paste: MetatilePaste, undo: Boolean): Boolean {
         val graphics = editorTileGraphics ?: return false
-        if (editorTilesetId != paste.tileset) return false
+        if (editorTilesetId != paste.tileset || graphics.isCreMetatileIndex(paste.index) != paste.common) return false
         val expected = if (undo) paste.after else paste.before
-        return graphics.getRawVarGfx()?.contentEquals(expected.graphics) == true &&
-            graphics.getRawVarTileTable()?.contentEquals(expected.table) == true &&
+        val pixels = if (paste.common) graphics.getRawCreGfx() else graphics.getRawVarGfx()
+        val table = if (paste.common) graphics.getRawCreTileTable() else graphics.getRawVarTileTable()
+        return pixels.contentEquals(expected.graphics) && table.contentEquals(expected.table) &&
             project.getTileDefault(paste.tileset, paste.index) == expected.properties
     }
 
@@ -4334,15 +4384,30 @@ class EditorState(
         val graphics = requireNotNull(editorTileGraphics)
         val expected = if (undo) paste.after else paste.before
         val replacement = if (undo) paste.before else paste.after
-        val resources = mapOf(AsmTilesetGraphicsKind.AREA_TILES to replacement.graphics,
-            AsmTilesetGraphicsKind.AREA_METATILES to replacement.table)
+        val pixels = if (paste.common) AsmTilesetGraphicsKind.COMMON_TILES else AsmTilesetGraphicsKind.AREA_TILES
+        val table = if (paste.common) AsmTilesetGraphicsKind.COMMON_METATILES else AsmTilesetGraphicsKind.AREA_METATILES
+        val resources = buildMap {
+            if (!paste.linked) put(pixels, replacement.graphics)
+            put(table, replacement.table)
+        }
         try {
+            if (paste.common) validateCrePaste(paste, undo, graphics)
             for ((kind, bytes) in resources) {
                 when (val access = asmTilesetGraphicsAccess(kind, paste.tileset)) {
-                    null -> Unit
+                    null -> if (paste.common) {
+                        val parser = requireNotNull(editorTilesetParser)
+                        val catalog = parser.graphicsCatalog
+                        val ptr = if (kind == pixels) catalog.creGfxPtr else catalog.creTileTablePtr
+                        val capacity = parser.decompressLZ2WithSize(ptr).second
+                        val size = LZ5Compressor.compress(bytes).size
+                        require(size <= capacity) {
+                            "The CRE ${if (kind == pixels) "graphics" else "table"} needs $size compressed bytes. " +
+                                "Only $capacity fit. Paste into an area tile instead."
+                        }
+                    }
                     is AsmTilesetGraphicsAccess.AsmOnly -> error(access.reason)
                     is AsmTilesetGraphicsAccess.Editable -> {
-                        val conflicts = access.affectedTilesetIds.filter { alias -> alias != paste.tileset &&
+                        val conflicts = access.affectedTilesetIds.filter { alias -> !paste.common && alias != paste.tileset &&
                             (if (kind == AsmTilesetGraphicsKind.AREA_TILES) project.customGfx.varGfx else project.customGfx.tileTables).containsKey(alias.toString()) }
                         require(conflicts.isEmpty()) { "The shared asset has conflicting tileset overrides: ${conflicts.joinToString()}." }
                         asmTilesetGraphicsBridge.validateWrite(access, bytes)
@@ -4350,20 +4415,29 @@ class EditorState(
                 }
             }
         } catch (problem: Exception) { postStatus("Paste blocked: ${problem.message}"); return false }
-        val oldGfx = project.customGfx.varGfx[paste.tileset.toString()]
-        val oldTable = project.customGfx.tileTables[paste.tileset.toString()]
+        val key = paste.tileset.toString()
+        val gfx = project.customGfx
+        val oldGfx = if (paste.common) gfx.creGfx else gfx.varGfx[key]
+        val oldTable = if (paste.common) gfx.creTileTable else gfx.tileTables[key]
         val wasDirty = dirty
-        if (!saveTilesetGraphicsOverride(AsmTilesetGraphicsKind.AREA_TILES, replacement.graphics, paste.tileset)) return false
-        if (!saveTilesetGraphicsOverride(AsmTilesetGraphicsKind.AREA_METATILES, replacement.table, paste.tileset)) {
-            saveTilesetGraphicsOverride(AsmTilesetGraphicsKind.AREA_TILES, expected.graphics, paste.tileset)
-            val key = paste.tileset.toString()
-            if (oldGfx == null) project.customGfx.varGfx.remove(key) else project.customGfx.varGfx[key] = oldGfx
-            if (oldTable == null) project.customGfx.tileTables.remove(key) else project.customGfx.tileTables[key] = oldTable
+        if (!paste.linked && !saveTilesetGraphicsOverride(pixels, replacement.graphics, paste.tileset)) return false
+        if (!saveTilesetGraphicsOverride(table, replacement.table, paste.tileset)) {
+            if (!paste.linked) saveTilesetGraphicsOverride(pixels, expected.graphics, paste.tileset)
+            if (paste.common) {
+                gfx.creGfx = oldGfx
+                gfx.creTileTable = oldTable
+            } else {
+                if (oldGfx == null) gfx.varGfx.remove(key) else gfx.varGfx[key] = oldGfx
+                if (oldTable == null) gfx.tileTables.remove(key) else gfx.tileTables[key] = oldTable
+            }
             dirty = wasDirty
+            currentRomParser?.let(::reloadCurrentRoomTileGraphics)
             return false
         }
-        graphics.applyCustomVarGfx(replacement.graphics)
-        graphics.applyCustomVarTileTable(replacement.table)
+        // Undoing the first paste should leave no spurious full-size CRE overrides.
+        if (undo && paste.createdCreGraphics) gfx.creGfx = null
+        if (undo && paste.createdCreTable) gfx.creTileTable = null
+        replacement.install(graphics, paste.common)
         replacement.properties?.let { setTileDefault(paste.tileset, paste.index, it.blockType, it.bts) }
             ?: clearTileDefault(paste.tileset, paste.index)
         paletteVersion++
@@ -7293,7 +7367,9 @@ class EditorState(
         activeTool = EditorTool.SELECT
         tileGraphics = null
         editorTileGraphics = null
+        editorTilesetParser = null
         editorSelectedMetatile = -1
+        tilePixelClipboard = null
         tilesetSelStart = null
         tilesetSelEnd = null
         sampledPaletteRow = -1
@@ -8349,7 +8425,7 @@ class EditorState(
         }.exceptionOrNull()
         if (problem != null) {
             restoreItemScopeSnapshot(before)
-            postStatus(problem.message ?: "Review the linked shot switch.")
+            postStatus(problem.message ?: "Review the linked switch.")
             return false
         }
 
@@ -8396,7 +8472,7 @@ class EditorState(
     /** Never let the placement preference erase another branch's distinct object or behavior. */
     private fun validatePlmPlacement(plmId: Int, x: Int, y: Int, param: Int, scope: ItemStateScope,
                                      commands: List<ScrollCommand>? = null, geometryReference: ByteArray? = null,
-                                     greyDoorUnlock: GreyDoorUnlock? = null): Boolean = runCatching {
+                                     greyDoorUnlock: GreyDoorUnlock? = null, switchOptions: SwitchOptions = SwitchOptions.DEFAULT): Boolean = runCatching {
         require(x in 0 until workingBlocksWide && y in 0 until workingBlocksTall && x <= 255 && y <= 255) {
             "PLM placement must be inside the room and fit byte coordinates."
         }
@@ -8414,10 +8490,17 @@ class EditorState(
             listOf("This state" to _workingPlms.toList())
         }
         val placingSwitch = ShotSwitch.isSwitch(plmId)
-        val placement = RomParser.PlmEntry(plmId, x, y, param, greyDoorUnlock)
+        val placement = RomParser.PlmEntry(plmId, x, y, param, greyDoorUnlock, switchOptions)
+        ShotSwitch.validateOptions(placement)
         if (placingSwitch) {
             ShotSwitch.tileProblem(currentTilesetId, readBlockWord(x, y) ushr 12, readBts(x, y))?.let { error(it) }
-            require(lists.isNotEmpty()) { "Load the room objects before placing a shot switch." }
+            require(lists.isNotEmpty()) { "Load the room objects before placing a switch." }
+            if (ShotSwitch.revealsItem(plmId)) {
+                val tx = ShotSwitch.targetX(placement)
+                val ty = ShotSwitch.targetY(placement)
+                validatePlmSharedGeometry(plmId, tx, ty, scope == ItemStateScope.ALL_STATES, geometryReference)
+                ShotSwitch.pickupTileProblem(tx, ty, readBlockWord(tx, ty) ushr 12, readBts(tx, ty))?.let { error(it) }
+            }
         }
         for ((stateName, entries) in lists) {
             if (!placingSwitch && entries.none { ShotSwitch.isSwitch(it.id) }) continue
@@ -8470,7 +8553,7 @@ class EditorState(
                 require(!unrelated) { "${RomParser.plmDisplayName(old.id, old.param)} occupies this position in ${state.first}. Use This state or resolve the conflict first." }
                 if (!samePlmFamily(old.id, plmId)) continue
                 require(isEditorItemPlm(plmId) || old in selected ||
-                    (old.id == plmId && old.param == param && old.greyDoorUnlock == greyDoorUnlock) ||
+                    (old.id == plmId && old.param == param && old.greyDoorUnlock == greyDoorUnlock && old.switchOptions == switchOptions) ||
                     (plmId == 0xB703 && commands != null && scrollCommandsFor(old, room?.states?.getOrNull(index)?.id) == commands)) {
                     "A different ${RomParser.plmDisplayName(old.id, old.param)} exists in ${state.first}. Use This state; it was not overwritten."
                 }
@@ -8577,7 +8660,8 @@ class EditorState(
      * overrides for the same object family are removed so no current branch can
      * mask it, while the room-wide remove/add pair also governs future states.
      */
-    private fun addItemToAllStates(plmId: Int, x: Int, y: Int, param: Int, unlock: GreyDoorUnlock? = null): List<PlmChange> {
+    private fun addItemToAllStates(plmId: Int, x: Int, y: Int, param: Int, unlock: GreyDoorUnlock? = null,
+                                   switchOptions: SwitchOptions = SwitchOptions.DEFAULT): List<PlmChange> {
         val roomEdits = project.getOrCreateRoom(currentRoomId)
         val familyEntries = effectiveAuthoredStatePlms().flatMap { it.second }
             .filter { it.x == x && it.y == y && samePlmFamily(it.id, plmId) }
@@ -8590,10 +8674,10 @@ class EditorState(
 
         val removals = ids.map { PlmChange("remove", it, x, y, param) }
         roomEdits.plmChanges.addAll(removals)
-        roomEdits.plmChanges.add(PlmChange("add", plmId, x, y, param, unlock))
+        roomEdits.plmChanges.add(PlmChange("add", plmId, x, y, param, unlock, switchOptions))
         _workingPlms.removeAll { it.x == x && it.y == y && samePlmFamily(it.id, plmId) }
-        _workingPlms.add(RomParser.PlmEntry(plmId, x, y, param, unlock))
-        return familyEntries.distinct().map { PlmChange("remove", it.id, it.x, it.y, it.param) }
+        _workingPlms.add(RomParser.PlmEntry(plmId, x, y, param, unlock, switchOptions))
+        return familyEntries.distinct().map { it.change("remove") }
     }
 
     private fun removeItemFromAllStates(plm: RomParser.PlmEntry): List<PlmChange> {
@@ -9312,7 +9396,7 @@ class EditorState(
                     // after the replacement parameter has been secured.
                     for (old in (existing + _workingPlms.filter { it.x == tx && it.y == ty && it.id in bodyIds }).distinct()) {
                         _workingPlms.remove(old)
-                        val rc = PlmChange("remove", old.id, old.x, old.y, old.param)
+                        val rc = old.change("remove")
                         targetPlmChanges.add(rc)
                         pendingPlmRemoves.add(rc)
                     }
@@ -9973,12 +10057,29 @@ class EditorState(
     private fun autoAssignParam(plmId: Int, param: Int): Int? = when {
         param == 0 && isEditorItemPlm(plmId) -> {
             val usedIndices = mutableSetOf<Int>()
+            // The original game resumes assigning flags at $80 after the gap
+            // following $50. A reward must not disappear when a distant item is
+            // collected. Include alternate states and unedited creation seeds.
+            currentRomParser?.let { parser ->
+                val populations = parser.roomCatalog.rooms.asSequence()
+                    .flatMap { parser.parseRoomStatesWithData(it.getRoomIdAsInt()).asSequence() }
+                    .map { it.plmSetPtr }.distinct()
+                for (pointer in populations) {
+                    for (plm in parser.parsePlmSet(pointer)) {
+                        if (plm.param in 0x51..0x1FF && isEditorItemPlm(plm.id)) usedIndices.add(plm.param)
+                    }
+                }
+            }
+            for (room in project.newRooms) {
+                for (plm in room.initialState.plms) if (isEditorItemPlm(plm.id)) usedIndices.add(plm.param)
+            }
             // Replay add/remove history to find NET used params (not ghost entries)
             for ((_, roomEdits) in project.rooms) {
                 val changeSets = listOf(roomEdits.plmChanges) + roomEdits.states.map { it.plmChanges }
                 for (changes in changeSets) {
                     val netItems = mutableListOf<Triple<Int, Int, Int>>() // (plmId, xy, param)
                     for (change in changes) {
+                        if (!isEditorItemPlm(change.plmId)) continue
                         val xy = (change.x shl 16) or change.y
                         if (change.action == "add") {
                             netItems.add(Triple(change.plmId, xy, change.param))
@@ -10000,11 +10101,10 @@ class EditorState(
             asmPlmSourceBridge?.sourceOwnedEntries()?.forEach { plm ->
                 if (isEditorItemPlm(plm.id) && plm.param > 0) usedIndices.add(plm.param)
             }
-            // Vanilla items use 0x00-0x50; search 0x51-0x1FF (431 slots)
             var idx = 0x51
             while (idx in usedIndices && idx <= 0x1FF) idx++
             if (idx > 0x1FF) {
-                val message = "Cannot add item: all 431 safe item collection bits (0x51-0x1FF) are in use."
+                val message = "Cannot add item. All available collection bits (0x51–0x1FF) are in use."
                 logHistory.log("ERROR: $message")
                 postStatus(message)
                 null
@@ -10062,6 +10162,7 @@ class EditorState(
         param: Int,
         itemScopeOverride: ItemStateScope? = null,
         greyDoorUnlock: GreyDoorUnlock? = null,
+        switchOptions: SwitchOptions = SwitchOptions.DEFAULT,
     ) {
         val isItem = isEditorItemPlm(plmId)
         val isDoorCap = RomParser.isDoorCapPlm(plmId)
@@ -10111,11 +10212,11 @@ class EditorState(
                 ?: error("No free ordinary save slot in this area (maximum eight).")
             }.getOrElse { postStatus(it.message ?: "Save slot allocation failed"); null } ?: return
         } else retainedSaveParam ?: retainedItemParam ?: autoAssignParam(plmId, param) ?: return
-        val placement = RomParser.PlmEntry(plmId, targetX, targetY, actualParam, greyDoorUnlock)
+        val placement = RomParser.PlmEntry(plmId, targetX, targetY, actualParam, greyDoorUnlock, switchOptions)
         val proposedCommands = if (plmId == 0xB703 && param != 0) {
             scrollCommandsFor(RomParser.PlmEntry(plmId, targetX, targetY, actualParam))
         } else null
-        if (!validatePlmPlacement(plmId, targetX, targetY, actualParam, scope, proposedCommands, greyDoorUnlock = greyDoorUnlock)) return
+        if (!validatePlmPlacement(plmId, targetX, targetY, actualParam, scope, proposedCommands, greyDoorUnlock = greyDoorUnlock, switchOptions = switchOptions)) return
         if (plmId == 0xB703 && proposedCommands == null) { postStatus("Scroll commands are unavailable; create or review the command list first."); return }
         val bodyIds = gateBodyIds(plmId)
         val companions = if (bodyIds.isNotEmpty()) {
@@ -10151,7 +10252,7 @@ class EditorState(
         if (scope == ItemStateScope.ALL_STATES) {
             existing.filter { it.x != targetX || it.y != targetY }.forEach(::removeItemFromAllStates)
             val removedChanges = companions.flatMap { addItemToAllStates(it.id, it.x, it.y, it.param) } +
-                addItemToAllStates(plmId, targetX, targetY, actualParam, greyDoorUnlock)
+                addItemToAllStates(plmId, targetX, targetY, actualParam, greyDoorUnlock, switchOptions)
             val addChange = placement.change("add")
             if (plmId == 0xB76F && retainedSaveParam == null) ensureAutoSaveStationSpawn(targetX, targetY, actualParam and 255)
             val name = customItemNameForPlm(plmId) ?: RomParser.plmDisplayName(plmId)
@@ -10170,7 +10271,7 @@ class EditorState(
         val removedChanges = mutableListOf<PlmChange>()
         for (old in (existing + _workingPlms.filter { it.x == targetX && it.y == targetY && it.id in bodyIds }).distinct()) {
             _workingPlms.remove(old)
-            val rc = PlmChange("remove", old.id, old.x, old.y, old.param)
+            val rc = old.change("remove")
             plmChanges.add(rc)
             removedChanges.add(rc)
         }
@@ -10221,12 +10322,15 @@ class EditorState(
         require(branches.all { values -> values.none { other -> other != original && other.x == entry.x && other.y == entry.y &&
             (other.id == entry.id || (isEditorItemPlm(entry.id) && isEditorItemPlm(other.id))) } }) { "Another object already occupies the destination." }
         require(!isEditorItemPlm(entry.id) || entry.param in 0..0x1FF) { "Item pickup flag IDs must fit 0x000–0x1FF." }
+        for (values in branches) {
+            ShotSwitch.validate(values.map { if (it == original) entry else it }, workingBlocksWide, workingBlocksTall, "Room objects")
+        }
         val before = itemScopeSnapshot()
-        val removed = PlmChange("remove", original.id, original.x, original.y, original.param)
+        val removed = original.change("remove")
         val added = entry.change("add")
         if (scope == ItemStateScope.ALL_STATES) {
             removeItemFromAllStates(original)
-            addItemToAllStates(entry.id, entry.x, entry.y, entry.param, entry.greyDoorUnlock)
+            addItemToAllStates(entry.id, entry.x, entry.y, entry.param, entry.greyDoorUnlock, entry.switchOptions)
         } else {
             currentPlmChanges().addAll(listOf(removed, added))
             _workingPlms[index] = entry
@@ -10250,7 +10354,7 @@ class EditorState(
                 val states = if (scope == ItemStateScope.ALL_STATES) effectiveAuthoredStatePlms()
                     else listOf("This state" to _workingPlms.toList())
                 require(states.none { (_, entries) -> entries.any { ShotSwitch.pointsTo(it, cap) } }) {
-                    "Retarget or remove the linked shot switch before adding a grey door condition."
+                    "Retarget or remove the linked switch before adding a grey door condition."
                 }
             }
             if (scope == ItemStateScope.ALL_STATES) {
@@ -10401,7 +10505,7 @@ class EditorState(
             addScrollTriggerWithCommands(plm.x, plm.y, commands, ItemStateScope.ALL_STATES)
             return
         }
-        addPlm(plm.id, plm.x, plm.y, plm.param, ItemStateScope.ALL_STATES, plm.greyDoorUnlock)
+        addPlm(plm.id, plm.x, plm.y, plm.param, ItemStateScope.ALL_STATES, plm.greyDoorUnlock, plm.switchOptions)
     }
 
     fun removePlm(
@@ -10414,14 +10518,15 @@ class EditorState(
         val removed = _workingPlms.filter { it.x == x && it.y == y && (it.id == plmId || it.id in bodyIds) }
         if (removed.isEmpty()) return
         val scope = itemScopeOverride ?: plmEditScope(removed.first { it.id == plmId })
-        if (RomParser.isGatePlm(plmId) || RomParser.isDoorCapPlm(plmId)) {
+        if (RomParser.isGatePlm(plmId) || RomParser.isDoorCapPlm(plmId) || isEditorItemPlm(plmId)) {
             val lists = if (scope == ItemStateScope.ALL_STATES) {
                 runCatching { effectiveAuthoredStatePlms() }.getOrElse { postStatus("Review the room objects before removal."); return }
             } else listOf("This state" to _workingPlms.toList())
             for ((state, entries) in lists) {
-                val targets = entries.filter { it.x == x && it.y == y && (it.id == plmId || it.id in bodyIds) }
+                val targets = entries.filter { it.x == x && it.y == y && (it.id == plmId || it.id in bodyIds ||
+                    (scope == ItemStateScope.ALL_STATES && isEditorItemPlm(plmId) && samePlmFamily(it.id, plmId))) }
                 val linked = entries.firstOrNull { button -> targets.any { ShotSwitch.pointsTo(button, it) } } ?: continue
-                postStatus("$state · Retarget or remove the shot switch at (${linked.x + 1}, ${linked.y + 1}) first.")
+                postStatus("$state · Retarget or remove the ${ShotSwitch.trigger(linked.id).label.lowercase()} switch at (${linked.x + 1}, ${linked.y + 1}) first.")
                 return
             }
         }
@@ -10463,7 +10568,7 @@ class EditorState(
             return
         }
         _workingPlms.removeAll(removed.toSet())
-        val changes = removed.map { PlmChange("remove", it.id, it.x, it.y, it.param) }
+        val changes = removed.map { it.change("remove") }
         currentPlmChanges().addAll(changes)
         for (old in removed) {
             if (old.id == 0xB76F) cleanupSaveStationSpawnIfUnreferenced(old.param and 0xFF)

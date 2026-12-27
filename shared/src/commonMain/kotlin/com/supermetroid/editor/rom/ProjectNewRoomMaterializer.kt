@@ -294,13 +294,13 @@ class ProjectNewRoomMaterializer(
             "Creation-seed scroll resources must belong to existing trigger rows."
         }
         val out = ByteArray(room.initialState.plms.size * 6 + 2)
-        room.initialState.plms.forEachIndexed { index, plm ->
+        val entries = room.initialState.plms.map { RomParser.PlmEntry(it.id, it.x, it.y, it.param, it.greyDoorUnlock, it.switchOptions) }
+        shotSwitches.materialize(entries).forEachIndexed { index, plm ->
             if (plm.id !in 0..0xFFFF || plm.x !in 0..0xFF || plm.y !in 0..0xFF || plm.param !in 0..0xFFFF) {
                 fail("Project room '${room.name}' has an invalid PLM entry")
             }
             val offset = index * 6
-            val entry = RomParser.PlmEntry(plm.id, plm.x, plm.y, plm.param, plm.greyDoorUnlock)
-            val compiled = if (ShotSwitch.isSwitch(entry.id)) shotSwitches.materialize(entry) else greyDoors.materialize(entry)
+            val compiled = greyDoors.materialize(plm)
             writeU16(out, offset, compiled.id)
             out[offset + 2] = plm.x.toByte()
             out[offset + 3] = plm.y.toByte()

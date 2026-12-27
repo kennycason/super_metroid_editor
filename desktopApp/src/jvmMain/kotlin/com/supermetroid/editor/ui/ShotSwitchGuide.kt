@@ -15,16 +15,34 @@ import com.supermetroid.editor.rom.ShotSwitch
 import com.supermetroid.editor.rom.TileGraphics
 
 /** Room coordinates only. The link is transient and follows the inspector's uncommitted choice. */
-internal data class ShotSwitchGuide(val button: PlmEntry, val target: PlmEntry, val previewArt: Boolean) {
-    val switchBounds = IntRect(button.x, button.y, button.x + 1, button.y + 1)
+internal data class ShotSwitchGuide(
+    val button: PlmEntry, val target: PlmEntry, val previewArt: Boolean,
+    val otherButtons: List<PlmEntry> = emptyList(),
+    val previewTile: Int = ShotSwitch.art(button.id),
+) {
+    val switchBounds = button.tileBounds()
+    val otherBounds = otherButtons.map { it.tileBounds() }
+    private fun PlmEntry.tileBounds() = IntRect(x, y, x + 1, y + 1)
     val targetBounds = ShotSwitch.targetEnd(target).let { (x, y) ->
         IntRect(minOf(target.x, x), minOf(target.y, y), maxOf(target.x, x) + 1, maxOf(target.y, y) + 1)
     }
 
     /** Keep the coordinate label in sync without rebuilding the room image on each art choice. */
     fun labelOverride(entries: List<PlmEntry>): PlmEntry? = entries.singleOrNull {
-        ShotSwitch.isSwitch(it.id) && it.x == button.x && it.y == button.y && it.param != button.param
-    }?.copy(param = button.param)
+        ShotSwitch.isSwitch(it.id) && it.x == button.x && it.y == button.y &&
+            (it.param != button.param || ShotSwitch.trigger(it.id) != ShotSwitch.trigger(button.id))
+    }?.let { button.copy(id = (button.id and 0xF000) or ShotSwitch.art(it.id)) }
+}
+
+/** A click anywhere along the bars or cap reveals all controls, including shared targets. */
+internal fun linkedSwitchGuide(entries: List<PlmEntry>, inspected: List<PlmEntry>, x: Int, y: Int): ShotSwitchGuide? {
+    val target = inspected.firstOrNull(ShotSwitch::isTarget) ?: entries.firstOrNull {
+        if (!ShotSwitch.isTarget(it)) return@firstOrNull false
+        val (endX, endY) = ShotSwitch.targetEnd(it)
+        x in minOf(it.x, endX)..maxOf(it.x, endX) && y in minOf(it.y, endY)..maxOf(it.y, endY)
+    } ?: return null
+    val links = entries.filter { ShotSwitch.pointsTo(it, target) }
+    return ShotSwitchGuide(links.firstOrNull() ?: return null, target, false, links.drop(1))
 }
 
 internal fun TileGraphics.switchPixels(art: Int): IntArray? {
@@ -39,7 +57,7 @@ internal fun ShotSwitchGuideOverlay(
     background: IntArray?, modifier: Modifier,
 ) {
     val preview = remember(guide, graphics, version) {
-        if (guide.previewArt) graphics?.switchPixels(ShotSwitch.art(guide.button.id)) else null
+        if (guide.previewArt) graphics?.switchPixels(guide.previewTile) else null
     }
     Canvas(modifier) {
         val tile = Size(size.width / blocksWide, size.height / blocksTall)
@@ -51,6 +69,7 @@ internal fun ShotSwitchGuideOverlay(
             drawRect(Color.White, origin, extent, style = Stroke(1.5.dp.toPx()))
         }
         outline(guide.switchBounds)
+        guide.otherBounds.forEach { outline(it) }
         outline(guide.targetBounds)
     }
 }

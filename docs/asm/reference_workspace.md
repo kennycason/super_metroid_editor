@@ -2378,7 +2378,12 @@ first **item → ASM** navigation for a supported GUI-owned room, the bridge:
 2. Appends authored `SmeditObjects_<room>_…` macros to editable `bank_8F.asm`.
    State wrappers reference List macros and shared lists retain sharing. Lists
    contain direct `%PLMPopEntry` records and managed rows for grey door rules
-   and [remote shot switches](../rom/data_format.md#remote-shot-switches).
+   and [shot, pressure and collision switches](../rom/data_format.md#shot-pressure-and-collision-switches).
+   A switch can open or toggle a gate or door, or reveal a Visible pickup.
+   Its managed row can include a pressed tile and a half-height pressure
+   plate setting. Toggle doors reset on room entry and use only linked
+   switches in that state. The pickup
+   stays a normal authored row with its own position and collection flag.
    The planner replaces those managed rows with allocated header addresses in
    the compiled population. State-local exceptions stay local.
    Original vanilla declarations and surrounding source are unchanged.

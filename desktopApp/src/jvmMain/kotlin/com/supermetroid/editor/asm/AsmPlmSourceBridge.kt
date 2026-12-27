@@ -4,10 +4,12 @@ import com.supermetroid.editor.data.SmEditProject
 import com.supermetroid.editor.rom.flattened
 import com.supermetroid.editor.data.ProjectRomBuildMode
 import com.supermetroid.editor.data.ProjectPaths
+import com.supermetroid.editor.data.RoomEdits
 import com.supermetroid.editor.rom.RomParser
 import com.supermetroid.editor.rom.ShotSwitch
 import com.supermetroid.editor.data.ScrollCommand
 import com.supermetroid.editor.rom.SourceSaveResource
+import com.supermetroid.editor.rom.SourcePlmResource
 import com.supermetroid.editor.rom.words
 import com.supermetroid.editor.rom.ensureStateManifest
 import com.supermetroid.editor.rom.baseSourceStateIndex
@@ -260,6 +262,14 @@ internal class AsmPlmSourceBridge(
         return (room.effectiveHeaderChange?.width ?: header.width) to (room.effectiveHeaderChange?.height ?: header.height)
     }
 
+    /** Check complete lists before publishing a scalar edit or removing a linked target. */
+    private fun AsmRoomObjectSource.checkedObjects(room: RoomEdits): Map<String, SourcePlmResource> {
+        val (width, height) = dimensions(room.roomId)
+        return resources(room, width * height).also { inputs ->
+            inputs.forEach { (id, list) -> ShotSwitch.validate(list.entries, width * 16, height * 16, "State $id") }
+        }
+    }
+
     fun scrollCommands(roomId: Int, stateId: String, entry: RomParser.PlmEntry): List<ScrollCommand> {
         require(entry.id == 0xB703) { "Only a scroll trigger has a command list." }
         val view = managedView(roomId, stateId)
@@ -454,9 +464,7 @@ internal class AsmPlmSourceBridge(
             projections.clear()
         }
         val source = managedSource()
-        val (width, height) = dimensions(roomId)
-        val inputs = source.resources(room, width * height)
-        inputs.forEach { (id, list) -> ShotSwitch.validate(list.entries, width * 16, height * 16, "State $id") }
+        val inputs = source.checkedObjects(room)
         validateSourceSaveLinks(roomId, saveArea(room),
             inputs.values.flatMap { it.entries }, source.saveResources(roomId), room.saveStationSpawns, context.parser)
         source.saveResources(roomId).forEach { save ->
@@ -528,6 +536,7 @@ internal class AsmPlmSourceBridge(
             catalog.symbols,
             context.identities(),
         )
+        edited.checkedObjects(room)
         return edited.withComments(roomId, describePlm)
     }
 
@@ -563,7 +572,7 @@ internal class AsmPlmSourceBridge(
             } else source.edit(room, stateId, stamp.allStates, remove, entry, external, companions = stamp.companions)
             source = AsmRoomObjectSource(updated, catalog.symbols, context.identities())
         }
-        val resources = source.resources(room, width * height)
+        val resources = source.checkedObjects(room)
         val saves = source.saveResources(roomId)
         validateSourceSaveLinks(roomId, saveArea(room),
             resources.values.flatMap { it.entries }, saves, room.saveStationSpawns, context.parser)
@@ -587,6 +596,7 @@ internal class AsmPlmSourceBridge(
         val room = project().rooms.getValue(project().roomKey(roomId))
         val updated = AsmRoomObjectSource(AsmRoomObjectSource(expected.replace(index, entry), catalog.symbols, context.identities())
             .tidy(room, externalObjectReferences()), catalog.symbols, context.identities())
+        updated.checkedObjects(room)
         workspace.replaceProjectSource(PLM_SOURCE_FILE, expected.text, updated.withComments(roomId, describePlm))
     }
 

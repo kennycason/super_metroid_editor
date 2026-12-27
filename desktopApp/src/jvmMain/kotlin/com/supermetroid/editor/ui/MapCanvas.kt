@@ -1626,6 +1626,16 @@ internal fun MapCanvas(
                                 return true
                             }
 
+                            fun showTileProperties() {
+                                // Anchor opposite the first selection. Retain the user's position
+                                // (including a manual drag) until the panel is dismissed.
+                                if (propsExpanded) return
+                                val center = (propsBlockX + propsSelectionEndX + 1) * 8f * zoomLevel * density
+                                propsPanelOnLeft = center - hScrollState.value >= canvasViewW / 2f
+                                propsPanelDragOffset = Offset.Zero
+                                propsExpanded = true
+                            }
+
                             fun openTileProperties(bx: Int, by: Int) {
                                 val es = editorState ?: return
                                 if (!canOpenProperties()) return
@@ -1639,11 +1649,7 @@ internal fun MapCanvas(
                                 propsBlockType = (word shr 12) and 0xF
                                 propsBts = es.readBts(bx, by)
                                 propsBtsMixed = false
-                                val tilePx = 16f * zoomLevel * density
-                                val selectedViewportCenterX = (bx + 0.5f) * tilePx - hScrollState.value
-                                propsPanelOnLeft = selectedViewportCenterX >= canvasViewW / 2f
-                                propsPanelDragOffset = androidx.compose.ui.geometry.Offset.Zero
-                                propsExpanded = true
+                                showTileProperties()
                             }
 
                             fun openSelectionProperties(): Boolean {
@@ -1659,12 +1665,7 @@ internal fun MapCanvas(
                                 propsBlockType = selection.blockType
                                 propsBts = selection.bts ?: es.readBts(selection.minX, selection.minY)
                                 propsBtsMixed = selection.bts == null
-                                val tilePx = 16f * zoomLevel * density
-                                val selectionCenterX = (selection.minX + selection.maxX + 1) * tilePx / 2f
-                                val selectedViewportCenterX = selectionCenterX - hScrollState.value
-                                propsPanelOnLeft = selectedViewportCenterX >= canvasViewW / 2f
-                                propsPanelDragOffset = androidx.compose.ui.geometry.Offset.Zero
-                                propsExpanded = true
+                                showTileProperties()
                                 return true
                             }
 
@@ -2602,9 +2603,9 @@ internal fun MapCanvas(
                                     onDismiss = { propsExpanded = false; mapFocusReq.requestFocus() },
                                     onPlacementGuide = { placementGuide = it },
                                     onShotSwitchGuide = { switchGuide = it },
-                                    onEditTilePixels = { shotSwitch ->
+                                    onEditTilePixels = { shotSwitch, pressed ->
                                         val draft = RoomTilePixelDraft.open(editorState, romParser, propsBlockX, propsBlockY,
-                                            propsPanelOnLeft, shotSwitch)
+                                            propsPanelOnLeft, shotSwitch, pressed)
                                         if (draft == null) editorState.postStatus("This tile has no editable graphics in the room’s tileset.")
                                         else {
                                             tilePanelHasFocus = false

@@ -389,6 +389,24 @@ class AsmPlmSourceBridgeTest {
         assertTrue(room.plmChanges.isEmpty() && room.states.all { it.plmChanges.isEmpty() })
     }
 
+    @Test fun `moving or removing a switch reward cannot publish a broken source link`() = runBlocking<Unit> {
+        val (_, bridge, project) = fixture(withLevelData = true)
+        bridge.migrateRoom(0x91F8, "Landing Site")
+        val editor = scopeEditor(bridge, project)
+        val state = requireNotNull(editor.currentPlmStateId())
+        val item = editor.workingPlms.single { it.id == 0xEEDB }
+        val switch = ShotSwitch.create(6, 5, item, trigger = ShotSwitch.Trigger.COLLISION)
+        editor.addPlm(switch.id, switch.x, switch.y, switch.param, ItemStateScope.THIS_STATE)
+        assertTrue(switch in editor.workingPlms, editor.statusMessage)
+        val before = bridge.sourceText()
+        val doc = assertNotNull(bridge.managedView(0x91F8, state).document)
+        assertFails { bridge.updateManaged(0x91F8, state, doc, doc.entries.indexOf(item), item.copy(x = 8)) }
+        assertFails { bridge.editManaged(0x91F8, state, true, { it == item }, null) }
+        assertEquals(before, bridge.sourceText())
+        assertTrue(editor.undo())
+        assertTrue(item in editor.workingPlms && switch !in editor.workingPlms)
+    }
+
     @Test fun `remote switch edits fork the list and undo restores the original shared switch`() = runBlocking<Unit> {
         val (workspace, bridge, project) = fixture(withLevelData = true)
         bridge.migrateRoom(0x91F8, "Landing Site")

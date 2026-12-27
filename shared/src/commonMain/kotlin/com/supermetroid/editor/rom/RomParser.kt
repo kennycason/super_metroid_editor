@@ -13,7 +13,7 @@ import com.supermetroid.editor.rom.RomConstants.STATE_DATA_SIZE
 import com.supermetroid.editor.util.EditorLog
 
 fun com.supermetroid.editor.data.PlmChange.toRomPlmEntry(): RomParser.PlmEntry =
-    RomParser.PlmEntry(plmId, x, y, param, greyDoorUnlock)
+    RomParser.PlmEntry(plmId, x, y, param, greyDoorUnlock, switchOptions)
 
 /**
  * Parser for Super Metroid ROM files (.smc format)
@@ -780,8 +780,9 @@ class RomParser(
         val y: Int,
         val param: Int,
         val greyDoorUnlock: com.supermetroid.editor.data.GreyDoorUnlock? = null,
+        val switchOptions: com.supermetroid.editor.data.SwitchOptions = com.supermetroid.editor.data.SwitchOptions.DEFAULT,
     ) {
-        fun change(action: String) = com.supermetroid.editor.data.PlmChange(action, id, x, y, param, greyDoorUnlock)
+        fun change(action: String) = com.supermetroid.editor.data.PlmChange(action, id, x, y, param, greyDoorUnlock, switchOptions)
     }
     data class RoomItemInfo(val roomId: Int, val area: Int, val plm: PlmEntry)
 
@@ -807,7 +808,7 @@ class RomParser(
      * Parse the PLM set for a room. plmSetPtr is a 16-bit pointer in bank $8F.
      * Each PLM entry is 6 bytes: 2-byte ID, 1-byte X, 1-byte Y, 2-byte param.
      * Terminated by ID == 0x0000. Pass decodeGreyDoors = false for raw physical
-     * IDs of all generated headers (grey doors and shot switches).
+     * IDs of all generated headers (grey doors, switches and dormant items).
      */
     fun parsePlmSet(plmSetPtr: Int, decodeGreyDoors: Boolean = true): List<PlmEntry> {
         if (plmSetPtr == 0 || plmSetPtr == 0xFFFF) return emptyList()
@@ -1993,7 +1994,7 @@ class RomParser(
         fun doorCapNameForPlm(plmId: Int): String? = doorCapDefFor(plmId)?.let { "Door Cap: ${it.name}" }
 
         fun plmDisplayName(plmId: Int, param: Int = 0): String {
-            if (ShotSwitch.isSwitch(plmId)) return "Shot switch"
+            if (ShotSwitch.isSwitch(plmId)) return "${ShotSwitch.trigger(plmId).label} switch"
             itemNameForPlm(plmId)?.let { return it }
             stationNameForPlm(plmId)?.let { return it }
             gateNameForPlm(plmId, param)?.let { return it }

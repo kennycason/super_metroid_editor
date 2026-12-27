@@ -6,6 +6,8 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.ComposeScene
 import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.input.pointer.PointerButton
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -17,10 +19,12 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
 import com.supermetroid.editor.data.EnemyChange
 import com.supermetroid.editor.data.RoomInfo
+import com.supermetroid.editor.data.SwitchOptions
 import com.supermetroid.editor.data.SmEditProject
 import com.supermetroid.editor.rom.RomParser
 import com.supermetroid.editor.rom.ShotSwitch
 import com.supermetroid.editor.rom.TestRomHelper
+import com.supermetroid.editor.rom.TileGraphics
 import com.supermetroid.editor.rom.enemyEntryFromFields
 import com.supermetroid.editor.rom.ensureStateManifest
 import kotlinx.coroutines.runBlocking
@@ -35,6 +39,219 @@ import kotlin.test.assertTrue
 
 @OptIn(ExperimentalComposeUiApi::class)
 class TileMetadataNumberInputTest {
+    @Test
+    fun `switch editor fits a short inspector and keeps automatic art out of the draft`() = runBlocking<Unit> {
+        val parser = TestRomHelper.requireRomParser()
+        val editor = fixture()
+        editor.setRoomTileGraphicsForTest(TileGraphics(parser).apply { assertTrue(loadTileset(0)) }, 0)
+        editor.addPlm(0xC82A, 3, 7, 0x8000)
+        val original = ShotSwitch.create(1, 6, editor.workingPlms.single())
+        editor.addPlm(original.id, original.x, original.y, original.param)
+        val history = editor.undoStack.size
+        for (size in listOf(FontSize.MEDIUM, FontSize.LARGER)) {
+            val theme = EditorThemeState().apply { fontSize.value = size }
+            var guide: ShotSwitchGuide? = null
+            withHeadlessComposeScene(Constraints(maxWidth = 340, maxHeight = 384), content = {
+                CompositionLocalProvider(LocalEditorTheme provides theme) {
+                    MaterialTheme(colorScheme = EditorTheme.DARK.colorScheme, typography = size.materialTypography()) {
+                        panel(editor, parser, 1, 6, onShotSwitchGuide = { guide = it })
+                    }
+                }
+            }, afterTest = { surface ->
+                val imageFile = File("build/test-output/switch-$size.png").apply { parentFile.mkdirs() }
+                surface.makeImageSnapshot().use { image -> image.encodeToData()!!.use { imageFile.writeBytes(it.bytes) } }
+            }) { scene, render ->
+                scene.button("Edit shot switch").click()
+                render()
+                for (label in listOf("Shot", "Pressure", "Collision", "Change", "Preview", "+ Add pressed tile", "Apply")) {
+                    val node = scene.nodes().single { it.hasText(label) }
+                    val layout = mutableListOf<TextLayoutResult>()
+                    assertTrue(node.config[SemanticsActions.GetTextLayoutResult].action!!.invoke(layout))
+                    assertEquals(1, layout.single().lineCount, label)
+                    assertTrue(node.boundsInRoot.height >= layout.single().size.height - 1, label)
+                }
+                assertFalse(scene.nodes().any { it.hasText("Pressed tile") || it.hasText("Unpressed tile") || it.hasText("CRE…") })
+                scene.button("Preview").click()
+                render()
+                assertEquals(ShotSwitch.pressedArt(original.id), guide?.previewTile)
+                assertEquals(original, guide?.button)
+                scene.button("End preview").click()
+                render()
+                assertEquals(ShotSwitchGuide(original, editor.workingPlms.single { it.id == 0xC82A }, false), guide)
+                suspend fun clickAt(label: String) {
+                    val pos = scene.button(label).boundsInWindow.center
+                    scene.sendPointerEvent(PointerEventType.Move, pos)
+                    scene.sendPointerEvent(PointerEventType.Press, pos, button = PointerButton.Primary)
+                    scene.sendPointerEvent(PointerEventType.Release, pos, button = PointerButton.Primary)
+                    render()
+                }
+                clickAt("+ Add pressed tile")
+                clickAt("Pink")
+                assertEquals(0xDA, guide?.previewTile)
+                clickAt("Use tile")
+                assertEquals(0xDA, guide?.button?.switchOptions?.pressedArt)
+                scene.button("Cancel").click()
+                render()
+                assertEquals(original, editor.getPlmsAt(1, 6).single())
+                assertEquals(history, editor.undoStack.size)
+                scene.button("Edit shot switch").click()
+                render()
+            }
+        }
+    }
+
+    @Test
+    fun `switch reward uses the selected pickup tile and keeps its flag when changing activation`() = runBlocking<Unit> {
+        val parser = TestRomHelper.requireRomParser()
+        val editor = fixture()
+        withHeadlessComposeScene(Constraints.fixed(640, 1200), content = {
+            MaterialTheme { panel(editor, parser, 8, 2) }
+        }) { scene, render ->
+            scene.button("+ Add Item").click()
+            render()
+            scene.menuItem("Missile").click()
+            render()
+        }
+        val item = editor.getPlmsAt(8, 2).single()
+        assertEquals(0xEEDB, item.id)
+        editor.addPlm(0xC82A, 3, 7, 0x8000)
+        var guide: ShotSwitchGuide? = null
+        val plate = ShotSwitch.create(1, 6, item, trigger = ShotSwitch.Trigger.PRESSURE)
+        withHeadlessComposeScene(Constraints.fixed(640, 1200), content = {
+            MaterialTheme { panel(editor, parser, 1, 6, onShotSwitchGuide = { guide = it }) }
+        }) { scene, render ->
+            scene.button("+ Add Switch").click()
+            render()
+            scene.button("Pressure").click()
+            render()
+            scene.button("Toggle open / closed").click()
+            render()
+            scene.button("Toggle gate ↓ · (4, 8)").click()
+            render()
+            scene.menuItem("Reveal Missile · (9, 3)").click()
+            render()
+            assertEquals(IntRect(8, 2, 9, 3), guide?.targetBounds)
+            assertEquals(plate, guide?.button)
+            assertFalse(scene.nodes().any { it.hasText("Toggle open / closed") })
+            scene.button("Place switch").click()
+            render()
+            assertEquals(listOf(plate), editor.getPlmsAt(1, 6), editor.statusMessage)
+            scene.described("Edit pressure switch").click()
+            render()
+            scene.button("Collision").click()
+            render()
+            scene.button("Apply").click()
+            render()
+            assertEquals(ShotSwitch.Trigger.COLLISION, ShotSwitch.trigger(editor.getPlmsAt(1, 6).single().id))
+            assertEquals(listOf(item), editor.getPlmsAt(8, 2))
+            assertTrue(editor.undo())
+            render()
+            assertEquals(listOf(plate), editor.getPlmsAt(1, 6))
+        }
+        withHeadlessComposeScene(Constraints.fixed(640, 1200), content = {
+            MaterialTheme { panel(editor, parser, 8, 2) }
+        }) { scene, _ ->
+            assertTrue(scene.nodes().any { it.hasText("Missile (Switch reward)") })
+            assertTrue(scene.nodes().any { it.hasText("Revealed by pressure switch at (2, 7)") })
+            scene.button("✕").click()
+            assertTrue(editor.statusMessage.contains("Retarget"), editor.statusMessage)
+            assertEquals(listOf(item), editor.getPlmsAt(8, 2))
+            editor.removePlm(1, 6, plate.id)
+            editor.removePlm(8, 2, item.id)
+            assertTrue(editor.getPlmsAt(8, 2).isEmpty())
+        }
+    }
+
+    @Test
+    fun `pressed plate art and options preview together and inspecting a gate shows both switches`() = runBlocking<Unit> {
+        val parser = TestRomHelper.requireRomParser()
+        val editor = EditorState().apply {
+            testMode = true
+            initTestLevel(32, 32)
+            addPlm(0xC82A, 3, 7, 0x8000)
+            setBrushForTest(TileBrush.single(123).copy(hFlip = true))
+        }
+        val gate = editor.workingPlms.single()
+        val original = ShotSwitch.create(22, 4, gate, trigger = ShotSwitch.Trigger.COLLISION)
+        editor.addPlm(original.id, original.x, original.y, original.param)
+        val selection = mutableStateOf(23 to 4)
+        val plate = ShotSwitch.create(23, 4, gate, trigger = ShotSwitch.Trigger.PRESSURE,
+            options = SwitchOptions(0x47B, toggle = true, halfHeight = true))
+        var guide: ShotSwitchGuide? = null
+        withHeadlessComposeScene(Constraints.fixed(640, 1200), content = {
+            MaterialTheme { panel(editor, parser, selection.value.first, selection.value.second, onShotSwitchGuide = { guide = it }) }
+        }) { scene, render ->
+            scene.button("+ Add Switch").click()
+            render()
+            scene.button("Pressure").click()
+            render()
+            for (label in listOf("Toggle open / closed", "Sink 8 px when pressed", "Preview")) {
+                scene.button(label).click()
+                render()
+            }
+            assertEquals(0xD6, guide?.previewTile)
+            assertNull(guide?.button?.switchOptions?.pressedArt)
+            scene.button("End preview").click()
+            render()
+            assertEquals(0xDB, guide?.previewTile)
+            scene.button("+ Add pressed tile").click()
+            render()
+            scene.button("Use brush tile").click()
+            render()
+            assertEquals(0x47B, guide?.previewTile)
+            assertNull(guide?.button?.switchOptions?.pressedArt)
+            scene.menuItem("Cancel").click()
+            render()
+            assertEquals(0xDB, guide?.previewTile)
+            assertFalse(scene.nodes().any { it.hasText("Pressed tile") })
+            scene.button("+ Add pressed tile").click()
+            render()
+            scene.button("Use brush tile").click()
+            render()
+            scene.button("Use tile").click()
+            render()
+            assertEquals(plate, guide?.button)
+            assertTrue(scene.nodes().any { it.hasText("Unpressed tile") })
+            assertTrue(scene.nodes().any { it.hasText("Pressed tile") })
+            scene.button("Preview").click()
+            render()
+            assertEquals(0x47B, guide?.previewTile)
+            assertTrue(editor.getPlmsAt(23, 4).isEmpty())
+            scene.button("Place switch").click()
+            render()
+            assertEquals(plate, editor.getPlmsAt(23, 4).single())
+            assertEquals(0xDB, guide?.previewTile)
+            scene.button("Edit pressure switch").click()
+            render()
+            scene.described("Change pressed tile").click()
+            render()
+            scene.button("Green").click()
+            render()
+            assertEquals(0x4D9, guide?.previewTile)
+            scene.menuItem("Cancel").click()
+            render()
+            assertEquals(plate, guide?.button)
+            scene.described("Remove pressed tile").click()
+            render()
+            assertTrue(scene.nodes().any { it.hasText("+ Add pressed tile") })
+            assertFalse(scene.nodes().any { it.hasText("Pressed tile") })
+            scene.button("Apply").click()
+            render()
+            assertNull(editor.getPlmsAt(23, 4).single().switchOptions.pressedArt)
+            assertTrue(editor.undo())
+            render()
+            assertEquals(plate, editor.getPlmsAt(23, 4).single())
+            selection.value = 3 to 11
+            render()
+            val reverse = assertNotNull(guide)
+            assertEquals(gate, reverse.target)
+            assertEquals(setOf(plate, original), (reverse.otherButtons + reverse.button).toSet())
+            selection.value = 4 to 10
+            render()
+            assertNull(guide)
+        }
+    }
+
     @Test
     fun `shot switch row pencil reveals the current link and retargets without changing its tile`() = runBlocking<Unit> {
         val parser = TestRomHelper.requireRomParser()
@@ -64,7 +281,8 @@ class TileMetadataNumberInputTest {
             pencil.click()
             render()
             assertEquals(0f, scrollY())
-            assertTrue(scene.nodes().single { it.hasText("When shot") }.boundsInRoot.height > 0)
+            assertTrue(scene.button("Shot").boundsInRoot.height > 0)
+            assertFalse(scene.nodes().any { it.hasText("When shot") || it.hasText("Use brush tile") })
             assertEquals(ShotSwitchGuide(original, up, false), guide)
             scene.button("Open gate ↑ · (18, 13)").click()
             render()
@@ -103,7 +321,7 @@ class TileMetadataNumberInputTest {
             MaterialTheme { panel(editor, parser, 23, 4, onShotSwitchGuide = { guide = it }) }
         }) { scene, render ->
             assertNull(guide)
-            scene.button("+ Add Shot Switch").click()
+            scene.button("+ Add Switch").click()
             render()
             assertEquals(IntRect(23, 4, 24, 5), guide?.switchBounds)
             assertEquals(IntRect(3, 7, 4, 12), guide?.targetBounds)
@@ -131,7 +349,11 @@ class TileMetadataNumberInputTest {
             render()
             scene.menuItem("Open grey door · (29, 11)").click()
             render()
+            scene.button("Change").click()
+            render()
             scene.button("Use brush tile").click()
+            render()
+            scene.button("Use tile").click()
             render()
             val changed = ShotSwitch.create(23, 4, cap, 0x47B)
             assertEquals(ShotSwitchGuide(changed, cap, true), guide)
@@ -1613,6 +1835,37 @@ class TileMetadataNumberInputTest {
             assertEquals(1, editor.undoStack.size)
             editor.undo()
             assertEquals(0, editor.readBts(1, 0))
+        }
+    }
+
+    @Test
+    fun `mixed room slopes start without a chosen shape and apply the first tiles slope in one edit`() = runBlocking<Unit> {
+        val parser = TestRomHelper.requireRomParser()
+        val editor = fixture().apply {
+            setTileProperties(0, 0, 1, 0x12)
+            setTileProperties(1, 0, 1, 0xD4)
+            mapSelStart = 0 to 0
+            mapSelEnd = 1 to 0
+        }
+        val history = editor.undoStack.size
+        withHeadlessComposeScene(Constraints(maxWidth = 340, maxHeight = 900), content = {
+            MaterialTheme {
+                TilePropertiesPanel(0, 0, 0, 1, 0x12, initialBtsMixed = true, selectionEndX = 1,
+                    selectionTileCount = 2, editorState = editor, romParser = parser, rooms = emptyList(),
+                    roomHeader = null, roomId = editor.currentRoomId, emulatorConnected = false,
+                    onMoveSamusHere = null, onDismiss = {})
+            }
+        }) { scene, render ->
+            assertFalse(scene.button("0x12").config[SemanticsProperties.Selected])
+            assertTrue(scene.button("X-Flip").config.contains(SemanticsProperties.Disabled))
+            assertEquals(history, editor.undoStack.size)
+            scene.button("0x12").click()
+            render()
+            assertTrue(scene.button("0x12").config[SemanticsProperties.Selected])
+            assertEquals(listOf(0x12, 0x12), listOf(editor.readBts(0, 0), editor.readBts(1, 0)))
+            assertEquals(history + 1, editor.undoStack.size)
+            assertTrue(editor.undo())
+            assertEquals(listOf(0x12, 0xD4), listOf(editor.readBts(0, 0), editor.readBts(1, 0)))
         }
     }
 

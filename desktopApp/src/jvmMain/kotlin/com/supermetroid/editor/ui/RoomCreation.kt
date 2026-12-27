@@ -276,7 +276,7 @@ internal fun EditorState.captureRoomSeed(sourceRoom: Room?, romParser: RomParser
             plm.greyDoorUnlock != null -> plm.param or 0x8000
             else -> plm.param
         }
-        ProjectPlmEntry(plm.id, plm.x, plm.y, param, plm.greyDoorUnlock)
+        ProjectPlmEntry(plm.id, plm.x, plm.y, param, plm.greyDoorUnlock, plm.switchOptions)
     }
     val enemySeed = sourceRoom?.let { room ->
         if (hasManagedEnemies()) {

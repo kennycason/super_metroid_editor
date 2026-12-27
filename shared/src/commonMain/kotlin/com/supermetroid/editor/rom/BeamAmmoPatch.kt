@@ -20,6 +20,9 @@ object BeamAmmoPatch {
     const val DEFAULT_BIG_DROP_AMMO = 3
     const val MAX_AMMO = 999
     const val STATION_PLM = 0xF50C
+    // The room load hooks in tools/asm/beam_ammo.asm replace these CRE entries.
+    val stationGraphicsSlots = listOf(0x28D, 0x29D, 0x2E6, 0x2E7)
+    val stationMetatileSlots = 0xF0..0xF3
     const val CONFIG_PC = 0x1A7800
     const val PLACEMENT_DEPENDENCY = "Enable Beam Ammo or remove the placed Beam Ammo expansions and refill stations before building."
 
@@ -48,7 +51,7 @@ object BeamAmmoPatch {
     }
     private val stationTiles by lazy {
         val decoder = TileDecoder()
-        listOf(0x28D, 0x29D, 0x2E6, 0x2E7).mapIndexed { index, tile ->
+        stationGraphicsSlots.mapIndexed { index, tile ->
             tile to decoder.decode4bppTileIndices(stationArt, STATION_METATILE_BYTES + index * RomConstants.BYTES_PER_4BPP_TILE)
         }.toMap()
     }

@@ -37,7 +37,6 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -68,14 +67,11 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
@@ -137,7 +133,7 @@ internal fun TilePropertiesPanel(
     onDrag: (Offset) -> Unit = {},
     onPlacementGuide: (EnemyPlacementGuide?) -> Unit = {},
     onShotSwitchGuide: (ShotSwitchGuide?) -> Unit = {},
-    onEditTilePixels: ((RomParser.PlmEntry?) -> Unit)? = null,
+    onEditTilePixels: ((RomParser.PlmEntry?, Boolean) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val asmLink = editorState.projectAsmNavigation(onNavigateToAsm)
@@ -146,12 +142,7 @@ internal fun TilePropertiesPanel(
     val saveSpawnLink = editorState.projectAsmNavigation(onNavigateToSaveSpawn)
     val enemyPlacementLink = editorState.projectAsmNavigation(onNavigateToEnemyPlacement)
     val uiFont = LocalEditorTheme.current.fontSize.value
-    val panelWidth = when (uiFont) {
-        FontSize.SMALL -> 280.dp
-        FontSize.MEDIUM -> 300.dp
-        FontSize.LARGE -> 320.dp
-        FontSize.LARGER -> 340.dp
-    }
+    val panelWidth = tilePropertiesPanelWidth()
     val plmsHere = remember(editorState, roomId, editorState.currentStateId, blockX, blockY, editorState.editVersion) {
         editorState.plmsForTileInspection(blockX, blockY)
     }
@@ -171,16 +162,8 @@ internal fun TilePropertiesPanel(
         mutableStateOf(initialBtsMixed)
     }
     var doorConnectionError by remember(blockX, blockY, roomId) { mutableStateOf<String?>(null) }
-    val editableBlockTypes = listOf(
-        0x0 to "Air", 0x1 to "Slope", 0x2 to "X-Ray Air", 0x3 to "Treadmill",
-        0x4 to "Shootable Air", 0x5 to "H-Extend", 0x6 to "Unused",
-        0x7 to "Air (Bomb)", 0x8 to "Solid", 0x9 to "Door", 0xA to "Spike",
-        0xB to "Crumble", 0xC to "Shot Block", 0xD to "V-Extend",
-        0xE to "Grapple", 0xF to "Bomb Block"
-    )
     val selectedBlockType = propsBlockType
     val propsTypeName = selectedBlockType?.let(::blockTypeName)
-    val btsOptions = selectedBlockType?.let(::btsOptionsForBlockType).orEmpty()
 
     fun applyProperties(blockType: Int, bts: Int) {
         if (selectionTileCount > 1) {
@@ -338,183 +321,20 @@ internal fun TilePropertiesPanel(
             // ── Block Type selector ──
             Text("Block Type", fontSize = LocalEditorTheme.current.fontSize.value.body, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(modifier = Modifier.height(2.dp))
-            var btExpanded by remember { mutableStateOf(false) }
-            Box {
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(32.dp)
-                        .clickable { btExpanded = true },
-                    shape = MaterialTheme.shapes.small,
-                    color = MaterialTheme.colorScheme.surfaceVariant
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp).fillMaxHeight(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            selectedBlockType?.let {
-                                "0x${it.toString(16).uppercase()} $propsTypeName"
-                            } ?: "Mixed block types — choose one",
-                            fontSize = LocalEditorTheme.current.fontSize.value.body,
-                            color = if (selectedBlockType == null) {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            } else {
-                                MaterialTheme.colorScheme.onSurface
-                            },
-                            modifier = Modifier.weight(1f),
-                        )
-                        Text("▾", fontSize = LocalEditorTheme.current.fontSize.value.body)
-                    }
-                }
-                DropdownMenu(expanded = btExpanded, onDismissRequest = { btExpanded = false }) {
-                    for ((typeVal, typeName) in editableBlockTypes) {
-                        DropdownMenuItem(
-                            text = {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    RadioButton(selected = selectedBlockType == typeVal, onClick = null, modifier = Modifier.size(16.dp))
-                                    Text("0x${typeVal.toString(16).uppercase()} $typeName", fontSize = LocalEditorTheme.current.fontSize.value.body)
-                                }
-                            },
-                            onClick = {
-                                btExpanded = false
-                                if (typeVal != selectedBlockType) {
-                                    propsBlockType = typeVal
-                                    propsBts = 0
-                                    propsBtsMixed = false
-                                    applyProperties(typeVal, 0)
-                                }
-                            },
-                            modifier = Modifier.height(28.dp)
-                        )
-                    }
-                }
+            TileBlockTypePicker(selectedBlockType) { type ->
+                propsBlockType = type
+                propsBts = 0
+                propsBtsMixed = false
+                applyProperties(type, 0)
             }
+            Spacer(Modifier.height(8.dp))
 
-            Spacer(modifier = Modifier.height(8.dp))
-
-            var hoveredSlopeBts by remember { mutableStateOf<Int?>(null) }
-            if (selectedBlockType == 0x1) {
-                val displayBts = hoveredSlopeBts ?: propsBts
-                val displayName = SLOPE_BTS_NAMES[displayBts and 0x40.inv()]
-                    ?: SLOPE_BTS_NAMES[displayBts]
-                if (displayName != null && (!propsBtsMixed || hoveredSlopeBts != null)) {
-                    val flipLabel = if (displayBts and 0x40 != 0) " [X-Flipped]" else ""
-                    Text(
-                        "0x${displayBts.toString(16).uppercase().padStart(2, '0')} $displayName$flipLabel",
-                        fontSize = LocalEditorTheme.current.fontSize.value.detail,
-                        color = if (hoveredSlopeBts != null) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(start = 2.dp)
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                }
-            }
-
-            // Door destinations are edited below; raw BTS assignment is an advanced operation.
-            val btsLabel = if (selectedBlockType == 0x1) {
-                "Slope Shape"
-            } else {
-                "Sub Type (BTS)"
-            }
-            if (selectedBlockType != null && selectedBlockType != 0x9) {
-                Text(btsLabel, fontSize = LocalEditorTheme.current.fontSize.value.body, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Spacer(modifier = Modifier.height(2.dp))
-            }
+            // Door destinations are edited below. Raw BTS assignment is an advanced operation.
             if (selectedBlockType == 0x9) {
                 if (selectionTileCount > 1) StoredConnectionPicker()
-            } else if (selectedBlockType == 0x1) {
-                SlopeGridPicker(
-                    selectedBts = if (propsBtsMixed) -1 else propsBts,
-                    onSelect = { btsVal ->
-                        if (btsVal != propsBts || propsBtsMixed) {
-                            propsBts = btsVal
-                            propsBtsMixed = false
-                            applyProperties(0x1, btsVal)
-                        }
-                    },
-                    onHoverBts = { hoveredSlopeBts = it }
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-            } else if (btsOptions.isNotEmpty()) {
-                var btsDropExpanded by remember { mutableStateOf(false) }
-                val btsName = if (propsBtsMixed) {
-                    "Mixed BTS values — choose one"
-                } else btsOptions.firstOrNull { it.first == propsBts }?.second
-                    ?: "Custom (0x${propsBts.toString(16).uppercase().padStart(2, '0')})"
-                Box {
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(32.dp)
-                            .clickable { btsDropExpanded = true },
-                        shape = MaterialTheme.shapes.small,
-                        color = MaterialTheme.colorScheme.surfaceVariant
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 8.dp).fillMaxHeight(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(btsName, fontSize = LocalEditorTheme.current.fontSize.value.body, modifier = Modifier.weight(1f))
-                            Text("▾", fontSize = LocalEditorTheme.current.fontSize.value.body)
-                        }
-                    }
-                    val labels = remember(btsOptions) {
-                        btsOptions.map { (value, name) ->
-                            value to "0x${value.toString(16).uppercase().padStart(2, '0')} $name"
-                        }
-                    }
-                    val labelStyle = MaterialTheme.typography.labelLarge.copy(fontSize = uiFont.body)
-                    val density = LocalDensity.current
-                    val textMeasurer = rememberTextMeasurer()
-                    val itemPadding = 12.dp
-                    val radioSize = 16.dp
-                    val itemSpacing = 6.dp
-                    val menuWidth = remember(labels, labelStyle, density, textMeasurer, panelWidth) {
-                        val labelWidth = labels.maxOf { (_, label) ->
-                            textMeasurer.measure(label, style = labelStyle, maxLines = 1, softWrap = false).size.width
-                        }
-                        val contentWidth = with(density) {
-                            (labelWidth + radioSize.roundToPx() + itemSpacing.roundToPx() + 2 * itemPadding.roundToPx()).toDp()
-                        }
-                        maxOf(panelWidth, contentWidth)
-                    }
-                    DropdownMenu(
-                        expanded = btsDropExpanded,
-                        onDismissRequest = { btsDropExpanded = false },
-                        modifier = Modifier.width(menuWidth),
-                    ) {
-                        for ((btsVal, label) in labels) {
-                            DropdownMenuItem(
-                                text = {
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(itemSpacing)) {
-                                        RadioButton(selected = !propsBtsMixed && propsBts == btsVal, onClick = null, modifier = Modifier.size(radioSize))
-                                        Text(label, style = labelStyle, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    }
-                                },
-                                onClick = {
-                                    btsDropExpanded = false
-                                    if (btsVal != propsBts || propsBtsMixed) {
-                                        propsBts = btsVal
-                                        propsBtsMixed = false
-                                        applyProperties(selectedBlockType!!, btsVal)
-                                    }
-                                },
-                                contentPadding = PaddingValues(horizontal = itemPadding),
-                                modifier = Modifier.height(28.dp),
-                            )
-                        }
-                    }
-                }
-                Spacer(modifier = Modifier.height(4.dp))
-            }
-
-            if (selectedBlockType != null && selectedBlockType != 0x9) {
+            } else if (selectedBlockType != null) {
                 key(blockX, blockY, selectionEndX, selectionEndY, selectedBlockType) {
-                    EditableNumberRow("BTS", propsBts, 0..255, initialRadix = NumberRadix.HEX,
-                        hexDigits = 2, live = true, valueMixed = propsBtsMixed, labelWidth = tilePropertiesLabelWidth()) { value ->
+                    TileBtsControls(selectedBlockType, propsBts, mixed = propsBtsMixed) { value ->
                         propsBts = value
                         propsBtsMixed = false
                         applyProperties(selectedBlockType, value)
@@ -1054,7 +874,9 @@ internal fun TilePropertiesPanel(
                 Text("None", fontSize = LocalEditorTheme.current.fontSize.value.detail, color = MaterialTheme.colorScheme.outline)
             }
             for (plm in itemPlms) {
-                val iName = editorState.customItemNameForPlm(plm.id)
+                val switches = editorState.workingPlms.filter { ShotSwitch.pointsTo(it, plm) }
+                val iName = ShotSwitch.pickupName(plm.id)?.takeIf { switches.isNotEmpty() }?.let { "$it (Switch reward)" }
+                    ?: editorState.customItemNameForPlm(plm.id)
                     ?: RomParser.itemNameForPlm(plm.id)
                     ?: "PLM 0x${plm.id.toString(16)}"
                 Row(
@@ -1073,6 +895,10 @@ internal fun TilePropertiesPanel(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         PlmScopeActions(editorState, plm)
+                        for (button in switches) {
+                            Text("Revealed by ${ShotSwitch.trigger(button.id).label.lowercase()} switch at ${oneBasedRoomCoordinate(button.x, button.y)}",
+                                fontSize = uiFont.detail, color = MaterialTheme.colorScheme.primary)
+                        }
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
@@ -1109,7 +935,7 @@ internal fun TilePropertiesPanel(
                         PlmScopeActions(editorState, plm, canRemove)
                         if (ShotSwitch.isTarget(plm)) {
                             for (button in editorState.workingPlms.filter { ShotSwitch.pointsTo(it, plm) }) {
-                                Text("Shot switch at ${oneBasedRoomCoordinate(button.x, button.y)}", fontSize = uiFont.detail,
+                                Text("${ShotSwitch.trigger(button.id).label} switch at ${oneBasedRoomCoordinate(button.x, button.y)}", fontSize = uiFont.detail,
                                     color = MaterialTheme.colorScheme.primary)
                             }
                         }
@@ -1261,7 +1087,7 @@ internal fun TilePropertiesPanel(
                         Text(
                             "✎",
                             modifier = Modifier
-                                .semantics { contentDescription = "Edit shot switch" }
+                                .semantics { contentDescription = "Edit ${ShotSwitch.trigger(plm.id).label.lowercase()} switch" }
                                 .clickable {
                                     switchExpanded = true
                                     panelScope.launch { panelScroll.scrollTo(0) }
@@ -1962,7 +1788,7 @@ internal fun TilePropertiesPanel(
             if (selectionTileCount == 1 && onEditTilePixels != null) {
                 Spacer(Modifier.height(4.dp))
                 Surface(
-                    modifier = Modifier.fillMaxWidth().height(28.dp).clickable { onEditTilePixels(null) },
+                    modifier = Modifier.fillMaxWidth().height(28.dp).clickable { onEditTilePixels(null, false) },
                     shape = MaterialTheme.shapes.small,
                     color = MaterialTheme.colorScheme.secondaryContainer,
                 ) {

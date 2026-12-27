@@ -197,7 +197,7 @@ class MapCanvasToolShortcutTest {
     }
 
     @Test
-    fun `tile popup opens opposite the selection and drags in both axes on a short canvas`() = runBlocking<Unit> {
+    fun `tile popup keeps its dragged position across selections until dismissed`() = runBlocking<Unit> {
         val parser = TestRomHelper.requireRomParser()
         val editor = EditorState().apply { testMode = true }
         val room = RoomInfo("0x92B3", "gauntletEntrance", "Gauntlet Entrance")
@@ -220,8 +220,18 @@ class MapCanvasToolShortcutTest {
             scene.sendPointerEvent(PointerEventType.Release, to, button = PointerButton.Primary); render()
             assertTrue(header().x < original.x - 140 && header().y > original.y + 80)
             assertTrue(editor.undoStack.isEmpty())
+            val dragged = header()
             scene.rightClick(at + Offset(16f, 0f)); render()
-            assertEquals(original, header())
+            assertEquals(dragged, header())
+            val opposite = at + Offset(520f, 0f)
+            scene.rightClick(opposite); render()
+            assertEquals(dragged, header())
+            generateSequence(requireNotNull(scene.described("Close tile properties"))) { it.parent }
+                .first { it.config.contains(SemanticsActions.OnClick) }.config[SemanticsActions.OnClick].action!!.invoke()
+            render()
+            scene.rightClick(opposite); render()
+            assertTrue(header().x < 450)
+            assertEquals(original.y, header().y)
         }
     }
 

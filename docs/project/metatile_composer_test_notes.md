@@ -6,19 +6,33 @@ The Tilesets viewport uses the room canvas navigation controls: middle-button dr
 the wheel/trackpad scrolls, Shift+wheel pans horizontally, and Ctrl/Cmd+wheel zooms around the pointer.
 Left-click selects a tile and right-click opens its copy/paste menu.
 
-## Tile copy and independent artwork
+## Copying a tile
 
 1. Select a 16×16 tile and use **Ctrl/Cmd+C**, or right-click it and choose **Copy tile**.
-2. Select an area tile and use **Ctrl/Cmd+V**, or right-click the destination and choose **Paste tile**.
+2. Select an area tile or, for a CRE source, an empty CRE slot. Use **Ctrl/Cmd+V** or right-click the destination and choose **Paste tile**.
 3. Confirm the destination preserves all four quadrants' palettes, flips and priority, plus the source's effective block type and BTS painting defaults.
 4. Open Pixels on the copy and paint. Confirm the original tile remains unchanged.
 5. Use Ctrl/Cmd+Z and Shift+Ctrl/Cmd+Z on the grid, or **Undo paste / Redo paste** in its context menu. A later graphics edit blocks a stale paste undo.
 6. Save and reopen, then export and inspect the resulting tileset graphics and metatile table.
 
-Independent paste gives each quadrant its own 8×8 slot in the standard tileset's reserved `$240..27F` area.
-Only unreferenced, blank slots or slots exclusively owned by the destination can be reused. A full reserve,
-a shared CRE destination, or a tileset without that standard reserve produces a specific message and keeps
-the destination intact. Palette *assignments* travel with a tile; the tileset's color values remain shared.
+An independent area paste gives each quadrant its own 8×8 slot in the standard tileset's reserved `$240..27F` area.
+Only unreferenced, blank slots or slots exclusively owned by the destination can be reused.
+Palette assignments travel with a tile. The tileset's color values remain shared.
+
+### Pasting into CRE
+
+Copy the blue switch **#219** and paste into an X placeholder such as **#224** on a standard tileset.
+Verify the copy appears in other tilesets that load CRE. Painting defaults apply to the selected tileset.
+If the selected square is occupied, reserved for runtime pickups (`$8E..95`) or room air (`$FF`),
+SMEDIT offers another placeholder. Cancel leaves the grid and undo history unchanged.
+
+The standard game has four spare static 8×8 graphics (`$28D`, `$29D`, `$2E6`, `$2E7`), enough for
+one independent 16×16 CRE copy. They must retain their original pixels and be unused across the
+common and area tables. Beam Ammo uses all four and reserves metatiles `$F0..F3` for its refill station.
+If independent pixels are unavailable, **Paste with shared pixels** copies the four references.
+Changing flips, palette rows or priority in **Compose** then affects just the new definition.
+Painting shared pixels changes every tile using them. For another independent copy, paste into an area tile.
+
 ASM-owned graphics and table assets are both preflighted for shape, sharing conflicts and compressed capacity
 before either is saved. Assets that need relocation must first be moved to checked project space.
 
@@ -34,6 +48,14 @@ before either is saved. Assets that need relocation must first be moved to check
 8. Change the available window size and confirm the floating editor remains within the page.
 9. Save a pixel-only change on a copied tile, then return to Rooms without changing the selected room. Confirm both the room canvas and its tileset picker show the saved artwork immediately; the original tile retains its pixels.
 10. Use **P/B** (or **D**) for pencil, **E** for eraser, **F/G** for fill and **I** for eyedropper. Confirm these work after using the toolbar, dismissing **?**, applying/canceling a color, and dragging the window after interacting with another panel. Ctrl/Cmd combinations should not switch tools.
+
+### Selecting and copying pixels
+
+1. In **Tiles → Pixels** or **Edit Tile Pixels** in a room, press **S** or **Q** and drag a rectangle in either direction. Check the white dashed outline and dimensions. **Ctrl/Cmd+A** selects all 16×16 pixels.
+2. Use **Copy pixels** (**Ctrl/Cmd+C**) or **Cut pixels** (**Ctrl/Cmd+X**). Cut and Delete clear the area to transparent index zero. Undo should restore the entire area in one step.
+3. Close the window and open another tile in the same project. The pixel clipboard should still work and leave any copied whole tile alone. Click a destination with Select, then press **Ctrl/Cmd+V**. Confirm the cyan preview uses the destination palette and includes transparent pixels.
+4. Drag the preview or nudge it with the arrow keys. Test partial placement at the edges, flipped room tiles and a paste across four quadrants. If shared graphics would require two different values for the same pixel, move the preview or copy a smaller area.
+5. **Esc** cancels a preview. **Place** or **Enter** commits it to the draft as one undoable edit. **Save tile edits** in Tiles or **Apply** in Rooms also accepts a pending placement. Confirm changes persist after reopening and that the room layout and tile composition are unchanged.
 
 ## Basic Composer Flow
 
