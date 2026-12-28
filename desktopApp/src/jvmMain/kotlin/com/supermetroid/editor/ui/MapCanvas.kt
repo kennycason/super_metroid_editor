@@ -2603,6 +2603,7 @@ internal fun MapCanvas(
                                     onDismiss = { propsExpanded = false; mapFocusReq.requestFocus() },
                                     onPlacementGuide = { placementGuide = it },
                                     onShotSwitchGuide = { switchGuide = it },
+                                    onTilePixelsApplied = onTilePixelsApplied,
                                     onEditTilePixels = { shotSwitch, pressed ->
                                         val draft = RoomTilePixelDraft.open(editorState, romParser, propsBlockX, propsBlockY,
                                             propsPanelOnLeft, shotSwitch, pressed)

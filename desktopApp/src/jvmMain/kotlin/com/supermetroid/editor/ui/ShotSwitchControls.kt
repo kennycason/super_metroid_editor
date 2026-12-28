@@ -1,11 +1,14 @@
 package com.supermetroid.editor.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.*
@@ -23,6 +26,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.supermetroid.editor.data.ItemStateScope
 import com.supermetroid.editor.data.SwitchOptions
 import com.supermetroid.editor.rom.RomParser
 import com.supermetroid.editor.rom.RomParser.PlmEntry
@@ -58,21 +62,24 @@ internal fun ShotSwitchControls(
     editor: EditorState, x: Int, y: Int, existing: PlmEntry?, onGuide: (ShotSwitchGuide?) -> Unit,
     expanded: Boolean, onExpandedChange: (Boolean) -> Unit,
     onEditPixels: ((PlmEntry, Boolean) -> Unit)? = null,
+    onTilePixelsApplied: () -> Unit = {},
 ) {
     val entries = remember(editor.currentRoomId, editor.currentStateId, editor.editVersion, existing) {
         editor.workingPlms.toList()
     }
     // Dismiss the picker and discard its preview when the selection or population changes.
     key(editor.currentRoomId, editor.currentStateId, x, y, existing, expanded, entries) {
-        SwitchPanel(editor, entries, x, y, existing, onGuide, expanded, onExpandedChange, onEditPixels)
+        SwitchPanel(editor, entries, x, y, existing, onGuide, expanded, onExpandedChange, onEditPixels, onTilePixelsApplied)
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SwitchPanel(
     editor: EditorState, entries: List<PlmEntry>, x: Int, y: Int, existing: PlmEntry?,
     onGuide: (ShotSwitchGuide?) -> Unit, expanded: Boolean, onExpandedChange: (Boolean) -> Unit,
     onEditPixels: ((PlmEntry, Boolean) -> Unit)?,
+    onTilePixelsApplied: () -> Unit,
 ) {
     val font = LocalEditorTheme.current.fontSize.value
     val targets = entries.filter(ShotSwitch::isTarget).sortedBy {
@@ -88,13 +95,19 @@ private fun SwitchPanel(
     var trigger by remember { mutableStateOf(existing?.let { ShotSwitch.trigger(it.id) } ?: Trigger.SHOT) }
     var settings by remember { mutableStateOf(existing?.switchOptions ?: SwitchOptions.DEFAULT) }
     var picker by remember { mutableStateOf<TileChoice?>(null) }
-    val pressed = settings.pressedArt ?: ShotSwitch.pressedArt(unpressed)
+    var library by remember { mutableStateOf(false) }
+    var staged by remember { mutableStateOf<SwitchPlacement?>(null) }
+    var beforeTemplate by remember { mutableStateOf(trigger to settings.halfHeight) }
+    val placement = staged
+    val rest = placement?.destinations?.first() ?: unpressed
+    val options = if (placement == null) settings else settings.copy(pressedArt = placement.artIds.getOrNull(1))
+    val pressed = options.pressedArt ?: ShotSwitch.pressedArt(rest)
     val chosen = if (expanded) target else current
-    val draft = chosen?.let { ShotSwitch.create(x, y, it, unpressed, trigger, settings) }
+    val draft = chosen?.let { ShotSwitch.create(x, y, it, rest, trigger, options) }
     var preview by remember(draft) { mutableStateOf(false) }
     // Custom artwork can return to the same image. Show the brief blank frame
     // from the switch script so the feedback is visible in the room, too.
-    var blink by remember(preview) { mutableStateOf(preview && pressed == unpressed) }
+    var blink by remember(preview) { mutableStateOf(preview && pressed == rest) }
     if (blink) LaunchedEffect(Unit) {
         delay(80)
         blink = false
@@ -102,10 +115,11 @@ private fun SwitchPanel(
     val art = picker?.tile ?: when {
         blink -> 0xFF
         preview -> pressed
-        else -> unpressed
+        else -> rest
     }
     val guide = when {
-        draft != null -> ShotSwitchGuide(draft, chosen, existing == null || art != ShotSwitch.art(existing.id), previewTile = art)
+        draft != null -> ShotSwitchGuide(draft, chosen, existing == null || art != ShotSwitch.art(existing.id), previewTile = art,
+            previewPixels = placement?.previews?.getOrNull(placement.artIds.indexOf(art)))
         !expanded && existing == null -> linkedSwitchGuide(entries, editor.plmsForTileInspection(x, y), x, y)
         else -> null
     }
@@ -131,10 +145,15 @@ private fun SwitchPanel(
         if (existing != null && onEditPixels != null) {
             @Composable
             fun EditPixels(tile: Int, label: String, isPressed: Boolean) {
+                val index = tile and 0x3FF
+                val source = if (editor.tileGraphics?.isCreMetatileIndex(index) == true) "CRE" else "Tileset #${editor.currentTilesetId}"
                 TextButton(onClick = { onEditPixels(existing, isPressed) }, contentPadding = PaddingValues(4.dp)) {
                     SwitchTileImage(editor, tile, Modifier.size(24.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text(label, fontSize = font.detail)
+                    Column {
+                        Text(label, fontSize = font.detail)
+                        Text("$source · Tile #$index", fontSize = font.statusBar, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
             }
             EditPixels(unpressed, "Edit switch pixels", false)
@@ -144,23 +163,67 @@ private fun SwitchPanel(
         }
         return
     }
-    var placementError by remember(draft, entries, editor.itemEditScope) { mutableStateOf<String?>(null) }
+    var placementError by remember(draft, placement, entries, editor.itemEditScope) { mutableStateOf<String?>(null) }
     val tileProblem = ShotSwitch.tileProblem(editor.currentTilesetId, editor.readBlockWord(x, y) ushr 12, editor.readBts(x, y))
     val pickup = chosen?.takeIf { ShotSwitch.isPickup(it.id) }
     val pickupProblem = pickup?.let {
         ShotSwitch.pickupTileProblem(it.x, it.y, editor.readBlockWord(it.x, it.y) ushr 12, editor.readBts(it.x, it.y))
     }
-    val problem = when {
+    fun problemFor(button: PlmEntry?): String? = when {
         editor.objectPreviewProblem != null -> "Resolve the room object source before editing."
         tileProblem != null -> tileProblem
         pickupProblem != null -> pickupProblem
         targets.isEmpty() -> "Add a closed gate or compatible door cap in this state first. $REWARD_HELP"
-        draft == null -> "Choose a new target."
+        button == null -> "Choose a new target."
         else -> runCatching {
-            ShotSwitch.validate(entries.filterNot { it == existing } + draft,
+            ShotSwitch.validate(entries.filterNot { it == existing } + button,
                 editor.workingBlocksWide, editor.workingBlocksTall, "This state")
         }.exceptionOrNull()?.message
     }
+    val problem = problemFor(draft)
+    // Both the library and the inspector commit the exact switch displayed by their own preview.
+    fun commit(button: PlmEntry, plan: SwitchPlacement?): String? {
+        if (entries != editor.workingPlms) return "Room objects changed. Select the switch again."
+        if (button == existing) return "This switch already uses these settings."
+        problemFor(button)?.let { return it }
+        try {
+            if (plan != null) editor.placeTemplateSwitch(button, plan)
+            else editor.addPlm(button.id, x, y, button.param, switchOptions = button.switchOptions)
+        } catch (failure: Exception) {
+            return failure.message ?: "Could not place the switch."
+        }
+        if (button !in editor.workingPlms) return editor.statusMessage.ifBlank { "Could not place the switch." }
+        if (plan != null && !plan.reuse) onTilePixelsApplied()
+        library = false
+        onExpandedChange(false)
+        return null
+    }
+    if (library) {
+        val scope = existing?.let(editor::plmEditScope) ?: editor.itemEditScope
+        val action = chosen?.let { link ->
+            val states = if (scope == ItemStateScope.ALL_STATES) "All states" else "This state"
+            SwitchPlacementAction(
+                if (existing == null) "Place switch" else "Apply switch",
+                "${targetName(link, settings.toggle)} · $states",
+            ) { plan ->
+                val button = ShotSwitch.create(x, y, link, plan.artIds.first(), plan.template.trigger,
+                    settings.copy(pressedArt = plan.artIds.getOrNull(1), halfHeight = plan.template.sink))
+                commit(button, plan)
+            }
+        }
+        SwitchTemplateDialog(editor, trigger, placement, scope = scope, action = action,
+            onDismiss = { library = false }) {
+            if (placement == null) beforeTemplate = trigger to settings.halfHeight
+            staged = it
+            trigger = it.template.trigger
+            settings = settings.copy(halfHeight = it.template.sink)
+            preview = false
+            library = false
+        }
+    }
+    // The extra pressed frame and storage details can push the only commit button below Tile Meta.
+    val actions = remember { BringIntoViewRequester() }
+    LaunchedEffect(draft, placement, preview, problem, placementError) { actions.bringIntoView() }
     Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = MaterialTheme.shapes.small) {
         Column(Modifier.fillMaxWidth().padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             SwitchTriggerRow(trigger) { kind ->
@@ -192,20 +255,31 @@ private fun SwitchPanel(
                     SwitchOption("Sink 8 px when pressed", settings.halfHeight) { settings = settings.copy(halfHeight = it) }
                 }
                 Divider()
-                val custom = settings.pressedArt != null
+                val custom = options.pressedArt != null
                 Box {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        SwitchTileRow(editor, if (custom) "Unpressed tile" else "Switch tile", unpressed,
+                        SwitchTileRow(editor, if (custom) "Unpressed tile" else "Switch tile", rest,
                             previewTile = art.takeIf { preview && !custom },
-                            onChange = { picker = TileChoice(false, unpressed) })
+                            pixels = placement?.previews?.first()?.takeUnless { blink },
+                            onChange = { if (placement == null) picker = TileChoice(false, unpressed) else library = true })
                         if (custom) {
                             SwitchTileRow(editor, "Pressed tile", pressed, previewTile = art.takeIf { preview },
-                                onChange = { picker = TileChoice(true, pressed) },
-                                onRemove = { settings = settings.copy(pressedArt = null) })
+                                pixels = placement?.previews?.getOrNull(1),
+                                onChange = { if (placement == null) picker = TileChoice(true, pressed) else library = true },
+                                onRemove = if (placement != null) null else ({ settings = settings.copy(pressedArt = null) }))
                         }
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween) {
-                            if (!custom) {
+                            if (placement != null) {
+                                TextButton(onClick = {
+                                    trigger = beforeTemplate.first
+                                    settings = settings.copy(halfHeight = beforeTemplate.second)
+                                    staged = null
+                                    preview = false
+                                }, contentPadding = PaddingValues(2.dp)) {
+                                    Text("Remove template", fontSize = font.detail)
+                                }
+                            } else if (!custom) {
                                 TextButton(onClick = { picker = TileChoice(true, unpressed) },
                                     contentPadding = PaddingValues(2.dp)) {
                                     Text("+ Add pressed tile", fontSize = font.detail)
@@ -216,9 +290,14 @@ private fun SwitchPanel(
                                 Text(if (preview) "End preview" else "Preview", fontSize = font.detail)
                             }
                         }
+                        if (placement != null) {
+                            val packing = placement.packedTile?.let { " · Packs #$it" }.orEmpty()
+                            Text(placement.scope + packing, fontSize = font.detail)
+                        }
                     }
                     picker?.let { choice ->
                         SwitchTilePicker(editor, choice,
+                            onLibrary = { picker = null; library = true },
                             onDismiss = { picker = null },
                             onUse = {
                                 if (choice.pressed) settings = settings.copy(pressedArt = choice.tile)
@@ -242,18 +321,22 @@ private fun SwitchPanel(
                     Text(action + repeat, color = MaterialTheme.colorScheme.secondary, fontSize = font.detail)
                 }
             }
-            (problem ?: placementError)?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = font.detail) }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End)) {
-                TextButton(onClick = { onExpandedChange(false) }) { Text("Cancel", fontSize = font.detail) }
-                if (targets.isNotEmpty()) {
-                    Button(enabled = problem == null && draft != null && draft != existing, contentPadding = PaddingValues(8.dp),
-                        onClick = {
-                            if (draft != null && entries == editor.workingPlms) {
-                                editor.addPlm(draft.id, x, y, draft.param, switchOptions = draft.switchOptions)
-                                if (draft in editor.workingPlms) onExpandedChange(false) else placementError = editor.statusMessage
-                            } else editor.postStatus("Room objects changed. Select the switch again.")
-                        }) {
-                        Text(if (existing == null) "Place switch" else "Apply", fontSize = font.detail)
+            Column(Modifier.fillMaxWidth().bringIntoViewRequester(actions)) {
+                val label = if (existing == null) "Place switch" else "Apply"
+                val error = problem ?: placementError
+                if (error != null) Text(error, color = MaterialTheme.colorScheme.error, fontSize = font.detail)
+                else if (placement != null) {
+                    Text(if (draft == existing) "This switch already uses these settings."
+                        else "Preview only · Click $label to keep the switch.",
+                        color = MaterialTheme.colorScheme.primary, fontSize = font.detail)
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End)) {
+                    TextButton(onClick = { onExpandedChange(false) }) { Text("Cancel", fontSize = font.detail) }
+                    if (targets.isNotEmpty()) {
+                        Button(enabled = problem == null && draft != null && draft != existing, contentPadding = PaddingValues(8.dp),
+                            onClick = { if (draft != null) placementError = commit(draft, placement) }) {
+                            Text(label, fontSize = font.detail)
+                        }
                     }
                 }
             }
@@ -323,6 +406,7 @@ private fun tileName(art: Int): String {
 @Composable
 private fun SwitchTileRow(
     editor: EditorState, label: String, tile: Int, previewTile: Int?,
+    pixels: IntArray? = null,
     onChange: () -> Unit, onRemove: (() -> Unit)? = null,
 ) {
     val font = LocalEditorTheme.current.fontSize.value
@@ -332,7 +416,7 @@ private fun SwitchTileRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             val border = if (previewTile != null) MaterialTheme.colorScheme.secondary else Color.Transparent
             Box(Modifier.size(40.dp).border(1.dp, border, MaterialTheme.shapes.small), contentAlignment = Alignment.Center) {
-                SwitchTileImage(editor, previewTile ?: tile, Modifier.size(32.dp))
+                SwitchTileImage(editor, previewTile ?: tile, Modifier.size(32.dp), pixels)
             }
             Column(Modifier.weight(1f)) {
                 Text(label, fontSize = font.body)
@@ -349,7 +433,7 @@ private fun SwitchTileRow(
             }
         }
     }
-    editor.tileGraphics?.let { switchArtWarning(it, tile and 0x3FF) }?.let {
+    if (pixels == null) editor.tileGraphics?.let { switchArtWarning(it, tile and 0x3FF) }?.let {
         Text(it, fontSize = font.statusBar, color = MaterialTheme.colorScheme.error)
     }
 }
@@ -358,7 +442,7 @@ private fun SwitchTileRow(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SwitchTilePicker(
-    editor: EditorState, choice: TileChoice, onDismiss: () -> Unit, onUse: () -> Unit,
+    editor: EditorState, choice: TileChoice, onDismiss: () -> Unit, onLibrary: () -> Unit, onUse: () -> Unit,
 ) {
     val font = LocalEditorTheme.current.fontSize.value
     val art = choice.tile
@@ -388,12 +472,17 @@ private fun SwitchTilePicker(
                     }
                 }
             }
-            TextButton(onClick = { if (brush != null) choice.tile = brush }, enabled = brush != null, contentPadding = PaddingValues(2.dp)) {
-                if (brush != null) {
-                    SwitchTileImage(editor, brush, Modifier.size(24.dp))
-                    Spacer(Modifier.width(6.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                if (!choice.pressed) OutlinedButton(onClick = onLibrary, contentPadding = PaddingValues(6.dp)) {
+                    Text("Library…", fontSize = font.detail)
                 }
-                Text("Use brush tile", fontSize = font.detail)
+                TextButton(onClick = { if (brush != null) choice.tile = brush }, enabled = brush != null, contentPadding = PaddingValues(2.dp)) {
+                    if (brush != null) {
+                        SwitchTileImage(editor, brush, Modifier.size(24.dp))
+                        Spacer(Modifier.width(6.dp))
+                    }
+                    Text("Use brush tile", fontSize = font.detail)
+                }
             }
             editor.tileGraphics?.let { switchArtWarning(it, art and 0x3FF) }?.let {
                 Text(it, fontSize = font.detail, color = MaterialTheme.colorScheme.error)
@@ -407,7 +496,7 @@ private fun SwitchTilePicker(
 }
 
 @Composable
-private fun SwitchOption(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+internal fun SwitchOption(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth().toggleable(checked, role = Role.Checkbox, onValueChange = onChange),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         Checkbox(checked, onCheckedChange = null, modifier = Modifier.size(28.dp))
@@ -416,10 +505,10 @@ private fun SwitchOption(label: String, checked: Boolean, onChange: (Boolean) ->
 }
 
 @Composable
-private fun SwitchTileImage(editor: EditorState, art: Int, modifier: Modifier) {
+internal fun SwitchTileImage(editor: EditorState, art: Int, modifier: Modifier, overridePixels: IntArray? = null) {
     val graphics = editor.tileGraphics
-    val preview = remember(graphics, art, editor.editVersion) {
-        graphics?.switchPixels(art)?.let { pixels ->
+    val preview = remember(graphics, art, editor.editVersion, overridePixels) {
+        (overridePixels ?: graphics?.switchPixels(art))?.let { pixels ->
             BufferedImage(16, 16, BufferedImage.TYPE_INT_ARGB).apply {
                 setRGB(0, 0, 16, 16, pixels, 0, 16)
             }.toComposeImageBitmap()

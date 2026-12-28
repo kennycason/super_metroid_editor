@@ -2297,6 +2297,13 @@ class EditorState(
     var editorTileGraphics by mutableStateOf<TileGraphics?>(null)
         private set
     private var editorTilesetParser: RomParser? = null
+    private var editorBasePlaceholders: Set<Int> = emptySet()
+
+    /** Slots filled by project art, including switch frames retained after undoing their room placement. */
+    internal fun addedEditorMetatiles(): List<Int> {
+        val graphics = editorTileGraphics ?: return emptyList()
+        return editorBasePlaceholders.filterNot(graphics::isPlaceholderMetatile).asReversed()
+    }
 
     /** Currently selected metatile index in the tileset editor (-1 = none). */
     var editorSelectedMetatile by mutableStateOf(-1)
@@ -3478,6 +3485,7 @@ class EditorState(
         val tg = TileGraphics(romParser)
         editorTilesetParser = romParser
         if (!tg.loadTileset(tilesetId)) { editorTileGraphics = null; return false }
+        editorBasePlaceholders = tg.placeholderMetatileIndices()
         applyCustomGfxToTileGraphics(tg, tilesetId)
         editorTileGraphics = tg
         asmEditorTilesetVisualRevision = asmTilesetSourceRevision
@@ -4327,9 +4335,10 @@ class EditorState(
     }
 
     /** A piece unused in the open grid can still be referenced by another area's table. */
-    internal fun crePasteConflict(undo: Boolean = false): String? {
+    internal fun crePasteConflict(undo: Boolean = false, source: RomParser? = editorTilesetParser,
+                                 slots: Set<Int> = BeamAmmoPatch.stationGraphicsSlots.toSet()): String? {
         if (!undo && BeamAmmoPatch.enabled(project.patches) != null) return "Beam Ammo uses the spare CRE graphics for refill stations."
-        val parser = editorTilesetParser ?: return "Reopen the tileset to check CRE graphics."
+        val parser = source ?: return "Reopen the tileset to check CRE graphics."
         val checked = mutableSetOf<Int>()
         for ((id, entry) in parser.graphicsCatalog.entries.withIndex()) {
             if (!entry.valid || id == TileGraphics.KRAID_TILESET || id in TileGraphics.MODE7_CERES_TILESETS) continue
@@ -4344,7 +4353,7 @@ class EditorState(
                     }
                 }
             }
-            if (table.size % 8 != 0 || usesCreSparePixels(table)) return "Tileset $id needs the spare CRE graphics."
+            if (table.size % 8 != 0 || usesCreSparePixels(table, slots)) return "Tileset $id needs the spare CRE graphics."
         }
         return null
     }
@@ -4378,6 +4387,115 @@ class EditorState(
             project.getTileDefault(paste.tileset, paste.index) == expected.properties
     }
 
+    private fun validateTileResources(
+        resources: Map<AsmTilesetGraphicsKind, ByteArray>, tileset: Int, common: Boolean, parser: RomParser?,
+        capacityHelp: String = "",
+    ) {
+        for ((kind, bytes) in resources) {
+            when (val access = asmTilesetGraphicsAccess(kind, tileset)) {
+                null -> if (common) {
+                    val catalog = requireNotNull(parser).graphicsCatalog
+                    val pixels = kind == AsmTilesetGraphicsKind.COMMON_TILES
+                    val ptr = if (pixels) catalog.creGfxPtr else catalog.creTileTablePtr
+                    val capacity = parser.decompressLZ2WithSize(ptr).second
+                    val size = LZ5Compressor.compress(bytes).size
+                    require(size <= capacity) {
+                        "The CRE ${if (pixels) "graphics" else "table"} needs $size compressed bytes. Only $capacity fit.$capacityHelp"
+                    }
+                }
+                is AsmTilesetGraphicsAccess.AsmOnly -> error(access.reason)
+                is AsmTilesetGraphicsAccess.Editable -> {
+                    val conflicts = access.affectedTilesetIds.filter { alias -> !common && alias != tileset &&
+                        (if (kind == AsmTilesetGraphicsKind.AREA_TILES) project.customGfx.varGfx else project.customGfx.tileTables).containsKey(alias.toString()) }
+                    require(conflicts.isEmpty()) { "The shared asset has conflicting tileset overrides: ${conflicts.joinToString()}." }
+                    asmTilesetGraphicsBridge.validateWrite(access, bytes)
+                }
+            }
+        }
+    }
+
+    private fun switchEditorGraphics(plan: SwitchPlacement, id: Int) = editorTileGraphics?.takeIf {
+        if (plan.storage.common) it.getCreTileCount() > 0 else editorTilesetId == id
+    }
+
+    internal fun validateSwitchResources(placement: SwitchPlacement) {
+        val storage = placement.storage
+        for ((id, change) in placement.resources) {
+            switchEditorGraphics(placement, id)?.let { open ->
+                val current = open.snapshot(storage.common, null)
+                require(current.graphics.contentEquals(change.before.graphics) &&
+                    current.table.contentEquals(change.before.table)) {
+                    "Artwork differs in Tiles. Finish pixel edits or reload that tileset before installing artwork."
+                }
+            }
+            if (placement.reuse) continue
+            val resources = mapOf(storage.pixels to change.after.graphics, storage.table to change.after.table)
+            if (!storage.common) for (kind in resources.keys) {
+                val status = tilesetGraphicsEditingStatus(kind, id)
+                require(status.affectedTilesetIds.none { it != id }) {
+                    "This ASM asset is shared with other tilesets. Use Shared CRE or separate the area assets."
+                }
+            }
+            validateTileResources(resources, id, storage.common, currentRomParser)
+        }
+    }
+
+    /** Artwork becomes a shared project asset when the switch is placed. Room undo retains that asset. */
+    internal fun placeTemplateSwitch(draft: RomParser.PlmEntry, plan: SwitchPlacement) {
+        require(ShotSwitch.isSwitch(draft.id) && draft !in workingPlms && currentTilesetId == plan.tileset &&
+            ShotSwitch.art(draft.id) == plan.artIds.first() && draft.switchOptions.pressedArt == plan.artIds.getOrNull(1)) {
+            "Switch artwork changed. Choose the template again."
+        }
+        val scope = plmPlacementScope(draft.id, draft.x, draft.y, null)
+        require(validatePlmPlacement(draft.id, draft.x, draft.y, draft.param, scope, switchOptions = draft.switchOptions)) { statusMessage }
+        val fresh = switchTemplateSpaces(scope).forPlan(plan).plan(plan.template, plan.destinations)
+        require(fresh.reuse == plan.reuse && fresh.packedTile == plan.packedTile &&
+            fresh.resources.keys == plan.resources.keys && fresh.resources.all { (id, change) ->
+                change.matches(plan.resources.getValue(id))
+            }) { "Switch artwork or room states changed. Choose the template again." }
+        fun place() {
+            addPlm(draft.id, draft.x, draft.y, draft.param, switchOptions = draft.switchOptions)
+            check(draft in workingPlms) { statusMessage }
+        }
+        validateSwitchResources(fresh)
+        if (plan.reuse) return place()
+        val storage = fresh.storage
+        val gfx = project.customGfx
+        val oldCreGfx = gfx.creGfx
+        val oldCreTable = gfx.creTileTable
+        val oldGfx = gfx.varGfx.toMap()
+        val oldTables = gfx.tileTables.toMap()
+        val wasDirty = dirty
+        val rollback = mutableListOf<() -> Boolean>()
+        fun write(kind: AsmTilesetGraphicsKind, id: Int, after: ByteArray, before: ByteArray) {
+            check(saveTilesetGraphicsOverride(kind, after, id)) { statusMessage }
+            rollback += { saveTilesetGraphicsOverride(kind, before, id) }
+        }
+        try {
+            for ((id, change) in fresh.resources) {
+                write(storage.pixels, id, change.after.graphics, change.before.graphics)
+                write(storage.table, id, change.after.table, change.before.table)
+            }
+            place()
+        } catch (problem: Exception) {
+            val restored = rollback.asReversed().map { it() }.all { it }
+            gfx.creGfx = oldCreGfx
+            gfx.creTileTable = oldCreTable
+            gfx.varGfx.apply { clear(); putAll(oldGfx) }
+            gfx.tileTables.apply { clear(); putAll(oldTables) }
+            dirty = wasDirty
+            currentRomParser?.let(::reloadCurrentRoomTileGraphics)
+            check(restored) { "Could not restore switch assets after a failed edit. Review graphics before saving." }
+            throw problem
+        }
+        val type = ShotSwitch.blockWord(draft.id) ushr 12
+        for ((id, change) in fresh.resources) {
+            switchEditorGraphics(fresh, id)?.let { change.after.install(it, storage.common) }
+            setTileDefault(id, plan.destinations.first(), type, 0)
+            plan.destinations.getOrNull(1)?.let { setTileDefault(id, it, if (draft.switchOptions.halfHeight) 1 else type, 0) }
+        }
+    }
+
     /** Graphics, composition and painting defaults are validated together; a failed write keeps the old tile. */
     internal fun applyMetatilePaste(paste: MetatilePaste, undo: Boolean = false): Boolean {
         if (!metatilePasteMatches(paste, undo)) { postStatus("The tileset changed. Copy and paste the tile again."); return false }
@@ -4392,28 +4510,7 @@ class EditorState(
         }
         try {
             if (paste.common) validateCrePaste(paste, undo, graphics)
-            for ((kind, bytes) in resources) {
-                when (val access = asmTilesetGraphicsAccess(kind, paste.tileset)) {
-                    null -> if (paste.common) {
-                        val parser = requireNotNull(editorTilesetParser)
-                        val catalog = parser.graphicsCatalog
-                        val ptr = if (kind == pixels) catalog.creGfxPtr else catalog.creTileTablePtr
-                        val capacity = parser.decompressLZ2WithSize(ptr).second
-                        val size = LZ5Compressor.compress(bytes).size
-                        require(size <= capacity) {
-                            "The CRE ${if (kind == pixels) "graphics" else "table"} needs $size compressed bytes. " +
-                                "Only $capacity fit. Paste into an area tile instead."
-                        }
-                    }
-                    is AsmTilesetGraphicsAccess.AsmOnly -> error(access.reason)
-                    is AsmTilesetGraphicsAccess.Editable -> {
-                        val conflicts = access.affectedTilesetIds.filter { alias -> !paste.common && alias != paste.tileset &&
-                            (if (kind == AsmTilesetGraphicsKind.AREA_TILES) project.customGfx.varGfx else project.customGfx.tileTables).containsKey(alias.toString()) }
-                        require(conflicts.isEmpty()) { "The shared asset has conflicting tileset overrides: ${conflicts.joinToString()}." }
-                        asmTilesetGraphicsBridge.validateWrite(access, bytes)
-                    }
-                }
-            }
+            validateTileResources(resources, paste.tileset, paste.common, editorTilesetParser, " Paste into an area tile instead.")
         } catch (problem: Exception) { postStatus("Paste blocked: ${problem.message}"); return false }
         val key = paste.tileset.toString()
         val gfx = project.customGfx
@@ -7368,6 +7465,7 @@ class EditorState(
         tileGraphics = null
         editorTileGraphics = null
         editorTilesetParser = null
+        editorBasePlaceholders = emptySet()
         editorSelectedMetatile = -1
         tilePixelClipboard = null
         tilesetSelStart = null

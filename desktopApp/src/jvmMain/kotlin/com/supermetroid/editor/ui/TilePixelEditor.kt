@@ -136,6 +136,9 @@ internal fun TilePixelEditor(
     fun sourceX(x: Int) = roomDraft?.sourceX(x) ?: x
     fun sourceY(y: Int) = roomDraft?.sourceY(y) ?: y
     val metaWords = remember(tileGraphics, metatileIdx) { tileGraphics.getMetatileWords(metatileIdx) }
+    // A packed switch borrows the transparent piece used by the room's air tile.
+    val packedAir = remember(metaWords) { metaWords != null && usesPackedAir(metaWords) }
+    fun locked(slot: Int) = packedAir && slot == SHARED_AIR_PIECE
     val defaultPalRow = tileGraphics.getMetatilePixelPaletteRow(metatileIdx, sourceX(0), sourceY(0))
 
     // Drawing state
@@ -191,10 +194,16 @@ internal fun TilePixelEditor(
     fun readPixels() = IntArray(256) { i ->
         tileGraphics.readMetatilePixel(metatileIdx, sourceX(i % 16), sourceY(i / 16))
     }
+    fun TilePixelPaste.checkedPatch(pixels: IntArray): TilePixelPatch {
+        val patch = plan(pixels, addresses)
+        return if (patch.edits.any { locked(it.tileNum) }) {
+            TilePixelPatch(pixels, emptyList(), "Paste would change shared air. Move or copy a smaller area.")
+        } else patch
+    }
     val pixelIndices = remember(addresses, editVersion) { readPixels() }
     val paste = selection.paste
     val placement = remember(addresses, pixelIndices, paste) {
-        paste?.plan(pixelIndices, addresses)
+        paste?.checkedPatch(pixelIndices)
     }
     val visiblePixels = placement?.preview ?: pixelIndices
     var appliedRoomPixels by remember(roomDraft) { mutableStateOf(pixelIndices) }
@@ -300,7 +309,7 @@ internal fun TilePixelEditor(
         stopDrawing()
         val floating = selection.paste ?: return true
         if (!graphicsEditable) return false
-        val patch = floating.plan(readPixels(), addresses)
+        val patch = floating.checkedPatch(readPixels())
         if (patch.problem != null) return false
         applyPatch(patch)
         selection.placed()
@@ -313,7 +322,7 @@ internal fun TilePixelEditor(
         if (!graphicsEditable || selection.cancelPaste()) return
         val area = selection.area ?: return
         val blank = TilePixelClipboard(area.size, IntArray(area.width * area.height))
-        val patch = TilePixelPaste(blank, area.topLeft).plan(readPixels(), addresses)
+        val patch = TilePixelPaste(blank, area.topLeft).checkedPatch(readPixels())
         if (patch.problem != null) {
             selection.feedback = patch.problem
             return
@@ -354,8 +363,9 @@ internal fun TilePixelEditor(
         val colorIdx = if (activeTool == PixelTool.ERASER) 0 else selectedColorIdx
         val old = tileGraphics.readMetatilePixel(metatileIdx, px, py)
         if (old == colorIdx) return
-        tileGraphics.writeMetatilePixel(metatileIdx, px, py, colorIdx)
         val coords = tileGraphics.metatilePixelToTileCoords(metatileIdx, px, py) ?: return
+        if (locked(coords.first)) return
+        tileGraphics.writeMetatilePixel(metatileIdx, px, py, colorIdx)
         pendingEdits.add(PixelEdit(coords.first, coords.second, coords.third, old, colorIdx))
         editVersion++
     }
@@ -377,9 +387,10 @@ internal fun TilePixelEditor(
             visited.add(x to y)
             val cur = tileGraphics.readMetatilePixel(metatileIdx, x, y)
             if (cur != targetIdx) continue
+            val coords = tileGraphics.metatilePixelToTileCoords(metatileIdx, x, y) ?: continue
+            if (locked(coords.first)) continue
             tileGraphics.writeMetatilePixel(metatileIdx, x, y, fillIdx)
-            val coords = tileGraphics.metatilePixelToTileCoords(metatileIdx, x, y)
-            if (coords != null) batch.add(PixelEdit(coords.first, coords.second, coords.third, cur, fillIdx))
+            batch.add(PixelEdit(coords.first, coords.second, coords.third, cur, fillIdx))
             queue.add(x - 1 to y); queue.add(x + 1 to y)
             queue.add(x to y - 1); queue.add(x to y + 1)
         }
@@ -403,6 +414,7 @@ internal fun TilePixelEditor(
         selection.clear()
         val batch = mutableListOf<PixelEdit>()
         for ((number, defaults) in roomDraft.defaults) {
+            if (locked(number)) continue
             defaults.forEachIndexed { i, original ->
                 val x = i % 8
                 val y = i / 8
@@ -725,7 +737,10 @@ internal fun TilePixelEditor(
                         }
                     }
                 }
-                if (!compact && AsmTilesetGraphicsKind.COMMON_TILES in editedKinds) {
+                if (packedAir) {
+                    Text("Packed tile · Shared air is locked. Mirrored pixels change together.",
+                        fontSize = 10.sp, lineHeight = 14.sp, color = Color(0xFFFFD180))
+                } else if (!compact && AsmTilesetGraphicsKind.COMMON_TILES in editedKinds) {
                     val notice = remember(tileGraphics, metatileIdx) {
                         tileGraphics.pixelSharingNotice(metatileIdx, requireNotNull(metaWords).map { it and 0x3FF }.toSet())
                     }

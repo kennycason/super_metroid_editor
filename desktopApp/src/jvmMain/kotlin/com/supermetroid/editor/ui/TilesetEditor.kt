@@ -1,6 +1,7 @@
 package com.supermetroid.editor.ui
 
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.HorizontalScrollbar
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -26,9 +27,14 @@ import androidx.compose.foundation.layout.requiredHeight
 import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.rememberScrollbarAdapter
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -66,6 +72,8 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -419,8 +427,12 @@ fun TilesetCanvas(
     val gridData = remember(graphics, savedGrid, preview) {
         if (preview != null) graphics?.renderTilesetGrid(preview) ?: savedGrid else savedGrid
     }
+    val gridFocus = remember { FocusRequester() }
+    var revealRequest by remember { mutableStateOf(0) }
     val coroutineScope = rememberCoroutineScope()
     var showPixelEditor by remember { mutableStateOf(false) }
+    var showSwitchLibrary by remember { mutableStateOf(false) }
+    if (showSwitchLibrary) SwitchTemplateDialog(editorState, onDismiss = { showSwitchLibrary = false })
     val pixelEditorFocus = remember { FocusRequester() }
     var showComposer by remember { mutableStateOf(false) }
 
@@ -559,7 +571,7 @@ fun TilesetCanvas(
                             tilesetId = tilesetId,
                             metatileIndex = selectedMeta,
                             editorState = editorState,
-                            previewVersion = gridData,
+                            grid = gridData,
                         )
                     } else {
                         Text("Click a tile to select", fontSize = fs.body,
@@ -892,6 +904,20 @@ fun TilesetCanvas(
                 },
             )
 
+            if (romParser != null && graphics != null && gridData != null &&
+                !tilesetEditorState.isLoading && tilesetEditorState.errorMessage == null
+            ) {
+                val added = remember(graphics, savedGrid, editorState.editVersion) { editorState.addedEditorMetatiles() }
+                if (added.isNotEmpty()) key(graphics) {
+                    AddedTiles(added, graphics, gridData, selectedMeta, enabled = !showPixelEditor) { index ->
+                        editorState.selectEditorMetatile(index)
+                        // Re-selecting the same thumbnail after panning should reveal it again.
+                        revealRequest++
+                        gridFocus.requestFocus()
+                    }
+                }
+            }
+
             // ── Main grid area ──
             BoxWithConstraints(
                 modifier = Modifier.fillMaxSize().background(EditorColors.romBackground)
@@ -916,7 +942,6 @@ fun TilesetCanvas(
                         val hScroll = rememberScrollState()
                         val vScroll = rememberScrollState()
                         val tilePx = 16f * zoomLevel * LocalDensity.current.density
-                        val gridFocus = remember { FocusRequester() }
                         val revealSelection = remember { BringIntoViewRequester() }
                         var contextAt by remember { mutableStateOf<DpOffset?>(null) }
                         val density = LocalDensity.current
@@ -924,7 +949,7 @@ fun TilesetCanvas(
                         LaunchedEffect(gridFocus) {
                             if (editorState.editorSelectedMetatile >= 0) gridFocus.requestFocus()
                         }
-                        LaunchedEffect(selectedMeta) {
+                        LaunchedEffect(selectedMeta, revealRequest) {
                             if (selectedMeta in 0 until data.gridCols * data.gridRows) {
                                 val left = (selectedMeta % data.gridCols) * tilePx
                                 val top = (selectedMeta / data.gridCols) * tilePx
@@ -1011,6 +1036,9 @@ fun TilesetCanvas(
                                 onClick = { tilesetEditorState.undoPaste(editorState); contextAt = null; gridFocus.requestFocus() })
                             DropdownMenuItem(text = { Text("Redo paste") }, enabled = tilesetEditorState.pasteRedo.lastOrNull()?.let { editorState.metatilePasteMatches(it, undo = false) } == true,
                                 onClick = { tilesetEditorState.undoPaste(editorState, redo = true); contextAt = null; gridFocus.requestFocus() })
+                            Divider()
+                            DropdownMenuItem(text = { Text("Switch library…") },
+                                onClick = { contextAt = null; showSwitchLibrary = true })
                         }
                         }
                     }
@@ -1548,12 +1576,57 @@ private fun tileRangeLabel(startTile: Int, tileCount: Int): String {
 
 // ─── Toolbar tile info ──────────────────────────────────────────────────
 
+/** Take thumbnails from the displayed grid so palette previews and pixel edits match it exactly. */
+private fun TilesetGridData.thumbnail(index: Int): ImageBitmap {
+    val offset = index / gridCols * 16 * width + index % gridCols * 16
+    val image = BufferedImage(16, 16, BufferedImage.TYPE_INT_ARGB)
+    image.setRGB(0, 0, 16, 16, pixels, offset, width)
+    return image.toComposeImageBitmap()
+}
+
+@Composable
+private fun AddedTiles(
+    indices: List<Int>, graphics: TileGraphics, grid: TilesetGridData, selected: Int,
+    enabled: Boolean, onSelect: (Int) -> Unit,
+) {
+    val fs = LocalEditorTheme.current.fontSize.value
+    val scroll = rememberLazyListState()
+    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Added tiles", fontSize = fs.body, fontWeight = FontWeight.SemiBold, softWrap = false)
+        Column(Modifier.weight(1f)) {
+            LazyRow(state = scroll, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                items(indices, key = { it }) { index ->
+                    val active = selected == index
+                    val scope = if (graphics.isCreMetatileIndex(index)) "CRE" else "Area"
+                    Surface(
+                        modifier = Modifier.selectable(active, enabled = enabled) { onSelect(index) },
+                        shape = MaterialTheme.shapes.small,
+                        color = if (active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                    ) {
+                        Row(Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Image(remember(grid, index) { grid.thumbnail(index) }, contentDescription = null,
+                                modifier = Modifier.size(24.dp).background(EditorColors.romBackground),
+                                contentScale = ContentScale.FillBounds, filterQuality = FilterQuality.None)
+                            Text("$scope #$index", fontSize = fs.detail, softWrap = false)
+                        }
+                    }
+                }
+            }
+            if (scroll.canScrollBackward || scroll.canScrollForward) {
+                HorizontalScrollbar(rememberScrollbarAdapter(scroll), Modifier.fillMaxWidth().height(6.dp))
+            }
+        }
+    }
+}
+
 @Composable
 private fun TileToolbarInfo(
     tilesetId: Int,
     metatileIndex: Int,
     editorState: EditorState,
-    previewVersion: Any?,
+    grid: TilesetGridData?,
 ) {
     val fs = LocalEditorTheme.current.fontSize.value
     val eff = editorState.getEffectiveTileDefault(tilesetId, metatileIndex)
@@ -1562,15 +1635,11 @@ private fun TileToolbarInfo(
     val vanilla = VanillaTileDefaults.get(tilesetId, metatileIndex)
 
     val tg = editorState.editorTileGraphics
-    val preview = remember(tilesetId, metatileIndex, previewVersion) {
-        tg?.renderMetatile(metatileIndex)?.let { pixels ->
-            val img = BufferedImage(16, 16, BufferedImage.TYPE_INT_ARGB)
-            img.setRGB(0, 0, 16, 16, pixels, 0, 16)
-            img.toComposeImageBitmap()
-        }
+    val preview = remember(grid, metatileIndex) {
+        grid?.takeIf { metatileIndex in 0 until it.gridCols * it.gridRows }?.thumbnail(metatileIndex)
     }
 
-    val palIndices = remember(tilesetId, metatileIndex, previewVersion) {
+    val palIndices = remember(tg, metatileIndex, grid) {
         tg?.getMetatilePalettes(metatileIndex) ?: emptySet()
     }
 

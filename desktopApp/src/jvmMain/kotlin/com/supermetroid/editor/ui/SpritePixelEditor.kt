@@ -129,6 +129,7 @@ fun SpritePixelEditor(
     onApplyIndices: ((indices: IntArray) -> Boolean)? = null,
     canEditColor: (Int) -> Boolean = { true },
     onApplyPalette: ((before: IntArray, after: IntArray) -> Boolean)? = null,
+    initialZoom: Int = 8,
 ) {
     val density = LocalDensity.current.density
 
@@ -155,7 +156,7 @@ fun SpritePixelEditor(
     fun displayColor(value: Int) = if (indexed) colors[value] else value
     fun editable(index: Int) = indexed && index > 0 && onApplyPalette != null && canEditColor(index)
 
-    var zoomLevel by remember { mutableStateOf(8) }
+    var zoomLevel by remember { mutableStateOf(initialZoom) }
     var showGrid by remember { mutableStateOf(true) }
     var showTileGrid by remember { mutableStateOf(fixedPalette != null) }
     var editVersion by remember { mutableStateOf(0) }

@@ -134,6 +134,7 @@ internal fun TilePropertiesPanel(
     onPlacementGuide: (EnemyPlacementGuide?) -> Unit = {},
     onShotSwitchGuide: (ShotSwitchGuide?) -> Unit = {},
     onEditTilePixels: ((RomParser.PlmEntry?, Boolean) -> Unit)? = null,
+    onTilePixelsApplied: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val asmLink = editorState.projectAsmNavigation(onNavigateToAsm)
@@ -314,7 +315,8 @@ internal fun TilePropertiesPanel(
                 // After placement the controls move from the add section to the top of the panel.
                 LaunchedEffect(shotSwitch) { panelScroll.scrollTo(0) }
                 ShotSwitchControls(editorState, blockX, blockY, shotSwitch, onShotSwitchGuide,
-                    expanded = switchExpanded, onExpandedChange = { switchExpanded = it }, onEditPixels = onEditTilePixels)
+                    expanded = switchExpanded, onExpandedChange = { switchExpanded = it }, onEditPixels = onEditTilePixels,
+                    onTilePixelsApplied = onTilePixelsApplied)
                 Spacer(Modifier.height(8.dp))
             }
 
@@ -1260,7 +1262,7 @@ internal fun TilePropertiesPanel(
             if (selectionTileCount == 1 && shotSwitch == null) {
                 Spacer(Modifier.height(4.dp))
                 ShotSwitchControls(editorState, blockX, blockY, null, onShotSwitchGuide,
-                    expanded = switchExpanded, onExpandedChange = { switchExpanded = it })
+                    expanded = switchExpanded, onExpandedChange = { switchExpanded = it }, onTilePixelsApplied = onTilePixelsApplied)
             }
 
             // Add Door Cap button + dropdown

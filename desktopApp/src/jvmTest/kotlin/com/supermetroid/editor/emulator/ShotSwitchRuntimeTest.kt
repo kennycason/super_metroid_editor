@@ -10,17 +10,70 @@ import com.supermetroid.editor.rom.RomParser
 import com.supermetroid.editor.rom.RomParser.PlmEntry
 import com.supermetroid.editor.rom.ShotSwitch
 import com.supermetroid.editor.rom.TestRomHelper
+import com.supermetroid.editor.rom.TileGraphics
+import com.supermetroid.editor.ui.EditorState
 import com.supermetroid.editor.ui.ProjectFileService
+import com.supermetroid.editor.ui.SwitchTemplates
+import com.supermetroid.editor.ui.switchTemplateSpaces
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 class ShotSwitchRuntimeTest {
     @TempDir lateinit var temporary: File
+
+    @Test
+    fun `installed library plate loads the authored VRAM pieces and returns to full height`() = checkLibraryPlate(area = false)
+
+    @Test
+    fun `area library plate loads the authored VRAM pieces and returns to full height`() = checkLibraryPlate(area = true)
+
+    private fun checkLibraryPlate(area: Boolean) {
+        val gate = PlmEntry(0xC832, 65, 76, 0x8000)
+        lateinit var plate: PlmEntry
+        lateinit var art: ByteArray
+        lateinit var slots: List<Int>
+        withSwitches(listOf(gate), setup = { project, parser ->
+            val editor = EditorState().apply {
+                testMode = true
+                initForProject(File(temporary, "library.smedit"), project)
+                loadRoom(0x91F8, parser, assertNotNull(parser.readRoomHeader(0x91F8)))
+            }
+            val space = editor.switchTemplateSpaces().let { if (area) it.area else it.cre }
+            val plan = space.plan(SwitchTemplates.defaults.first(), space.available.take(2))
+            art = plan.after.graphics
+            slots = space.slots.take(4)
+            plate = ShotSwitch.create(51, 70, gate, plan.artIds.first(), plan.template.trigger,
+                SwitchOptions(plan.artIds.last(), toggle = true, halfHeight = plan.template.sink))
+            editor.placeTemplateSwitch(plate, plan)
+        }) { _, _ ->
+            for (slot in slots) {
+                val offset = (if (area) slot else slot - TileGraphics.CRE_TILE_START) * 32
+                assertContentEquals(art.copyOfRange(offset, offset + 32), core.readVram(slot * 32, 32))
+            }
+            val raised = ShotSwitch.blockWord(plate.id)
+            assertEquals(raised, tile(plate))
+            frames(40, 7)
+            frames(20)
+            move(51 * 16 + 8, 70 * 16 - 40)
+            frames(36)
+            assertEquals(0x1000 or assertNotNull(plate.switchOptions.pressedArt), tile(plate))
+            assertEquals(0, bts(plate))
+            awaitWord(0x1D27 + slot(gate), 0xBC6B)
+            frames(25)
+            assertEquals(70 * 16 + 8, word(0x0AFA) + word(0x0B00))
+            move(48 * 16 + 8, 70 * 16 - 40)
+            frames(4)
+            move(51 * 16 + 8, 70 * 16 - 40)
+            awaitTile(plate, raised)
+            assertEquals(70 * 16, word(0x0AFA) + word(0x0B00))
+        }
+    }
 
     @Test
     fun `beam and contact switches open native gates and caps and release collectible rewards`() {
@@ -324,12 +377,14 @@ class ShotSwitchRuntimeTest {
         }
     }
 
-    private fun withSwitches(objects: List<PlmEntry>, check: Player.(RomParser, Room) -> Unit) {
+    private fun withSwitches(objects: List<PlmEntry>, setup: (SmEditProject, RomParser) -> Unit = { _, _ -> },
+                             check: Player.(RomParser, Room) -> Unit) {
         val parser = TestRomHelper.requireRomParser()
         val skip = PatchRepository.loadBundledPatches().single { it.id == "bundled_skip_intro" }.apply { enabled = true }
         val project = SmEditProject("fixture.sfc", patches = mutableListOf(skip))
         val room = project.getOrCreateRoom(0x91F8)
         objects.forEach { room.plmChanges += it.change("add") }
+        setup(project, parser)
         val logs = mutableListOf<String>()
         val built = assertNotNull(ProjectFileService.buildRom(project, parser, logs::add, logs::add), logs.joinToString("\n"))
         val exported = RomParser(built.resultRom)

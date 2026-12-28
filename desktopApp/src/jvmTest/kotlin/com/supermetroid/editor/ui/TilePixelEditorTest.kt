@@ -56,6 +56,35 @@ class TilePixelEditorTest {
     @TempDir lateinit var temporary: File
 
     @Test
+    fun `packed switch locks shared air but keeps mirrored artwork editable`() = runBlocking<Unit> {
+        val parser = TestRomHelper.requireRomParser()
+        val editor = EditorState().apply {
+            testMode = true
+            assertTrue(loadEditorTileset(0, parser))
+            selectEditorMetatile(254)
+        }
+        val graphics = assertNotNull(editor.editorTileGraphics)
+        val piece = 0x2E6
+        assertTrue(graphics.setMetatileWords(254, intArrayOf(SHARED_AIR_PIECE, SHARED_AIR_PIECE, piece, piece or 0x4000)))
+        graphics.writePixelIndex(piece, 1, 1, 0)
+        val air = assertNotNull(graphics.readTileIndices(SHARED_AIR_PIECE))
+        val tilesets = TilesetEditorState().apply { refreshGrid(graphics) }
+        withHeadlessComposeScene(Constraints.fixed(1200, 760), content = {
+            MaterialTheme(colorScheme = EditorTheme.DARK.colorScheme) {
+                TilesetCanvas(parser, editor, tilesets, Modifier.fillMaxSize())
+            }
+        }) { scene, render ->
+            click(textNode(scene, "Pixels")); render()
+            dragPixels(scene, 1, 1, 3, 1); render()
+            assertContentEquals(air, graphics.readTileIndices(SHARED_AIR_PIECE))
+            dragPixels(scene, 1, 9, 3, 9); render()
+            assertEquals(1, graphics.readMetatilePixel(254, 1, 9))
+            assertEquals(1, graphics.readMetatilePixel(254, 14, 9))
+            assertContentEquals(air, graphics.readTileIndices(SHARED_AIR_PIECE))
+        }
+    }
+
+    @Test
     fun `pixel copy survives closing a tile and pastes across four CRE pieces as one draft edit`() = runBlocking<Unit> {
         val parser = TestRomHelper.requireRomParser()
         val editor = EditorState().apply {

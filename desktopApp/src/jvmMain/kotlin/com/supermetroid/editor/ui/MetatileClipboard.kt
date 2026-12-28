@@ -30,7 +30,7 @@ internal data class MetatilePaste(
     val createdCreGraphics: Boolean = false, val createdCreTable: Boolean = false,
 )
 
-private fun TileGraphics.snapshot(common: Boolean, properties: TileDefaultOverride?) = MetatilePasteVersion(
+internal fun TileGraphics.snapshot(common: Boolean, properties: TileDefaultOverride?) = MetatilePasteVersion(
     requireNotNull(if (common) getRawCreGfx() else getRawVarGfx()),
     requireNotNull(if (common) getRawCreTileTable() else getRawVarTileTable()),
     properties,
@@ -64,9 +64,9 @@ internal fun hasOriginalCreSparePixels(graphics: TileGraphics): Boolean {
     return crc.value == 0x3F261090L
 }
 
-internal fun usesCreSparePixels(table: ByteArray): Boolean = (table.indices step 2).any { offset ->
+internal fun usesCreSparePixels(table: ByteArray, slots: Set<Int> = BeamAmmoPatch.stationGraphicsSlots.toSet()): Boolean = (table.indices step 2).any { offset ->
     val tile = (table[offset].toInt() and 255) or ((table[offset + 1].toInt() and 3) shl 8)
-    tile in BeamAmmoPatch.stationGraphicsSlots
+    tile in slots
 }
 
 /** Use the same reserved, untouched area slots as room rotation. */

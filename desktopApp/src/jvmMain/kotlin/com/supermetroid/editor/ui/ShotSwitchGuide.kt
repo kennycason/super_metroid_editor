@@ -19,6 +19,7 @@ internal data class ShotSwitchGuide(
     val button: PlmEntry, val target: PlmEntry, val previewArt: Boolean,
     val otherButtons: List<PlmEntry> = emptyList(),
     val previewTile: Int = ShotSwitch.art(button.id),
+    val previewPixels: IntArray? = null,
 ) {
     val switchBounds = button.tileBounds()
     val otherBounds = otherButtons.map { it.tileBounds() }
@@ -57,7 +58,7 @@ internal fun ShotSwitchGuideOverlay(
     background: IntArray?, modifier: Modifier,
 ) {
     val preview = remember(guide, graphics, version) {
-        if (guide.previewArt) graphics?.switchPixels(guide.previewTile) else null
+        if (guide.previewArt) guide.previewPixels ?: graphics?.switchPixels(guide.previewTile) else null
     }
     Canvas(modifier) {
         val tile = Size(size.width / blocksWide, size.height / blocksTall)

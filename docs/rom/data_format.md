@@ -415,10 +415,10 @@ Gate patterns are 1×4 tiles (the gate extends downward from the PLM position).
 3. Pick **Reveal** or **Open** with the target's one-based coordinates.
    For a gate or door, **Toggle open / closed** lets the next activation
    close it. Leave this off for an opening-only control.
-4. Keep the default **Switch tile** or click **Change** to pick another.
-   **+ Add pressed tile** is optional. Both pickers preview the selection
-   in the room. **Use tile** updates the draft and **Cancel** discards the
-   picker selection.
+4. Keep the default **Switch tile** or click **Change**. Choose a gate
+   button, **CRE…** or **Use brush tile** to reference existing art. Use
+   **+ Add pressed tile** for an optional second image. **Use tile** updates
+   the draft. **Library…** on the resting tile opens the template gallery.
 5. Click **Preview** to see the pressed artwork on the map and read what
    the switch will do. **End preview** returns to the resting tile. Choose
    **This state** if the link only belongs in the current room state, then
@@ -460,12 +460,86 @@ as you inspect other tiles. Drag its header to move it or close it to reset.
   to match. When a lowered toggle plate closes its target, it lifts Samus
   8 px as it rises. If there isn't room overhead, the plate stays down
   until Samus steps off. A one-shot plate stays down for the visit.
-- The PLM draws the switch over the room layout. Choosing art
+- The PLM draws the switch over the room layout. Choosing an existing tile
   leaves the layout and graphics unchanged. To redraw an existing switch,
   right-click it and choose **Edit switch pixels** or **Edit pressed pixels**
   when the two tiles differ. Pixel edits affect every use
   of the shared graphics, potentially across tilesets. **Edit underlying tile
   pixels** opens the room tile revealed when the switch is removed.
+
+#### Switch library
+
+Open **Change → Library…** on the resting tile. Each card previews the
+resting and pressed states in the current palette. Choose one of the two
+floor plates, round or square contact buttons, levers or a custom design.
+Both arrows indicate artwork orientation. Stand on top of either plate
+to lower it by 8 pixels. The template supplies an initial trigger and
+sink setting. You can adjust them and keep your chosen target and toggle.
+
+1. Leave **Storage** on **Automatic** to reuse matching artwork or
+   install a new design in area graphics when possible. Choose **Area
+   graphics** or **Shared CRE** to control where it goes. The library lists
+   available 16×16 tiles and 8×8 graphics pieces separately.
+2. Click **Choose area tiles** or **Choose CRE tiles**. The editor proposes
+   destinations for both frames. To move a frame, click its card and pick
+   a highlighted square. The area grid has three pages. Clicking a frame
+   jumps to its page. A lever uses one tile and flips it for the second
+   frame. **Review area** or **Review CRE** shows an existing installation
+   or explains a storage limit.
+3. Check the target and state scope, then click **Place switch** or
+   **Apply switch** in the library. This updates the room and installs
+   the artwork, tile definitions and painting defaults. `Save*` marks
+   pending project changes. Click **Save** to write them to disk.
+4. To check the result first, choose **Preview in room** instead. The
+   preview stays local to Tile Meta until you click **Place switch** or
+   **Apply** there. **Remove template** restores the earlier artwork.
+   **Cancel** discards the preview without editing project graphics.
+
+To find installed frames, open **Tiles → Tilesets** and choose the tileset
+listed in Tile Meta. **Added tiles** shows thumbnails for slots that were
+placeholders in the base ROM. Click a thumbnail to select its 16×16 tile
+in the grid, then choose **Pixels**. Area tiles appear in each tileset
+where they were installed. Shared CRE tiles appear in every tileset that
+uses those slots.
+
+Room undo removes the switch edit and keeps the art. The tile pixel
+editor changes every use, including repeated or mirrored pieces within
+a design.
+
+To manage designs independently, right-click the Tiles grid and choose
+**Switch library…**. Use **Clone** on a bundled design or **+ New** for
+a blank canvas. **Edit pixels** opens the sprite editor with palette
+indices. For paired designs, draw the resting tile on the left and the
+pressed tile on the right. **Apply** updates the draft. **Save template**
+writes a local copy under `~/.smedit/switch-templates/`. Editing or deleting
+the local copy leaves installed art alone.
+
+Each 16×16 tile combines four 8×8 pieces. An XXXX tile is a placeholder
+definition. It still needs space for pixels. A plate uses four distinct
+pieces across both frames, a button or lever uses two.
+
+- **Area graphics** uses blank, unreferenced pieces in the standard
+  tileset's 64-slot range `$240–$27F`. Other rooms using that tileset can
+  use the new art. For a switch spanning multiple room states, the library
+  shows all affected tilesets and counts space available in all of them.
+  Each gets a separate copy at the same tile numbers. Palettes and
+  subsequent pixel edits are local to each tileset.
+- **Shared CRE** uses four verified spare pieces shared across standard
+  tilesets. Beam Ammo reserves them for stations. When a single existing
+  project tile owns all four pieces, **Review CRE** may offer **Pack #…**.
+  This uses flip flags for exact mirrors and borrows the transparent air
+  piece. The pixel editor locks shared air in packed tiles. SMEDIT checks
+  the old tile pixel by pixel and stages the change until placement.
+  Automatic never packs existing tiles.
+
+SMEDIT checks room layouts, known background graphics, switches, painting
+defaults, graphics references, and fixed CRE compression limits. When
+two entries exceed a limit, **Try resting tile only** previews one frame
+with automatic feedback and no sinking. The original design keeps both
+frames. Custom ASM may contain references the editor cannot discover.
+See [CRE pasting](../project/metatile_composer_test_notes.md#pasting-into-cre).
+
+#### Switch source and encoding
 
 Managed object source uses `%SmeditShotSwitch($60DB, $17, $04, $0703)` for
 a blue button at zero-based (23, 4) opening a gate at (3, 7). The same macro
