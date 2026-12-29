@@ -35,6 +35,9 @@ internal fun DoorDestinationPicker(
     editorState: EditorState,
     enabled: Boolean,
     selectionKey: Any? = null,
+    standardOnly: Boolean = false,
+    draftOpening: DoorwayOpening? = null,
+    onRoomChanged: (() -> Unit)? = null,
     onDoorwaySelected: (DoorwayOpening) -> Unit,
 ) {
     // A draft must never follow a different source doorway/state or outlive source edits/undo.
@@ -53,16 +56,19 @@ internal fun DoorDestinationPicker(
                     ?.let { header -> Triple(info, header.areaName, header.area) }
             }.sortedWith(compareBy({ it.third }, { it.first.name.lowercase() }))
         }
-        val destinationId = stagedRoomId ?: currentDoor?.destRoomPtr
+        val destinationId = stagedRoomId ?: draftOpening?.roomId ?: currentDoor?.destRoomPtr
         val destinationName = roomOptions.firstOrNull { it.first.getRoomIdAsInt() == destinationId }?.first?.name
             ?: if (destinationId == null) "Choose room…" else "Room ${'$'}${destinationId.toString(16).uppercase()}"
-        val openings = remember(destinationId, romParser) {
-            destinationId?.let { editorState.effectiveDoorwayOpenings(it, requiredDirection, romParser) }.orEmpty()
-        }
         val destinationDoors = remember(destinationId, romParser) {
             destinationId?.let { editorState.effectiveDoorsForRoom(it, romParser) }.orEmpty()
         }
+        val openings = remember(destinationId, romParser, standardOnly) {
+            destinationId?.let { editorState.effectiveDoorwayOpenings(it, requiredDirection, romParser) }.orEmpty()
+                .filter { !standardOnly || (it.isStandardEntrance() &&
+                    destinationDoors.getOrNull(it.connectionIndex)?.isElevatorPlaceholder != true) }
+        }
         val doorLabel = when {
+            draftOpening != null -> doorDestinationLabel(draftOpening.direction, draftOpening.screenX, draftOpening.screenY)
             stagedRoomId == null && currentDoor != null -> doorDestinationLabel(currentDoor.direction, currentDoor.screenX, currentDoor.screenY)
             destinationId == null -> "Choose room first"
             openings.isEmpty() -> "No compatible doors"
@@ -91,6 +97,7 @@ internal fun DoorDestinationPicker(
                     }, onClick = {
                         // No door data, source, history, or project changes while browsing rooms.
                         stagedRoomId = roomId.takeUnless { it == currentDoor?.destRoomPtr }
+                        if (roomId != destinationId) onRoomChanged?.invoke()
                         choiceProblem = null
                         roomExpanded = false
                         search = ""
@@ -137,9 +144,10 @@ internal fun DoorDestinationPicker(
             }
         }
         if (destinationId != null && openings.isEmpty()) Text(
-            "No compatible ${incomingDoorEdgeName(requiredDirection)}-edge doorways in this room. The connection is unchanged.",
+            if (standardOnly) "Choose a room with a centered doorway on its ${incomingDoorEdgeName(requiredDirection)} edge."
+            else "No compatible ${incomingDoorEdgeName(requiredDirection)}-edge doorways in this room. The connection is unchanged.",
             fontSize = LocalEditorTheme.current.fontSize.value.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        if (stagedRoomId != null) {
+        if (stagedRoomId != null && !standardOnly) {
             Text("Room choice is pending. Choose a destination door to apply it.",
                 fontSize = LocalEditorTheme.current.fontSize.value.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
             TextButton(onClick = { stagedRoomId = null; choiceProblem = null; doorExpanded = false },

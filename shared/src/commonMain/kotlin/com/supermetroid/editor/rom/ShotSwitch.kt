@@ -111,7 +111,8 @@ object ShotSwitch {
         if (blockType == 0 && bts == 0) null else
             "The reward at (${x + 1}, ${y + 1}) needs an air tile with BTS 0. Found type $blockType and BTS $bts."
 
-    private fun covers(entry: PlmEntry, x: Int, y: Int): Boolean = when {
+    /** Occupied blocks for placement checks, including the body beyond an object's anchor. */
+    fun covers(entry: PlmEntry, x: Int, y: Int): Boolean = when {
         x == entry.x && y == entry.y -> true
         RomParser.isDoorCapPlm(entry.id) -> if (RomParser.doorCapIsHorizontal(entry.id))
             y == entry.y && x - entry.x in 0..3 else x == entry.x && y - entry.y in 0..3

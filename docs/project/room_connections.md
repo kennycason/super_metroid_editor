@@ -23,6 +23,28 @@ The view also refreshes when room edits or source drafts change. Routing
 choices and scrolling survive tab switches. Selecting another room in the
 editor updates **From**; switching projects clears the old destination.
 
+## Place a complete door
+
+1. In **Rooms**, select **Layer 1 → + Door** beside Paint. Pick the edge Samus
+   will leave through and a cap color. The preview uses the room’s tileset.
+2. Search for the destination room and choose an existing centered opening on
+   its opposite edge. The menu shows where each opening currently leads back.
+3. Click **Apply**, then move over the map. The preview snaps to the chosen
+   edge of each 16 × 16 screen. **Configure** revises the draft. **Esc** or a
+   right-click cancels it. Your ordinary tile clipboard stays available.
+4. Click once to place the frame, shootable cap and outgoing connection.
+   Choose the layout scope if prompted. **Undo** removes the placement together.
+
+Side doors replace a 2 × 4 rectangle. Ceiling and floor doors replace 4 × 3.
+A red cross marks an occupied spot. Make sure Samus has a clear approach.
+The wizard leaves the destination room intact. To add a return trip, open the
+destination and right-click its doorway to edit the return connection in Tile Meta.
+
+Blue doors use the built-in shootable tiles. Colored locks reset on room entry
+so they do not share another door’s saved unlock flag. Set grey door conditions
+in Tile Meta. Rooms with 16 connections, reserved elevator slots or incompatible
+graphics cannot accept a standard door through the wizard.
+
 ## What a connection proves
 
 This is a snapshot of the current door lists, including unsaved visual edits,

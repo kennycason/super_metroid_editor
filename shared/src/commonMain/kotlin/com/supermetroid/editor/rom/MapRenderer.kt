@@ -296,6 +296,17 @@ class MapRenderer(private val romParser: RomParser, customTileGraphics: TileGrap
     /** Pack two ints into a Long key for map lookup. */
     private fun packXY(x: Int, y: Int): Long = (x.toLong() shl 32) or (y.toLong() and 0xFFFFFFFFL)
     
+    /** Render a single draft door block with the same flips and cap palette as the room. */
+    fun renderDoorBlock(word: Int, capId: Int?): IntArray? {
+        val tile = tileGraphics.renderMetatile(word and 0x3FF) ?: return null
+        val flipX = if (word and 0x400 != 0) 15 else 0
+        val flipY = if (word and 0x800 != 0) 240 else 0
+        val pixels = IntArray(256) { tile[it xor flipX xor flipY] }
+        val color = capId?.let { RomParser.doorCapColor(it) }
+        if (color != null && color != RomParser.DOOR_CAP_BLUE) tintDoorCap(pixels, 16, 16, 0, 0, color)
+        return pixels
+    }
+
     /**
      * Tint blue door cap pixels to a target color. Scans the 16×16 block for
      * "blue-ish" pixels (blue dominant) and recolors them, preserving brightness.

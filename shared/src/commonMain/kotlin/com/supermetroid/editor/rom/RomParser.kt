@@ -2079,7 +2079,7 @@ class RomParser(
 
         /**
          * Each color group spans 24 bytes with 4 directions in order:
-         * left (+0), right (+6), down (+12), up (+18).
+         * left (+0), right (+6), up (+12, floor), down (+18, ceiling).
          */
         fun doorCapDirection(plmId: Int): DoorCapDir? {
             if (plmId == SmEditGreyDoors.BOMB_TORIZO_CAP) return DoorCapDir.RIGHT
@@ -2089,8 +2089,8 @@ class RomParser(
                 if (off in 0..23) return when (off / 6) {
                     0 -> DoorCapDir.LEFT
                     1 -> DoorCapDir.RIGHT
-                    2 -> DoorCapDir.DOWN
-                    3 -> DoorCapDir.UP
+                    2 -> DoorCapDir.UP
+                    3 -> DoorCapDir.DOWN
                     else -> null
                 }
             }

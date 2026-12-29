@@ -568,6 +568,13 @@ internal fun MapCanvas(
         ?.takeIf { context -> context.roomId == selectedRoomId }
 
     val mapFocusReq = remember { FocusRequester() }
+    var showDoorWizard by remember(selectedRoomId, editorState?.currentStateId, romParser, layer2Selected) { mutableStateOf(false) }
+    if (showDoorWizard && editorState != null && romParser != null) {
+        DoorStampDialog(editorState, romParser, rooms) {
+            showDoorWizard = false
+            mapFocusReq.requestFocus()
+        }
+    }
     var tilePanelHasFocus by remember { mutableStateOf(false) }
     var pixelsHaveFocus by remember(selectedRoomId, editorState?.currentStateId, editorState?.currentStateIndex,
         editorState?.currentTilesetId, layer2Selected, romParser) { mutableStateOf(false) }
@@ -595,6 +602,7 @@ internal fun MapCanvas(
         val es = editorState ?: return
         if (library && !hasLibraryBackground) return
         if (librarySelected != library || layer2Selected != (layer == RoomEditLayer.LAYER2)) {
+            es.cancelDoorStamp()
             es.cancelFloatingSelection()
             libraryBrush?.cancelFloating()
             es.mapSelStart = null
@@ -610,6 +618,7 @@ internal fun MapCanvas(
 
     fun selectRoomTool(tool: EditorTool) {
         val es = editorState ?: return
+        es.cancelDoorStamp()
         if (editingLibraryLayer2 && libraryContext != null && libraryBrush != null) {
             selectLibraryTool(tool, libraryBrush, libraryContext, es)
         } else {
@@ -627,6 +636,7 @@ internal fun MapCanvas(
 
     fun transformRoomTiles(transform: RoomTileTransformShortcut) {
         val es = editorState ?: return
+        if (es.doorStamp != null) return
         if (editingLibraryLayer2 && libraryContext != null && libraryBrush != null) {
             transformLibraryBrush(transform, libraryBrush, libraryContext, es)
         } else when (transform) {
@@ -694,6 +704,7 @@ internal fun MapCanvas(
                             }
                             Key.V -> {
                                 if (commandDown) {
+                                    es.cancelDoorStamp()
                                     val bx = es.hoverBlockX.takeIf { it >= 0 } ?: es.floatingSelection?.x ?: 0
                                     val by = es.hoverBlockY.takeIf { it >= 0 } ?: es.floatingSelection?.y ?: 0
                                     es.beginFloatingSelectionFromBrushAt(bx, by); true
@@ -743,7 +754,7 @@ internal fun MapCanvas(
                                 } else false
                             }
                             Key.Escape -> {
-                                if (es.cancelFloatingSelection()) {
+                                if (es.cancelDoorStamp() || es.cancelFloatingSelection()) {
                                     true
                                 } else if (es.activeTool == EditorTool.SELECT && es.mapSelStart != null) {
                                     es.mapSelStart = null; es.mapSelEnd = null; true
@@ -1168,6 +1179,14 @@ internal fun MapCanvas(
                             modifier = Modifier.height(controlHeight)
                         )
                         FilterChip(
+                            selected = editorState.doorStamp != null,
+                            enabled = !layer2Selected && editorState.currentRoomId == selectedRoomId &&
+                                editorState.workingLevelData != null && editorState.floatingSelection == null,
+                            onClick = { showDoorWizard = true },
+                            label = { Text("+ Door", fontSize = toolbarFont.tabLabel) },
+                            modifier = Modifier.height(controlHeight)
+                        )
+                        FilterChip(
                             selected = editorState.activeTool == EditorTool.FILL,
                             enabled = !viewingLibraryLayer2,
                             onClick = { selectRoomTool(EditorTool.FILL) },
@@ -1221,7 +1240,7 @@ internal fun MapCanvas(
                         Text("│", fontSize = toolbarFont.detail, color = MaterialTheme.colorScheme.outlineVariant)
 
                         // Flip / Rotate buttons
-                        val canTransformBrushOrSelection = editingLibraryLayer2 || (!librarySelected &&
+                        val canTransformBrushOrSelection = editingLibraryLayer2 || (!librarySelected && editorState.doorStamp == null &&
                             (editorState.brush != null || (editorState.mapSelStart != null && editorState.mapSelEnd != null)))
                         IconButton(
                             onClick = { transformRoomTiles(RoomTileTransformShortcut.FLIP_HORIZONTAL) },
@@ -1351,6 +1370,20 @@ internal fun MapCanvas(
                         }
                     }
 
+                }
+
+                val stamp = editorState?.doorStamp
+                val placement = if (editorState != null && stamp != null)
+                    stamp.placement(editorState, editorState.hoverBlockX, editorState.hoverBlockY) else null
+                val conflict = placement?.conflict(editorState?.workingPlms.orEmpty())
+                if (stamp != null) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(conflict ?: "Click to place · ${stamp.label}", Modifier.weight(1f), maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, fontSize = toolbarFont.body,
+                            color = if (conflict == null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
+                        TextButton(onClick = { showDoorWizard = true }) { Text("Configure") }
+                        TextButton(onClick = { editorState.cancelDoorStamp(); mapFocusReq.requestFocus() }) { Text("Cancel (Esc)") }
+                    }
                 }
 
                 // ─── Map Display ─────────────────────────────────────
@@ -1738,6 +1771,7 @@ internal fun MapCanvas(
                                         if (event.changes.first().isConsumed || librarySelected) return@onPointerEvent
                                         val ne = event.nativeEvent as? MouseEvent
                                         if ((event.button == PointerButton.Secondary || ne?.button == MouseEvent.BUTTON3) && editorState != null) {
+                                            if (editorState.cancelDoorStamp()) return@onPointerEvent
                                             val pos = event.changes.first().position
                                             val (bx, by) = pointerToBlock(pos.x, pos.y)
                                             val ss = editorState.mapSelStart
@@ -1773,6 +1807,10 @@ internal fun MapCanvas(
                                                 }
                                             }
                                             if (ne.isMetaDown || ne.isControlDown) return@onPointerEvent
+                                            if (editorState.doorStamp != null) {
+                                                editorState.paintAt(bx, by)
+                                                return@onPointerEvent
+                                            }
                                             if (editorState.floatingSelection != null) {
                                                 editorState.setFloatingSelectionPosition(bx, by)
                                                 editorState.commitFloatingSelection()
@@ -2119,7 +2157,12 @@ internal fun MapCanvas(
                                         }
                                     }
                                     // Ghost preview: render actual tile graphics for paint or floating selection placement.
-                                    if (editorState != null && editorState.brush != null &&
+                                    if (editorState != null && stamp != null && placement != null) {
+                                        DoorStampOverlay(editorState, romParser, stamp, placement, conflict != null,
+                                            Modifier.requiredWidth((data.width * layoutZoom).dp)
+                                                .requiredHeight((data.height * layoutZoom).dp).clipToBounds())
+                                    }
+                                    if (editorState != null && stamp == null && editorState.brush != null &&
                                         ((editorState.activeTool == EditorTool.PAINT && editorState.hoverBlockX >= 0) ||
                                             editorState.floatingSelection != null)) {
                                         val floating = editorState.floatingSelection
@@ -2675,7 +2718,9 @@ internal fun MapCanvas(
                     )
                     Text(prompt.sharingStateNames.joinToString())
                     Text(
-                        "${TileOverlay.LAYER1.label}, BTS/collision, and ${TileOverlay.LAYER2.label} changes affect every state above. " +
+                        if (editorState.doorStamp != null)
+                            "The frame and cap will appear in every state above. Make the layout unique to place the door only in this state. The connection belongs to the room."
+                        else "${TileOverlay.LAYER1.label}, BTS/collision, and ${TileOverlay.LAYER2.label} changes affect every state above. " +
                             "Enemies, objects, effects, music, and other state data remain separate.",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

@@ -12,6 +12,10 @@ import com.supermetroid.editor.rom.ShotSwitch
 import com.supermetroid.editor.rom.TestRomHelper
 import com.supermetroid.editor.rom.TileGraphics
 import com.supermetroid.editor.ui.EditorState
+import com.supermetroid.editor.ui.DoorEdge
+import com.supermetroid.editor.ui.LayoutEditScope
+import com.supermetroid.editor.ui.planDoorStamp
+import com.supermetroid.editor.data.TileEdit
 import com.supermetroid.editor.ui.ProjectFileService
 import com.supermetroid.editor.ui.SwitchTemplates
 import com.supermetroid.editor.ui.switchTemplateSpaces
@@ -26,6 +30,47 @@ import kotlin.test.assertTrue
 
 class ShotSwitchRuntimeTest {
     @TempDir lateinit var temporary: File
+
+    @Test fun `a stamped blue door opens to a real beam and walking through follows its new connection`() {
+        val cap = PlmEntry(0, 78, 70, 0) // Coordinates only. Blue doors open through a shot block.
+        var index = -1
+        var destination = 0
+        withSwitches(emptyList(), setup = { project, parser ->
+            val editor = EditorState().apply {
+                testMode = true
+                initForProject(File(temporary, "door.smedit"), project)
+                loadRoom(0x91F8, parser, assertNotNull(parser.readRoomHeader(0x91F8)))
+                setCurrentLayoutEditScope(LayoutEditScope.ALL_SHARING_STATES)
+            }
+            // A short level corridor near the ship, ending at the right edge of screen (5, 5).
+            editor.applyBulkEdits("Approach", buildList {
+                for (x in 73..79) for (y in 70..74) add(TileEdit(x, y, editor.readBlockWord(x, y),
+                    if (y == 74) 0x80FF else 0x00FF, editor.readBts(x, y), 0))
+            })
+            val native = editor.doorEntries.first { it.direction == 4 && !it.isElevator }
+            destination = native.destRoomPtr
+            val opening = editor.effectiveDoorwayOpenings(destination, 0, parser).first { it.doorCapCode == native.doorCapCode }
+            val stamp = editor.planDoorStamp(parser, DoorEdge.RIGHT, RomParser.DOOR_CAP_PLMS.first(), opening, "Test")
+            index = stamp.index
+            editor.armDoorStamp(stamp)
+            assertTrue(editor.paintAt(74, 71), editor.statusMessage)
+        }) { rom, header ->
+            val door = rom.parseDoorList(header.doorOut)[index]
+            assertEquals(index, bts(cap.copy(x = cap.x + 1)))
+            frames(40, 7)
+            frames(20)
+            move(75 * 16, 74 * 16 - 21)
+            frames(3)
+            assertEquals(12, tile(cap) ushr 12)
+            frames(2, 9)
+            frames(55)
+            assertEquals(0, tile(cap) ushr 12)
+            awaitWord(0x078D, door.doorDefPtr, 7)
+            frames(350)
+            assertEquals(destination, word(0x079B))
+            assertEquals(8, word(0x0998))
+        }
+    }
 
     @Test
     fun `installed library plate loads the authored VRAM pieces and returns to full height`() = checkLibraryPlate(area = false)

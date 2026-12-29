@@ -20,6 +20,21 @@ internal fun EditorState.resolveRoomDoors(roomId: Int, romParser: RomParser): Li
     val edits = project.rooms[project.roomKey(roomId)]
     if (edits != null && edits.asmDoorSourceVersion != 0) return asmPlmSourceBridge?.doors?.view(roomId)?.resource?.entries?.map { it.entry() }.orEmpty()
     val doors = romParser.parseDoorList(room.doorOut).toMutableList()
+    // A newly stamped project door has a stable destination before the next workspace build
+    // allocates a preview pointer. Keep routing, navigation and Undo on the same live list.
+    val seed = project.newRoomForPreviewId(roomId)
+    if (seed != null) {
+        // Undo followed by a different placement can reuse the same slot in a stale parser.
+        val materialized = minOf(seed.doors.size, seed.previewDoorDefPtrs.size)
+        while (doors.size > materialized) doors.removeAt(doors.lastIndex)
+        for (door in seed.doors.drop(doors.size)) {
+            val destination = if (door.destination.startsWith("project:")) {
+                project.newRooms.single { it.id == door.destination.removePrefix("project:") }.previewRoomId
+            } else door.destination.removePrefix("rom:").toInt(16)
+            doors += RomParser.DoorEntry(destination, door.bitflag, door.doorCapCode, door.screenX,
+                door.screenY, door.distFromDoor, door.entryCode)
+        }
+    }
     if (edits != null) doors += edits.addedRoomDoors(doors).map { it.entry() }
     val changes = edits?.effectiveDoorChanges.orEmpty()
     for (change in changes) {
@@ -98,7 +113,7 @@ internal fun EditorState.returnOpening(x: Int, y: Int, parser: RomParser): Doorw
 /** Both source and project connections use the same geometry, flags and native match. */
 internal fun EditorState.planRoomDoor(
     parser: RomParser, sourceArea: Int, destinationId: Int, direction: Int,
-    screenX: Int, screenY: Int, doorCapCode: Int?,
+    screenX: Int, screenY: Int, doorCapCode: Int?, exactArrival: Boolean = false,
 ): RomParser.DoorEntry {
     val destination = parser.readRoomHeader(destinationId)?.let(::applyHeaderChanges)
         ?: error("Destination room could not be read")
@@ -106,8 +121,14 @@ internal fun EditorState.planRoomDoor(
     require(screenX in 0 until destination.width && screenY in 0 until destination.height) {
         "Destination entrance is outside the room"
     }
-    val match = parser.findVanillaDoorMatch(destinationId, direction, screenX, screenY)
-    val flags = mergeDoorBitflagWithMatchedOrientation(direction shl 8, match?.orientation, sourceArea != destination.area)
+    // A new standard door must not inherit a custom entry routine from a different screen.
+    val match = if (exactArrival) parser.findDoorsLeadingTo(destinationId).firstOrNull {
+        !it.isElevator && it.direction and 3 == direction && it.screenX == screenX && it.screenY == screenY &&
+            it.doorCapCode == doorCapCode
+    }?.let { RomParser.VanillaDoorMatch(it.entryCode, it.doorCapCode, it.direction) }
+    else parser.findVanillaDoorMatch(destinationId, direction, screenX, screenY)
+    val orientation = if (exactArrival) direction or 4 else direction
+    val flags = mergeDoorBitflagWithMatchedOrientation(orientation shl 8, match?.orientation, sourceArea != destination.area)
     val cap = doorCapCode ?: deriveEffectiveDoorCapPosition(parser, destinationId, direction, screenX, screenY)
         ?: parser.deriveDoorCapPosition(destinationId, direction, screenX, screenY) ?: match?.doorCapCode ?: 0
     return RomParser.DoorEntry(destinationId, flags, cap, screenX, screenY, 0x8000, match?.entryCode ?: 0)

@@ -610,6 +610,45 @@ internal class AsmPlmSourceBridge(
         })
     }
 
+    private fun stageObjects(text: String, staged: RoomEdits, name: String, isItem: (Int) -> Boolean,
+                             references: Set<String>): String {
+        if (staged.asmPlmSourceVersion != 0) return text
+        val roomId = staged.roomId
+        requireObjectAdoptionAvailable(roomId)
+        val migrated = AsmRoomObjectSource.migrate(text, staged, context.parser, name, catalog.symbols,
+            isItem, describePlm, references, context.identities(), context.seedScrollCommands(roomId))
+        staged.plmChanges.clear(); staged.customScrollCommands.clear(); staged.saveStationSpawns.clear()
+        staged.states.forEach { it.plmChanges.clear(); it.customScrollCommands.clear() }
+        staged.asmPlmSourceVersion = 1
+        return migrated.text
+    }
+
+    /** Stage the cap in the same pending bank 8F text as the frame, before publishing either bank. */
+    internal fun withDoorCap(plan: AsmDoorStructurePlan, stateId: String, cap: RomParser.PlmEntry,
+                             isItem: (Int) -> Boolean): AsmDoorStructurePlan {
+        require(plan.added != null && RomParser.isDoorCapPlm(cap.id))
+        catalog.requireStandardMacro(workspace.projectSourceText("macros.asm"))
+        val staged = plan.after
+        val roomId = staged.roomId
+        val level = staged.states.single { it.id == stateId }.resources.level
+        val targets = staged.states.filter { it.resources.level == level }.map { it.id }.toSet()
+        val (before, current) = plan.replacements.getValue(PLM_SOURCE_FILE)
+        val references = externalObjectReferences()
+        val name = requireNotNull(context.parser.readRoomHeader(roomId)).name
+        val text = stageObjects(current, staged, name, isItem, references)
+        val source = AsmRoomObjectSource(text, catalog.symbols, context.identities())
+        source.checkedObjects(staged)
+        val edited = AsmRoomObjectSource(source.edit(staged, stateId, false, { false }, cap, references,
+            stateIds = targets), catalog.symbols, context.identities())
+        val resources = edited.checkedObjects(staged)
+        val saves = edited.saveResources(roomId)
+        validateSourceSaveLinks(roomId, saveArea(staged), resources.values.flatMap { it.entries },
+            saves, staged.saveStationSpawns, context.parser)
+        saves.forEach { validateSourceSaveOwnership(it, context.parser) }
+        return plan.copy(replacements = plan.replacements +
+            (PLM_SOURCE_FILE to (before to edited.withComments(roomId, describePlm))))
+    }
+
     /** Adopt both inputs in a private model, then edit them. Failure publishes nothing, including ownership. */
     fun planGeneration(roomId: Int, name: String, stateIds: Set<String>, isItem: (Int) -> Boolean,
                        layoutEdits: List<com.supermetroid.editor.data.TileEdit> = emptyList()): AsmRoomGenerationPlan {
@@ -625,14 +664,7 @@ internal class AsmPlmSourceBridge(
         val otherTexts = workspace.projectSourceTextsExcept(PLM_SOURCE_FILE)
         val objectReferences = otherTexts.flatMap { AsmRoomObjectSource.referencedHelpers(it) }.toSet()
         val gridReferences = otherTexts.flatMap { AsmInitialScrollSource.references(it) }.toSet()
-        var text = before
-        if (staged.asmPlmSourceVersion == 0) {
-            requireObjectAdoptionAvailable(roomId)
-            text = AsmRoomObjectSource.migrate(text, staged, context.parser, name, catalog.symbols, isItem, describePlm, objectReferences, context.identities(), context.seedScrollCommands(roomId)).text
-            staged.plmChanges.clear(); staged.customScrollCommands.clear(); staged.saveStationSpawns.clear()
-            staged.states.forEach { it.plmChanges.clear(); it.customScrollCommands.clear() }
-            staged.asmPlmSourceVersion = 1
-        }
+        var text = stageObjects(before, staged, name, isItem, objectReferences)
         if (staged.asmInitialScrollSourceVersion == 0) {
             text = planInitialScrollMigration(text, staged, context.parser, name, catalog.symbols, context.identities()).text
             staged.scrollChanges.clear(); staged.states.forEach { it.scrollChanges.clear() }
@@ -982,15 +1014,8 @@ internal class AsmPlmSourceBridge(
         val beforeModel = snapshotRoomForResize(room)
         val staged = snapshotRoomForResize(room)
         val before = sourceText()
-        var text = before
         val references = externalObjectReferences()
-        if (staged.asmPlmSourceVersion == 0) {
-            requireObjectAdoptionAvailable(roomId)
-            text = AsmRoomObjectSource.migrate(text, staged, context.parser, name, catalog.symbols, isItem, describePlm, references, context.identities(), context.seedScrollCommands(roomId)).text
-            staged.plmChanges.clear(); staged.customScrollCommands.clear(); staged.saveStationSpawns.clear()
-            staged.states.forEach { it.plmChanges.clear(); it.customScrollCommands.clear() }
-            staged.asmPlmSourceVersion = 1
-        }
+        var text = stageObjects(before, staged, name, isItem, references)
         if (staged.asmInitialScrollSourceVersion == 0) {
             text = planInitialScrollMigration(text, staged, context.parser, name, catalog.symbols, context.identities()).text
             staged.scrollChanges.clear(); staged.states.forEach { it.scrollChanges.clear() }

@@ -47,7 +47,13 @@ data class EditOperation(
     val stateDataAfter: StateDataChange? = null,
     val fxBefore: FxChange? = null,
     val fxAfter: FxChange? = null,
-    @Transient val appendedDoor: DoorChange? = null,
+    /** A placed door must undo its appended connection together with the layout and cap after reload. */
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val appendedDoor: DoorChange? = null,
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val appendedProjectDoor: ProjectDoorDefinition? = null,
     @Transient val doorConnectionReset: DoorConnectionReset? = null,
     @Transient val libraryBackgroundChange: LibraryBackgroundChange? = null,
     @Transient val embeddedLayer2Change: EmbeddedLayer2Change? = null,

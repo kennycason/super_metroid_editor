@@ -32,6 +32,57 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalComposeUiApi::class)
 class MapCanvasToolShortcutTest {
     @Test
+    fun `door preview snaps to the hovered screen cancels with Escape and commits just once on mouse down`() = runBlocking<Unit> {
+        val parser = TestRomHelper.requireRomParser()
+        val editor = EditorState().apply { testMode = true }
+        val room = RoomInfo("0x92B3", "gauntletEntrance", "Gauntlet Entrance")
+        withHeadlessComposeScene(Constraints.fixed(1100, 720), content = {
+            MaterialTheme { MapCanvas(room, parser, editorState = editor) }
+        }) { scene, render ->
+            awaitComposeValue(render, "Waiting for room") { scene.described(room.name) }
+            assertTrue(scene.nodes().any { node -> node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == "+ Door" } })
+            editor.setCurrentLayoutEditScope(LayoutEditScope.ALL_SHARING_STATES)
+            editor.selectMetatile(82)
+            val clipboard = editor.brush
+            val target = editor.effectiveDoorwayOpenings(0x91F8, 0, parser).first()
+            val stamp = editor.planDoorStamp(parser, DoorEdge.RIGHT,
+                com.supermetroid.editor.rom.RomParser.DOOR_CAP_PLMS.single { it.name == "Red Left" }, target, "Landing Site")
+            val level = editor.workingLevelData!!.copyOf()
+            suspend fun hover(): Offset {
+                editor.armDoorStamp(stamp)
+                render()
+                val canvas = requireNotNull(scene.described(room.name))
+                val pos = canvas.positionInRoot + Offset(canvas.size.width * 18.5f / editor.workingBlocksWide,
+                    canvas.size.height * 4.5f / editor.workingBlocksTall)
+                scene.sendPointerEvent(PointerEventType.Move, pos)
+                awaitComposeValue(render, "Expected door preview") { scene.described("Door placement preview") }
+                assertNull(scene.described("Brush preview"))
+                assertContentEquals(level, editor.workingLevelData)
+                return pos
+            }
+            hover()
+            assertTrue(scene.pressKey(AwtKeyEvent.VK_ESCAPE))
+            render()
+            assertNull(editor.doorStamp)
+            assertNull(scene.described("Door placement preview"))
+            assertTrue(editor.undoStack.isEmpty())
+            val at = hover()
+            scene.sendPointerEvent(PointerEventType.Press, at, button = PointerButton.Primary,
+                nativeEvent = MouseEvent(Canvas(), MouseEvent.MOUSE_PRESSED, 0L, 0, 0, 0, 1, false, MouseEvent.BUTTON1))
+            scene.sendPointerEvent(PointerEventType.Move, at + Offset(200f, 0f))
+            scene.sendPointerEvent(PointerEventType.Release, at + Offset(200f, 0f), button = PointerButton.Primary)
+            render()
+            assertNull(editor.doorStamp, editor.statusMessage)
+            assertTrue(stamp.capAt(30, 6) in editor.workingPlms)
+            assertEquals(stamp.index, editor.readBts(31, 6))
+            assertEquals(1, editor.undoStack.size)
+            assertEquals(clipboard, editor.brush)
+            assertTrue(editor.undo())
+            assertContentEquals(level, editor.workingLevelData)
+        }
+    }
+
+    @Test
     fun `typing hex in tile properties keeps focus and does not activate canvas tools`() = runBlocking<Unit> {
         val parser = TestRomHelper.requireRomParser()
         val editor = EditorState().apply { testMode = true }

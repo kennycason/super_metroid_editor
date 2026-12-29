@@ -243,9 +243,48 @@ class DoorControlsLayoutTest {
         }
     }
 
-    @Test
-    fun `browsing a room in ASM mode never adopts source increments its revision or changes build status`() = runBlocking {
-        val fixture = fixture(asm = true)
+    @Test fun `door wizard keeps a live draft and Apply stages Paint until the click`() {
+        val f = fixture(asm = false)
+        val editor = f.editor
+        editor.currentLayoutEditingContext()
+        val before = Json.encodeToString(SmEditProject.serializer(), editor.project)
+        var closed = false
+        withScene(height = 600, screenshot = "add-door", content = {
+            androidx.compose.material3.Surface { DoorStampForm(editor, f.parser, f.rooms) { closed = true } }
+        }) { scene, render ->
+            fun choose(label: String) { click(nodes(scene).single { text(it) == label }); render() }
+            fun applyDisabled() = clickable(nodes(scene).single { text(it) == "Apply" }).config.contains(SemanticsProperties.Disabled)
+            assertTrue(applyDisabled())
+            choose("Top")
+            assertTrue(nodes(scene).any { text(it) == "4 × 3 tiles" })
+            choose("Red")
+            assertTrue(nodes(scene).any { "Red Down cap on the top edge" in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() })
+            choose("Right")
+            val landing = f.rooms.single { it.getRoomIdAsInt() == 0x91F8 }
+            val target = editor.effectiveDoorwayOpenings(0x91F8, 0, f.parser).first()
+            fun selectDestination() {
+                chooseRoom(scene, render, landing)
+                click(tagged(scene, "door-destination-picker")); render()
+                choose(doorDestinationLabel(target.direction, target.screenX, target.screenY))
+                assertFalse(applyDisabled())
+            }
+            selectDestination()
+            chooseRoom(scene, render, f.rooms.first { it.getRoomIdAsInt() != 0x91F8 })
+            assertTrue(applyDisabled())
+            selectDestination()
+            choose("Apply")
+            assertTrue(closed)
+            val stamp = assertNotNull(editor.doorStamp)
+            assertEquals(target, stamp.opening)
+            assertEquals("Red Left", stamp.cap.name)
+            assertEquals(EditorTool.PAINT, editor.activeTool)
+            assertEquals(before, Json.encodeToString(SmEditProject.serializer(), editor.project))
+            assertFalse(editor.dirty)
+            assertTrue(editor.undoStack.isEmpty())
+        }
+    }
+
+    private suspend fun bindWorkspace(fixture: Fixture): AsmWorkspaceState {
         val src = File(directory, "reference/src").apply { mkdirs() }
         val data = File(directory, "reference/data").apply { mkdirs() }
         val macros = "macro PLMPopEntry(ID,X,Y,Param)\n dw <ID>\n db <X>,<Y>\n dw <Param>\nendmacro\n"
@@ -265,6 +304,53 @@ class DoorControlsLayoutTest {
         fixture.editor.initForProject(file, fixture.editor.project)
         fixture.editor.bindRoomSources(AsmPlmSourceCatalog("", macros, emptyMap(), fixture.parser, emptyMap()), workspace)
         fixture.editor.loadRoom(fixture.room.roomId, fixture.parser, fixture.room)
+        return workspace
+    }
+
+    @Test fun `placing a door in ASM adopts frame cap and route as one reversible edit`() = runBlocking<Unit> {
+        val f = fixture(asm = true)
+        val workspace = bindWorkspace(f)
+        val editor = f.editor
+        editor.setCurrentLayoutEditScope(LayoutEditScope.ALL_SHARING_STATES)
+        val before = Json.encodeToString(SmEditProject.serializer(), editor.project)
+        val level = assertNotNull(editor.workingLevelData).copyOf()
+        val objects = editor.workingPlms.toList()
+        val doors = editor.doorEntries.toList()
+        val source = listOf(PLM_SOURCE_FILE, DOOR_SOURCE_FILE).associateWith { workspace.projectSourceText(it) }
+        val target = editor.effectiveDoorwayOpenings(0x91F8, 0, f.parser).first()
+        val stamp = editor.planDoorStamp(f.parser, DoorEdge.RIGHT, RomParser.DOOR_CAP_PLMS.single { it.name == "Green Left" }, target, "Landing Site")
+        val placement = (0 until editor.workingBlocksTall step 16).firstNotNullOf { y ->
+            (0 until editor.workingBlocksWide step 16).firstNotNullOfOrNull { x ->
+                stamp.placement(editor, x, y)?.takeIf { it.conflict(objects) == null }
+            }
+        }
+        editor.armDoorStamp(stamp)
+        assertTrue(editor.paintAt(placement.x, placement.y), editor.statusMessage)
+        assertEquals(doors.size + 1, editor.doorEntries.size)
+        assertTrue(placement.cap in editor.workingPlms)
+        assertEquals(1, editor.undoStack.size)
+        val room = editor.project.getOrCreateRoom(f.room.roomId)
+        assertEquals(1, room.asmDoorSourceVersion)
+        assertEquals(1, room.asmLayoutSourceVersion)
+        assertEquals(1, room.asmPlmSourceVersion)
+        assertTrue(room.states.all { it.plmChanges.isEmpty() })
+        assertTrue(room.doorChanges.isEmpty())
+        for ((file, text) in source) assertNotEquals(text, workspace.projectSourceText(file))
+        assertTrue(editor.undo(), editor.statusMessage)
+        for ((file, text) in source) assertEquals(text, workspace.projectSourceText(file))
+        assertEquals(before, Json.encodeToString(SmEditProject.serializer(), editor.project))
+        assertEquals(doors, editor.doorEntries)
+        assertEquals(objects, editor.workingPlms)
+        assertContentEquals(level, editor.workingLevelData)
+        assertTrue(editor.redo(), editor.statusMessage)
+        assertTrue(placement.cap in editor.workingPlms)
+        for (edit in placement.edits) assertEquals(edit.newBlockWord, editor.readBlockWord(edit.blockX, edit.blockY))
+    }
+
+    @Test
+    fun `browsing a room in ASM mode never adopts source increments its revision or changes build status`() = runBlocking {
+        val fixture = fixture(asm = true)
+        val workspace = bindWorkspace(fixture)
         val target = destinationChoices(fixture, fixture.editor.doorEntries.first().direction).first { it.second.isNotEmpty() }
         val before = Json.encodeToString(SmEditProject.serializer(), fixture.editor.project)
         val source = workspace.projectSourceText(DOOR_SOURCE_FILE)
@@ -554,7 +640,7 @@ class DoorControlsLayoutTest {
             onMoveSamusHere = null, onNavigateToDoorSource = onSource, onNavigateToDoorArrival = onArrival, onDismiss = {})
     }
 
-    private fun withScene(font: FontSize = FontSize.MEDIUM, height: Int = 1000,
+    private fun withScene(font: FontSize = FontSize.MEDIUM, height: Int = 1000, screenshot: String? = null,
         content: @Composable () -> Unit, check: (ComposeScene, () -> Unit) -> Unit) {
         val scene = ComposeScene()
         val surface = Surface.makeRasterN32Premul(600, height)
@@ -572,6 +658,10 @@ class DoorControlsLayoutTest {
             val render = { repeat(8) { time += 16_666_667; scene.render(surface.canvas, time) }; Unit }
             render()
             check(scene, render)
+            if (screenshot != null) {
+                val file = File("build/test-output/$screenshot.png").apply { parentFile.mkdirs() }
+                surface.makeImageSnapshot().use { image -> image.encodeToData()!!.use { file.writeBytes(it.bytes) } }
+            }
         } finally { scene.close(); surface.close() }
     }
 
