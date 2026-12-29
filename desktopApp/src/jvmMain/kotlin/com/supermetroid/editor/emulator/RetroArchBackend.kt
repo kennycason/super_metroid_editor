@@ -56,11 +56,11 @@ class RetroArchBackend : EmulatorBackend {
         frameCounter = 1
 
         val settings = AppConfig.load()
-        val retroArchExec = settings.retroArchPath
+        val retroArchExec = settings.retroArchPath?.let { resolveRetroArchPath(it) }
         val romPath = config.romPath
         val corePath = settings.retroArchCorePath
             ?.takeIf { it.isNotBlank() }
-            ?: discoverSnesCore()
+            ?: discoverSnesCore(retroArchExec)
 
         if (retroArchExec != null && romPath != null) {
             launchRetroArch(retroArchExec, romPath, corePath)
@@ -355,35 +355,55 @@ class RetroArchBackend : EmulatorBackend {
             if (value >= 0x8000) value - 0x10000 else value
         }
 
-        fun defaultRetroArchPath(): String? {
+        fun defaultRetroArchPath(): String? = resolveRetroArchPath(null)
+
+        internal fun resolveRetroArchPath(configured: String?): String? {
             val os = System.getProperty("os.name", "").lowercase()
-            return when {
+            if (os.startsWith("windows")) return windowsRetroArchPath(configured)
+            return configured ?: when {
                 os.contains("mac") -> "/Applications/RetroArch.app/Contents/MacOS/RetroArch"
-                os.contains("win") -> "C:\\RetroArch-Win64\\retroarch.exe"
                 os.contains("linux") -> "/usr/bin/retroarch"
                 else -> null
             }
         }
 
-        /**
-         * Auto-discover a SNES libretro core in the standard RetroArch cores directory.
-         * Prefers snes9x, falls back to bsnes.
-         */
-        fun discoverSnesCore(): String? {
-            val os = System.getProperty("os.name", "").lowercase()
-            val coresDir = when {
-                os.contains("mac") -> File(System.getProperty("user.home"), "Library/Application Support/RetroArch/cores")
-                os.contains("win") -> File("C:\\RetroArch-Win64\\cores")
-                os.contains("linux") -> File(System.getProperty("user.home"), ".config/retroarch/cores")
-                else -> return null
-            }
-            if (!coresDir.isDirectory) return null
+        private fun windowsInstallDirectories() = listOfNotNull(
+            File("C:\\RetroArch-Win64"), File("C:\\RetroArch"),
+            System.getenv("APPDATA")?.let { File(it, "RetroArch") },
+            System.getenv("LOCALAPPDATA")?.let { File(it, "RetroArch") },
+            System.getenv("ProgramFiles")?.let { File(it, "RetroArch") },
+            System.getenv("ProgramFiles(x86)")?.let { File(it, "RetroArch") },
+            System.getenv("ProgramFiles(x86)")?.let { File(it, "Steam/steamapps/common/RetroArch") },
+        )
 
-            val ext = when {
-                os.contains("mac") -> ".dylib"
-                os.contains("win") -> ".dll"
-                else -> ".so"
+        internal fun windowsRetroArchPath(configured: String?, directories: List<File> = windowsInstallDirectories()): String {
+            // Older versions saved the default even if RetroArch was never installed there.
+            val legacy = directories.first().resolve("retroarch.exe")
+            if (!configured.isNullOrBlank() && File(configured) != legacy) return configured
+            return directories.asSequence().map { it.resolve("retroarch.exe") }
+                .firstOrNull(File::isFile)?.absolutePath ?: legacy.path
+        }
+
+        fun discoverSnesCore(): String? = discoverSnesCore(null)
+
+        internal fun discoverSnesCore(executable: String?): String? {
+            val os = System.getProperty("os.name", "").lowercase()
+            val home = System.getProperty("user.home")
+            return when {
+                os.contains("mac") -> findSnesCore(File(home, "Library/Application Support/RetroArch/cores"), ".dylib")
+                os.startsWith("windows") -> windowsSnesCore(File(executable ?: windowsRetroArchPath(null)),
+                    System.getenv("APPDATA")?.let(::File))
+                os.contains("linux") -> findSnesCore(File(home, ".config/retroarch/cores"), ".so")
+                else -> null
             }
+        }
+
+        internal fun windowsSnesCore(executable: File, appData: File?): String? =
+            executable.parentFile?.let { findSnesCore(it.resolve("cores"), ".dll") }
+                ?: appData?.let { findSnesCore(it.resolve("RetroArch/cores"), ".dll") }
+
+        private fun findSnesCore(coresDir: File, ext: String): String? {
+            if (!coresDir.isDirectory) return null
 
             // Prefer bsnes (NWA works reliably), then snes9x as fallback
             val candidates = listOf("bsnes_mercury_balanced_libretro", "bsnes_mercury_accuracy_libretro", "bsnes_libretro", "snes9x_libretro")

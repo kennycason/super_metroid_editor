@@ -205,10 +205,10 @@ class EmulatorWorkspaceState(
 
     // RetroArch-specific config
     var retroArchPath by mutableStateOf(
-        AppConfig.load().retroArchPath ?: RetroArchBackend.defaultRetroArchPath() ?: ""
+        RetroArchBackend.resolveRetroArchPath(AppConfig.load().retroArchPath) ?: ""
     )
     var retroArchCorePath by mutableStateOf(
-        AppConfig.load().retroArchCorePath ?: RetroArchBackend.discoverSnesCore() ?: ""
+        AppConfig.load().retroArchCorePath ?: RetroArchBackend.discoverSnesCore(retroArchPath) ?: ""
     )
     var retroArchNwaPort by mutableStateOf(AppConfig.load().retroArchNwaPort)
 

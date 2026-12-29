@@ -3,6 +3,7 @@ package com.supermetroid.editor.libretro
 import com.sun.jna.Library
 import com.sun.jna.Memory
 import com.sun.jna.Native
+import com.sun.jna.Platform
 import com.sun.jna.Pointer
 import com.supermetroid.editor.emulator.CpuDebugState
 import com.supermetroid.editor.emulator.DebugHaltReason
@@ -76,11 +77,14 @@ class LibretroCore(private val corePath: String) {
     private lateinit var inputStateCallback: RetroInputStateCallback
 
     fun init() {
-        // Load with RTLD_LOCAL to prevent symbol conflicts with Compose/Skia's bundled native libs
-        val options = mapOf(
-            Library.OPTION_OPEN_FLAGS to (RTLD_LAZY or RTLD_LOCAL)
-        )
-        lib = Native.load(corePath, LibretroLib::class.java, options)
+        lib = if (Platform.isWindows()) {
+            // LoadLibraryEx interprets RTLD_LAZY (1) as DONT_RESOLVE_DLL_REFERENCES.
+            Native.load(corePath, LibretroLib::class.java)
+        } else {
+            // Keep the core's symbols isolated from Compose/Skia on Unix.
+            val options = mapOf(Library.OPTION_OPEN_FLAGS to (RTLD_LAZY or RTLD_LOCAL))
+            Native.load(corePath, LibretroLib::class.java, options)
+        }
         cpuDebugApiVersion = runCatching { lib.smedit_debug_api_version() }
             .getOrNull()
             ?.takeIf { it in MIN_CPU_DEBUG_API_VERSION..SUPPORTED_CPU_DEBUG_API_VERSION }

@@ -543,6 +543,9 @@ val copyLegalNoticesToAppResources by tasks.registering(Copy::class) {
     from(rootProject.file("NOTICE"))
     from(rootProject.file("THIRD_PARTY_NOTICES.md"))
     from(project.file("licenses/openjfx")) { into("openjfx") }
+    if (hostIsWindows) {
+        from(project.file("licenses/windows")) { into("windows") }
+    }
     from(rootProject.file("tools/snes9x")) {
         into("snes9x")
         include("LICENSE", "**/LICENSE*", "**/license*", "**/*-license.*")

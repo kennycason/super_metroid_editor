@@ -4,9 +4,13 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.DragIndicator
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -18,25 +22,67 @@ import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.toComposeImageBitmap
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.round
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.supermetroid.editor.data.RoomInfo
 import com.supermetroid.editor.rom.MapRenderer
 import com.supermetroid.editor.rom.RomParser
+import java.awt.Cursor
 import java.awt.image.BufferedImage
 import kotlin.math.roundToInt
 
 @Composable
-internal fun DoorStampDialog(editor: EditorState, parser: RomParser, rooms: List<RoomInfo>, onDismiss: () -> Unit) {
+private fun MovableDoorDialog(title: String, width: Dp, onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(shape = MaterialTheme.shapes.large, tonalElevation = 6.dp) {
-            DoorStampForm(editor, parser, rooms.ifEmpty { parser.roomCatalog.rooms }, onDismiss)
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val bounds = constraints
+            var panelSize by remember { mutableStateOf(IntSize.Zero) }
+            var dragged by remember { mutableStateOf<Offset?>(null) }
+            fun position(): Offset {
+                val maxX = (bounds.maxWidth - panelSize.width).coerceAtLeast(0).toFloat()
+                val maxY = (bounds.maxHeight - panelSize.height).coerceAtLeast(0).toFloat()
+                val origin = dragged ?: Offset(maxX / 2, maxY / 2)
+                return Offset(origin.x.coerceIn(0f, maxX), origin.y.coerceIn(0f, maxY))
+            }
+
+            // The dialog covers the editor so its hit area follows the moving surface.
+            Spacer(Modifier.matchParentSize().pointerInput(onDismiss) { detectTapGestures { onDismiss() } })
+            Surface(
+                modifier = Modifier.absoluteOffset { position().round() }.onSizeChanged { panelSize = it },
+                shape = MaterialTheme.shapes.large, tonalElevation = 6.dp,
+            ) {
+                Column(Modifier.width(width).heightIn(max = 640.dp)) {
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .pointerHoverIcon(PointerIcon(Cursor.getPredefinedCursor(Cursor.MOVE_CURSOR)))
+                            .pointerInput(bounds) {
+                                detectDragGestures { change, delta ->
+                                    change.consume()
+                                    dragged = position() + delta
+                                }
+                            }.padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(Icons.Default.DragIndicator, "Drag to move", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                    }
+                    Column(Modifier.padding(start = 20.dp, end = 20.dp, bottom = 20.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp), content = content)
+                }
+            }
         }
     }
 }
@@ -77,7 +123,8 @@ private fun DoorChoice(label: String, selected: Boolean, dot: Color? = null, onC
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun DoorStampForm(editor: EditorState, parser: RomParser, rooms: List<RoomInfo>, onDismiss: () -> Unit) {
+internal fun DoorStampDialog(editor: EditorState, parser: RomParser, rooms: List<RoomInfo>, onDismiss: () -> Unit) {
+    val options = rooms.ifEmpty { parser.roomCatalog.rooms }
     val font = LocalEditorTheme.current.fontSize.value
     val colors = MaterialTheme.colorScheme
     val previous = editor.doorStamp
@@ -97,8 +144,7 @@ internal fun DoorStampForm(editor: EditorState, parser: RomParser, rooms: List<R
         !editor.canAddDoorwayConnection(editor.currentRoomId) -> "This room’s door list is reserved for elevator routing or unavailable for editing."
         else -> editor.doorPreviewProblem ?: editor.layoutPreviewProblem ?: editor.objectPreviewProblem
     }
-    Column(Modifier.width(600.dp).heightIn(max = 640.dp).padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Text("Add door", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+    MovableDoorDialog("Add door", 600.dp, onDismiss) {
         Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(18.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -141,7 +187,7 @@ internal fun DoorStampForm(editor: EditorState, parser: RomParser, rooms: List<R
                     }) { Text("Place first") }
                 }
             }
-            DoorDestinationPicker(null, editor.currentRoomId, edge.travel, rooms, parser, editor,
+            DoorDestinationPicker(null, editor.currentRoomId, edge.travel, options, parser, editor,
                 enabled = blocked == null, standardOnly = true, draftOpening = opening,
                 onRoomChanged = { opening = null }) { opening = it }
             Text("Only this exit changes. The destination’s return link stays as it is.",
@@ -155,7 +201,7 @@ internal fun DoorStampForm(editor: EditorState, parser: RomParser, rooms: List<R
             TextButton(onClick = onDismiss) { Text("Cancel") }
             Button(enabled = blocked == null && opening != null, onClick = {
                 val target = opening ?: return@Button
-                val name = rooms.firstOrNull { it.getRoomIdAsInt() == target.roomId }?.name ?: "Room ${target.roomId.toString(16)}"
+                val name = options.firstOrNull { it.getRoomIdAsInt() == target.roomId }?.name ?: "Room ${target.roomId.toString(16)}"
                 runCatching { editor.armDoorStamp(editor.planDoorStamp(parser, edge, cap, target, name)) }
                     .onSuccess { onDismiss() }.onFailure { error = it.message }
             }) { Text("Apply") }
@@ -175,27 +221,23 @@ internal fun DoorLinkDialog(editor: EditorState, parser: RomParser, rooms: List<
         if (editor.placeDoorStamp(paint, drop.x, drop.y, drop.existing) || editor.pendingLayoutEditScope != null) onDismiss()
         else error = editor.statusMessage
     }
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(shape = MaterialTheme.shapes.large, tonalElevation = 6.dp) {
-            Column(Modifier.width(540.dp).verticalScroll(rememberScrollState()).padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Link ${frame.edge.label.lowercase()} door", style = MaterialTheme.typography.titleLarge)
-                Text("Choose a destination on the ${incomingDoorEdgeName(frame.edge.travel)} edge. The return link is separate.")
-                DoorDestinationPicker(null, editor.currentRoomId, frame.edge.travel, options, parser, editor,
-                    enabled = true, standardOnly = true, draftOpening = target, onRoomChanged = { target = null }) { target = it }
-                Text("An unlinked door blocks passage. Click it with Select to link it later.",
-                    fontSize = LocalEditorTheme.current.fontSize.value.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
-                    TextButton(onClick = onDismiss) { Text("Cancel") }
-                    if (!drop.existing) OutlinedButton(onClick = { place(frame) }) { Text("Leave unlinked") }
-                    Button(enabled = target != null, onClick = {
-                        val opening = target ?: return@Button
-                        val name = options.firstOrNull { it.getRoomIdAsInt() == opening.roomId }?.name ?: "Destination"
-                        runCatching { editor.planDoorStamp(parser, frame.edge, frame.cap, opening, name) }
-                            .onSuccess(::place).onFailure { error = it.message }
-                    }) { Text("Link door") }
-                }
+    MovableDoorDialog("Link ${frame.edge.label.lowercase()} door", 540.dp, onDismiss) {
+        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("Choose a destination on the ${incomingDoorEdgeName(frame.edge.travel)} edge. The return link is separate.")
+            DoorDestinationPicker(null, editor.currentRoomId, frame.edge.travel, options, parser, editor,
+                enabled = true, standardOnly = true, draftOpening = target, onRoomChanged = { target = null }) { target = it }
+            Text("An unlinked door blocks passage. Click it with Select to link it later.",
+                fontSize = LocalEditorTheme.current.fontSize.value.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+                TextButton(onClick = onDismiss) { Text("Cancel") }
+                if (!drop.existing) OutlinedButton(onClick = { place(frame) }) { Text("Leave unlinked") }
+                Button(enabled = target != null, onClick = {
+                    val opening = target ?: return@Button
+                    val name = options.firstOrNull { it.getRoomIdAsInt() == opening.roomId }?.name ?: "Destination"
+                    runCatching { editor.planDoorStamp(parser, frame.edge, frame.cap, opening, name) }
+                        .onSuccess(::place).onFailure { error = it.message }
+                }) { Text("Link door") }
             }
         }
     }

@@ -32,7 +32,7 @@ import kotlin.test.assertTrue
 
 @OptIn(ExperimentalComposeUiApi::class)
 class MapCanvasToolShortcutTest {
-    @Test fun `place first asks before committing and Shift can skip the link popup`() = runBlocking<Unit> {
+    @Test fun `both door dialogs can move before committing and Shift can skip the link popup`() = runBlocking<Unit> {
         val parser = TestRomHelper.requireRomParser()
         val editor = EditorState().apply { testMode = true }
         val room = RoomInfo("0x92B3", "gauntletEntrance", "Gauntlet Entrance")
@@ -53,6 +53,26 @@ class MapCanvasToolShortcutTest {
                 assertTrue(button.config[SemanticsActions.OnClick].action!!.invoke())
                 render()
             }
+            suspend fun moveDialog(title: String, destination: Offset) {
+                val start = requireNotNull(text(title)).boundsInRoot.center
+                scene.sendPointerEvent(PointerEventType.Move, start)
+                scene.sendPointerEvent(PointerEventType.Press, start, button = PointerButton.Primary)
+                scene.sendPointerEvent(PointerEventType.Move, (start + destination) / 2f); render()
+                scene.sendPointerEvent(PointerEventType.Move, destination); render()
+                scene.sendPointerEvent(PointerEventType.Release, destination, button = PointerButton.Primary); render()
+                val moved = requireNotNull(text(title)).boundsInRoot.center
+                assertTrue(if (destination.x < start.x) moved.x < start.x - 300 && moved.y < start.y
+                    else moved.x > start.x + 300 && moved.y > start.y)
+                val grip = requireNotNull(scene.described("Drag to move")).positionInRoot
+                assertTrue(grip.x >= 0 && grip.y >= 0)
+                assertTrue(editor.undoStack.isEmpty())
+            }
+            suspend fun clickAt(at: Offset) {
+                scene.sendPointerEvent(PointerEventType.Move, at)
+                scene.sendPointerEvent(PointerEventType.Press, at, button = PointerButton.Primary)
+                scene.sendPointerEvent(PointerEventType.Release, at, button = PointerButton.Primary)
+                render()
+            }
             suspend fun place(shift: Boolean = false) {
                 render()
                 val canvas = requireNotNull(scene.described(room.name))
@@ -67,10 +87,21 @@ class MapCanvasToolShortcutTest {
                 scene.sendPointerEvent(PointerEventType.Release, at, button = PointerButton.Primary)
                 render()
             }
-            editor.armDoorStamp(frame)
+            click("+ Door")
+            val initialTitle = requireNotNull(text("Add door")).boundsInRoot.center
+            moveDialog("Add door", Offset(1499f, 719f))
+            clickAt(initialTitle)
+            assertNull(text("Add door"))
+            assertNull(editor.doorStamp)
+            click("+ Door")
+            assertEquals(initialTitle, requireNotNull(text("Add door")).boundsInRoot.center)
+            click("Red")
+            moveDialog("Add door", Offset(1f, 1f))
+            clickAt(requireNotNull(text("Place first")).boundsInRoot.center)
+            assertEquals(frame, editor.doorStamp)
             place()
-            assertTrue(editor.undoStack.isEmpty())
-            click("Leave unlinked")
+            moveDialog("Link right door", Offset(1499f, 719f))
+            clickAt(requireNotNull(text("Leave unlinked")).boundsInRoot.center)
             assertEquals(frame, editor.unlinkedDoorAt(30, 6), editor.statusMessage)
             assertEquals(doors, editor.doorEntries)
             place()

@@ -35,6 +35,9 @@ editor updates **From**; switching projects clears the old destination.
 4. Click once to place the frame, shootable cap and outgoing connection.
    Choose the layout scope if prompted. **Undo** removes the placement together.
 
+If the door wizard covers part of the room, drag the title bar of either
+**Add door** or **Link door** to move it without losing your selections.
+
 To decide where a door leads after positioning it, choose **Place first**.
 Click the map, then choose **Link door** or **Leave unlinked**. **Shift-click**
 while placing this draft skips the prompt and leaves the door unlinked.

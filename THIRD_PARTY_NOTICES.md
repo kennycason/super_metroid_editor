@@ -32,6 +32,11 @@ source debugger fails closed when the optional ABI is unavailable. Fork
 maintenance and verification are documented in
 `tools/snes9x/SMEDIT_DEBUGGER.md`.
 
+The Windows core statically links [zlib](https://zlib.net/) and
+[winpthreads](https://www.mingw-w64.org/) from MinGW-w64. Their license
+notices are in `desktopApp/licenses/windows/` and in `legal/windows/` in the
+Windows distribution.
+
 ### snes_spc
 
 - Upstream: <https://github.com/jprjr/snes_spc>

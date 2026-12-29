@@ -182,6 +182,10 @@ Prime Series Samus by Mattroid and Kirby by Wandering Spider, from the community
 Requires JDK 17, Git, CMake, and a C++ compiler (Xcode Command Line Tools on macOS,
 `g++` on Linux, or MinGW on Windows). Gradle builds the native audio and emulator libraries.
 
+For a Windows build, install `make`, `mingw-w64-x86_64-gcc`, `mingw-w64-x86_64-zlib` and
+`mingw-w64-x86_64-winpthreads` in MSYS2 MINGW64. The build links zlib and winpthreads
+into the Snes9x core so the installed editor can run without MSYS2.
+
 ```bash
 git clone --recurse-submodules https://github.com/kennycason/super_metroid_editor.git
 cd super_metroid_editor

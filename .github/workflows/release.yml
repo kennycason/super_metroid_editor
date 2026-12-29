@@ -70,7 +70,7 @@ jobs:
         uses: msys2/setup-msys2@v2
         with:
           msystem: MINGW64
-          install: mingw-w64-x86_64-gcc make
+          install: mingw-w64-x86_64-gcc mingw-w64-x86_64-zlib mingw-w64-x86_64-winpthreads make
 
       - name: Expose native build tools (Windows)
         if: runner.os == 'Windows'
@@ -143,6 +143,15 @@ jobs:
         shell: bash
         env:
           JAVA_TOOL_OPTIONS: -Djava.awt.headless=true
+
+      - name: Verify standalone Snes9x core (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $imports = & objdump -p desktopApp/build/appResources/windows-x64/snes9x_libretro.dll
+          if ($LASTEXITCODE -ne 0) { throw "Could not inspect the packaged Snes9x core" }
+          $dependencies = $imports | Select-String 'DLL Name:\s*(libgcc|libstdc\+\+|libwinpthread|libz-|zlib|msys-)'
+          if ($dependencies) { throw "Snes9x depends on unbundled DLLs: $dependencies" }
 
       - name: Upload failed test reports
         if: matrix.run_tests && (failure() || cancelled())

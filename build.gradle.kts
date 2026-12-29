@@ -530,6 +530,11 @@ val buildLibretroCore by tasks.registering(Exec::class) {
     val cpuCount = Runtime.getRuntime().availableProcessors()
     commandLine("make", "-B", "-j$cpuCount")
 
+    if (os.startsWith("windows")) {
+        // Keep the core a DLL, but link zlib and winpthreads into it for machines without MinGW.
+        args("platform=win", "LDFLAGS=-static \$(LTO)")
+    }
+
     if (os.contains("mac")) {
         val commandLineTools = file("/Library/Developer/CommandLineTools")
         val clang = commandLineTools.resolve("usr/bin/clang")

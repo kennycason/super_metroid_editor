@@ -1,13 +1,31 @@
 package com.supermetroid.editor.emulator
 
+import com.supermetroid.editor.libretro.LibretroCore
 import com.supermetroid.editor.libretro.LibretroCoreDiscovery
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.io.File
 
 class LibretroBackendTest {
+
+    @Test
+    fun `packaged Snes9x initializes callbacks without a ROM or external core`() {
+        // Exercise the exact file staged for the installer, even on a machine with RetroArch.
+        val resources = File(requireNotNull(System.getProperty("compose.application.resources.dir")))
+        val file = resources.resolve("snes9x_libretro${LibretroCoreDiscovery.coreExtension}")
+        assertTrue(file.isFile, "Missing packaged core: $file")
+        val core = LibretroCore(file.absolutePath)
+        core.init()
+        try {
+            assertEquals("Snes9x", core.getSystemInfo().getLibraryName())
+            assertTrue(core.supportsCpuDebugging())
+        } finally {
+            core.close()
+        }
+    }
 
     @Test
     fun `registry returns libretro backend`() {

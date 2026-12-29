@@ -250,7 +250,7 @@ class DoorControlsLayoutTest {
         val before = Json.encodeToString(SmEditProject.serializer(), editor.project)
         var closed = false
         withScene(height = 600, screenshot = "add-door", content = {
-            androidx.compose.material3.Surface { DoorStampForm(editor, f.parser, f.rooms) { closed = true } }
+            DoorStampDialog(editor, f.parser, f.rooms) { closed = true }
         }) { scene, render ->
             fun choose(label: String) { click(nodes(scene).single { text(it) == label }); render() }
             fun applyDisabled() = clickable(nodes(scene).single { text(it) == "Apply" }).config.contains(SemanticsProperties.Disabled)
@@ -315,7 +315,7 @@ class DoorControlsLayoutTest {
         val before = workspace.projectSourceText(PLM_SOURCE_FILE)
         val doors = workspace.projectSourceText(DOOR_SOURCE_FILE)
         val prior = editor.doorEntries.toList()
-        withScene(height = 620, content = { DoorStampForm(editor, f.parser, f.rooms) {} }) { scene, render ->
+        withScene(height = 620, content = { DoorStampDialog(editor, f.parser, f.rooms) {} }) { scene, render ->
             click(nodes(scene).single { text(it) == "Green" }); render()
             click(nodes(scene).single { text(it) == "Place first" }); render()
         }
