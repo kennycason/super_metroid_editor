@@ -109,6 +109,40 @@ class RoomJsonTest {
     }
 
     @Test
+    fun `imported custom rewards preview on a clean base and only compile with a valid installed pickup`() {
+        val base = TestRomHelper.requireRomParser()
+        val editor = EditorState().apply { testMode = true }
+        val parser = editor.prepareWorkspaceParser(base)
+        val hyper = RomParser.PlmEntry(0xF300, 8, 3, 0x101)
+        val patch = PatchRepository.loadBundledPatches().single { it.id == "bundled_hyper_beam_item" }
+        editor.project.patches += patch
+        patch.enabled = true
+        val button = ShotSwitch.create(4, 6, hyper, custom = editor.switchPickups())
+        val data = example.copy(baseRomSha256 = bytesSha256(base.getRomData()),
+            plms = listOf(button, hyper).map { PlmExport(it.id.toString(16), it.x, it.y, it.param) })
+        patch.enabled = false
+        assertFailsWith<IllegalArgumentException> { editor.importSeed(data, parser, false) }
+        patch.enabled = true
+        val (room, preview) = editor.createNewRoomWorkspace(NewRoomCreationRequest("Reward", false, area = 0,
+            mapX = 4, mapY = 4, width = 1, height = 1, tileset = 0, imported = data), parser)
+        val previewHeader = requireNotNull(preview.readRoomHeader(room.previewRoomId))
+        assertEquals(listOf(button, hyper), preview.parsePlmSet(previewHeader.plmSetPtr))
+        val bytes = base.copyRomData()
+        val missing = assertFails { ProjectRoomExporter(editor.project, RomParser(bytes), bytes).exportRooms() }
+        assertContains(missing.message.orEmpty(), "Cannot reveal Hyper Beam")
+        val staged = base.copyRomData()
+        for (write in PatchPickups.writes(patch)) write.bytes.map(Int::toByte).toByteArray().copyInto(staged, write.offset.toInt())
+        val output = RomParser(staged)
+        val builtId = ProjectRoomExporter(editor.project, output, staged).exportRooms().newRoomIds.getValue(room.id)
+        val ptr = requireNotNull(output.readRoomHeader(builtId)).plmSetPtr
+        assertEquals(listOf(button, hyper), output.parsePlmSet(ptr))
+        val dormant = output.parsePlmSet(ptr, decodeGreyDoors = false).last()
+        assertTrue(ShotSwitch.isCompiled(output, dormant.id))
+        staged[output.snesToPc(0x84F300)] = 0
+        assertFalse(ShotSwitch.isCompiled(output, dormant.id))
+    }
+
+    @Test
     fun `native selected state keeps outgoing connections actors and default effects`() {
         val editor = EditorState().apply { testMode = true }
         val parser = editor.prepareWorkspaceParser(TestRomHelper.requireRomParser())

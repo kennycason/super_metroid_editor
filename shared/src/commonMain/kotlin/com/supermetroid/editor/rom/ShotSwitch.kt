@@ -1,6 +1,7 @@
 package com.supermetroid.editor.rom
 
 import com.supermetroid.editor.rom.RomParser.PlmEntry
+import com.supermetroid.editor.data.SmPatch
 import com.supermetroid.editor.data.SwitchOptions
 
 /**
@@ -33,9 +34,17 @@ object ShotSwitch {
         SHOT_ITEM, PRESSURE_ITEM, COLLISION_ITEM -> true
         else -> false
     }
-    fun pickupName(id: Int): String? =
-        if (id in 0xEED7..0xEF27) RomParser.ITEM_DEFS.firstOrNull { it.visibleId == id }?.name else null
-    fun isPickup(id: Int) = pickupName(id) != null
+    /** Only the project's enabled Visible variants can extend the built-in reward list. */
+    fun customPickups(patches: List<SmPatch>): Map<Int, String> = buildMap {
+        for (item in PatchPickups.enabledItems(patches)) {
+            val id = item.visiblePlmId ?: continue
+            if (id in 0x8000..0xFFFC && !RomParser.isItemPlm(id) && !RomParser.isDoorCapPlm(id) &&
+                !RomParser.isGatePlm(id) && id != item.chozoPlmId && id != item.hiddenPlmId) put(id, item.name)
+        }
+    }
+    fun pickupName(id: Int, custom: Map<Int, String> = emptyMap()): String? =
+        if (id in 0xEED7..0xEF27) RomParser.ITEM_DEFS.firstOrNull { it.visibleId == id }?.name else custom[id]
+    fun isPickup(id: Int, custom: Map<Int, String> = emptyMap()) = pickupName(id, custom) != null
     fun art(id: Int) = id and 0xFFF
     /** The four coloured buttons go dark. Other tiles blink, then retain their original art. */
     fun pressedArt(id: Int) = if ((id and 0x3FF) in 0xD8..0xDB) (id and 0xC00) or 0xD6 else art(id)
@@ -49,10 +58,10 @@ object ShotSwitch {
 
     // Blue doors are transient collision PLMs. Grey caps with story conditions
     // or authored predicates must never be unlocked by generic shot events.
-    fun isTarget(entry: PlmEntry): Boolean = when {
+    fun isTarget(entry: PlmEntry, custom: Map<Int, String> = emptyMap()): Boolean = when {
         entry.greyDoorUnlock != null -> false
         ShotGate.isClosedBody(entry.id) -> true
-        isPickup(entry.id) -> entry.param in 0..0x1FF
+        isPickup(entry.id, custom) -> entry.param in 0..0x1FF
         entry.id in 0xC842..0xC854 && SmEditGreyDoors.isGreyCap(entry.id) ->
             entry.param == SmEditGreyDoors.NEW_CAP_PARAMETER
         entry.id in 0xC85A..0xC89C && RomParser.doorCapDefFor(entry.id) != null ->
@@ -61,10 +70,10 @@ object ShotSwitch {
     }
 
     fun create(x: Int, y: Int, target: PlmEntry, art: Int = DEFAULT_ART, trigger: Trigger = Trigger.SHOT,
-               options: SwitchOptions = SwitchOptions.DEFAULT): PlmEntry {
-        require(isTarget(target) && target.x in 0..255 && target.y in 0..255)
+               options: SwitchOptions = SwitchOptions.DEFAULT, custom: Map<Int, String> = emptyMap()): PlmEntry {
+        require(isTarget(target, custom) && target.x in 0..255 && target.y in 0..255)
         require(art in 0..0xFFF)
-        val item = isPickup(target.id)
+        val item = isPickup(target.id, custom)
         val action = when (trigger) {
             Trigger.SHOT -> if (item) SHOT_ITEM else if (ShotGate.isClosedBody(target.id)) GATE else DOOR
             Trigger.PRESSURE -> if (item) PRESSURE_ITEM else PRESSURE_OPEN
@@ -81,21 +90,21 @@ object ShotSwitch {
         require(!options.halfHeight || trigger(entry.id) == Trigger.PRESSURE) { "Only a pressure plate can sink." }
     }
 
-    fun pointsTo(button: PlmEntry, target: PlmEntry) = isSwitch(button.id) &&
+    fun pointsTo(button: PlmEntry, target: PlmEntry, custom: Map<Int, String> = emptyMap()) = isSwitch(button.id) &&
         targetX(button) == target.x && targetY(button) == target.y &&
-        isTarget(target) && when (button.id and 0xF000) {
+        isTarget(target, custom) && when (button.id and 0xF000) {
             GATE -> ShotGate.isClosedBody(target.id)
             DOOR -> RomParser.isDoorCapPlm(target.id)
-            PRESSURE_OPEN, COLLISION_OPEN -> !isPickup(target.id)
-            else -> isPickup(target.id)
+            PRESSURE_OPEN, COLLISION_OPEN -> !isPickup(target.id, custom)
+            else -> isPickup(target.id, custom)
         }
 
     /** Inclusive end of the linked object, measured from its PLM anchor. */
     fun targetEnd(target: PlmEntry): Pair<Int, Int> {
         val step = ShotGate.bodyStepY(target.id)
         return when {
-            isPickup(target.id) -> target.x to target.y
             step != null -> target.x to target.y + step * ShotGate.BODY_LENGTH
+            !RomParser.isDoorCapPlm(target.id) -> target.x to target.y
             RomParser.doorCapIsHorizontal(target.id) -> target.x + 3 to target.y
             else -> target.x to target.y + 3
         }
@@ -122,7 +131,8 @@ object ShotSwitch {
     }
 
     /** Check the effective list, including companion PLMs and any state-local overrides. */
-    fun validate(entries: List<PlmEntry>, width: Int, height: Int, context: String) {
+    fun validate(entries: List<PlmEntry>, width: Int, height: Int, context: String,
+                 custom: Map<Int, String> = emptyMap()) {
         for (button in entries) {
             validateOptions(button)
             if (!isSwitch(button.id)) continue
@@ -135,8 +145,8 @@ object ShotSwitch {
                 "$here overlaps another object. Choose a clear tile."
             }
             val target = entries.singleOrNull { it.x == targetX(button) && it.y == targetY(button) &&
-                (ShotGate.bodyStepY(it.id) != null || RomParser.isDoorCapPlm(it.id) || RomParser.isItemPlm(it.id)) }
-            require(target != null && pointsTo(button, target)) {
+                (ShotGate.bodyStepY(it.id) != null || RomParser.isDoorCapPlm(it.id) || RomParser.isItemPlm(it.id) || it.id in custom) }
+            require(target != null && pointsTo(button, target, custom)) {
                 val expected = when (button.id and 0xF000) {
                     GATE -> "closed gate"
                     DOOR -> "compatible door cap"
@@ -146,7 +156,7 @@ object ShotSwitch {
                 "$here needs one $expected " +
                     "at (${targetX(button) + 1}, ${targetY(button) + 1}). Edit or remove the switch."
             }
-            if (isPickup(target.id)) require(entries.count { covers(it, target.x, target.y) } == 1) {
+            if (isPickup(target.id, custom)) require(entries.count { covers(it, target.x, target.y) } == 1) {
                 "$here needs an item on its own tile."
             }
             val (endX, endY) = targetEnd(target)
@@ -170,6 +180,22 @@ object ShotSwitch {
 
     fun isCompiled(parser: RomParser, id: Int) = compiledHeader(parser, id) != null
 
+    // Custom visible items use the native setup, graphics load, collected-bit check
+    // and contact loop. The final grant routine and graphics belong to the patch.
+    // This also identifies the original item when parsing a built ROM without a project.
+    private fun hasVisiblePickupScript(parser: RomParser, id: Int): Boolean {
+        if (id !in 0x8000..0xFFFC || RomParser.isItemPlm(id)) return false
+        val bank = parser.snesToPc(0x848000)
+        if (bank < 0 || bank + 0x8000 > parser.romData.size) return false
+        fun word(address: Int) = parser.readUInt16At(bank + address - 0x8000)
+        if (word(id) != 0xEE64) return false
+        val script = word(id + 2)
+        return script in 0x8000..0xFFE4 && word(script) == 0x8764 &&
+            word(script + 12) == 0x887C && word(script + 16) == 0x8A24 &&
+            word(script + 20) == 0x86C1 && word(script + 22) == 0xDF89 &&
+            word(script + 24) == 0xE04F && word(script + 26) == 0xE067
+    }
+
     private fun compiledHeader(parser: RomParser, id: Int): Pair<Int, SwitchOptions>? {
         if (id !in 0x8000..(0x10000 - HEADER)) return null
         val pc = parser.snesToPc(0x840000 or id)
@@ -180,7 +206,8 @@ object ShotSwitch {
         val logical = word(6)
         var options = SwitchOptions.DEFAULT
         when {
-            tagged(itemTag) -> if (!isPickup(logical) || word(0) != 0x84E6 || word(2) != word(4)) return null
+            tagged(itemTag) -> if (word(0) != 0x84E6 || word(2) != word(4) ||
+                (!isPickup(logical) && !hasVisiblePickupScript(parser, logical))) return null
             tagged(capTag) -> if (!fits(SwitchRuntime.CAP_SIZE) || logical !in 0xC842..0xC89C ||
                 !RomParser.isDoorCapPlm(logical) || word(2) != id + SwitchRuntime.CLOSED - 4 ||
                 word(4) != id + SwitchRuntime.CLOSING || word(SwitchRuntime.CLOSED) != 0x86B4 ||
@@ -207,7 +234,10 @@ object ShotSwitch {
     internal fun decode(parser: RomParser, raw: PlmEntry): PlmEntry =
         compiledHeader(parser, raw.id)?.let { (id, options) -> raw.copy(id = id, switchOptions = options) } ?: raw
 
-    internal class Compiler(private val parser: RomParser, private val allocator: RomFreeSpaceAllocator) {
+    internal class Compiler(
+        private val parser: RomParser, private val allocator: RomFreeSpaceAllocator,
+        private val custom: Map<Int, String>,
+    ) {
         private enum class Action { GATE, DOOR, ITEM }
         private data class Behaviour(val action: Action, val shape: SwitchRuntime.Shape?, val toggle: Boolean)
         private val headers = mutableMapOf<Triple<Int, SwitchOptions, Behaviour>, Int>()
@@ -287,9 +317,15 @@ object ShotSwitch {
         }
 
         private fun dormantItem(id: Int) = pickups.getOrPut(id) {
-            val expectedSetup = if (id < 0xEEE7) 0xEE4D + (id - 0xEED7) / 4 * 5 else 0xEE64
-            require(nativeWord(id) == expectedSetup && nativeWord(id + 2) >= 0x8000) {
-                "Switch rewards require the native ${RomParser.plmDisplayName(id)} header."
+            if (id in custom) {
+                require(hasVisiblePickupScript(parser, id)) {
+                    "Cannot reveal ${custom[id]}. Its patch must install the standard Visible pickup script."
+                }
+            } else {
+                val expectedSetup = if (id < 0xEEE7) 0xEE4D + (id - 0xEED7) / 4 * 5 else 0xEE64
+                require(nativeWord(id) == expectedSetup && nativeWord(id + 2) >= 0x8000) {
+                    "Switch rewards require the native ${RomParser.plmDisplayName(id)} header."
+                }
             }
             allocate(AsmBuilder().apply {
                 word(0x84E6) // native RTS, skip setup until release
@@ -352,7 +388,7 @@ object ShotSwitch {
             return entries.map { entry ->
                 when {
                     isSwitch(entry.id) -> {
-                        val target = entries.firstOrNull { pointsTo(entry, it) }
+                        val target = entries.firstOrNull { pointsTo(entry, it, custom) }
                         val toggle = entry.switchOptions.toggle
                         val step = target?.let { ShotGate.bodyStepY(it.id) }
                         val action = when {
@@ -372,7 +408,7 @@ object ShotSwitch {
                         compileSwitch(entry, Behaviour(action, shape, toggle && target != null))
                     }
                     entry in reversible -> entry.copy(id = reversibleCap(entry.id))
-                    isPickup(entry.id) && switches.any { pointsTo(it, entry) } -> entry.copy(id = dormantItem(entry.id))
+                    isPickup(entry.id, custom) && switches.any { pointsTo(it, entry, custom) } -> entry.copy(id = dormantItem(entry.id))
                     else -> entry
                 }
             }

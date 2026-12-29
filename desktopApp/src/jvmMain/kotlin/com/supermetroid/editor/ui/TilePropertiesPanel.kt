@@ -868,6 +868,7 @@ internal fun TilePropertiesPanel(
                 },
             )
 
+            val rewards = remember(editorState.project.projectId, editorState.patchVersion) { editorState.switchPickups() }
             val itemPlms = plmsHere.filter { editorState.isEditorItemPlm(it.id) }
             val otherPlms = plmsHere.filter { !editorState.isEditorItemPlm(it.id) }
 
@@ -875,8 +876,8 @@ internal fun TilePropertiesPanel(
                 Text("None", fontSize = LocalEditorTheme.current.fontSize.value.detail, color = MaterialTheme.colorScheme.outline)
             }
             for (plm in itemPlms) {
-                val switches = editorState.workingPlms.filter { ShotSwitch.pointsTo(it, plm) }
-                val iName = ShotSwitch.pickupName(plm.id)?.takeIf { switches.isNotEmpty() }?.let { "$it (Switch reward)" }
+                val switches = editorState.workingPlms.filter { ShotSwitch.pointsTo(it, plm, rewards) }
+                val iName = ShotSwitch.pickupName(plm.id, rewards)?.takeIf { switches.isNotEmpty() }?.let { "$it (Switch reward)" }
                     ?: editorState.customItemNameForPlm(plm.id)
                     ?: RomParser.itemNameForPlm(plm.id)
                     ?: "PLM 0x${plm.id.toString(16)}"
@@ -934,8 +935,8 @@ internal fun TilePropertiesPanel(
                             AsmPlmNavigationLinks(plm, plmPlacementLink, asmLink)
                         }
                         PlmScopeActions(editorState, plm, canRemove)
-                        if (ShotSwitch.isTarget(plm)) {
-                            for (button in editorState.workingPlms.filter { ShotSwitch.pointsTo(it, plm) }) {
+                        if (ShotSwitch.isTarget(plm, rewards)) {
+                            for (button in editorState.workingPlms.filter { ShotSwitch.pointsTo(it, plm, rewards) }) {
                                 Text("${ShotSwitch.trigger(button.id).label} switch at ${oneBasedRoomCoordinate(button.x, button.y)}", fontSize = uiFont.detail,
                                     color = MaterialTheme.colorScheme.primary)
                             }

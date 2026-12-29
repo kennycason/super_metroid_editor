@@ -6,6 +6,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.supermetroid.editor.data.RomPreferences
 import java.awt.FileDialog
 import java.awt.Frame
 import java.io.File
@@ -24,6 +25,11 @@ internal fun pickProjectFile(title: String, includeProjects: Boolean = false): F
     } finally { dialog.dispose() }
 }
 
+internal fun newProjectParent(initialRom: File?, previous: File?): String =
+    previous?.takeIf { it.isDirectory }?.absolutePath
+        ?: initialRom?.absoluteFile?.parentFile?.takeIf { it.isDirectory }?.absolutePath
+        ?: System.getProperty("user.home")
+
 @Composable
 internal fun NewProjectDialog(
     initialRom: File?,
@@ -33,7 +39,7 @@ internal fun NewProjectDialog(
     onCreate: (String, File, File) -> Unit,
 ) {
     var name by remember { mutableStateOf(initialRom?.nameWithoutExtension.orEmpty()) }
-    var parent by remember { mutableStateOf(initialRom?.parentFile?.absolutePath ?: System.getProperty("user.home")) }
+    var parent by remember { mutableStateOf(newProjectParent(initialRom, RomPreferences.getProjectParent())) }
     var base by remember { mutableStateOf(initialRom?.absolutePath.orEmpty()) }
     val fs = LocalEditorTheme.current.fontSize.value
     AlertDialog(

@@ -202,6 +202,30 @@ class MinimapEditorState {
             effectiveMapStationData(parser, editorState.project, area)
     }
 
+    /** Freeze all requested areas without navigating, changing selection or resetting history. */
+    internal fun mapImage(editor: EditorState, allAreas: Boolean, artwork: Boolean): MapImage {
+        check(pendingStroke == null && !isMovingRoom) { "Finish the current stroke or room move before exporting." }
+        val parser = requireNotNull(loadedParser) { "Open a map before exporting." }
+        val areas = if (allAreas) MinimapData.AREA_NAMES.indices else selectedArea..selectedArea
+        if (artwork) return roomArtworkMap(editor, parser, areas)
+        val bridge = editor.asmPlmSourceBridge?.minimaps?.takeIf {
+            editor.project.asmWorkspace.buildMode == ProjectRomBuildMode.ASM_SOURCE && it.isAvailable()
+        }
+        val maps = areas.map { area ->
+            val view = bridge?.view(area)
+            val data = when {
+                view != null -> {
+                    check(view.editable) { "${MinimapData.AREA_NAMES[area]} map is ASM only. ${view.problem.orEmpty()}" }
+                    applyMinimapEdits(requireNotNull(view.map), editor.project)
+                }
+                area == selectedArea -> mapData
+                else -> effectiveMinimapData(parser, editor.project, area)
+            }
+            data.copy(tiles = data.tiles.copyOf())
+        }
+        return pauseMapImage(maps, requireNotNull(tileGraphics))
+    }
+
     private fun requireEditableSource(editorState: EditorState): Boolean {
         val problem = sourceOwnershipProblem ?: return true
         editorState.postStatus("Minimap is ASM-only: $problem")

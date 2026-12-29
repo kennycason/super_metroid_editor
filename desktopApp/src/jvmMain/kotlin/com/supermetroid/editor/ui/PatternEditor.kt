@@ -59,6 +59,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -79,6 +80,7 @@ import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.onPointerEvent
@@ -124,6 +126,7 @@ fun PatternListPanel(
             ) { Text("+ New", fontSize = fs.body) }
         }
 
+        SaveRoomSelectionButton(editorState)
         Divider()
 
         Column(
@@ -1099,6 +1102,68 @@ fun PatternEditorCanvas(
     }
 }
 
+@Composable
+internal fun SaveSelectionPatternDialog(editor: EditorState, onDismiss: () -> Unit) {
+    val fs = LocalEditorTheme.current.fontSize.value
+    val focus = remember { FocusRequester() }
+    val selection = remember(editor, editor.mapSelStart, editor.mapSelEnd, editor.activeRoomLayer, editor.editVersion) {
+        editor.selectionPattern()
+    }
+    var name by remember { mutableStateOf("") }
+    fun save() {
+        val pattern = editor.saveSelectionAsPattern(name) ?: return
+        editor.loadPatternForEdit(pattern.id)
+        editor.postStatus("Saved ${pattern.name} to Patterns")
+        onDismiss()
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
+        modifier = Modifier.width(440.dp),
+        title = { Text("Save selection as pattern", fontSize = fs.heading) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (selection != null) {
+                    val preview = remember(selection, editor.tileGraphics) {
+                        renderPatternThumbnail(selection, editor.tileGraphics)?.toComposeImageBitmap()
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        if (preview != null) Image(preview, "Selection preview", Modifier.size(72.dp))
+                        val scope = selection.tilesetId?.let { "Tileset $it" } ?: "Shared CRE tiles"
+                        Text("${selection.cols} × ${selection.rows} tiles · $scope", fontSize = fs.body)
+                    }
+                }
+                AppOutlinedTextField(name, { name = it }, label = "Pattern name", singleLine = true,
+                    modifier = Modifier.fillMaxWidth().focusRequester(focus).onPreviewKeyEvent {
+                        if (it.key == Key.Enter && it.type == KeyEventType.KeyDown) {
+                            save()
+                            true
+                        } else false
+                    })
+                LaunchedEffect(Unit) { focus.requestFocus() }
+            }
+        },
+        confirmButton = { Button(enabled = selection != null, onClick = ::save) { Text("Save") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+@Composable
+private fun SaveRoomSelectionButton(editor: EditorState) {
+    var showDialog by remember(editor.currentRoomId, editor.currentStateId) { mutableStateOf(false) }
+    val enabled = editor.mapSelStart != null && editor.mapSelEnd != null && editor.workingLevelData != null
+    val hint = if (enabled) "Save the room selection as a new pattern ($commandKeyLabel+P)"
+        else "Select tiles in Rooms, then press $commandKeyLabel+P or click here."
+    ProjectActionTooltip(hint) {
+        OutlinedButton(
+            enabled = enabled, onClick = { showDialog = true },
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp),
+            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 3.dp),
+        ) { Text("Save selection as new…", fontSize = LocalEditorTheme.current.fontSize.value.body) }
+    }
+    if (showDialog) SaveSelectionPatternDialog(editor) { showDialog = false }
+}
+
 // ─── Pattern thumbnail list (for Rooms bottom pane & Tilesets sub-tab) ───
 
 @Composable
@@ -1126,6 +1191,8 @@ fun PatternThumbnailList(
                 modifier = Modifier.height(26.dp)
             ) { Text("+ New", fontSize = fs.detail) }
         }
+
+        SaveRoomSelectionButton(editorState)
 
         if (patterns.isEmpty()) {
             Text("No patterns yet", fontSize = fs.body,

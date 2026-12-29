@@ -168,6 +168,35 @@ class ShotSwitchRuntimeTest {
     }
 
     @Test
+    fun `a pressure plate reveals the patched Hyper Beam with its original collection flag and beam effect`() {
+        val patches = PatchRepository.loadBundledPatches().filter {
+            it.id == "bundled_hyper_beam_item" || it.id == "bundled_spider_ball"
+        }.onEach { it.enabled = true }
+        val hyper = PlmEntry(0xF300, 68, 75, 0x100)
+        val plate = ShotSwitch.create(63, 73, hyper, trigger = ShotSwitch.Trigger.PRESSURE,
+            custom = ShotSwitch.customPickups(patches))
+        withSwitches(listOf(plate, hyper), setup = { project, _ -> project.patches.addAll(patches) }) { output, room ->
+            assertTrue(hyper in output.parsePlmSet(room.plmSetPtr))
+            assertTrue(ShotSwitch.isCompiled(output, itemId(hyper)))
+            assertEquals(0, bts(hyper))
+            assertEquals(0, word(0x0A76))
+            frames(40, 7) // Step off the ship before testing room collision.
+            frames(20)
+            move(plate.x * 16 + 8, plate.y * 16 - 40)
+            frames(32)
+            assertEquals(0x80D6, tile(plate))
+            assertEquals(hyper.id, itemId(hyper))
+            assertEquals(0x45, bts(hyper))
+            assertEquals(0, word(0xD870 + hyper.param / 8) and 1)
+            move(hyper.x * 16 - 24, 77 * 16 - 21)
+            frames(40, 7)
+            assertEquals(1, word(0xD870 + hyper.param / 8) and 1)
+            assertEquals(0x1009, word(0x09A6))
+            assertEquals(0x8000, word(0x0A76))
+        }
+    }
+
+    @Test
     fun `beam and contact switches open native gates and caps and release collectible rewards`() {
         val gate = PlmEntry(0xC82A, 62, 72, 0x8000)
         val other = PlmEntry(0xC832, 65, 76, 0x8000)

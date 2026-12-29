@@ -563,15 +563,34 @@ annotate a room with state-dependent door caps or traversal changes without conf
 
 ## Room selection and paste
 
+For a walkthrough with diagrams, open **? → Getting started → Your first platform**.
+Click **Select** (the dashed square) and drag across the tiles you want to copy.
+Click **Paint** (the brush), then click in the room for each copy. Click **Select**
+again to finish painting. Right-click a multi-tile selection for **Paint** and
+**Save Selection as Pattern…**.
+
 Tool shortcuts are S/Q for Select, P for Paint, F for Fill (G remains an alias),
 E for Erase and I for Sample. E activates the same tool as the toolbar without
 changing the selected tiles. Delete/Backspace erases the selection in the active
 layer, or restores its original tiles when editing a library background.
 
-Select a rectangle, copy it, then paste with Cmd/Ctrl+V. Move the preview or use the
-arrow keys, then click or press Enter to place it. Escape cancels the preview.
-A paste can cross any room edge. Only overlapping cells are written, and undo
-restores them together.
+Select a rectangle, then press **P** or **Ctrl+C** (**Cmd+C** on macOS) to paint
+with it. Click for each placement, or drag for a continuous stroke. The brush stays
+active until you press **Esc** or change tools. Each stroke has its own undo step.
+**Ctrl+V** (**Cmd+V** on macOS) starts a single floating placement. Move the
+preview or use the arrow keys, then click or press **Enter**. **Esc** cancels a
+floating preview. A paste can cross any room edge. Only overlapping cells are written.
+
+To save a reusable pattern, select tiles and press **Ctrl+P** (**Cmd+P** on macOS)
+or choose **Patterns → Save selection as new…**. Review the preview, type a name
+and press **Enter**. Patterns made entirely from common tiles are shared. Others
+carry the room's tileset number. Select the pattern in **Rooms → Patterns** to use it.
+
+**L1 outline** traces walls and slopes while painting embedded or library backgrounds.
+It starts enabled. The guide stays in room coordinates even when a library background
+repeats. It never appears in exported images. Embedded L2 selections copy metatiles
+and flips without the foreground collision and objects. Library backgrounds have
+their own 8×8 brush and support repeat painting. Room patterns use 16×16 metatiles.
 
 Horizontal and vertical flips mirror slope collision through BTS bits 6 and 7 as
 well as the artwork. Existing artwork flips are independent of the collision

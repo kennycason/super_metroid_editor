@@ -1,5 +1,6 @@
 package com.supermetroid.editor.rom
 
+import com.supermetroid.editor.data.CustomItemDef
 import com.supermetroid.editor.data.PatchWrite
 import com.supermetroid.editor.data.SmPatch
 
@@ -32,6 +33,16 @@ object PatchPickups {
     )
 
     fun forPatch(patch: SmPatch): List<Item> = items[patch.id].orEmpty()
+
+    /** Item placement and switch rewards must agree on enabled tiers and their project names. */
+    fun enabledItems(patches: List<SmPatch>): List<CustomItemDef> = patches.filter { it.enabled }.flatMap { patch ->
+        val definitions = if (patch.id == LongBeamPatch.PATCH_ID)
+            LongBeamPatch.settings(patch).upgrades.filter { it.enabled }.map { it.item() }
+        else patch.customItems
+        definitions.map { item ->
+            item.copy(pickupGraphics = patch.pickupAppearance[item.id]?.graphics?.takeIf(PickupSprite::isValid))
+        }
+    }
 
     fun validInventoryName(item: Item, text: String) = item.inventory != null && text.length <= item.inventoryLimit &&
         text.all { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' || it in " .-" }

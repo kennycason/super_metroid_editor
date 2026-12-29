@@ -266,7 +266,8 @@ internal class AsmPlmSourceBridge(
     private fun AsmRoomObjectSource.checkedObjects(room: RoomEdits): Map<String, SourcePlmResource> {
         val (width, height) = dimensions(room.roomId)
         return resources(room, width * height).also { inputs ->
-            inputs.forEach { (id, list) -> ShotSwitch.validate(list.entries, width * 16, height * 16, "State $id") }
+            val rewards = ShotSwitch.customPickups(project().patches)
+            inputs.forEach { (id, list) -> ShotSwitch.validate(list.entries, width * 16, height * 16, "State $id", rewards) }
         }
     }
 

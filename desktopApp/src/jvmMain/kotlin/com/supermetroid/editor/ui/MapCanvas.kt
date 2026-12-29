@@ -59,6 +59,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
@@ -497,6 +498,7 @@ internal fun MapCanvas(
     crispMetadata: Boolean = true,
     modifier: Modifier = Modifier,
     roomsSidebarState: RoomsSidebarState? = null,
+    onGettingStarted: (() -> Unit)? = null,
 ) {
     var showGrid by remember { mutableStateOf(true) }
     var showShortChargeRuler by remember { mutableStateOf(false) }
@@ -553,8 +555,14 @@ internal fun MapCanvas(
     val shownOverlays = overlayToggles.filterValues { it }.keys.let {
         if (layer2Selected) it + TileOverlay.LAYER2 else it
     }
-    val visibleOverlays = if (editingLibraryLayer2) setOf(TileOverlay.LAYER2) else shownOverlays
-    val showLayer1 = TileOverlay.LAYER1 in shownOverlays
+    var outlineEnabled by remember { mutableStateOf(true) }
+    val showOutline = (editingLayer2 || editingLibraryLayer2) && outlineEnabled
+    val visibleOverlays = when {
+        editingLibraryLayer2 -> setOf(TileOverlay.LAYER2)
+        showOutline -> shownOverlays - TileOverlay.LAYER1
+        else -> shownOverlays
+    }
+    val showLayer1 = TileOverlay.LAYER1 in visibleOverlays
     val activeOverlays = shownOverlays - TileOverlay.LAYER1
     val customItems = remember(editorState?.patchVersion, editorState?.project?.patches) {
         editorState?.enabledCustomItems().orEmpty()
@@ -623,6 +631,11 @@ internal fun MapCanvas(
         mapFocusReq.requestFocus()
     }
 
+    var showSavePatternDialog by remember(selectedRoomId, editorState?.currentStateId, layer2Selected) { mutableStateOf(false) }
+    if (showSavePatternDialog && editorState != null) {
+        SaveSelectionPatternDialog(editorState) { showSavePatternDialog = false; mapFocusReq.requestFocus() }
+    }
+
     fun selectRoomTool(tool: EditorTool) {
         val es = editorState ?: return
         es.cancelDoorStamp()
@@ -631,7 +644,7 @@ internal fun MapCanvas(
         } else {
             val hasSelection = es.mapSelStart != null && es.mapSelEnd != null
             when {
-                tool == EditorTool.PAINT && hasSelection -> es.beginFloatingSelectionFromMapSelection()
+                tool == EditorTool.PAINT && hasSelection -> es.captureMapSelection()
                 else -> {
                     if (tool != EditorTool.SELECT) es.cancelFloatingSelection()
                     es.activeTool = tool
@@ -704,11 +717,11 @@ internal fun MapCanvas(
                             return@onPreviewKeyEvent true
                         }
                         when (keyEvent.key) {
-                            Key.C -> {
-                                if (commandDown) {
-                                    es.copyMapSelectionToBrush(); true
-                                } else false
-                            }
+                            Key.C -> commandDown && es.copyMapSelectionToBrush()
+                            Key.P -> if (commandDown && es.mapSelStart != null && es.mapSelEnd != null) {
+                                showSavePatternDialog = true
+                                true
+                            } else false
                             Key.V -> {
                                 if (commandDown) {
                                     es.cancelDoorStamp()
@@ -765,6 +778,9 @@ internal fun MapCanvas(
                                     true
                                 } else if (es.activeTool == EditorTool.SELECT && es.mapSelStart != null) {
                                     es.mapSelStart = null; es.mapSelEnd = null; true
+                                } else if (es.activeTool == EditorTool.PAINT) {
+                                    es.activeTool = EditorTool.SELECT
+                                    true
                                 } else false
                             }
                             else -> false
@@ -891,6 +907,16 @@ internal fun MapCanvas(
                                 label = { Text(if (libraryContext == null) "$LIBRARY_BG_LABEL · View only" else LIBRARY_BG_LABEL, fontSize = toolbarFont.tabLabel) },
                                 modifier = Modifier.height(controlHeight),
                             )
+                        }
+                        if (editingLayer2 || editingLibraryLayer2) {
+                            ProjectActionTooltip("Trace foreground walls and slopes while painting the background") {
+                                FilterChip(
+                                    selected = outlineEnabled,
+                                    onClick = { outlineEnabled = !outlineEnabled; mapFocusReq.requestFocus() },
+                                    label = { Text("L1 outline", fontSize = toolbarFont.tabLabel) },
+                                    modifier = Modifier.height(controlHeight),
+                                )
+                            }
                         }
                         if (libraryBrush != null && libraryContext != null) {
                             FilterChip(
@@ -1053,7 +1079,10 @@ internal fun MapCanvas(
                                         }
                                     },
                                     onClick = {
-                                        if (overlay == TileOverlay.LAYER2 && layer2Selected) {
+                                        if (overlay == TileOverlay.LAYER1 && showOutline) {
+                                            outlineEnabled = false
+                                            if (overlayToggles[overlay] != true) overlayPreferences.toggle(overlay)
+                                        } else if (overlay == TileOverlay.LAYER2 && layer2Selected) {
                                             selectRoomLayer(RoomEditLayer.LAYER1)
                                             if (overlayToggles[overlay] == true) overlayPreferences.toggle(overlay)
                                         } else {
@@ -1184,7 +1213,7 @@ internal fun MapCanvas(
                             label = { Icon(Icons.Default.SelectAll, contentDescription = "Select (Q)", modifier = Modifier.size(toolIcon)) },
                             modifier = Modifier.height(controlHeight)
                         )
-                        TooltipToolChip("Paint tiles (P)",
+                        TooltipToolChip("Paint repeatedly (P or $commandKeyLabel+C on a selection) · Esc to select",
                             selected = editorState.activeTool == EditorTool.PAINT,
                             enabled = !viewingLibraryLayer2,
                             onClick = { selectRoomTool(EditorTool.PAINT) },
@@ -1344,7 +1373,7 @@ internal fun MapCanvas(
                                                         layer2Pixels = background, customItems = customItems, customEnemyNames = customEnemyNames,
                                                         showItemNames = showItemNames, showMetaNames = showMetaNames, highlightItems = highlightItems,
                                                         showEnemyNames = showEnemyNames, showFlatSlopeSurfaces = showFlatSlopeSurfaces,
-                                                        roomId = roomId, showLayer1 = showLayer1,
+                                                        roomId = roomId, showLayer1 = TileOverlay.LAYER1 in shownOverlays,
                                                     )
                                                     ImageIO.write(img, "PNG", file)
                                                 }
@@ -1649,7 +1678,6 @@ internal fun MapCanvas(
                             // Right-click context menu state
                             var contextMenuExpanded by remember(layer2Selected, librarySelected) { mutableStateOf(false) }
                             var contextMenuOffset by remember { mutableStateOf(DpOffset.Zero) }
-                            var showSavePatternDialog by remember { mutableStateOf(false) }
                             val density = LocalDensity.current.density
 
                             val displayScale = roomLayoutScale(contentSize, zoomLevel * density)
@@ -1794,7 +1822,7 @@ internal fun MapCanvas(
                                             val hasMultiSel = ss != null && se != null &&
                                                 (kotlin.math.abs(ss.first - se.first) > 0 || kotlin.math.abs(ss.second - se.second) > 0)
 
-                                            if (hasMultiSel && editorState.activeRoomLayer == RoomEditLayer.LAYER1) {
+                                            if (hasMultiSel) {
                                                 contextMenuOffset = DpOffset((pos.x / density).dp, (pos.y / density).dp)
                                                 contextMenuExpanded = true
                                             } else if (editorState.activeRoomLayer == RoomEditLayer.LAYER1) {
@@ -2563,6 +2591,11 @@ internal fun MapCanvas(
                                         }
                                     }
                                 }
+                                if (showOutline) {
+                                    ForegroundGuide(effectiveRenderData.value, Modifier
+                                        .requiredWidth((data.width * layoutZoom).dp)
+                                        .requiredHeight((data.height * layoutZoom).dp))
+                                }
                             }
 
                             // ─── Right-click context menu (multi-tile selection only) ──────
@@ -2571,7 +2604,7 @@ internal fun MapCanvas(
                                 onDismissRequest = { contextMenuExpanded = false },
                                 offset = contextMenuOffset
                             ) {
-                                DropdownMenuItem(
+                                if (!editingLayer2) DropdownMenuItem(
                                     text = { Text("Edit Tile Metadata", fontSize = 11.sp) },
                                     onClick = {
                                         contextMenuExpanded = false
@@ -2582,11 +2615,12 @@ internal fun MapCanvas(
                                     text = { Text("Paint", fontSize = 11.sp) },
                                     onClick = {
                                         contextMenuExpanded = false
-                                        editorState?.beginFloatingSelectionFromMapSelection()
+                                        selectRoomTool(EditorTool.PAINT)
                                     }
                                 )
                                 DropdownMenuItem(
-                                    text = { Text("Save Selection as Pattern", fontSize = 11.sp) },
+                                    text = { Text("Save Selection as Pattern…", fontSize = 11.sp) },
+                                    trailingIcon = { Text("$commandKeyLabel+P", fontSize = 11.sp) },
                                     onClick = {
                                         contextMenuExpanded = false
                                         showSavePatternDialog = true
@@ -2602,35 +2636,6 @@ internal fun MapCanvas(
                                         },
                                     )
                                 }
-                            }
-
-                            // Save-as-pattern dialog
-                            if (showSavePatternDialog && editorState != null) {
-                                var patName by remember { mutableStateOf("") }
-                                AlertDialog(
-                                    onDismissRequest = { showSavePatternDialog = false },
-                                    title = { Text("Save Selection as Pattern", fontSize = 14.sp) },
-                                    text = {
-                                        AppOutlinedTextField(
-                                            value = patName,
-                                            onValueChange = { patName = it },
-                                            label = "Pattern name",
-                                            singleLine = true,
-                                            modifier = Modifier.fillMaxWidth()
-                                        )
-                                    },
-                                    confirmButton = {
-                                        Button(onClick = {
-                                            val n = patName.ifBlank { "Selection" }
-                                            val pat = editorState.saveSelectionAsPattern(n)
-                                            if (pat != null) editorState.loadPatternForEdit(pat.id)
-                                            showSavePatternDialog = false
-                                        }) { Text("Save") }
-                                    },
-                                    dismissButton = {
-                                        TextButton(onClick = { showSavePatternDialog = false }) { Text("Cancel") }
-                                    }
-                                )
                             }
 
                             // ─── Right-click tile properties panel (floating, non-modal) ──────
@@ -2718,13 +2723,16 @@ internal fun MapCanvas(
                         }
                     }
                 }
-            } else if (room == null) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text("Select a room from the list", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
             } else {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text("Load a ROM file first", color = MaterialTheme.colorScheme.error)
+                    if (romParser == null) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Choose NEW to start a project or OPEN to return to one.")
+                            if (onGettingStarted != null) {
+                                OutlinedButton(onClick = onGettingStarted) { Text("Getting started in SMEDIT Help") }
+                            }
+                        }
+                    } else Text("Select a room from the list", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
@@ -2736,17 +2744,22 @@ internal fun MapCanvas(
             title = { Text("Editing a shared layout") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        "This complete tile layout is used by ${prompt.sharingStateCount} states:",
-                    )
-                    Text(prompt.sharingStateNames.joinToString())
-                    Text(
-                        if (editorState.doorStamp != null)
-                            "The frame and cap will appear in every state above. Make the layout unique to place the door only in this state. Any connection you add belongs to the room."
-                        else "${TileOverlay.LAYER1.label}, BTS/collision, and ${TileOverlay.LAYER2.label} changes affect every state above. " +
-                            "Enemies, objects, effects, music, and other state data remain separate.",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    Text("These ${prompt.sharingStateCount} states share this layout")
+                    Text(prompt.sharingStateNames.joinToString(), fontWeight = FontWeight.SemiBold)
+                    if (editorState.doorStamp != null) {
+                        Text(
+                            "The frame and cap will appear in every state above. Make the layout unique to place the door only in this state. Any connection you add belongs to the room.",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else {
+                        Text("Choose Edit shared layout for platforms, floors and walls that belong in every state above.")
+                        Text("Make unique… gives “${prompt.stateName}” its own copy of the entire layout.")
+                        Text(
+                            "The layout includes ${TileOverlay.LAYER1.label}, collision (BTS) and embedded ${TileOverlay.LAYER2.label}. " +
+                                "Enemies, objects, effects and music stay separate.",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             },
             confirmButton = {

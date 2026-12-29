@@ -11,6 +11,61 @@ import kotlin.test.*
 class PatchPickupsTest {
     private fun patches() = PatchRepository.loadBundledPatches().filter { PatchPickups.forPatch(it).isNotEmpty() }
 
+    @Test fun `switches only offer enabled visible variants and preserve custom tier names`() {
+        val bundles = patches()
+        assertTrue(ShotSwitch.customPickups(bundles).isEmpty())
+        val longBeam = bundles.single { it.id == LongBeamPatch.PATCH_ID }.apply {
+            enabled = true
+            longBeamNames = mapOf("long_beam" to "Range Up")
+        }
+        val rewards = ShotSwitch.customPickups(bundles)
+        assertEquals(mapOf(LongBeamPatch.Slot.LONG.plm to "Range Up"), rewards)
+        val item = RomParser.PlmEntry(rewards.keys.single(), 3, 4, 0x1FF)
+        for (id in listOf(item.id + 4, item.id + 8, LongBeamPatch.Slot.LONGER.plm, 0xF300)) {
+            assertFalse(ShotSwitch.isTarget(item.copy(id = id), rewards))
+        }
+        assertFalse(ShotSwitch.isTarget(item.copy(param = 512), rewards))
+        val button = ShotSwitch.create(1, 2, item, custom = rewards)
+        longBeam.enabled = false
+        assertFailsWith<IllegalArgumentException> {
+            ShotSwitch.validate(listOf(item, button), 16, 16, "Room", ShotSwitch.customPickups(bundles))
+        }
+    }
+
+    @Test fun `every bundled Visible pickup compiles as a dormant reward and decodes with its original flag`() {
+        val base = TestRomHelper.requireRomBytes()
+        val service = SmeditBuildService()
+        for (patch in patches()) {
+            val config = if (patch.id == LongBeamPatch.PATCH_ID)
+                LongBeamPatch.Slot.entries.associate { it.enabledKey to 1 } else emptyMap()
+            val rewards = ShotSwitch.customPickups(listOf(patch.copy(enabled = true, configData = config.toMutableMap())))
+            assertEquals(PatchPickups.forPatch(patch).size, rewards.size, patch.id)
+            // Legacy saves can omit the bundled item definitions. Hydrate only the build copy.
+            if (patch.id == "bundled_hyper_beam_item") patch.customItems.clear()
+            val project = SmEditProject("base.sfc", patches = mutableListOf(patch))
+            val room = project.getOrCreateRoom(0x91F8)
+            val entries = rewards.keys.flatMapIndexed { i, id ->
+                val item = RomParser.PlmEntry(id, 62 + i, 70, 0x100 + i)
+                val button = ShotSwitch.create(62 + i, 72, item, trigger = ShotSwitch.Trigger.entries[i % 3], custom = rewards)
+                listOf(button, item)
+            }
+            room.plmChanges += entries.map { it.change("add") }
+            val request = SmeditBuildRequest(patches = mapOf(patch.id to SmeditPatchRequest(config = config)))
+            val built = RomParser(service.build(base, request, project).romBytes)
+            for (state in built.parseRoomStatesWithData(0x91F8)) {
+                assertTrue(built.parsePlmSet(state.plmSetPtr).containsAll(entries), patch.id)
+                val raw = built.parsePlmSet(state.plmSetPtr, decodeGreyDoors = false)
+                for (entry in entries) {
+                    val compiled = raw.single { it.x == entry.x && it.y == entry.y }
+                    assertTrue(ShotSwitch.isCompiled(built, compiled.id), patch.id)
+                    assertEquals(entry.param, compiled.param)
+                }
+            }
+            assertFalse(patch.enabled, "Request overrides must stay out of the project")
+            if (patch.id == "bundled_hyper_beam_item") assertTrue(patch.customItems.isEmpty())
+        }
+    }
+
     @Test fun `every bundled pickup has two lossless frames and its current fanfare by default`() {
         val decoder = TileDecoder()
         val bundles = patches()

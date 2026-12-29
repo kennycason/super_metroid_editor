@@ -38,6 +38,35 @@ class ShiftSelectionTest {
     }
 
     @Test
+    fun `background selection and pattern capture only L2 artwork and preserve flips`() {
+        val state = newState()
+        state.initTestLevel(6, 6, includeLayer2 = true)
+        state.writeWord(0, 0, 0x8123)
+        state.writeBtsForTest(0, 0, 0x78)
+        state.activeRoomLayer = RoomEditLayer.LAYER2
+        val offset = 2 + 6 * 6 * 3
+        byteArrayOf(5, 4, 6, 9).copyInto(state.workingLevelData!!, offset)
+        state.mapSelStart = 0 to 0
+        state.mapSelEnd = 1 to 0
+        val selection = requireNotNull(state.selectionPattern())
+        assertEquals(5, selection.cells[0]?.metatile)
+        assertEquals(0x106, selection.cells[1]?.metatile)
+        assertEquals(0, selection.cells[0]?.bts)
+        assertEquals(0, selection.cells[0]?.blockType)
+        assertEquals(state.currentTilesetId, selection.tilesetId)
+        assertTrue(state.captureMapSelection())
+        assertEquals(0, state.brush!!.btsAt(0, 0))
+        state.beginStroke()
+        assertTrue(state.paintAt(1, 1))
+        assertTrue(state.endStroke())
+        assertEquals(0x405, state.readLayer2BlockWord(1, 1))
+        assertEquals(0x906, state.readLayer2BlockWord(2, 1))
+        assertEquals(0, state.readBlockWord(1, 1))
+        assertTrue(state.undo())
+        assertEquals(0, state.readLayer2BlockWord(1, 1))
+    }
+
+    @Test
     fun `shift selection creates floating preview without modifying tiles`() {
         val state = newState()
         val sourceWord = 0x8005

@@ -48,7 +48,11 @@ class ProjectNewRoomMaterializer(
         )
         ).observing(allocations::add)
     private val greyDoors by lazy { SmEditGreyDoors.Compiler(parser, allocator) }
-    private val shotSwitches by lazy { ShotSwitch.Compiler(parser, allocator) }
+    private val shotSwitches by lazy {
+        // The editing preview uses an unpatched base. Keep custom item IDs literal
+        // until export, when the installed pickup scripts are available to verify.
+        ShotSwitch.Compiler(parser, allocator, if (previewOnly) emptyMap() else ShotSwitch.customPickups(project.patches))
+    }
 
     private data class PendingRoom(
         val definition: ProjectNewRoom,

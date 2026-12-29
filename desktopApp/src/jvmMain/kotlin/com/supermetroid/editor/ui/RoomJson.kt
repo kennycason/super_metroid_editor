@@ -150,7 +150,7 @@ internal fun EditorState.importSeed(data: RoomExportData, parser: RomParser, lay
         ProjectPlmEntry(id, entry.x, entry.y, entry.param, entry.greyDoorUnlock, entry.switchOptions)
     }
     ShotSwitch.validate(plms.map { RomParser.PlmEntry(it.id, it.x, it.y, it.param, it.greyDoorUnlock, it.switchOptions) },
-        data.width * 16, data.height * 16, "Imported room")
+        data.width * 16, data.height * 16, "Imported room", switchPickups())
     val knownArrivals by lazy {
         base.roomCatalog.rooms.flatMap { info -> base.readRoomHeader(info.getRoomIdAsInt())?.let { base.parseDoorList(it.doorOut) }.orEmpty() }
             .mapTo(hashSetOf()) { it.entryCode }

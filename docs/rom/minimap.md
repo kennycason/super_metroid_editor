@@ -69,6 +69,21 @@ Logical row 31 represents the preserved padding row. A room must never extend in
 it: the exploration routine adds one to room Y without wrapping, so a room screen
 at Y=31 would write into the next page or beyond the 256-byte explored-map buffer.
 
+## Export a map image
+
+Use **Map → Export map as PNG** (the download icon). Choose the current area or
+**All areas** for a labeled sheet of the seven separate area grids. A single-area
+export includes the entire grid regardless of zoom. The combined sheet trims
+empty margins and uses one scale for all areas. Finish pending strokes and room moves first.
+
+- **Pause map PNG** uses the Map tab's pixel art, palette and flips. The export
+  leaves out the cursor, grid, station overlay and room highlights.
+- **Room artwork PNG** places terrain and backgrounds at the rooms' map positions.
+  It uses the active room's selected state and the usual preview state elsewhere.
+  The overview leaves out sprites and editor labels. Where rooms overlap, smaller
+  rectangles draw last. Each screen occupies 64 pixels per side in an area export
+  or 40 pixels in the full sheet. Use the Rooms export for a full-resolution room.
+
 ## Saved exploration
 
 The HUD and pause map use a 256-byte explored bitset per area. Map stations have

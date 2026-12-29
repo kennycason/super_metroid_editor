@@ -218,8 +218,9 @@ class SmeditBuildService(
 
         val applied = mutableListOf<SmeditAppliedPatchReport>()
         val patchEntries = resolvedPatchEntries(project, request, context.warnings)
-        if (project != null) {
-            val effectiveProject = project.copy(patches = patchEntries.map { it.patch }.toMutableList())
+        // Room switch targets must see the same hydrated and overridden pickups as validation.
+        val effectiveProject = project?.copy(patches = patchEntries.map { it.patch }.toMutableList())
+        if (effectiveProject != null) {
             val dependency = RomValidator.checkProjectCustomItemDependencies(effectiveProject).firstOrNull()
             require(dependency == null) { dependency?.message.orEmpty() }
         }
@@ -340,9 +341,9 @@ class SmeditBuildService(
                 applyColorizeRequest(colorize, context)
             }?.let(applied::add)
         }
-        if (project != null) {
-            applied.addAll(applyProjectRoomEdits(project, context))
-            applied.addAll(applyProjectMinimapEdits(project, context))
+        if (effectiveProject != null) {
+            applied.addAll(applyProjectRoomEdits(effectiveProject, context))
+            applied.addAll(applyProjectMinimapEdits(effectiveProject, context))
         }
         createItemPlacementProject(request.items, patchEntries, context)?.let { itemProject ->
             applied.addAll(
@@ -499,6 +500,9 @@ class SmeditBuildService(
         }
         if (target.resources.isEmpty()) {
             target.resources.addAll(catalogPatch.resources.map { it.copy() })
+        }
+        if (target.customItems.isEmpty()) {
+            target.customItems.addAll(catalogPatch.customItems.map { it.copy() })
         }
         if (target.exclusiveGroup == null) {
             target.exclusiveGroup = catalogPatch.exclusiveGroup

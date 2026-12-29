@@ -13,6 +13,10 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.widthIn
 import com.supermetroid.editor.ui.ProjectToolbar
+import com.supermetroid.editor.ui.HelpTopic
+import com.supermetroid.editor.ui.SmeditHelpButton
+import com.supermetroid.editor.ui.SmeditHelpState
+import com.supermetroid.editor.ui.SmeditHelpWindow
 import com.supermetroid.editor.ui.ProjectActionTooltip
 import com.supermetroid.editor.ui.TooltipIconButton
 import com.supermetroid.editor.ui.commandKeyLabel
@@ -97,6 +101,7 @@ import com.supermetroid.editor.data.ProjectRomBuildMode
 import com.supermetroid.editor.data.ProjectAsmDebugWatch
 import com.supermetroid.editor.data.RomPreferences
 import com.supermetroid.editor.ui.OpenProject
+import com.supermetroid.editor.ui.ProjectOpenButton
 import com.supermetroid.editor.ui.ProjectLifecycle
 import com.supermetroid.editor.ui.ProjectFileService
 import com.supermetroid.editor.ui.NewProjectDialog
@@ -598,6 +603,7 @@ fun main() = application {
             var hexEditorEnabled by remember { mutableStateOf(false) }
             val hexEditorState = remember { HexEditorState() }
             var settingsOpen by remember { mutableStateOf(false) }
+            val help = remember { SmeditHelpState() }
             var validationOpen by remember { mutableStateOf(false) }
             var validationIssues by remember { mutableStateOf<List<RomValidator.Issue>?>(null) }
             var validationTimeMs by remember { mutableStateOf(0L) }
@@ -612,6 +618,7 @@ fun main() = application {
                     projectDialogError = null
                     try {
                         val created = withContext(Dispatchers.IO) { ProjectLifecycle.create(name, parent, base) }
+                        RomPreferences.rememberProjectParent(parent)
                         openProjectOrRom(created.file)
                     } catch (e: Exception) { projectDialogError = e.message }
                     finally { romLoadInFlight = false }
@@ -721,11 +728,22 @@ fun main() = application {
                 }
             }
 
-            fun selectRoomFromNavigation(room: RoomInfo) {
+            fun selectRoomFromNavigation(room: RoomInfo, showRooms: Boolean = false) {
                 navigate {
+                    if (showRooms) leftTab = TAB_ROOMS
                     selectedRoomHandle = room.handle
                     RomPreferences.getLastRomPath()?.let { saveLastRoom(it, room) }
                 }
+            }
+
+            if (help.isOpen) {
+                val landing = if (romEditable && !romLoadInFlight) rooms.firstOrNull { it.handle == "landingSite" } else null
+                SmeditHelpWindow(help, onOpenLandingSite = landing?.let { room ->
+                    {
+                        selectRoomFromNavigation(room, showRooms = true)
+                        window.toFront()
+                    }
+                })
             }
 
             val roomAsmNavigation = RoomAsmNavigation(editorState, asmWorkspaceState,
@@ -1152,13 +1170,15 @@ fun main() = application {
                                 showNewProject = true
                             } },
                         ) { Text("NEW", fontSize = fs.body, softWrap = false) }
-                        Button(
+                        ProjectOpenButton(
                             enabled = !romLoadInFlight && !editorState.romBuildInProgress && !asmWorkspaceState.previewBusy && !asmWorkspaceState.busy,
-                            shape = RoundedCornerShape(6.dp),
-                            onClick = { requestProjectAction {
-                                pickProjectOrRom()?.let { file -> scope.launch { openProjectOrRom(file) } }
-                            } },
-                        ) { Text(if (romLoadInFlight) "Opening…" else "OPEN", fontSize = fs.body, softWrap = false) }
+                            loading = romLoadInFlight,
+                            currentProjectPath = editorState.projectFilePath,
+                        ) { recent ->
+                            requestProjectAction {
+                                (recent ?: pickProjectOrRom())?.let { file -> scope.launch { openProjectOrRom(file) } }
+                            }
+                        }
                         if (romFileName != null) {
                             Text(
                                 "Loaded: $romFileName${if (romReadOnly) " (read-only)" else ""}",
@@ -1352,6 +1372,7 @@ fun main() = application {
                                 shape = RoundedCornerShape(6.dp),
                             ) { Text("Export IPS", fontSize = fs.body, softWrap = false) }
                         }
+                        SmeditHelpButton { help.open() }
                         Box {
                             ProjectActionTooltip("Settings") {
                                 OutlinedButton(
@@ -1848,6 +1869,7 @@ fun main() = application {
                                             onNavigateToDoorArrival = editorState.projectAsmNavigation<(Int, Boolean, Int?) -> Unit> { index, create, identity -> roomAsmNavigation.openArrival(index, create, identity) },
                                             onNavigateToDoorSource = editorDoorsLink,
                                             roomKeyboardNavigationEnabled = leftTab == TAB_ROOMS,
+                                            onGettingStarted = { help.open(HelpTopic.PROJECTS) },
                                             onNavigateToPlmPlacement = editorPlmPlacementLink,
                                             onNavigateToScrollCommands = editorScrollCommandsLink,
                                             onNavigateToSaveSpawn = editorSaveSpawnLink,

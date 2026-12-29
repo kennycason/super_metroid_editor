@@ -7,6 +7,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.pointer.PointerButton
+import androidx.compose.ui.input.pointer.PointerButtons
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
@@ -223,13 +224,169 @@ class MapCanvasToolShortcutTest {
             assertTrue(scene.toolButton("Erase (E)").config[SemanticsProperties.Selected])
             assertTrue(scene.pressKey(AwtKeyEvent.VK_P))
             render()
-            assertTrue(editor.floatingSelection != null)
+            assertEquals(EditorTool.PAINT, editor.activeTool)
+            assertNull(editor.floatingSelection)
+            assertEquals(2, editor.brush?.cols)
+            assertEquals(2, editor.brush?.rows)
             assertTrue(scene.pressKey(AwtKeyEvent.VK_E))
             render()
             assertEquals(EditorTool.ERASE, editor.activeTool)
             assertEquals(null, editor.floatingSelection)
             assertContentEquals(before, editor.workingLevelData)
             assertEquals(history, editor.undoStack)
+        }
+    }
+
+    @Test
+    fun `Landing Site help walkthrough works with the mouse through Save Selection as Pattern`() = runBlocking<Unit> {
+        val parser = TestRomHelper.requireRomParser()
+        val editor = EditorState().apply { testMode = true }
+        val room = RoomInfo("0x91F8", "landingSite", "Landing Site")
+        withHeadlessComposeScene(Constraints(maxWidth = 1200, maxHeight = 800), content = {
+            MaterialTheme { MapCanvas(room, parser, editorState = editor) }
+        }) { scene, render ->
+            awaitComposeValue(render, "Expected Landing Site") { scene.described(room.name) }
+            render()
+            fun tile(x: Int, y: Int): Offset {
+                val canvas = requireNotNull(scene.described(room.name))
+                return canvas.positionInRoot + Offset(
+                    canvas.size.width * (x + 0.5f) / editor.workingBlocksWide,
+                    canvas.size.height * (y + 0.5f) / editor.workingBlocksTall,
+                )
+            }
+            suspend fun clickAt(start: Offset, end: Offset = start) {
+                scene.sendPointerEvent(PointerEventType.Move, start)
+                scene.sendPointerEvent(PointerEventType.Press, start, button = PointerButton.Primary,
+                    nativeEvent = MouseEvent(Canvas(), MouseEvent.MOUSE_PRESSED, 0L, 0, 0, 0, 1, false, MouseEvent.BUTTON1))
+                if (end != start) scene.sendPointerEvent(PointerEventType.Move, end, buttons = PointerButtons(isPrimaryPressed = true))
+                scene.sendPointerEvent(PointerEventType.Release, end, button = PointerButton.Primary)
+                render()
+            }
+            suspend fun clickLabel(label: String) {
+                val text = scene.nodes().first { it.config.getOrNull(SemanticsProperties.Text).orEmpty().any { t -> t.text == label } }
+                clickAt(text.boundsInWindow.center)
+            }
+            val floor = (88..89).map { editor.readBlockWord(it, 77) }
+            assertTrue(floor.all { it ushr 12 == 8 })
+            clickAt(scene.toolButton("Select (Q)").boundsInWindow.center)
+            clickAt(tile(88, 77), tile(89, 77))
+            clickAt(scene.toolButton("Paint (P)").boundsInWindow.center)
+            assertEquals(2, editor.brush?.cols)
+            clickAt(tile(88, 73))
+            clickLabel("Edit shared layout")
+            clickAt(tile(90, 73))
+            clickAt(scene.toolButton("Select (Q)").boundsInWindow.center)
+            clickAt(tile(88, 73), tile(91, 73))
+            scene.rightClick(tile(89, 73))
+            render()
+            clickLabel("Save Selection as Pattern…")
+            val field = awaitComposeValue(render, "Expected the pattern name field") {
+                scene.nodes().firstOrNull { it.config.contains(SemanticsActions.SetText) &&
+                    it.config.getOrNull(SemanticsProperties.Focused) == true }
+            }
+            assertTrue(field.config[SemanticsActions.SetText].action!!.invoke(androidx.compose.ui.text.AnnotatedString("Short ledge")))
+            render()
+            clickLabel("Save")
+            assertEquals("Short ledge", editor.project.patterns.lastOrNull()?.name)
+            assertEquals(4, editor.project.patterns.last().cells.size)
+            val states = requireNotNull(editor.currentLayoutEditingContext()).sharingStateIds
+            assertEquals(4, states.size)
+            for (id in states) {
+                editor.switchRoomState(id, parser)
+                assertEquals(floor + floor, (88..91).map { editor.readBlockWord(it, 73) })
+            }
+        }
+    }
+
+    @Test
+    fun `Copy arms a persistent brush while command P names the current selection`() = runBlocking<Unit> {
+        val parser = TestRomHelper.requireRomParser()
+        val editor = EditorState().apply { testMode = true }
+        val room = RoomInfo("0x92B3", "gauntletEntrance", "Gauntlet Entrance")
+        withHeadlessComposeScene(Constraints.fixed(1200, 720), content = {
+            MaterialTheme { MapCanvas(room, parser, editorState = editor) }
+        }) { scene, render ->
+            awaitComposeValue(render, "Expected room canvas") { scene.described(room.name) }
+            scene.toolButton("Select (Q)").config[SemanticsActions.OnClick].action!!.invoke()
+            editor.setCurrentLayoutEditScope(LayoutEditScope.ALL_SHARING_STATES)
+            editor.setTileProperties(1, 1, 8, 0x12)
+            val before = editor.workingLevelData!!.copyOf()
+            render()
+            val canvas = requireNotNull(scene.described(room.name))
+            fun tile(x: Int, y: Int) = canvas.positionInRoot + Offset(
+                canvas.size.width * (x + 0.5f) / editor.workingBlocksWide,
+                canvas.size.height * (y + 0.5f) / editor.workingBlocksTall,
+            )
+            suspend fun dragSelection() {
+                scene.sendPointerEvent(PointerEventType.Move, tile(2, 1))
+                scene.sendPointerEvent(PointerEventType.Press, tile(2, 1), button = PointerButton.Primary,
+                    nativeEvent = MouseEvent(Canvas(), MouseEvent.MOUSE_PRESSED, 0L, 0, 0, 0, 1, false, MouseEvent.BUTTON1))
+                scene.sendPointerEvent(PointerEventType.Move, tile(1, 1), buttons = PointerButtons(isPrimaryPressed = true))
+                scene.sendPointerEvent(PointerEventType.Release, tile(1, 1), button = PointerButton.Primary)
+                render()
+                assertEquals(2 to 1, editor.mapSelStart)
+                assertEquals(1 to 1, editor.mapSelEnd)
+            }
+            dragSelection()
+            assertTrue(scene.pressKey(AwtKeyEvent.VK_C, InputEvent.CTRL_DOWN_MASK))
+            render()
+            assertEquals(EditorTool.PAINT, editor.activeTool)
+            assertEquals(2, editor.brush?.cols)
+            assertNull(editor.floatingSelection)
+            assertNull(editor.mapSelStart)
+            assertContentEquals(before, editor.workingLevelData)
+            for (x in listOf(4, 8)) {
+                val at = tile(x, 6)
+                scene.sendPointerEvent(PointerEventType.Move, at)
+                scene.sendPointerEvent(PointerEventType.Press, at, button = PointerButton.Primary,
+                    nativeEvent = MouseEvent(Canvas(), MouseEvent.MOUSE_PRESSED, 0L, 0, 0, 0, 1, false, MouseEvent.BUTTON1))
+                scene.sendPointerEvent(PointerEventType.Release, at, button = PointerButton.Primary)
+                render()
+                assertEquals(0x12, editor.readBts(x, 6))
+                assertEquals(EditorTool.PAINT, editor.activeTool)
+            }
+            assertTrue(editor.undo())
+            assertEquals(0x12, editor.readBts(4, 6))
+            assertTrue(editor.undo())
+            assertContentEquals(before, editor.workingLevelData)
+            assertTrue(scene.pressKey(AwtKeyEvent.VK_ESCAPE))
+            assertEquals(EditorTool.SELECT, editor.activeTool)
+            dragSelection()
+            val count = editor.project.patterns.size
+            assertTrue(scene.pressKey(AwtKeyEvent.VK_P, InputEvent.META_DOWN_MASK))
+            val field = awaitComposeValue(render, "Pattern name should receive focus") {
+                scene.nodes().firstOrNull { it.config.contains(SemanticsActions.SetText) &&
+                    it.config.getOrNull(SemanticsProperties.Focused) == true }
+            }
+            assertTrue(field.config[SemanticsActions.SetText].action!!.invoke(androidx.compose.ui.text.AnnotatedString("Platform")))
+            render()
+            assertTrue(scene.pressKey(AwtKeyEvent.VK_ENTER))
+            render()
+            assertEquals(count + 1, editor.project.patterns.size)
+            assertEquals("Platform", editor.project.patterns.last().name)
+            assertEquals(0x12, editor.project.patterns.last().cells.first()?.bts)
+            assertContentEquals(before, editor.workingLevelData)
+        }
+    }
+
+    @Test
+    fun `library Copy and Paint keep a reusable background brush`() {
+        val parser = TestRomHelper.requireRomParser()
+        val room = requireNotNull(parser.readRoomHeader(0x92B3))
+        val editor = EditorState().apply { testMode = true; loadRoom(room.roomId, parser, room) }
+        val context = requireNotNull(editor.libraryBackgroundContext(requireNotNull(parser.readEditableLibraryBackground(room.bgDataPtr))))
+        val brush = LibraryBackgroundBrush(0)
+        for (key in listOf(Key.C, Key.P)) {
+            brush.start = IntOffset.Zero
+            brush.end = IntOffset(1, 0)
+            assertTrue(handleLibraryBackgroundKey(key, key == Key.C, brush, context, editor))
+            assertNull(brush.floating)
+            assertNull(brush.start)
+            assertEquals(EditorTool.PAINT, editor.activeTool)
+            assertEquals(context.tilemap.words.take(2), brush.stamp(context.tilemap, IntOffset(3, 0)).values.toList())
+            assertEquals(context.tilemap.words.take(2), brush.stamp(context.tilemap, IntOffset(6, 0)).values.toList())
+            assertTrue(handleLibraryBackgroundKey(Key.Escape, false, brush, context, editor))
+            assertEquals(EditorTool.SELECT, editor.activeTool)
         }
     }
 

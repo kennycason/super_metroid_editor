@@ -116,7 +116,8 @@ class ProjectRoomExporter(
     private val roomDataAllocator = allocationSession
     private val outputParser by lazy { if (romParser.romData === romData) romParser else RomParser(romData) }
     private val greyDoors by lazy { SmEditGreyDoors.Compiler(outputParser, roomDataAllocator, greyDoorAsmSymbols) }
-    private val shotSwitches by lazy { ShotSwitch.Compiler(outputParser, roomDataAllocator) }
+    private val switchPickups by lazy { ShotSwitch.customPickups(project.patches) }
+    private val shotSwitches by lazy { ShotSwitch.Compiler(outputParser, roomDataAllocator, switchPickups) }
     private fun compilePlms(entries: List<RomParser.PlmEntry>) =
         shotSwitches.materialize(entries).map(greyDoors::materialize)
     private val levelDataAllocator = allocationSession
@@ -612,7 +613,7 @@ class ProjectRoomExporter(
                 val entries = finalParser.parsePlmSet(state.plmSetPtr)
                 if (entries.none { ShotSwitch.isSwitch(it.id) }) continue
                 val context = "Room ${project.roomKey(roomId)} state ${index + 1}"
-                ShotSwitch.validate(entries, header.width * 16, header.height * 16, context)
+                ShotSwitch.validate(entries, header.width * 16, header.height * 16, context, switchPickups)
                 val level = finalParser.decompressLZ2(state.levelDataPtr)
                 for (button in entries.filter { ShotSwitch.isSwitch(it.id) }) {
                     val block = button.y * header.width * 16 + button.x

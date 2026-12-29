@@ -20,9 +20,10 @@ Use these checks for room tiles and Library BG programs.
 9. Save the project, reload the same room, and confirm Layer 2 edits replay.
 10. Export a ROM and quickly verify the edited room still loads.
 11. Create a room with the two background choices enabled independently. Open **Info** to add or remove room tiles and assign or clear its Library BG.
+12. In each editable background, toggle **L1 outline**. Check that the guide lines up with foreground walls and slopes at several zoom levels.
+13. Select flipped tiles, press **Ctrl+C** (**Cmd+C** on macOS), then paint two copies. Undo each stroke separately. Use **Ctrl+V** or **Cmd+V** for a single placement.
+14. On embedded L2, select a rectangle and save it with **Ctrl+P** or **Cmd+P**. Check that its pattern captures only the background art and flips.
 
 ## Follow-Ups
-
-- Add selection/copy/paste support for Layer 2 rectangles.
 - Add a dedicated editor for library-background command programs (`bgDataPtr != 0`).
 - Let the map preview choose the incoming door for door-dependent transfers.

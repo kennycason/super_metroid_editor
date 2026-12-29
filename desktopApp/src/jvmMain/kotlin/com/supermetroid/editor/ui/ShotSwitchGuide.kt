@@ -36,13 +36,15 @@ internal data class ShotSwitchGuide(
 }
 
 /** A click anywhere along the bars or cap reveals all controls, including shared targets. */
-internal fun linkedSwitchGuide(entries: List<PlmEntry>, inspected: List<PlmEntry>, x: Int, y: Int): ShotSwitchGuide? {
-    val target = inspected.firstOrNull(ShotSwitch::isTarget) ?: entries.firstOrNull {
-        if (!ShotSwitch.isTarget(it)) return@firstOrNull false
+internal fun linkedSwitchGuide(
+    entries: List<PlmEntry>, inspected: List<PlmEntry>, x: Int, y: Int, rewards: Map<Int, String> = emptyMap(),
+): ShotSwitchGuide? {
+    val target = inspected.firstOrNull { ShotSwitch.isTarget(it, rewards) } ?: entries.firstOrNull {
+        if (!ShotSwitch.isTarget(it, rewards)) return@firstOrNull false
         val (endX, endY) = ShotSwitch.targetEnd(it)
         x in minOf(it.x, endX)..maxOf(it.x, endX) && y in minOf(it.y, endY)..maxOf(it.y, endY)
     } ?: return null
-    val links = entries.filter { ShotSwitch.pointsTo(it, target) }
+    val links = entries.filter { ShotSwitch.pointsTo(it, target, rewards) }
     return ShotSwitchGuide(links.firstOrNull() ?: return null, target, false, links.drop(1))
 }
 

@@ -41,12 +41,12 @@ import kotlinx.coroutines.delay
 private val presetNames = listOf("Blue", "Pink", "Green", "Yellow")
 private const val REWARD_HELP = "For a reward, place a Visible item at its spawn tile with + Add Item, then select it here."
 
-private fun targetName(entry: PlmEntry, toggle: Boolean): String {
+private fun targetName(entry: PlmEntry, toggle: Boolean, rewards: Map<Int, String>): String {
     val verb = if (toggle) "Toggle" else "Open"
     val action = when (ShotGate.bodyStepY(entry.id)) {
         1 -> "$verb gate ↓"
         -1 -> "$verb gate ↑"
-        else -> ShotSwitch.pickupName(entry.id)?.let { "Reveal $it" }
+        else -> ShotSwitch.pickupName(entry.id, rewards)?.let { "Reveal $it" }
             ?: "$verb ${RomParser.doorCapDefFor(entry.id)?.color?.lowercase()} door"
     }
     return "$action · ${oneBasedRoomCoordinate(entry.x, entry.y)}"
@@ -67,29 +67,30 @@ internal fun ShotSwitchControls(
     val entries = remember(editor.currentRoomId, editor.currentStateId, editor.editVersion, existing) {
         editor.workingPlms.toList()
     }
+    val rewards = remember(editor.project.projectId, editor.patchVersion) { editor.switchPickups() }
     // Dismiss the picker and discard its preview when the selection or population changes.
-    key(editor.currentRoomId, editor.currentStateId, x, y, existing, expanded, entries) {
-        SwitchPanel(editor, entries, x, y, existing, onGuide, expanded, onExpandedChange, onEditPixels, onTilePixelsApplied)
+    key(editor.currentRoomId, editor.currentStateId, x, y, existing, expanded, entries, rewards) {
+        SwitchPanel(editor, entries, rewards, x, y, existing, onGuide, expanded, onExpandedChange, onEditPixels, onTilePixelsApplied)
     }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SwitchPanel(
-    editor: EditorState, entries: List<PlmEntry>, x: Int, y: Int, existing: PlmEntry?,
+    editor: EditorState, entries: List<PlmEntry>, rewards: Map<Int, String>, x: Int, y: Int, existing: PlmEntry?,
     onGuide: (ShotSwitchGuide?) -> Unit, expanded: Boolean, onExpandedChange: (Boolean) -> Unit,
     onEditPixels: ((PlmEntry, Boolean) -> Unit)?,
     onTilePixelsApplied: () -> Unit,
 ) {
     val font = LocalEditorTheme.current.fontSize.value
-    val targets = entries.filter(ShotSwitch::isTarget).sortedBy {
+    val targets = entries.filter { ShotSwitch.isTarget(it, rewards) }.sortedBy {
         when {
             ShotGate.isClosedBody(it.id) -> 0
-            ShotSwitch.isPickup(it.id) -> 2
+            ShotSwitch.isPickup(it.id, rewards) -> 2
             else -> 1
         }
     }
-    val current = existing?.let { button -> targets.singleOrNull { ShotSwitch.pointsTo(button, it) } }
+    val current = existing?.let { button -> targets.singleOrNull { ShotSwitch.pointsTo(button, it, rewards) } }
     var target by remember { mutableStateOf(if (existing == null) targets.firstOrNull() else current) }
     var unpressed by remember { mutableStateOf(existing?.let { ShotSwitch.art(it.id) } ?: ShotSwitch.DEFAULT_ART) }
     var trigger by remember { mutableStateOf(existing?.let { ShotSwitch.trigger(it.id) } ?: Trigger.SHOT) }
@@ -103,7 +104,7 @@ private fun SwitchPanel(
     val options = if (placement == null) settings else settings.copy(pressedArt = placement.artIds.getOrNull(1))
     val pressed = options.pressedArt ?: ShotSwitch.pressedArt(rest)
     val chosen = if (expanded) target else current
-    val draft = chosen?.let { ShotSwitch.create(x, y, it, rest, trigger, options) }
+    val draft = chosen?.let { ShotSwitch.create(x, y, it, rest, trigger, options, rewards) }
     var preview by remember(draft) { mutableStateOf(false) }
     // Custom artwork can return to the same image. Show the brief blank frame
     // from the switch script so the feedback is visible in the room, too.
@@ -120,7 +121,7 @@ private fun SwitchPanel(
     val guide = when {
         draft != null -> ShotSwitchGuide(draft, chosen, existing == null || art != ShotSwitch.art(existing.id), previewTile = art,
             previewPixels = placement?.previews?.getOrNull(placement.artIds.indexOf(art)))
-        !expanded && existing == null -> linkedSwitchGuide(entries, editor.plmsForTileInspection(x, y), x, y)
+        !expanded && existing == null -> linkedSwitchGuide(entries, editor.plmsForTileInspection(x, y), x, y, rewards)
         else -> null
     }
     val publishGuide by rememberUpdatedState(onGuide)
@@ -130,7 +131,7 @@ private fun SwitchPanel(
     }
     if (!expanded) {
         if (existing != null) {
-            Text(current?.let { targetName(it, settings.toggle) } ?: "Missing target · ${oneBasedRoomCoordinate(ShotSwitch.targetX(existing), ShotSwitch.targetY(existing))}",
+            Text(current?.let { targetName(it, settings.toggle, rewards) } ?: "Missing target · ${oneBasedRoomCoordinate(ShotSwitch.targetX(existing), ShotSwitch.targetY(existing))}",
                 fontSize = font.detail, color = if (current == null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
         }
         Surface(
@@ -165,7 +166,7 @@ private fun SwitchPanel(
     }
     var placementError by remember(draft, placement, entries, editor.itemEditScope) { mutableStateOf<String?>(null) }
     val tileProblem = ShotSwitch.tileProblem(editor.currentTilesetId, editor.readBlockWord(x, y) ushr 12, editor.readBts(x, y))
-    val pickup = chosen?.takeIf { ShotSwitch.isPickup(it.id) }
+    val pickup = chosen?.takeIf { ShotSwitch.isPickup(it.id, rewards) }
     val pickupProblem = pickup?.let {
         ShotSwitch.pickupTileProblem(it.x, it.y, editor.readBlockWord(it.x, it.y) ushr 12, editor.readBts(it.x, it.y))
     }
@@ -177,7 +178,7 @@ private fun SwitchPanel(
         button == null -> "Choose a new target."
         else -> runCatching {
             ShotSwitch.validate(entries.filterNot { it == existing } + button,
-                editor.workingBlocksWide, editor.workingBlocksTall, "This state")
+                editor.workingBlocksWide, editor.workingBlocksTall, "This state", rewards)
         }.exceptionOrNull()?.message
     }
     val problem = problemFor(draft)
@@ -204,10 +205,10 @@ private fun SwitchPanel(
             val states = if (scope == ItemStateScope.ALL_STATES) "All states" else "This state"
             SwitchPlacementAction(
                 if (existing == null) "Place switch" else "Apply switch",
-                "${targetName(link, settings.toggle)} · $states",
+                "${targetName(link, settings.toggle, rewards)} · $states",
             ) { plan ->
                 val button = ShotSwitch.create(x, y, link, plan.artIds.first(), plan.template.trigger,
-                    settings.copy(pressedArt = plan.artIds.getOrNull(1), halfHeight = plan.template.sink))
+                    settings.copy(pressedArt = plan.artIds.getOrNull(1), halfHeight = plan.template.sink), rewards)
                 commit(button, plan)
             }
         }
@@ -231,8 +232,8 @@ private fun SwitchPanel(
                 if (kind != Trigger.PRESSURE) settings = settings.copy(halfHeight = false)
             }
             if (targets.isNotEmpty()) {
-                SwitchTargetMenu(targets, chosen, settings.toggle) { option ->
-                    if (ShotSwitch.isPickup(option.id)) settings = settings.copy(toggle = false)
+                SwitchTargetMenu(targets, chosen, settings.toggle, rewards) { option ->
+                    if (ShotSwitch.isPickup(option.id, rewards)) settings = settings.copy(toggle = false)
                     target = option
                 }
                 if (pickup != null) {
@@ -242,7 +243,7 @@ private fun SwitchPanel(
                     SwitchOption("Toggle open / closed", settings.toggle) { settings = settings.copy(toggle = it) }
                     if (RomParser.isDoorCapPlm(chosen.id)) {
                         val reversible = settings.toggle || entries.any {
-                            it != existing && it.switchOptions.toggle && ShotSwitch.pointsTo(it, chosen)
+                            it != existing && it.switchOptions.toggle && ShotSwitch.pointsTo(it, chosen, rewards)
                         }
                         Text(when {
                             reversible -> "Switches only. This door resets on entry and ignores its saved flag."
@@ -309,7 +310,7 @@ private fun SwitchPanel(
                 }
                 if (preview && chosen != null) {
                     val action = when {
-                        pickup != null -> "${ShotSwitch.pickupName(pickup.id)} appears."
+                        pickup != null -> "${ShotSwitch.pickupName(pickup.id, rewards)} appears."
                         ShotGate.isClosedBody(chosen.id) -> "Gate opens."
                         else -> "Door opens."
                     }
@@ -371,24 +372,26 @@ private fun SwitchTriggerRow(trigger: Trigger, onSelect: (Trigger) -> Unit) {
 }
 
 @Composable
-private fun SwitchTargetMenu(targets: List<PlmEntry>, chosen: PlmEntry?, toggle: Boolean, onSelect: (PlmEntry) -> Unit) {
+private fun SwitchTargetMenu(
+    targets: List<PlmEntry>, chosen: PlmEntry?, toggle: Boolean, rewards: Map<Int, String>, onSelect: (PlmEntry) -> Unit,
+) {
     val font = LocalEditorTheme.current.fontSize.value
     var menu by remember { mutableStateOf(false) }
     Box {
         OutlinedButton(onClick = { menu = true }, modifier = Modifier.fillMaxWidth(),
             contentPadding = PaddingValues(6.dp)) {
-            Text(chosen?.let { targetName(it, toggle) } ?: "Choose target", fontSize = font.detail, modifier = Modifier.weight(1f))
+            Text(chosen?.let { targetName(it, toggle, rewards) } ?: "Choose target", fontSize = font.detail, modifier = Modifier.weight(1f))
             Text("▾", fontSize = font.detail)
         }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
             targets.forEach { option ->
-                DropdownMenuItem(text = { Text(targetName(option, toggle), fontSize = font.body) },
+                DropdownMenuItem(text = { Text(targetName(option, toggle, rewards), fontSize = font.body) },
                     onClick = {
                         onSelect(option)
                         menu = false
                     })
             }
-            if (targets.none { ShotSwitch.isPickup(it.id) }) {
+            if (targets.none { ShotSwitch.isPickup(it.id, rewards) }) {
                 Divider()
                 Text(REWARD_HELP, modifier = Modifier.widthIn(max = 256.dp).padding(12.dp),
                     fontSize = font.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)

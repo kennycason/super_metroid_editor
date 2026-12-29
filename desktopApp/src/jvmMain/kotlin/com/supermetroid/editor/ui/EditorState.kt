@@ -132,7 +132,6 @@ import com.supermetroid.editor.rom.enemyGraphicsSizeWord
 import com.supermetroid.editor.rom.inheritedEnemyGraphicsSpecies
 import com.supermetroid.editor.rom.BeamAmmoPatch
 import com.supermetroid.editor.rom.LZ5Compressor
-import com.supermetroid.editor.rom.PickupSprite
 import com.supermetroid.editor.rom.PatchPickups
 import com.supermetroid.editor.rom.LongBeamPatch
 import com.supermetroid.editor.rom.ShotGate
@@ -5612,19 +5611,9 @@ class EditorState(
         true
     }.getOrElse { postStatus("Fast Doors source unavailable: ${it.message}"); false }
 
-    fun enabledCustomItems(): List<CustomItemDef> =
-        project.patches
-            .asSequence()
-            .filter { it.enabled }
-            .flatMap { patch ->
-                val items = if (patch.id == LongBeamPatch.PATCH_ID)
-                    LongBeamPatch.settings(patch).upgrades.filter { it.enabled }.map { it.item() }
-                else patch.customItems
-                items.asSequence().map { item ->
-                    item.copy(pickupGraphics = patch.pickupAppearance[item.id]?.graphics?.takeIf(PickupSprite::isValid))
-                }
-            }
-            .toList()
+    fun enabledCustomItems(): List<CustomItemDef> = PatchPickups.enabledItems(project.patches)
+
+    internal fun switchPickups() = ShotSwitch.customPickups(project.patches)
 
     fun stationPlacementCatalog(): List<RomParser.Companion.StationPlmDef> {
         @Suppress("UNUSED_VARIABLE") val version = patchVersion
@@ -5986,9 +5975,12 @@ class EditorState(
     }
 
     fun addPattern(name: String, cols: Int, rows: Int, tilesetId: Int? = null): TilePattern {
-        val id = "pattern_${System.currentTimeMillis()}"
         val cells = MutableList<PatternCell?>(rows * cols) { null }
-        val pattern = TilePattern(id, name, cols, rows, tilesetId, cells)
+        return addPattern(TilePattern("", name, cols, rows, tilesetId, cells))
+    }
+
+    private fun addPattern(template: TilePattern): TilePattern {
+        val pattern = template.copy(id = "pattern_${java.util.UUID.randomUUID()}")
         project.patterns.add(pattern)
         dirty = true; patternVersion++
         if (!testMode) PatternLibrary.saveAll(project.patterns)
@@ -6047,6 +6039,9 @@ class EditorState(
         val pattern = project.patterns.find { it.id == id } ?: return
         selectedPatternId = id
         activePattern = pattern
+        mapSelStart = null
+        mapSelEnd = null
+        floatingSelection = null
         brush = patternToBrush(pattern)
         activeTool = EditorTool.PAINT
     }
@@ -6279,37 +6274,42 @@ class EditorState(
         patSetCellPlm(bx, by, 0, 0)
     }
 
-    /** Save the current map selection rectangle as a new pattern. */
-    fun saveSelectionAsPattern(name: String, isCre: Boolean = true): TilePattern? {
-        val s = mapSelStart ?: return null
-        val e = mapSelEnd ?: return null
-        val minX = minOf(s.first, e.first).coerceIn(0, workingBlocksWide - 1)
-        val maxX = maxOf(s.first, e.first).coerceIn(0, workingBlocksWide - 1)
-        val minY = minOf(s.second, e.second).coerceIn(0, workingBlocksTall - 1)
-        val maxY = maxOf(s.second, e.second).coerceIn(0, workingBlocksTall - 1)
-        val cols = maxX - minX + 1
-        val rows = maxY - minY + 1
-        val cells = mutableListOf<PatternCell?>()
-        for (by in minY..maxY) {
-            for (bx in minX..maxX) {
-                val word = readBlockWord(bx, by)
-                val metatile = word and 0x3FF
-                val hFlip = (word shr 10) and 1 != 0
-                val vFlip = (word shr 11) and 1 != 0
-                val blockType = (word shr 12) and 0xF
-                val bts = readBts(bx, by)
-                val plmsAtTile = getPlmsAt(bx, by)
-                val plm = plmsAtTile.firstOrNull()
-                cells.add(PatternCell(metatile, blockType, bts, hFlip, vFlip,
-                    plm?.id ?: 0, plm?.param ?: 0))
-            }
+    private fun selectionWord(x: Int, y: Int): Int =
+        if (activeRoomLayer == RoomEditLayer.LAYER2) readLayer2BlockWord(x, y) and 0xFFF
+        else readBlockWord(x, y)
+
+    /** Embedded backgrounds contain artwork only. Never borrow foreground collision or objects. */
+    internal fun selectionPattern(): TilePattern? {
+        val bounds = mapSelectionBounds() ?: return null
+        val background = activeRoomLayer == RoomEditLayer.LAYER2
+        val cols = bounds.maxX - bounds.minX + 1
+        val rows = bounds.maxY - bounds.minY + 1
+        val cells = MutableList<PatternCell?>(cols * rows) { index ->
+            val x = bounds.minX + index % cols
+            val y = bounds.minY + index / cols
+            val word = selectionWord(x, y)
+            val plm = if (background) null else getPlmsAt(x, y).firstOrNull()
+            PatternCell(word and 0x3FF, word ushr 12, if (background) 0 else readBts(x, y),
+                word and 0x400 != 0, word and 0x800 != 0, plm?.id ?: 0, plm?.param ?: 0)
         }
-        val id = "pattern_${System.currentTimeMillis()}"
-        val tsId = if (isCre) null else currentTilesetId
-        val pat = TilePattern(id, name, cols, rows, tsId, cells)
-        project.patterns.add(pat)
-        dirty = true; patternVersion++
-        mapSelStart = null; mapSelEnd = null
+        val creCount = tileGraphics?.creMetatileCount() ?: TileGraphics.CRE_METATILE_COUNT
+        val tileset = currentTilesetId.takeIf { cells.any { cell -> cell != null && cell.metatile >= creCount } }
+        return TilePattern("", "", cols, rows, tileset, cells)
+    }
+
+    /** Save a room selection, inferring the tileset from the selected metatiles by default. */
+    fun saveSelectionAsPattern(name: String, isCre: Boolean? = null): TilePattern? {
+        val selected = selectionPattern() ?: return null
+        val pat = addPattern(selected.copy(
+            name = name.trim().ifEmpty { "Selection" },
+            tilesetId = when (isCre) {
+                true -> null
+                false -> currentTilesetId
+                null -> selected.tilesetId
+            },
+        ))
+        mapSelStart = null
+        mapSelEnd = null
         return pat
     }
 
@@ -6972,7 +6972,7 @@ class EditorState(
         for (by in bounds.minY..bounds.maxY) {
             val row = mutableListOf<Int>()
             for (bx in bounds.minX..bounds.maxX) {
-                val word = readBlockWord(bx, by)
+                val word = selectionWord(bx, by)
                 row.add(word and 0x3FF)
                 val r = by - bounds.minY
                 val c = bx - bounds.minX
@@ -6984,12 +6984,12 @@ class EditorState(
                 }
                 val bt = (word shr 12) and 0xF
                 if (r != 0 || c != 0) btMap[key] = bt
-                val bts = readBts(bx, by)
+                val bts = if (activeRoomLayer == RoomEditLayer.LAYER2) 0 else readBts(bx, by)
                 if (bts != 0) btsMap[key] = bts
             }
             rows.add(row)
         }
-        val primaryBt = (readBlockWord(bounds.minX, bounds.minY) shr 12) and 0xF
+        val primaryBt = (selectionWord(bounds.minX, bounds.minY) shr 12) and 0xF
         return TileBrush(
             tiles = rows,
             blockType = primaryBt,
@@ -6999,26 +6999,23 @@ class EditorState(
         )
     }
 
-    /** Convert the current map selection rectangle into a paint brush. */
-    fun captureMapSelection() {
-        val bounds = mapSelectionBounds() ?: return
+    /** Paint, the context menu and Copy all produce a reusable brush. */
+    fun captureMapSelection(): Boolean {
+        val bounds = mapSelectionBounds() ?: return false
+        selectPattern(null)
         if (bounds.minX == bounds.maxX && bounds.minY == bounds.maxY) {
             sampleTile(bounds.minX, bounds.minY)
-            return
+        } else {
+            brush = brushFromMapSelection(bounds)
         }
-        brush = brushFromMapSelection(bounds)
         mapSelStart = null
         mapSelEnd = null
         floatingSelection = null
         activeTool = EditorTool.PAINT
-    }
-
-    /** Copy the current map selection into the brush without changing map tiles. */
-    fun copyMapSelectionToBrush(): Boolean {
-        val bounds = mapSelectionBounds() ?: return false
-        brush = brushFromMapSelection(bounds)
         return true
     }
+
+    fun copyMapSelectionToBrush(): Boolean = captureMapSelection()
 
     /** Lift the current selection into a floating preview. This does not modify room tiles. */
     fun beginFloatingSelectionFromMapSelection(): Boolean {
@@ -8537,7 +8534,7 @@ class EditorState(
         room.states.forEach { it.plmChanges.removeAll(::matches) }
         val problem = runCatching {
             for ((name, entries) in effectiveAuthoredStatePlms()) {
-                ShotSwitch.validate(entries, workingBlocksWide, workingBlocksTall, name)
+                ShotSwitch.validate(entries, workingBlocksWide, workingBlocksTall, name, switchPickups())
             }
         }.exceptionOrNull()
         if (problem != null) {
@@ -8619,12 +8616,13 @@ class EditorState(
                 ShotSwitch.pickupTileProblem(tx, ty, readBlockWord(tx, ty) ushr 12, readBts(tx, ty))?.let { error(it) }
             }
         }
+        val rewards = switchPickups()
         for ((stateName, entries) in lists) {
             if (!placingSwitch && entries.none { ShotSwitch.isSwitch(it.id) }) continue
             val after = entries.filterNot { it.x == x && it.y == y && samePlmFamily(it.id, plmId) } + placement
-            ShotSwitch.validate(after, workingBlocksWide, workingBlocksTall, stateName)
+            ShotSwitch.validate(after, workingBlocksWide, workingBlocksTall, stateName, rewards)
             if (placingSwitch && scope == ItemStateScope.ALL_STATES) {
-                val target = entries.single { ShotSwitch.pointsTo(placement, it) }
+                val target = entries.single { ShotSwitch.pointsTo(placement, it, rewards) }
                 require(target in _workingPlms) { "The target differs in $stateName. Select This state to link it here." }
             }
         }
@@ -10441,7 +10439,7 @@ class EditorState(
             (other.id == entry.id || (isEditorItemPlm(entry.id) && isEditorItemPlm(other.id))) } }) { "Another object already occupies the destination." }
         require(!isEditorItemPlm(entry.id) || entry.param in 0..0x1FF) { "Item pickup flag IDs must fit 0x000–0x1FF." }
         for (values in branches) {
-            ShotSwitch.validate(values.map { if (it == original) entry else it }, workingBlocksWide, workingBlocksTall, "Room objects")
+            ShotSwitch.validate(values.map { if (it == original) entry else it }, workingBlocksWide, workingBlocksTall, "Room objects", switchPickups())
         }
         val before = itemScopeSnapshot()
         val removed = original.change("remove")
@@ -10640,10 +10638,11 @@ class EditorState(
             val lists = if (scope == ItemStateScope.ALL_STATES) {
                 runCatching { effectiveAuthoredStatePlms() }.getOrElse { postStatus("Review the room objects before removal."); return }
             } else listOf("This state" to _workingPlms.toList())
+            val rewards = switchPickups()
             for ((state, entries) in lists) {
                 val targets = entries.filter { it.x == x && it.y == y && (it.id == plmId || it.id in bodyIds ||
                     (scope == ItemStateScope.ALL_STATES && isEditorItemPlm(plmId) && samePlmFamily(it.id, plmId))) }
-                val linked = entries.firstOrNull { button -> targets.any { ShotSwitch.pointsTo(button, it) } } ?: continue
+                val linked = entries.firstOrNull { button -> targets.any { ShotSwitch.pointsTo(button, it, rewards) } } ?: continue
                 postStatus("$state · Retarget or remove the ${ShotSwitch.trigger(linked.id).label.lowercase()} switch at (${linked.x + 1}, ${linked.y + 1}) first.")
                 return
             }
@@ -10950,7 +10949,7 @@ class EditorState(
             } else applyPlmChanges(parser.parsePlmSet(runtime.plmSetPtr), room.plmChanges + consumer.plmChanges)
             placement.conflict(entries)?.let { error("${stateDisplayName(consumer)} · $it") }
             require(existingFrame || entries.size < 40) { "${stateDisplayName(consumer)} has no free object slot for the door." }
-            if (cap != null) ShotSwitch.validate(entries + cap, workingBlocksWide, workingBlocksTall, stateDisplayName(consumer))
+            if (cap != null) ShotSwitch.validate(entries + cap, workingBlocksWide, workingBlocksTall, stateDisplayName(consumer), switchPickups())
         }
         if (usesRoomAsmAuthoring) {
             editSourceDoorStructure((stamp as? DoorStamp)?.entry, null, placement = placement)

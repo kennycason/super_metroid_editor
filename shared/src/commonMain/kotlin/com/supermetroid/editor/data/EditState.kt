@@ -1009,8 +1009,8 @@ data class PatternCell(
 
 /**
  * A reusable tile pattern: a named rectangular grid of [PatternCell]s.
- * CRE patterns (tilesetId == null) use only common tiles (640-1023) and apply
- * to all tilesets. URE patterns are specific to a tileset.
+ * CRE patterns (tilesetId == null) use common metatiles (0–255 in a standard
+ * tileset). URE patterns are specific to a tileset.
  */
 @Serializable
 data class TilePattern(

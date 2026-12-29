@@ -18,6 +18,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
 import com.supermetroid.editor.data.EnemyChange
+import com.supermetroid.editor.data.PatchRepository
 import com.supermetroid.editor.data.RoomInfo
 import com.supermetroid.editor.data.SwitchOptions
 import com.supermetroid.editor.data.SmEditProject
@@ -101,22 +102,31 @@ class TileMetadataNumberInputTest {
     }
 
     @Test
-    fun `switch reward uses the selected pickup tile and keeps its flag when changing activation`() = runBlocking<Unit> {
+    fun `switch reward uses the selected pickup tile and keeps its flag when changing activation`() =
+        exerciseReward("Missile", 0xEEDB)
+
+    @Test
+    fun `custom Hyper Beam uses the same switch picker preview and reverse link as a standard item`() =
+        exerciseReward("Hyper Beam", 0xF300)
+
+    private fun exerciseReward(name: String, id: Int) = runBlocking<Unit> {
         val parser = TestRomHelper.requireRomParser()
         val editor = fixture()
+        if (id == 0xF300) editor.project.patches += PatchRepository.loadBundledPatches()
+            .single { it.id == "bundled_hyper_beam_item" }.apply { enabled = true }
         withHeadlessComposeScene(Constraints.fixed(640, 1200), content = {
             MaterialTheme { panel(editor, parser, 8, 2) }
         }) { scene, render ->
             scene.button("+ Add Item").click()
             render()
-            scene.menuItem("Missile").click()
+            scene.menuItem(name).click()
             render()
         }
         val item = editor.getPlmsAt(8, 2).single()
-        assertEquals(0xEEDB, item.id)
+        assertEquals(id, item.id)
         editor.addPlm(0xC82A, 3, 7, 0x8000)
         var guide: ShotSwitchGuide? = null
-        val plate = ShotSwitch.create(1, 6, item, trigger = ShotSwitch.Trigger.PRESSURE)
+        val plate = ShotSwitch.create(1, 6, item, trigger = ShotSwitch.Trigger.PRESSURE, custom = editor.switchPickups())
         withHeadlessComposeScene(Constraints.fixed(640, 1200), content = {
             MaterialTheme { panel(editor, parser, 1, 6, onShotSwitchGuide = { guide = it }) }
         }) { scene, render ->
@@ -128,11 +138,14 @@ class TileMetadataNumberInputTest {
             render()
             scene.button("Toggle gate ↓ · (4, 8)").click()
             render()
-            scene.menuItem("Reveal Missile · (9, 3)").click()
+            scene.menuItem("Reveal $name · (9, 3)").click()
             render()
             assertEquals(IntRect(8, 2, 9, 3), guide?.targetBounds)
             assertEquals(plate, guide?.button)
             assertFalse(scene.nodes().any { it.hasText("Toggle open / closed") })
+            scene.button("Preview").click()
+            render()
+            assertTrue(scene.nodes().any { it.hasText("$name appears.") })
             scene.button("Place switch").click()
             render()
             assertEquals(listOf(plate), editor.getPlmsAt(1, 6), editor.statusMessage)
@@ -149,9 +162,10 @@ class TileMetadataNumberInputTest {
             assertEquals(listOf(plate), editor.getPlmsAt(1, 6))
         }
         withHeadlessComposeScene(Constraints.fixed(640, 1200), content = {
-            MaterialTheme { panel(editor, parser, 8, 2) }
+            MaterialTheme { panel(editor, parser, 8, 2, onShotSwitchGuide = { guide = it }) }
         }) { scene, _ ->
-            assertTrue(scene.nodes().any { it.hasText("Missile (Switch reward)") })
+            assertEquals(plate, guide?.button)
+            assertTrue(scene.nodes().any { it.hasText("$name (Switch reward)") })
             assertTrue(scene.nodes().any { it.hasText("Revealed by pressure switch at (2, 7)") })
             scene.button("✕").click()
             assertTrue(editor.statusMessage.contains("Retarget"), editor.statusMessage)

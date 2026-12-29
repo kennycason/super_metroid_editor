@@ -90,7 +90,7 @@ import com.supermetroid.editor.rom.MapStationData
 import com.supermetroid.editor.rom.RomParser
 
 /** Tile indices that are background/empty in the SNES tilemap. */
-private val EMPTY_TILES = setOf(0x00, 0x1F)
+internal val EMPTY_TILES = setOf(0x00, 0x1F)
 private const val MINIMAP_MIN_CELL_SIZE = 4f
 private const val MINIMAP_MAX_CELL_SIZE = 64f
 private const val MINIMAP_ZOOM_EPSILON = 0.0005f
@@ -156,7 +156,7 @@ private val MINIMAP_PALETTES = arrayOf(
     ),
 )
 
-private fun minimapPixelColor(palette: Int, pixelValue: Int): Color =
+internal fun minimapPixelColor(palette: Int, pixelValue: Int): Color =
     MINIMAP_PALETTES[palette.coerceIn(0, MINIMAP_PALETTES.lastIndex)][pixelValue.coerceIn(0, 15)]
 
 /** Left sidebar for the minimap editor. */
@@ -421,6 +421,7 @@ private fun MinimapToolbar(
                 fontWeight = FontWeight.Medium,
                 color = MaterialTheme.colorScheme.primary,
             )
+            MapExportButton(state, editorState, requestFocus)
             if (state.sourceBacked) {
                 if (state.sourceOwnershipProblem == null) {
                     Text("ASM data", fontSize = 10.sp, color = MaterialTheme.colorScheme.tertiary)

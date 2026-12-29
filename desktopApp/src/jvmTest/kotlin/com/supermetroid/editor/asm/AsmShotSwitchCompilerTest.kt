@@ -1,5 +1,6 @@
 package com.supermetroid.editor.asm
 
+import com.supermetroid.editor.data.PatchRepository
 import com.supermetroid.editor.data.SwitchOptions
 import com.supermetroid.editor.data.ProjectRomBuildMode
 import com.supermetroid.editor.data.ProjectRoomStateConditionKind
@@ -25,6 +26,8 @@ class AsmShotSwitchCompilerTest {
         val project = SmEditProject(fixture.romFile.path).apply {
             asmWorkspace.enabled = true
             asmWorkspace.buildMode = ProjectRomBuildMode.ASM_SOURCE
+            patches += PatchRepository.loadBundledPatches().single { it.id == "bundled_hyper_beam_item" }
+                .apply { enabled = true }
         }
         val parser = RomParser(fixture.rom)
         val room = project.getOrCreateRoom(0x91F8)
@@ -38,10 +41,12 @@ class AsmShotSwitchCompilerTest {
             SwitchOptions(0x80D, toggle = true, halfHeight = true))
         val item = RomParser.PlmEntry(0xEEDB, 68, 75, 0x100)
         val contact = ShotSwitch.create(67, 72, item, trigger = ShotSwitch.Trigger.COLLISION)
+        val hyper = RomParser.PlmEntry(0xF300, 65, 70, 0x101)
+        val reveal = ShotSwitch.create(64, 70, hyper, custom = ShotSwitch.customPickups(project.patches))
         val cap = RomParser.PlmEntry(0xC896, 56, 68, 0x111)
         val toggler = ShotSwitch.create(60, 71, cap, options = SwitchOptions(toggle = true))
         val edited = AsmRoomObjectSource(migration.text).edit(room, state, false, { false }, button,
-            companions = listOf(gate, item, contact, cap, toggler))
+            companions = listOf(gate, item, contact, cap, toggler, hyper, reveal))
         assertTrue("%SmeditShotSwitch(" in edited)
         assertTrue(", toggleSink, \$080D)" in edited)
         repository.saveSource(fixture.projectFile.path, PLM_SOURCE_FILE, edited)
@@ -53,7 +58,10 @@ class AsmShotSwitchCompilerTest {
         val output = RomParser(result.resultRom)
         val states = output.parseRoomStatesWithData(room.roomId)
         assertEquals(1, states.count { button in output.parsePlmSet(it.plmSetPtr) })
-        assertTrue(output.parsePlmSet(states.last().plmSetPtr).containsAll(listOf(contact, item, cap, toggler)))
+        assertTrue(output.parsePlmSet(states.last().plmSetPtr).containsAll(listOf(contact, item, cap, toggler, hyper, reveal)))
+        val custom = output.parsePlmSet(states.last().plmSetPtr, decodeGreyDoors = false).single { it.x == hyper.x && it.y == hyper.y }
+        assertTrue(ShotSwitch.isCompiled(output, custom.id))
+        assertEquals(hyper.param, custom.param)
         val reward = output.parsePlmSet(states.last().plmSetPtr, decodeGreyDoors = false).single { it.x == item.x && it.y == item.y }
         assertTrue(ShotSwitch.isCompiled(output, reward.id))
         assertEquals(item.param, reward.param)

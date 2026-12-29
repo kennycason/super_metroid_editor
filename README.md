@@ -23,7 +23,22 @@ Bring your own Super Metroid ROM; no ROM is bundled.
 2. Edit, then press **Run** to build and playtest. **EMU** shows or hides the emulator; **HEX** opens live memory inspection.
 3. Save your project and export a ROM or IPS patch to share your changes. Your base ROM stays unchanged.
 
-See [project setup](docs/project/project_format.md#project-root-and-opening-workflow) and
+Click **?** next to Settings to open **SMEDIT Help**. Keep the resizable window beside the
+editor while you work. Search the topics on the left or follow the links at the end of a
+guide. In a narrow window, click **Topics** to see the list.
+
+For a first exercise, choose **Getting started → Your first platform**.
+
+1. Open **Landing Site** in **Rooms**. Click **Select** (the dashed square) and drag across two adjacent floor tiles on the flat ground just right of center.
+2. Click **Paint** (the brush). Move four tiles above the floor and click once. If prompted, choose **Edit shared layout**. Click beside the first pair to make a four-tile ledge, then click **Select** to finish.
+3. Drag over the ledge, right-click the selection and choose **Save Selection as Pattern…**. Name the pattern and click **Save**. Select it in **Rooms → Patterns** to paint another ledge in one click.
+
+A room state is one version of a room. Rooms with one state skip the layout prompt.
+Keep the layout shared for most floors, walls and platforms. **Make unique…** gives the
+current state its own copy of the whole layout, useful for a wall that appears only during the escape.
+
+See [room shortcuts](docs/project/room_model.md#room-selection-and-paste),
+[map images](docs/rom/minimap.md#export-a-map-image), [project setup](docs/project/project_format.md#project-root-and-opening-workflow) and
 [ROM compatibility](docs/project/project_format.md#rom-compatibility-is-separate) for details.
 
 <details>
@@ -45,7 +60,7 @@ Focus the emulator for keyboard input, or use an SDL-compatible controller.
 - **Tiles & FX** — Edit tile pixels, slopes and BTS properties, save reusable patterns, and configure water, lava, fog, and other room effects.
 - **Sprites & Animations** — Edit Samus, enemies, bosses, projectiles, and title/intro/ending artwork with live previews.
 - **Community Sprites** — Browse bundled SMEDIT sheets and the MapRandoSprites catalog, preview animations, and use the sprites in your project. Export the loaded ROM's Samus as a compatible PNG.
-- **Minimap Editor** — Paint pause maps, position rooms, and edit station reveal data.
+- **Minimap Editor** — Paint pause maps, position rooms, edit station reveal data, and export pause maps or room artwork as PNGs.
 - **Patches & Tuning** — Manage IPS patches and tune Samus physics, enemy/boss stats, drops, vulnerabilities, beam damage, and more.
 - **ASM Workspace** — Annotated disassembly, code completion, definitions and usages, split views, custom modules, an instruction library, and integrated Asar builds.
 - **Emulator & Hex Editor** — Play with controller support and save states; inspect and edit live game memory with named bookmarks.

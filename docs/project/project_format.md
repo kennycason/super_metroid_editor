@@ -168,7 +168,13 @@ An authored module is never recovered from a stale generated mirror.
   copies the ROM without renaming it, and starts in ROM-patching mode. Existing folders
   and files are never overwritten by project creation. ASM can be enabled afterward;
   it still needs that private ROM for extracted assets.
-- **OPEN** accepts `.smedit`, `.smc` or `.sfc`. A project opens its recorded base. A ROM
+- Hover over **OPEN** to choose from the ten most recently opened projects, newest
+  first. SMEDIT keeps this list on the current computer, hides unavailable files
+  and marks the current project. Switching projects still checks for unsaved edits.
+- Click **?** beside Settings to open **SMEDIT Help**, even before opening a project.
+  The help window stays open while you work. Under **Getting started**, choose
+  **Projects and ROMs** for setup or **Your first platform** to try the room tools.
+- Click **OPEN** to browse for `.smedit`, `.smc` or `.sfc`. A project opens its recorded base. A ROM
   beside exactly one project opens that project, including when the selected ROM is
   a generated build. A standalone editable ROM opens the prefilled NEW dialog; compatible
   inspection-only ROMs still open read-only. Multiple neighboring projects require an

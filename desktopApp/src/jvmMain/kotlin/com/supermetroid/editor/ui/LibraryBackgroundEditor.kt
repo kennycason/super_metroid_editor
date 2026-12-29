@@ -225,7 +225,11 @@ internal fun handleLibraryBackgroundKey(
         return true
     }
     if (commandDown) return when (key) {
-        Key.C -> brush.copySelection(map)
+        Key.C -> {
+            if (brush.start == null || brush.end == null) return false
+            selectLibraryTool(EditorTool.PAINT, brush, context, editor)
+            true
+        }
         Key.V -> {
             brush.floatAt(map, brush.hover ?: brush.floating ?: IntOffset.Zero)
             editor.activeTool = EditorTool.SELECT
@@ -253,7 +257,10 @@ internal fun handleLibraryBackgroundKey(
             if (restore.isEmpty()) return brush.cancelFloating()
             editor.editLibraryBackground(context, restore, brush.scope)
         }
-        Key.Escape -> if (!brush.cancelFloating()) brush.clearSelection()
+        Key.Escape -> {
+            if (!brush.cancelFloating()) brush.clearSelection()
+            editor.activeTool = EditorTool.SELECT
+        }
         else -> return false
     }
     return true
@@ -265,15 +272,12 @@ internal fun selectLibraryTool(
     context: LibraryBackgroundEditingContext,
     editor: EditorState,
 ) {
-    if (tool == EditorTool.PAINT && brush.floatSelection(context.tilemap)) {
-        editor.activeTool = EditorTool.SELECT
-    } else {
-        if (tool != EditorTool.SELECT) {
-            brush.cancelFloating()
-            brush.clearSelection()
-        }
-        editor.activeTool = tool
+    if (tool == EditorTool.PAINT) brush.copySelection(context.tilemap)
+    if (tool != EditorTool.SELECT) {
+        brush.cancelFloating()
+        brush.clearSelection()
     }
+    editor.activeTool = tool
 }
 
 internal fun transformLibraryBrush(

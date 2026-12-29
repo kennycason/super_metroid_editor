@@ -71,6 +71,7 @@ internal fun EditorState.draftLayout(parser: RomParser, model: RoomEdits, stateI
     val room = RoomStateLoader.header(native, model, state, requireNotNull(state.baseSourceStateIndex()), parser).copy(
         width = changes?.width ?: native.width, height = changes?.height ?: native.height,
         area = changes?.area ?: native.area,
+        mapX = changes?.mapX ?: native.mapX, mapY = changes?.mapY ?: native.mapY,
     )
     val library = state.libraryBackgroundEdits?.let { edits ->
         requireNotNull(parser.readEditableLibraryBackground(room.bgDataPtr)?.applyEdits(edits)) {
@@ -116,6 +117,14 @@ internal class DraftChanges(before: DraftLayout?, after: DraftLayout) {
     }
 }
 
+/** Freeze the project graphics in a private cache before rendering off the UI thread. */
+internal fun EditorState.roomArtworkRenderer(parser: RomParser, tileset: Int): MapRenderer {
+    val graphics = TileGraphics(parser)
+    check(graphics.loadTileset(tileset)) { "Tileset $tileset is unavailable." }
+    applyCustomGfxToTileGraphics(graphics, tileset)
+    return MapRenderer(parser, graphics)
+}
+
 /** Only this preview owns the renderer and its graphics cache. Never load the state on the editor canvas. */
 internal class AiRoomDraft(
     editor: EditorState,
@@ -133,13 +142,7 @@ internal class AiRoomDraft(
             add(DraftLayer.EMBEDDED)
     }
 
-    private val renderer = runCatching {
-        val graphics = TileGraphics(parser)
-        val tileset = after.room.tileset
-        check(graphics.loadTileset(tileset)) { "Tileset $tileset is unavailable." }
-        editor.applyCustomGfxToTileGraphics(graphics, tileset)
-        MapRenderer(parser, graphics)
-    }
+    private val renderer = runCatching { editor.roomArtworkRenderer(parser, after.room.tileset) }
 
     // A cancelled background render may finish after a view change. TileGraphics caches are mutable.
     @Synchronized

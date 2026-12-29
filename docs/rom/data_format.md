@@ -404,8 +404,10 @@ Gate patterns are 1×4 tiles (the gate extends downward from the PLM position).
 
 1. Place the target first. For a reward, right-click the exact tile where the
    pickup should appear and choose **+ Add Item → Visible**, then the item name.
-   Use a clear air tile with BTS 0. The 21 standard Visible pickups work here.
-   Chozo orbs, hidden blocks and custom pickups have different setup scripts.
+   Use a clear air tile with BTS 0. The 21 standard Visible pickups and enabled
+   custom Visible pickups such as Hyper Beam and Spider Ball work here.
+   Only enabled Long Beam tiers appear, using their project names. Chozo
+   orbs and hidden blocks use different setup scripts and cannot be rewards.
    For a gate, choose **+ Add Station / Gate → Gate Body (closed)** at its anchor.
    You can also use an existing compatible door cap.
 2. Right-click a separate tile in the same room and choose **+ Add Switch**.
@@ -413,6 +415,8 @@ Gate patterns are 1×4 tiles (the gate extends downward from the PLM position).
    activates when Samus stands on top, or **Collision** for a pass-through tile
    that activates when Samus overlaps it.
 3. Pick **Reveal** or **Open** with the target's one-based coordinates.
+   For example, placing a Visible Hyper Beam adds **Reveal Hyper Beam** in
+   each room state that contains that pickup.
    For a gate or door, **Toggle open / closed** lets the next activation
    close it. Leave this off for an opening-only control.
 4. Keep the default **Switch tile** or click **Change**. Choose a gate
@@ -562,7 +566,10 @@ and ordinary six-byte bank `$8F` rows. Shot uses the type C / BTS `$44`
 reaction. Pressure and collision use Samus's current hitbox and the switch's
 own PLM storage. The compiler resolves gates and caps from the target anchor.
 A linked pickup has a dormant header in that state's population and resumes
-native setup in the same slot on activation. One of the 40 PLM slots must
+its original setup in the same slot on activation. For custom rewards, export
+checks the installed bank `$84` header for the Visible setup (`$EE64`), graphics
+load, collection check and contact loop. The patch keeps its own graphics and
+grant routine. One of the 40 PLM slots must
 remain available for reactions.
 The build rechecks links after state-local edits and camera triggers.
 
