@@ -72,7 +72,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Divider
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -1144,7 +1143,7 @@ private fun AsmWorkspaceControls(
                 Surface(color = MaterialTheme.colorScheme.errorContainer, shape = RoundedCornerShape(5.dp)) {
                     Row(Modifier.padding(7.dp), verticalAlignment = Alignment.Top) {
                         Text(error, fontSize = fs.detail, color = MaterialTheme.colorScheme.onErrorContainer, modifier = Modifier.weight(1f))
-                        IconButton(onClick = state::dismissError, modifier = Modifier.size(24.dp)) {
+                        TooltipIconButton("Dismiss error", onClick = state::dismissError, modifier = Modifier.size(24.dp)) {
                             Icon(Icons.Default.Close, "Dismiss", modifier = Modifier.size(15.dp))
                         }
                     }
@@ -1488,7 +1487,7 @@ private fun AsmRomPreviewTree(
                         color = MaterialTheme.colorScheme.onErrorContainer,
                         modifier = Modifier.weight(1f),
                     )
-                    IconButton(onClick = state::dismissError, modifier = Modifier.size(24.dp)) {
+                    TooltipIconButton("Dismiss error", onClick = state::dismissError, modifier = Modifier.size(24.dp)) {
                         Icon(Icons.Default.Close, "Dismiss", modifier = Modifier.size(15.dp))
                     }
                 }
@@ -5675,7 +5674,7 @@ private fun AsmWatchpointMenu(
         .asReversed()
     val canPause = emulatorState.dataWatchpointsAvailable && watch.currentAddressVerified
     Box {
-        IconButton(
+        TooltipIconButton("Configure watchpoint",
             onClick = { expanded = true },
             modifier = Modifier.size(28.dp).testTag("asm-debug-watchpoint-${watch.id}"),
         ) {
@@ -5881,20 +5880,20 @@ private fun AsmWatchTableRow(
         ) {
             AsmWatchpointMenu(watch, state, emulatorState)
             if (isWramDebugAddress(watch.address)) {
-                IconButton(
+                TooltipIconButton("View watch in Hex",
                     onClick = { onOpenHexAddress(watch.address, watch.width.byteCount) },
                     modifier = Modifier.size(28.dp).testTag("asm-debug-watch-hex-${watch.id}"),
                 ) {
                     Icon(Icons.Default.Search, "View watch in Hex", modifier = Modifier.size(16.dp))
                 }
             }
-            IconButton(
+            TooltipIconButton("Edit watch",
                 onClick = { onEdit(watch) },
                 modifier = Modifier.size(28.dp).testTag("asm-debug-watch-edit-${watch.id}"),
             ) {
                 Icon(Icons.Default.Edit, "Edit watch", modifier = Modifier.size(16.dp))
             }
-            IconButton(
+            TooltipIconButton("Delete watch",
                 onClick = { onRemove(watch.id) },
                 modifier = Modifier.size(28.dp).testTag("asm-debug-watch-delete-${watch.id}"),
             ) {
@@ -6066,7 +6065,7 @@ private fun AsmDebuggerBreakpointList(
                         fontFamily = FontFamily.Monospace,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    IconButton(
+                    TooltipIconButton("Remove breakpoint",
                         onClick = { emulatorState.toggleExecutionBreakpoint(row.address) },
                         enabled = !emulatorState.isBusy,
                         modifier = Modifier.size(28.dp),
@@ -6173,7 +6172,7 @@ private fun AsmSourceToolbarActions(
         }
         val openSettings = onEditModuleSettings ?: onOpenBankSettings
         if (openSettings != null) {
-            IconButton(
+            TooltipIconButton(if (onEditModuleSettings != null) "Module settings" else "Bank settings",
                 onClick = openSettings,
                 enabled = !state.busy,
                 modifier = Modifier.size(32.dp),
@@ -6186,7 +6185,7 @@ private fun AsmSourceToolbarActions(
             }
         }
         if (onClosePane != null) {
-            IconButton(onClick = onClosePane, modifier = Modifier.size(32.dp)) {
+            TooltipIconButton("Close split view", onClick = onClosePane, modifier = Modifier.size(32.dp)) {
                 Icon(
                     Icons.Default.Close,
                     contentDescription = "Close split view",
@@ -8025,10 +8024,10 @@ internal fun AsmNavigationHeader(
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(Modifier.padding(horizontal = 10.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = state::goBack, enabled = state.canGoBack, modifier = Modifier.size(30.dp)) {
+            TooltipIconButton("Back ($commandKeyLabel+←)", onClick = state::goBack, enabled = state.canGoBack, modifier = Modifier.size(30.dp)) {
                 Icon(Icons.Default.ArrowBack, "Back", modifier = Modifier.size(18.dp))
             }
-            IconButton(onClick = state::goForward, enabled = state.canGoForward, modifier = Modifier.size(30.dp)) {
+            TooltipIconButton("Forward ($commandKeyLabel+→)", onClick = state::goForward, enabled = state.canGoForward, modifier = Modifier.size(30.dp)) {
                 Icon(Icons.Default.ArrowForward, "Forward", modifier = Modifier.size(18.dp))
             }
             Spacer(Modifier.width(6.dp))

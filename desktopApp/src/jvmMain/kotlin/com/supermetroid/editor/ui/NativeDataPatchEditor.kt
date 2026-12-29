@@ -131,15 +131,19 @@ internal fun NativeDataPatchEditor(patch: SmPatch, editor: EditorState, parser: 
                                     modifier = Modifier.testTag("native-short-charge-$stages"))
                             }
                         } else {
-                            OutlinedButton(onClick = { apply(definition.key, requireNotNull(state.value) - 1) }, enabled = editable && state.value!! > definition.range.first,
-                                contentPadding = PaddingValues(0.dp), modifier = Modifier.size(30.dp)) { Text("−") }
+                            ProjectActionTooltip("Decrease ${definition.label}") {
+                                OutlinedButton(onClick = { apply(definition.key, requireNotNull(state.value) - 1) }, enabled = editable && state.value!! > definition.range.first,
+                                    contentPadding = PaddingValues(0.dp), modifier = Modifier.size(30.dp)) { Text("−") }
+                            }
                             EditableNumberField(definition.label, state.value ?: 0, definition.range,
                                 modifier = Modifier.width(COMPACT_NUMBER_FIELD_WIDTH), inputModifier = Modifier.testTag("native-patch-${definition.key}"),
                                 enabled = editable, displayOverride = if (state.value == null) "—" else null) {
                                 apply(definition.key, it)
                             }
-                            OutlinedButton(onClick = { apply(definition.key, requireNotNull(state.value) + 1) }, enabled = editable && state.value!! < definition.range.last,
-                                contentPadding = PaddingValues(0.dp), modifier = Modifier.size(30.dp)) { Text("+") }
+                            ProjectActionTooltip("Increase ${definition.label}") {
+                                OutlinedButton(onClick = { apply(definition.key, requireNotNull(state.value) + 1) }, enabled = editable && state.value!! < definition.range.last,
+                                    contentPadding = PaddingValues(0.dp), modifier = Modifier.size(30.dp)) { Text("+") }
+                            }
                             if (type == PHYSICS_CONFIG_TYPE) Text(state.value?.let { "\$" + it.toString(16).uppercase().padStart(2, '0') } ?: "—",
                                 fontSize = LocalEditorTheme.current.fontSize.value.detail, modifier = Modifier.width(40.dp))
                         }

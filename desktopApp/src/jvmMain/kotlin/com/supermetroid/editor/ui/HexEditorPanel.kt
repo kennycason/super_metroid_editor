@@ -37,7 +37,6 @@ import androidx.compose.material3.Divider
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -319,7 +318,7 @@ private fun HexEditorTitleBar(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // Toggle nav
-        IconButton(
+        TooltipIconButton("Toggle bookmarks",
             onClick = { state.navExpanded = !state.navExpanded },
             modifier = Modifier.size(20.dp),
         ) {
@@ -357,7 +356,7 @@ private fun HexEditorTitleBar(
                 unfocusedIndicatorColor = colors.outlineVariant,
             ),
         )
-        IconButton(
+        TooltipIconButton("Go to address",
             onClick = {
                 if (state.goToAddressFromText()) {
                     scope.launch { state.refresh(emulatorWorkspaceState) }
@@ -385,7 +384,7 @@ private fun HexEditorTitleBar(
         Spacer(Modifier.width(4.dp))
 
         // Manual refresh
-        IconButton(
+        TooltipIconButton("Refresh memory",
             onClick = { scope.launch { state.refresh(emulatorWorkspaceState) } },
             modifier = Modifier.size(20.dp),
         ) {
@@ -394,14 +393,14 @@ private fun HexEditorTitleBar(
         }
 
         // Page nav
-        IconButton(
+        TooltipIconButton("Page up",
             onClick = { state.pageUp(); scope.launch { state.refresh(emulatorWorkspaceState) } },
             modifier = Modifier.size(20.dp),
         ) {
             Icon(Icons.Default.KeyboardArrowUp, contentDescription = "Page up",
                 tint = colors.onSurfaceVariant, modifier = Modifier.size(14.dp))
         }
-        IconButton(
+        TooltipIconButton("Page down",
             onClick = { state.pageDown(); scope.launch { state.refresh(emulatorWorkspaceState) } },
             modifier = Modifier.size(20.dp),
         ) {
@@ -410,7 +409,7 @@ private fun HexEditorTitleBar(
         }
 
         // Close
-        IconButton(
+        TooltipIconButton("Close hex editor",
             onClick = onClose,
             modifier = Modifier.size(20.dp),
         ) {

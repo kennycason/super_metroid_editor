@@ -35,7 +35,7 @@ import kotlinx.coroutines.withContext
 
 @Composable
 internal fun AsmDocumentFindButton(onClick: () -> Unit) {
-    IconButton(onClick, Modifier.size(32.dp)) {
+    TooltipIconButton("Find in this file ($commandKeyLabel+F)", onClick, Modifier.size(32.dp)) {
         Icon(Icons.Default.Search, "Find in this file", Modifier.size(18.dp))
     }
 }
@@ -95,20 +95,22 @@ internal fun AsmDocumentFindBar(
         )
         Text(if (pending) "…" else if (find.matches.isEmpty()) "0" else "${find.selectedIndex + 1}/${find.matches.size}",
             fontSize = fs.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        TextButton(onClick = { find.matchCase = !find.matchCase }, contentPadding = PaddingValues(4.dp),
-            modifier = Modifier.width(36.dp).semantics {
-                contentDescription = "Match case"
-                stateDescription = if (find.matchCase) "On" else "Off"
-            }) {
-            Text("Aa", fontSize = fs.body, color = if (find.matchCase) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+        ProjectActionTooltip("Match case") {
+            TextButton(onClick = { find.matchCase = !find.matchCase }, contentPadding = PaddingValues(4.dp),
+                modifier = Modifier.width(36.dp).semantics {
+                    contentDescription = "Match case"
+                    stateDescription = if (find.matchCase) "On" else "Off"
+                }) {
+                Text("Aa", fontSize = fs.body, color = if (find.matchCase) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
-        IconButton({ find.step(-1)?.let(navigate) }, Modifier.size(28.dp), enabled = !pending && find.matches.isNotEmpty()) {
+        TooltipIconButton("Previous match (Shift+Enter)", { find.step(-1)?.let(navigate) }, Modifier.size(28.dp), enabled = !pending && find.matches.isNotEmpty()) {
             Icon(Icons.Default.KeyboardArrowUp, "Previous match (Shift+Enter)")
         }
-        IconButton({ find.step(1)?.let(navigate) }, Modifier.size(28.dp), enabled = !pending && find.matches.isNotEmpty()) {
+        TooltipIconButton("Next match (Enter)", { find.step(1)?.let(navigate) }, Modifier.size(28.dp), enabled = !pending && find.matches.isNotEmpty()) {
             Icon(Icons.Default.KeyboardArrowDown, "Next match (Enter)")
         }
-        IconButton(onClose, Modifier.size(28.dp)) { Icon(Icons.Default.Close, "Close find (Escape)") }
+        TooltipIconButton("Close find (Esc)", onClose, Modifier.size(28.dp)) { Icon(Icons.Default.Close, "Close find (Escape)") }
     }
 }
 

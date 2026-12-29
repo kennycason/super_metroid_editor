@@ -479,11 +479,11 @@ internal fun TilePixelEditor(
     @Composable
     fun ZoomControls() {
         // Zoom
-        IconButton(onClick = { zoomLevel = (zoomLevel - 4).coerceAtLeast(8) }, enabled = zoomLevel > 8, modifier = Modifier.size(28.dp)) {
+        TooltipIconButton("Zoom out (−)", onClick = { zoomLevel = (zoomLevel - 4).coerceAtLeast(8) }, enabled = zoomLevel > 8, modifier = Modifier.size(28.dp)) {
             Text("−", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurface)
         }
         Text("${zoomLevel}x", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.width(32.dp), textAlign = TextAlign.Center)
-        IconButton(onClick = { zoomLevel = (zoomLevel + 4).coerceAtMost(48) }, enabled = zoomLevel < 48, modifier = Modifier.size(28.dp)) {
+        TooltipIconButton("Zoom in (+)", onClick = { zoomLevel = (zoomLevel + 4).coerceAtMost(48) }, enabled = zoomLevel < 48, modifier = Modifier.size(28.dp)) {
             Text("+", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurface)
         }
     }
@@ -603,9 +603,9 @@ internal fun TilePixelEditor(
             ) {
                 val iconSize = if (compact) 26.dp else 28.dp
                 @Composable
-                fun Tool(icon: ImageVector, label: String, selected: Boolean, enabled: Boolean = true, onClick: () -> Unit) {
+                fun Tool(icon: ImageVector, label: String, selected: Boolean, enabled: Boolean = true, hint: String = label, onClick: () -> Unit) {
                     val colors = MaterialTheme.colorScheme
-                    ProjectActionTooltip(label) {
+                    ProjectActionTooltip(hint) {
                         Surface(
                             modifier = Modifier.size(if (compact) iconSize else 38.dp, 28.dp)
                                 .selectable(selected, enabled, role = Role.RadioButton, onClick = onClick),
@@ -648,7 +648,7 @@ internal fun TilePixelEditor(
                     Tool(Icons.Default.FormatColorFill, "Fill (F)", activeTool == PixelTool.FILL, graphicsEditable) {
                         chooseTool(PixelTool.FILL)
                     }
-                    Tool(Icons.Default.Colorize, "Eyedropper", activeTool == PixelTool.EYEDROPPER) {
+                    Tool(Icons.Default.Colorize, "Eyedropper", activeTool == PixelTool.EYEDROPPER, hint = "Eyedropper (I)") {
                         chooseTool(PixelTool.EYEDROPPER)
                     }
                     Tool(Icons.Default.SelectAll, "Select (S)", activeTool == PixelTool.SELECT) {
@@ -663,11 +663,13 @@ internal fun TilePixelEditor(
                         Action(Icons.Default.ContentPaste, "Paste pixels", "Ctrl/⌘+V",
                             graphicsEditable && editorState.tilePixelClipboard != null) { pastePixels() }
                     } else {
-                        TextButton(onClick = { placePixels() }, enabled = graphicsEditable && placement?.problem == null,
-                            modifier = Modifier.width(if (compact) 54.dp else 64.dp).height(28.dp)
-                                .semantics { contentDescription = "Place pixels" },
-                            contentPadding = PaddingValues(0.dp)) {
-                            Text("Place", fontSize = 12.sp)
+                        ProjectActionTooltip("Place pixels (Enter)") {
+                            TextButton(onClick = { placePixels() }, enabled = graphicsEditable && placement?.problem == null,
+                                modifier = Modifier.width(if (compact) 54.dp else 64.dp).height(28.dp)
+                                    .semantics { contentDescription = "Place pixels" },
+                                contentPadding = PaddingValues(0.dp)) {
+                                Text("Place", fontSize = 12.sp)
+                            }
                         }
                         Action(Icons.Default.Clear, "Cancel placement", "Esc", true) { selection.cancelPaste() }
                     }
@@ -683,7 +685,7 @@ internal fun TilePixelEditor(
                 }
 
                 Box {
-                    IconButton(onClick = { showShortcuts = true }, modifier = Modifier.size(28.dp).semantics { contentDescription = "Pixel editor shortcuts" }) {
+                    TooltipIconButton("Pixel editor shortcuts", onClick = { showShortcuts = true }, modifier = Modifier.size(28.dp).semantics { contentDescription = "Pixel editor shortcuts" }) {
                         Text("?", fontSize = 12.sp)
                     }
                     DropdownMenu(expanded = showShortcuts, onDismissRequest = { showShortcuts = false }) {

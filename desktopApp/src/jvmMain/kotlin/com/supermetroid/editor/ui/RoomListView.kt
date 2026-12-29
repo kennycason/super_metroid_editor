@@ -37,7 +37,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.MaterialTheme
@@ -65,6 +64,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.supermetroid.editor.data.RoomInfo
 import com.supermetroid.editor.rom.RomParser
+import com.supermetroid.editor.rom.roomSizeProblem
 import com.supermetroid.editor.data.RoomExportData
 import java.awt.FileDialog
 import java.awt.Frame
@@ -291,7 +291,7 @@ fun RoomListView(
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f)
                 )
-                IconButton(
+                TooltipIconButton("Create room",
                     onClick = { createRoomOpen = true },
                     enabled = romParser != null && editorState != null && onCreateRoom != null,
                     modifier = Modifier.size(30.dp),
@@ -302,7 +302,7 @@ fun RoomListView(
                     editorState?.project?.newRoomForPreviewId(roomId) != null
                 }
                 if (deletableRoomId != null) {
-                    IconButton(
+                    TooltipIconButton("Delete project room",
                         onClick = {
                             deletePreview = if (romParser != null && editorState != null) {
                                 editorState.previewProjectRoomDeletion(deletableRoomId, romParser)
@@ -404,7 +404,7 @@ fun RoomListView(
                         .padding(horizontal = 8.dp, vertical = 4.dp)
                 )
                 if (searchQuery.isNotEmpty()) {
-                    IconButton(onClick = { searchQuery = "" }, modifier = Modifier.size(24.dp)) {
+                    TooltipIconButton("Clear search", onClick = { searchQuery = "" }, modifier = Modifier.size(24.dp)) {
                         Icon(Icons.Default.Close, contentDescription = "Clear", modifier = Modifier.size(14.dp))
                     }
                 }
@@ -560,7 +560,7 @@ private fun NewRoomDialog(
             }
         }
     }
-    val initialArea = selectedHeader?.area ?: 0
+    val initialArea = selectedHeader?.area?.takeIf { it in areaInfo } ?: 0
     val initialWidth = selectedHeader?.width ?: 1
     val initialHeight = selectedHeader?.height ?: 1
     val suggestedPosition = remember(selectedHeader, romParser, editorState.editVersion) {
@@ -587,6 +587,7 @@ private fun NewRoomDialog(
     var areaMenuOpen by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val fs = LocalEditorTheme.current.fontSize.value
+    val sizeProblem = roomSizeProblem(width.toIntOrNull() ?: 0, height.toIntOrNull() ?: 0)
     val embedded = includeLayer2 ?: (!cloneCurrent || editorState.canEditEmbeddedLayer2())
     val inheritedBackground = selectedHeader?.bgDataPtr?.takeIf { cloneCurrent && !clearLibraryBackground } ?: 0
     val backgroundPointer = libraryBackground?.pointer ?: inheritedBackground
@@ -686,11 +687,11 @@ private fun NewRoomDialog(
                             DropdownMenuItem(
                                 text = { Text(info.first) },
                                 onClick = {
-                                    area = value
                                     areaMenuOpen = false
-                                    imported?.let {
+                                    if (area != value) {
+                                        area = value
                                         val position = runCatching {
-                                            editorState.suggestRoomPosition(romParser, value, it.width, it.height)
+                                            editorState.suggestRoomPosition(romParser, value, width.toInt(), height.toInt())
                                         }.getOrNull()
                                         mapX = position?.first?.toString().orEmpty()
                                         mapY = position?.second?.toString().orEmpty()
@@ -706,7 +707,8 @@ private fun NewRoomDialog(
                     CompactNumberField("Map Y", mapY, { mapY = it }, Modifier.weight(1f))
                 }
                 Text(
-                    "SMEDIT adds pause-map tiles automatically. Map Chunk Coords must describe an empty footprint.",
+                    if (area == 6) "Ceres is scripted. The game does not save exploration here."
+                    else "Choose an empty map position. SMEDIT adds pause-map tiles and saves exploration automatically.",
                     fontSize = fs.detail,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -715,6 +717,11 @@ private fun NewRoomDialog(
                     CompactNumberField("Height", height, { height = it }, Modifier.weight(1f), enabled = !cloneCurrent && imported == null)
                     CompactNumberField("Tileset", tileset, { tileset = it }, Modifier.weight(1f), enabled = !cloneCurrent && imported == null)
                 }
+                Text(
+                    sizeProblem ?: "${width.toInt() * height.toInt()} / 50 screens · Up to 15 per side",
+                    fontSize = fs.detail,
+                    color = if (sizeProblem == null) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
+                )
                 if (imported == null) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(checked = embedded, onCheckedChange = { includeLayer2 = it })
@@ -735,7 +742,8 @@ private fun NewRoomDialog(
                         Column {
                             Text("Copy outgoing doors", fontSize = fs.body)
                             Text(
-                                "Independent copies pointing to the same destinations. Return doors in other rooms stay unchanged.",
+                                if (copyDoors) "Independent copies pointing to the same destinations. Return doors in other rooms stay unchanged."
+                                else "Keep the artwork and seal each exit until you link it.",
                                 fontSize = fs.detail,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -746,7 +754,7 @@ private fun NewRoomDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = {
+            TextButton(enabled = sizeProblem == null, onClick = {
                 val request = runCatching {
                     NewRoomCreationRequest(
                         name = name,

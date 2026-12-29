@@ -131,7 +131,16 @@ internal fun DoorStampForm(editor: EditorState, parser: RomParser, rooms: List<R
                 }
             }
             Divider()
-            Text("Enter through the ${incomingDoorEdgeName(edge.travel)} edge", fontSize = font.body, fontWeight = FontWeight.SemiBold)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Enter through the ${incomingDoorEdgeName(edge.travel)} edge", Modifier.weight(1f),
+                    fontSize = font.body, fontWeight = FontWeight.SemiBold)
+                ProjectActionTooltip("Choose the link after placement. Shift-click the map to leave the door unlinked.") {
+                    OutlinedButton(enabled = blocked == null, onClick = {
+                        runCatching { editor.armDoorStamp(DoorFrame(editor.currentRoomId, editor.currentPlmStateId(), edge, cap)) }
+                            .onSuccess { onDismiss() }.onFailure { error = it.message }
+                    }) { Text("Place first") }
+                }
+            }
             DoorDestinationPicker(null, editor.currentRoomId, edge.travel, rooms, parser, editor,
                 enabled = blocked == null, standardOnly = true, draftOpening = opening,
                 onRoomChanged = { opening = null }) { opening = it }
@@ -140,7 +149,8 @@ internal fun DoorStampForm(editor: EditorState, parser: RomParser, rooms: List<R
             (blocked ?: error)?.let { Text(it, fontSize = font.body, color = colors.error) }
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Apply, then click a screen to place the door at the center of its ${edge.label.lowercase()} edge.",
+            Text(if (opening == null) "Choose a destination or use Place first to link later."
+                else "Apply, then click a screen to place the door at the center of its ${edge.label.lowercase()} edge.",
                 Modifier.weight(1f), fontSize = font.detail, color = colors.onSurfaceVariant)
             TextButton(onClick = onDismiss) { Text("Cancel") }
             Button(enabled = blocked == null && opening != null, onClick = {
@@ -153,8 +163,46 @@ internal fun DoorStampForm(editor: EditorState, parser: RomParser, rooms: List<R
     }
 }
 
+internal data class DoorDrop(val frame: DoorFrame, val x: Int, val y: Int, val existing: Boolean)
+
 @Composable
-internal fun DoorStampOverlay(editor: EditorState, parser: RomParser, stamp: DoorStamp, placement: DoorPlacement,
+internal fun DoorLinkDialog(editor: EditorState, parser: RomParser, rooms: List<RoomInfo>, drop: DoorDrop, onDismiss: () -> Unit) {
+    val frame = drop.frame
+    val options = rooms.ifEmpty { parser.roomCatalog.rooms }
+    var target by remember(drop, editor.editVersion) { mutableStateOf<DoorwayOpening?>(null) }
+    var error by remember(drop, target) { mutableStateOf<String?>(null) }
+    fun place(paint: DoorPaint) {
+        if (editor.placeDoorStamp(paint, drop.x, drop.y, drop.existing) || editor.pendingLayoutEditScope != null) onDismiss()
+        else error = editor.statusMessage
+    }
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(shape = MaterialTheme.shapes.large, tonalElevation = 6.dp) {
+            Column(Modifier.width(540.dp).verticalScroll(rememberScrollState()).padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Link ${frame.edge.label.lowercase()} door", style = MaterialTheme.typography.titleLarge)
+                Text("Choose a destination on the ${incomingDoorEdgeName(frame.edge.travel)} edge. The return link is separate.")
+                DoorDestinationPicker(null, editor.currentRoomId, frame.edge.travel, options, parser, editor,
+                    enabled = true, standardOnly = true, draftOpening = target, onRoomChanged = { target = null }) { target = it }
+                Text("An unlinked door blocks passage. Click it with Select to link it later.",
+                    fontSize = LocalEditorTheme.current.fontSize.value.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+                    TextButton(onClick = onDismiss) { Text("Cancel") }
+                    if (!drop.existing) OutlinedButton(onClick = { place(frame) }) { Text("Leave unlinked") }
+                    Button(enabled = target != null, onClick = {
+                        val opening = target ?: return@Button
+                        val name = options.firstOrNull { it.getRoomIdAsInt() == opening.roomId }?.name ?: "Destination"
+                        runCatching { editor.planDoorStamp(parser, frame.edge, frame.cap, opening, name) }
+                            .onSuccess(::place).onFailure { error = it.message }
+                    }) { Text("Link door") }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun DoorStampOverlay(editor: EditorState, parser: RomParser, stamp: DoorPaint, placement: DoorPlacement,
                               blocked: Boolean, modifier: Modifier) {
     val image = rememberDoorImage(editor, parser, stamp.brush) ?: return
     val color = if (blocked) Color(0xFFFF5353) else Color.White

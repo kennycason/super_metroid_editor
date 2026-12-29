@@ -206,6 +206,12 @@ compact layouts instead of duplicating its parsing and editing logic.
 
 ---
 
+### Room editing ideas
+
+- [ ] Evaluate SMR room import and export with round-trip fixtures.
+- [ ] Evaluate SMART room import and export with round-trip fixtures.
+- [ ] Investigate independent in-game areas beyond the six normal areas, including map data, exploration, save stations and transitions.
+
 ## Shelved / Deferred
 
 - **Non-layout state-resource relinking** — Layouts now support explicit shared/unique whole-resource

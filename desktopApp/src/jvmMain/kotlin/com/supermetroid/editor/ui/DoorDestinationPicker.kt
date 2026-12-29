@@ -62,8 +62,10 @@ internal fun DoorDestinationPicker(
         val destinationDoors = remember(destinationId, romParser) {
             destinationId?.let { editorState.effectiveDoorsForRoom(it, romParser) }.orEmpty()
         }
+        fun targets(id: Int) = if (standardOnly) editorState.doorStampTargets(id, requiredDirection, romParser)
+            else editorState.effectiveDoorwayOpenings(id, requiredDirection, romParser)
         val openings = remember(destinationId, romParser, standardOnly) {
-            destinationId?.let { editorState.effectiveDoorwayOpenings(it, requiredDirection, romParser) }.orEmpty()
+            destinationId?.let(::targets).orEmpty()
                 .filter { !standardOnly || (it.isStandardEntrance() &&
                     destinationDoors.getOrNull(it.connectionIndex)?.isElevatorPlaceholder != true) }
         }
@@ -125,7 +127,8 @@ internal fun DoorDestinationPicker(
                                 fontSize = LocalEditorTheme.current.fontSize.value.body, fontWeight = FontWeight.Bold)
                             Text("Door tile ${oneBasedRoomCoordinate(opening.blockX, opening.blockY)} · " +
                                 (if (opening.tileCount == 1) "1 block" else "${opening.tileCount} blocks") +
-                                if (nativeElevatorRouting) " · native elevator routing"
+                                if (opening.connectionIndex == SEALED_DOOR_INDEX) " · no return link yet"
+                                else if (nativeElevatorRouting) " · native elevator routing"
                                 else if (returnTarget != null) " · returns to $returnTarget" else " · unlinked opening",
                                 fontSize = LocalEditorTheme.current.fontSize.value.statusBar,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -136,7 +139,7 @@ internal fun DoorDestinationPicker(
                         // source identity/shared-record checks and atomic source/layout publication.
                         if (enabled && editorState.doorPreviewProblem == null && editorState.editVersion == revision &&
                             editorState.currentRoomId == canvasRoomId && editorState.currentStateId == stateId &&
-                            opening in editorState.effectiveDoorwayOpenings(opening.roomId, requiredDirection, romParser)) {
+                            opening in targets(opening.roomId)) {
                             onDoorwaySelected(opening)
                         } else choiceProblem = "Room data changed. Choose the destination door again."
                     })

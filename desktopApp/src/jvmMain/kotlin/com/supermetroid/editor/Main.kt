@@ -13,6 +13,9 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.widthIn
 import com.supermetroid.editor.ui.ProjectToolbar
+import com.supermetroid.editor.ui.ProjectActionTooltip
+import com.supermetroid.editor.ui.TooltipIconButton
+import com.supermetroid.editor.ui.commandKeyLabel
 import com.supermetroid.editor.ui.FollowLiveRoom
 import com.supermetroid.editor.ui.ProjectToolbarActionPadding
 import com.supermetroid.editor.ui.ProjectToolbarActionMinWidth
@@ -43,7 +46,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -441,7 +443,7 @@ fun main() = application {
             // with the previously open ROM after an unsuccessful OPEN.
             if (open != null && open.project.newRooms.isNotEmpty()) withContext(Dispatchers.IO) {
                 val data = parser.copyRomData()
-                com.supermetroid.editor.rom.ProjectNewRoomMaterializer(open.project, RomParser(data), data).materialize()
+                com.supermetroid.editor.rom.ProjectNewRoomMaterializer(open.project, RomParser(data), data, previewOnly = true).materialize()
             }
             TilesetProfileCache.invalidate()
             if (open != null && catalog.editable) {
@@ -1173,7 +1175,7 @@ fun main() = application {
                             horizontalArrangement = Arrangement.spacedBy(2.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            IconButton(
+                            TooltipIconButton("Back",
                                 onClick = {
                                     navigationHistory.goBack(captureNavigationLocation())
                                         ?.let(::restoreNavigationLocation)
@@ -1187,7 +1189,7 @@ fun main() = application {
                                     modifier = Modifier.size(18.dp),
                                 )
                             }
-                            IconButton(
+                            TooltipIconButton("Forward",
                                 onClick = {
                                     navigationHistory.goForward(captureNavigationLocation())
                                         ?.let(::restoreNavigationLocation)
@@ -1230,64 +1232,70 @@ fun main() = application {
                             runEnabled = romEditable && !asmWorkspaceState.busy &&
                                 !asmWorkspaceState.previewBusy && !editorState.romBuildInProgress,
                         )
-                        OutlinedButton(
-                            modifier = Modifier.defaultMinSize(minWidth = ProjectToolbarActionMinWidth),
-                            contentPadding = ProjectToolbarActionPadding,
-                            onClick = {
-                                if (emulatorEnabled) {
-                                    // Closing is a lifecycle boundary: release the current
-                                    // session so reopening builds and boots the latest ROM.
-                                    emulatorWorkspaceState.disconnectBridge()
-                                    emulatorEnabled = false
-                                } else {
-                                    emulatorEnabled = true
-                                }
-                            },
-                            enabled = !editorState.romBuildInProgress,
-                            shape = RoundedCornerShape(6.dp),
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                containerColor = if (emulatorEnabled) MaterialTheme.colorScheme.primaryContainer
-                                    else MaterialTheme.colorScheme.surface,
-                            ),
-                        ) {
-                            // Icon(
-                            //     Icons.Default.Gamepad,
-                            //     contentDescription = "Toggle emulator window",
-                            //     modifier = Modifier.size(16.dp),
-                            // )
-                            // Spacer(Modifier.width(4.dp))
-                            Text("EMU", fontSize = fs.detail, softWrap = false)
-                        }
-                        OutlinedButton(
-                            modifier = Modifier.defaultMinSize(minWidth = ProjectToolbarActionMinWidth),
-                            contentPadding = ProjectToolbarActionPadding,
-                            onClick = { hexEditorEnabled = !hexEditorEnabled },
-                            enabled = emulatorEnabled,
-                            shape = RoundedCornerShape(6.dp),
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                containerColor = if (hexEditorEnabled) MaterialTheme.colorScheme.primaryContainer
-                                    else MaterialTheme.colorScheme.surface,
-                            ),
-                        ) {
-                            Text("HEX", fontSize = fs.detail, softWrap = false)
-                        }
-                        Box {
-                            Button(
+                        ProjectActionTooltip("Toggle emulator window") {
+                            OutlinedButton(
                                 modifier = Modifier.defaultMinSize(minWidth = ProjectToolbarActionMinWidth),
                                 contentPadding = ProjectToolbarActionPadding,
                                 onClick = {
-                                    val parser = romParser
-                                    if (parser != null) {
-                                        val start = System.currentTimeMillis()
-                                        val roomIds = rooms.map { it.getRoomIdAsInt() }
-                                        validationIssues = RomValidator.validate(parser, roomIds, editorState.project)
-                                        validationTimeMs = System.currentTimeMillis() - start
-                                        validationOpen = true
+                                    if (emulatorEnabled) {
+                                        // Closing is a lifecycle boundary: release the current
+                                        // session so reopening builds and boots the latest ROM.
+                                        emulatorWorkspaceState.disconnectBridge()
+                                        emulatorEnabled = false
+                                    } else {
+                                        emulatorEnabled = true
                                     }
                                 },
-                                enabled = romEditable,
+                                enabled = !editorState.romBuildInProgress,
                                 shape = RoundedCornerShape(6.dp),
-                            ) { Text("Validate", fontSize = fs.body, softWrap = false) }
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = if (emulatorEnabled) MaterialTheme.colorScheme.primaryContainer
+                                        else MaterialTheme.colorScheme.surface,
+                                ),
+                            ) {
+                                // Icon(
+                                //     Icons.Default.Gamepad,
+                                //     contentDescription = "Toggle emulator window",
+                                //     modifier = Modifier.size(16.dp),
+                                // )
+                                // Spacer(Modifier.width(4.dp))
+                                Text("EMU", fontSize = fs.detail, softWrap = false)
+                            }
+                        }
+                        ProjectActionTooltip("Toggle hex editor") {
+                            OutlinedButton(
+                                modifier = Modifier.defaultMinSize(minWidth = ProjectToolbarActionMinWidth),
+                                contentPadding = ProjectToolbarActionPadding,
+                                onClick = { hexEditorEnabled = !hexEditorEnabled },
+                                enabled = emulatorEnabled,
+                                shape = RoundedCornerShape(6.dp),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = if (hexEditorEnabled) MaterialTheme.colorScheme.primaryContainer
+                                        else MaterialTheme.colorScheme.surface,
+                                ),
+                            ) {
+                                Text("HEX", fontSize = fs.detail, softWrap = false)
+                            }
+                        }
+                        Box {
+                            ProjectActionTooltip("Check the project for ROM issues") {
+                                Button(
+                                    modifier = Modifier.defaultMinSize(minWidth = ProjectToolbarActionMinWidth),
+                                    contentPadding = ProjectToolbarActionPadding,
+                                    onClick = {
+                                        val parser = romParser
+                                        if (parser != null) {
+                                            val start = System.currentTimeMillis()
+                                            val roomIds = rooms.map { it.getRoomIdAsInt() }
+                                            validationIssues = RomValidator.validate(parser, roomIds, editorState.project)
+                                            validationTimeMs = System.currentTimeMillis() - start
+                                            validationOpen = true
+                                        }
+                                    },
+                                    enabled = romEditable,
+                                    shape = RoundedCornerShape(6.dp),
+                                ) { Text("Validate", fontSize = fs.body, softWrap = false) }
+                            }
                             if (validationOpen && validationIssues != null) {
                                 ValidationPopup(
                                     issues = validationIssues!!,
@@ -1297,63 +1305,71 @@ fun main() = application {
                             }
                         }
                         val savingLibraryModule = leftTab == TAB_ASM && asmWorkspaceState.isLibrarySourceSelected
-                        Button(
-                            modifier = Modifier.defaultMinSize(minWidth = ProjectToolbarActionMinWidth),
-                            contentPadding = ProjectToolbarActionPadding,
-                            onClick = {
-                                scope.launch {
-                                    if (savingLibraryModule) {
-                                        asmWorkspaceState.saveSource()
-                                        return@launch
-                                    }
-                                    val parser = romParser ?: return@launch
-                                    editorState.saveProjectWithSources(parser)
-                                }
-                            },
-                            enabled = romEditable || savingLibraryModule,
-                            shape = RoundedCornerShape(6.dp),
-                        ) {
-                            val unsaved = if (savingLibraryModule) {
-                                asmWorkspaceState.selectedFileId?.let(asmWorkspaceState::hasUnsavedSourceChanges) == true
-                            } else editorState.dirty || asmWorkspaceState.unsavedSourceFileIds.isNotEmpty()
-                            Text(if (unsaved) "Save*" else "Save", fontSize = fs.body, softWrap = false)
-                        }
-                        Button(
-                            modifier = Modifier.defaultMinSize(minWidth = ProjectToolbarActionMinWidth),
-                            contentPadding = ProjectToolbarActionPadding,
-                            onClick = {
-                                val parser = romParser ?: return@Button
-                                scope.launch { editorState.exportToRomAsync(parser) }
-                            },
-                            enabled = romEditable && !editorState.romBuildInProgress && !asmWorkspaceState.busy,
-                            shape = RoundedCornerShape(6.dp),
-                        ) { Text("Export ROM", fontSize = fs.body, softWrap = false) }
-                        Button(
-                            modifier = Modifier.defaultMinSize(minWidth = ProjectToolbarActionMinWidth),
-                            contentPadding = ProjectToolbarActionPadding,
-                            onClick = {
-                                val parser = romParser ?: return@Button
-                                scope.launch { editorState.exportToIpsAsync(parser) }
-                            },
-                            enabled = romEditable && !editorState.romBuildInProgress && !asmWorkspaceState.busy,
-                            shape = RoundedCornerShape(6.dp),
-                        ) { Text("Export IPS", fontSize = fs.body, softWrap = false) }
-                        Box {
-                            OutlinedButton(
-                                onClick = { settingsOpen = !settingsOpen },
+                        ProjectActionTooltip(if (savingLibraryModule) "Save module ($commandKeyLabel+S)" else "Save project ($commandKeyLabel+S)") {
+                            Button(
                                 modifier = Modifier.defaultMinSize(minWidth = ProjectToolbarActionMinWidth),
                                 contentPadding = ProjectToolbarActionPadding,
+                                onClick = {
+                                    scope.launch {
+                                        if (savingLibraryModule) {
+                                            asmWorkspaceState.saveSource()
+                                            return@launch
+                                        }
+                                        val parser = romParser ?: return@launch
+                                        editorState.saveProjectWithSources(parser)
+                                    }
+                                },
+                                enabled = romEditable || savingLibraryModule,
                                 shape = RoundedCornerShape(6.dp),
-                                colors = ButtonDefaults.outlinedButtonColors(
-                                    containerColor = if (settingsOpen) MaterialTheme.colorScheme.primaryContainer
-                                        else MaterialTheme.colorScheme.surface,
-                                ),
                             ) {
-                                Icon(
-                                    Icons.Default.Settings,
-                                    contentDescription = "Settings",
-                                    modifier = Modifier.size(16.dp),
-                                )
+                                val unsaved = if (savingLibraryModule) {
+                                    asmWorkspaceState.selectedFileId?.let(asmWorkspaceState::hasUnsavedSourceChanges) == true
+                                } else editorState.dirty || asmWorkspaceState.unsavedSourceFileIds.isNotEmpty()
+                                Text(if (unsaved) "Save*" else "Save", fontSize = fs.body, softWrap = false)
+                            }
+                        }
+                        ProjectActionTooltip("Export a patched ROM") {
+                            Button(
+                                modifier = Modifier.defaultMinSize(minWidth = ProjectToolbarActionMinWidth),
+                                contentPadding = ProjectToolbarActionPadding,
+                                onClick = {
+                                    val parser = romParser ?: return@Button
+                                    scope.launch { editorState.exportToRomAsync(parser) }
+                                },
+                                enabled = romEditable && !editorState.romBuildInProgress && !asmWorkspaceState.busy,
+                                shape = RoundedCornerShape(6.dp),
+                            ) { Text("Export ROM", fontSize = fs.body, softWrap = false) }
+                        }
+                        ProjectActionTooltip("Export an IPS patch") {
+                            Button(
+                                modifier = Modifier.defaultMinSize(minWidth = ProjectToolbarActionMinWidth),
+                                contentPadding = ProjectToolbarActionPadding,
+                                onClick = {
+                                    val parser = romParser ?: return@Button
+                                    scope.launch { editorState.exportToIpsAsync(parser) }
+                                },
+                                enabled = romEditable && !editorState.romBuildInProgress && !asmWorkspaceState.busy,
+                                shape = RoundedCornerShape(6.dp),
+                            ) { Text("Export IPS", fontSize = fs.body, softWrap = false) }
+                        }
+                        Box {
+                            ProjectActionTooltip("Settings") {
+                                OutlinedButton(
+                                    onClick = { settingsOpen = !settingsOpen },
+                                    modifier = Modifier.defaultMinSize(minWidth = ProjectToolbarActionMinWidth),
+                                    contentPadding = ProjectToolbarActionPadding,
+                                    shape = RoundedCornerShape(6.dp),
+                                    colors = ButtonDefaults.outlinedButtonColors(
+                                        containerColor = if (settingsOpen) MaterialTheme.colorScheme.primaryContainer
+                                            else MaterialTheme.colorScheme.surface,
+                                    ),
+                                ) {
+                                    Icon(
+                                        Icons.Default.Settings,
+                                        contentDescription = "Settings",
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
                             }
                             if (settingsOpen) {
                                 SettingsPopup(
@@ -1463,7 +1479,7 @@ fun main() = application {
                                 ) {
                                     Text(if (romLoadMessageDetailsOpen) "Hide" else "Details", fontSize = fs.detail)
                                 }
-                                IconButton(
+                                TooltipIconButton("Dismiss ROM compatibility notice",
                                     onClick = {
                                         romLoadMessageDismissedFor = message
                                         romLoadMessageDetailsOpen = false

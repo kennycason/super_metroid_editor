@@ -81,7 +81,9 @@ internal fun FloatingTilePixelEditor(
                 }.padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("⠿  Tile #$metatile · Pixels", fontSize = LocalEditorTheme.current.fontSize.value.body)
                 Spacer(Modifier.weight(1f))
-                TextButton(onClick = onClose, modifier = Modifier.semantics { contentDescription = "Close tile pixel editor" }) { Text("✕") }
+                ProjectActionTooltip("Close tile pixel editor") {
+                    TextButton(onClick = onClose, modifier = Modifier.semantics { contentDescription = "Close tile pixel editor" }) { Text("✕") }
+                }
             }
             content(zoom)
         }

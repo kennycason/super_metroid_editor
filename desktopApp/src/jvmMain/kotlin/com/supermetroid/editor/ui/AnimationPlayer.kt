@@ -26,7 +26,6 @@ import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
@@ -239,7 +238,7 @@ fun AnimationPlayer(
             verticalAlignment = Alignment.CenterVertically
         ) {
             // Step back
-            IconButton(
+            TooltipIconButton("Previous frame (←)",
                 onClick = {
                     setPlaying(false)
                     setFrame(if (safeFrame > 0) safeFrame - 1 else frames.size - 1)
@@ -252,7 +251,7 @@ fun AnimationPlayer(
 
             // Play / Pause — distinct behavior
             if (isPlaying) {
-                IconButton(
+                TooltipIconButton("Pause animation (Space)",
                     onClick = { setPlaying(false) },
                     modifier = Modifier.size(36.dp),
                     colors = IconButtonDefaults.iconButtonColors(
@@ -264,7 +263,7 @@ fun AnimationPlayer(
                         tint = MaterialTheme.colorScheme.onPrimaryContainer)
                 }
             } else {
-                IconButton(
+                TooltipIconButton("Play animation (Space)",
                     onClick = {
                         startPlayback()
                     },
@@ -276,7 +275,7 @@ fun AnimationPlayer(
             }
 
             // Stop (reset to frame 0)
-            IconButton(
+            TooltipIconButton("Stop animation",
                 onClick = {
                     setPlaying(false)
                     setFrame(0)
@@ -288,7 +287,7 @@ fun AnimationPlayer(
             }
 
             // Step forward
-            IconButton(
+            TooltipIconButton("Next frame (→)",
                 onClick = {
                     setPlaying(false)
                     setFrame(if (safeFrame < frames.size - 1) safeFrame + 1 else 0)

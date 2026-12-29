@@ -85,7 +85,7 @@ internal class RoomBuildInspection private constructor(
         val definition = saved.newRooms.singleOrNull { it.id == projectRoomId } ?: return@lazy null
         val data = workspaceBase?.value ?: return@lazy null
         val base = RomParser(data)
-        val placements = ProjectNewRoomMaterializer(saved, base, data, allowUnresolvedArrivals = true).materialize()
+        val placements = ProjectNewRoomMaterializer(saved, base, data, allowUnresolvedArrivals = true, previewOnly = true).materialize()
         // Saved visual deltas are keyed by the saved preview. Never bind them to another room.
         if (placements.roomIdsByProjectId[projectRoomId] != definition.previewRoomId) return@lazy null
         base to definition.previewRoomId

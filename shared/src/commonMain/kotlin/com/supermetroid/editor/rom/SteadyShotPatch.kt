@@ -51,7 +51,8 @@ object SteadyShotPatch {
     fun refreshBundleMetadata(patch: SmPatch, bundle: SmPatch) {
         if (patch.id != PATCH_ID) return
         patch.configType = CONFIG_TYPE
-        patch.resources.removeAll { it.namespace == "rom_region" && it.start == 0x09F800 }
+        // Retire only obsolete ranges. Removing a current entry would reorder the project on build.
+        patch.resources.removeAll { it.namespace == "rom_region" && it.start == 0x09F800 && it !in bundle.resources }
         patch.resources.addAll(bundle.resources.filterNot(patch.resources::contains))
     }
 }

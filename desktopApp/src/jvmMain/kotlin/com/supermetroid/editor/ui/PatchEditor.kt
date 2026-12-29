@@ -42,7 +42,6 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -309,7 +308,7 @@ fun PatchListPanel(
                 )
             }
             if (searchQuery.isNotEmpty()) {
-                IconButton(onClick = { searchQuery = "" }, modifier = Modifier.size(24.dp)) {
+                TooltipIconButton("Clear search", onClick = { searchQuery = "" }, modifier = Modifier.size(24.dp)) {
                     Icon(Icons.Default.Close, contentDescription = "Clear search", modifier = Modifier.size(14.dp))
                 }
             }
@@ -429,7 +428,7 @@ private fun PatchListItem(
                 }
             }
 
-            IconButton(
+            TooltipIconButton(if (isFavorite) "Remove ${patch.name} from favorites" else "Favorite ${patch.name}",
                 onClick = onToggleFavorite,
                 modifier = Modifier.size(22.dp),
             ) {
@@ -737,7 +736,7 @@ private fun LongBeamPalettePicker(
     onSelect: (LongBeamPatch.Palette, Int?) -> Unit,
 ) {
     var open by remember { mutableStateOf(false) }
-    IconButton(
+    TooltipIconButton("Choose orb color for ${upgrade.slot.title}",
         onClick = { open = true },
         modifier = Modifier.size(36.dp).semantics { contentDescription = "Choose orb color for ${upgrade.slot.title}" },
     ) {
@@ -758,7 +757,7 @@ private fun LongBeamPalettePicker(
                     HsvColorPicker(color ?: palette.bgr555, onColorChanged = { color = it })
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         for (choice in LongBeamPatch.Palette.entries) {
-                            IconButton(
+                            TooltipIconButton("${choice.label} preset",
                                 onClick = {
                                     palette = choice
                                     color = null

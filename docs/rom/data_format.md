@@ -32,8 +32,8 @@ Offset  Size  Field
   1      1    Room area (00=Crateria, 01=Brinstar, 02=Norfair, 03=WS, 04=Maridia, 05=Tourian, 06=Ceres, 07=debug/unused; area 07 has no normal pause map)
   2      1    X position on minimap (engine-safe range 0-63)
   3      1    Y position on minimap (engine-safe range 0-30; stored row 0 is padding)
-  4      1    Width (in screens, 0-indexed: 00 = 1 screen)
-  5      1    Height (in screens, 0-indexed)
+  4      1    Width in screens (1–15, actual count)
+  5      1    Height in screens (1–15, at most 50 screens total)
   6      1    Up scroller
   7      1    Down scroller
   8      1    Special graphics bitflag (00=normal, 01=unload CRE, 02=refresh CRE, 05=Ceres/Kraid)

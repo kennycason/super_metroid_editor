@@ -31,6 +31,73 @@ import kotlin.test.assertTrue
 
 @OptIn(ExperimentalComposeUiApi::class)
 class MapCanvasToolShortcutTest {
+    @Test fun `place first asks before committing and Shift can skip the link popup`() = runBlocking<Unit> {
+        val parser = TestRomHelper.requireRomParser()
+        val editor = EditorState().apply { testMode = true }
+        val room = RoomInfo("0x92B3", "gauntletEntrance", "Gauntlet Entrance")
+        withHeadlessComposeScene(Constraints.fixed(1500, 720), content = {
+            MaterialTheme { MapCanvas(room, parser, editorState = editor) }
+        }) { scene, render ->
+            awaitComposeValue(render, "Waiting for room") { scene.described(room.name) }
+            editor.setCurrentLayoutEditScope(LayoutEditScope.ALL_SHARING_STATES)
+            val frame = DoorFrame(editor.currentRoomId, editor.currentPlmStateId(), DoorEdge.RIGHT,
+                com.supermetroid.editor.rom.RomParser.DOOR_CAP_PLMS.single { it.name == "Red Left" })
+            val doors = editor.doorEntries.toList()
+            fun text(label: String) = scene.nodes().firstOrNull { node ->
+                node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == label }
+            }
+            suspend fun click(label: String) {
+                val button = generateSequence(requireNotNull(text(label)) { "$label missing · ${editor.statusMessage}" }) { it.parent }
+                    .first { it.config.contains(SemanticsActions.OnClick) }
+                assertTrue(button.config[SemanticsActions.OnClick].action!!.invoke())
+                render()
+            }
+            suspend fun place(shift: Boolean = false) {
+                render()
+                val canvas = requireNotNull(scene.described(room.name))
+                val placing = editor.doorStamp != null
+                val at = canvas.positionInRoot + Offset(canvas.size.width * (if (placing) 18.5f else 30.5f) / editor.workingBlocksWide,
+                    canvas.size.height * (if (placing) 4.5f else 6.5f) / editor.workingBlocksTall)
+                scene.sendPointerEvent(PointerEventType.Move, at)
+                render()
+                scene.sendPointerEvent(PointerEventType.Press, at, button = PointerButton.Primary,
+                    nativeEvent = MouseEvent(Canvas(), MouseEvent.MOUSE_PRESSED, 0L,
+                        if (shift) InputEvent.SHIFT_DOWN_MASK else 0, 0, 0, 1, false, MouseEvent.BUTTON1))
+                scene.sendPointerEvent(PointerEventType.Release, at, button = PointerButton.Primary)
+                render()
+            }
+            editor.armDoorStamp(frame)
+            place()
+            assertTrue(editor.undoStack.isEmpty())
+            click("Leave unlinked")
+            assertEquals(frame, editor.unlinkedDoorAt(30, 6), editor.statusMessage)
+            assertEquals(doors, editor.doorEntries)
+            place()
+            assertTrue(text("Link door") != null, editor.statusMessage)
+            assertNull(text("Leave unlinked"))
+            click("Cancel")
+            assertTrue(editor.undo())
+            editor.armDoorStamp(frame)
+            place(shift = true)
+            assertNull(text("Link door"))
+            assertEquals(frame, editor.unlinkedDoorAt(31, 9), editor.statusMessage)
+            assertEquals(1, editor.undoStack.size)
+            place()
+            click("Choose room…")
+            click("Landing Site")
+            click("Choose destination door…")
+            val entrance = editor.effectiveDoorwayOpenings(0x91F8, 0, parser).first()
+            click(doorDestinationLabel(entrance.direction, entrance.screenX, entrance.screenY))
+            click("Link door")
+            assertEquals(doors.size + 1, editor.doorEntries.size, editor.statusMessage)
+            assertEquals(0x91F8, editor.doorEntries.last().destRoomPtr)
+            assertEquals(2, editor.undoStack.size)
+            assertTrue(editor.undo())
+            assertEquals(frame, editor.unlinkedDoorAt(30, 6))
+            assertEquals(doors, editor.doorEntries)
+        }
+    }
+
     @Test
     fun `door preview snaps to the hovered screen cancels with Escape and commits just once on mouse down`() = runBlocking<Unit> {
         val parser = TestRomHelper.requireRomParser()

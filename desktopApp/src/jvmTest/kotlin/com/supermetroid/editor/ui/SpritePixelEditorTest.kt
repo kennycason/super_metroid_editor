@@ -136,7 +136,20 @@ class SpritePixelEditorTest {
                 assertTrue(scene.sendKeyEvent(KeyEvent(AwtKeyEvent(Canvas(), AwtKeyEvent.KEY_PRESSED, 0L, mask, code, AwtKeyEvent.CHAR_UNDEFINED))))
                 render()
             }
-            click(Regex("Select \\(S\\)"))
+            fun text(label: String) = all().firstOrNull { node ->
+                node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == label }
+            }
+            assertTrue(text("Select (S)") == null)
+            scene.sendPointerEvent(PointerEventType.Move, assertNotNull(text("Select")).boundsInWindow.center)
+            awaitComposeValue(render, "Show selection shortcut on hover") { text("Select pixels (S)") }
+            scene.sendPointerEvent(PointerEventType.Move, Offset.Zero)
+            render()
+            val undo = all().single { "Undo" in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() }
+            scene.sendPointerEvent(PointerEventType.Move, undo.boundsInWindow.center)
+            awaitComposeValue(render, "Show platform shortcut even before the first edit") { text("Undo ($commandKeyLabel+Z)") }
+            scene.sendPointerEvent(PointerEventType.Move, Offset.Zero)
+            render()
+            click(Regex("Select"))
             val canvas = assertNotNull(all().firstOrNull {
                 "Sprite pixels" in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
             }).boundsInRoot
@@ -147,11 +160,11 @@ class SpritePixelEditorTest {
             render()
             scene.sendPointerEvent(PointerEventType.Release, from + Offset(8f, 8f), button = PointerButton.Primary)
             render()
-            click(Regex("Copy .*"))
+            click(Regex("Copy"))
             key(AwtKeyEvent.VK_V, command = true)
-            click(Regex("Flip H .*"))
+            click(Regex("Flip H"))
             repeat(3) { key(AwtKeyEvent.VK_RIGHT); key(AwtKeyEvent.VK_DOWN) }
-            click(Regex("Place pixels .*"))
+            click(Regex("Place pixels"))
             click(Regex("Apply"))
             assertEquals(green, assertNotNull(applied)[15])
             assertContentEquals(original.copyOfRange(0, 6), applied!!.copyOfRange(0, 6))
@@ -162,7 +175,7 @@ class SpritePixelEditorTest {
             click(Regex("Apply"))
             assertEquals(green, applied!![15])
             key(AwtKeyEvent.VK_C, command = true)
-            click(Regex("Paste .*"))
+            click(Regex("Paste"))
             key(AwtKeyEvent.VK_ESCAPE)
             click(Regex("Apply"))
             assertEquals(green, applied!![15])

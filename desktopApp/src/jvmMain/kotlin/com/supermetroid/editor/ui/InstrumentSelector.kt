@@ -29,7 +29,6 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -320,7 +319,7 @@ internal fun InstrumentPicker(
                                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                             Text("#${entry.index}", fontSize = fs.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            IconButton(onClick = { onPreview(entry.index, referencePitch) },
+                            TooltipIconButton("Preview ${InstrumentDescriptions.title(entry, names)}", onClick = { onPreview(entry.index, referencePitch) },
                                 enabled = nativePreviewAvailable && InstrumentDescriptions.playable(entry),
                                 modifier = Modifier.size(32.dp).testTag("instrument-preview-${entry.index}")) {
                                 if (previewBusy && previewInstrument == entry.index) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)

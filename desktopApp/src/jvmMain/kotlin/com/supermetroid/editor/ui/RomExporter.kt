@@ -24,6 +24,7 @@ import com.supermetroid.editor.rom.SaveLoadHeatProtectionPatch
 import com.supermetroid.editor.rom.SuitPatches
 import com.supermetroid.editor.rom.LZ5Compressor
 import com.supermetroid.editor.rom.ProjectRoomExportException
+import com.supermetroid.editor.rom.MapExplorationSave
 import com.supermetroid.editor.rom.ProjectRoomExporter
 import com.supermetroid.editor.rom.RomConstants
 import com.supermetroid.editor.rom.RomAllocation
@@ -769,6 +770,9 @@ internal class RomExporter(
                     constraint = "Custom ASM pointers are 16-bit bank-local operands",
                 ),
             )
+            val extraMapGroups = MapExplorationSave.install(buildBaseParser, validationRoomIds, newRoomIds.values,
+                writePlan, freeSpaceAllocator)
+            if (extraMapGroups > 0) onLog("[EXPORT] Extended exploration saves for $extraMapGroups additional map bytes")
             freeSpaceAllocator.requireTypedReservations()
             writePlan.requirePreassembledWritesConsumed()
         } catch (e: Exception) {

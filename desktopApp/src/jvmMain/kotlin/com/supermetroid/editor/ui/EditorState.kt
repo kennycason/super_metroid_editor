@@ -124,6 +124,7 @@ import com.supermetroid.editor.rom.MapStationData
 import com.supermetroid.editor.rom.PaletteEffects
 import com.supermetroid.editor.rom.RomConstants
 import com.supermetroid.editor.rom.RomParser
+import com.supermetroid.editor.rom.roomSizeProblem
 import com.supermetroid.editor.rom.EnemyGraphicsSlots
 import com.supermetroid.editor.rom.EnemySpritemap
 import com.supermetroid.editor.rom.applyEnemyChanges
@@ -411,7 +412,7 @@ class EditorState(
     internal var testMode = false
 
     /** One-shot paint buffer. A connection is local to one room and must never become a freehand brush. */
-    internal var doorStamp by mutableStateOf<DoorStamp?>(null)
+    internal var doorStamp by mutableStateOf<DoorPaint?>(null)
         private set
     private var ordinaryBrush by mutableStateOf<TileBrush?>(null)
     var brush: TileBrush?
@@ -7135,6 +7136,7 @@ class EditorState(
             romData = data,
             onLog = logHistory::log,
             allowUnresolvedArrivals = true,
+            previewOnly = true,
         ).materialize()
 
         val oldToNew = linkedMapOf<Int, Int>()
@@ -10872,7 +10874,7 @@ class EditorState(
 
     // ─── Door editing ──────────────────────────────────────────
 
-    internal fun armDoorStamp(stamp: DoorStamp) {
+    internal fun armDoorStamp(stamp: DoorPaint) {
         require(stamp.roomId == currentRoomId && stamp.stateId == currentPlmStateId()) { "Select the current room and state again." }
         require(activeRoomLayer == RoomEditLayer.LAYER1 && floatingSelection == null && pendingEdits.isEmpty() &&
             pendingSourcePattern == null && pendingLayoutEditScope == null) { "Finish the selection or stroke on Layer 1 first." }
@@ -10891,26 +10893,41 @@ class EditorState(
         return true
     }
 
-    private fun placeDoorStamp(stamp: DoorStamp, bx: Int, by: Int): Boolean = runCatching {
+    internal fun placeDoorStamp(stamp: DoorPaint, bx: Int, by: Int, existingFrame: Boolean = false): Boolean = runCatching {
         val parser = requireNotNull(currentRomParser)
-        require(activeRoomLayer == RoomEditLayer.LAYER1 && currentRoomId == stamp.roomId &&
-            activeTool == EditorTool.PAINT && pendingEdits.isEmpty() && pendingSourcePattern == null &&
+        val expectedTool = if (existingFrame) EditorTool.SELECT else EditorTool.PAINT
+        require(activeRoomLayer == RoomEditLayer.LAYER1 && currentRoomId == stamp.roomId && stamp.stateId == currentPlmStateId() &&
+            activeTool == expectedTool && pendingEdits.isEmpty() && pendingSourcePattern == null &&
             pendingPlmAdds.isEmpty() && pendingPlmRemoves.isEmpty() && floatingSelection == null) {
             "Finish the current selection or stroke and return to Layer 1."
         }
         require(doorPreviewProblem == null && layoutPreviewProblem == null && objectPreviewProblem == null) {
             "Resolve the room source errors before placing a door."
         }
-        val placement = requireNotNull(stamp.placement(this, bx, by)) { "The full door must fit on a screen inside the room." }
+        val full = requireNotNull(stamp.placement(this, bx, by)) { "The full door must fit on a screen inside the room." }
+        val placement = if (existingFrame) {
+            require(stamp is DoorStamp && unlinkedDoorAt(bx, by) == DoorFrame(stamp.roomId, stamp.stateId, stamp.edge, stamp.cap)) {
+                "The unlinked door changed. Select it again."
+            }
+            // Keep any custom lock parameters. Only turn the four solid outer blocks into a transition.
+            full.copy(edits = full.edits.filter { it.newBlockWord ushr 12 == 9 }, cap = null)
+        } else full
         placement.conflict(workingPlms)?.let { error(it) }
-        val fresh = planDoorStamp(parser, stamp.edge, stamp.cap, stamp.opening, stamp.destinationName)
-        require(fresh == stamp) { "The room or connection changed. Configure the door again." }
+        if (stamp is DoorStamp) {
+            val fresh = planDoorStamp(parser, stamp.edge, stamp.cap, stamp.opening, stamp.destinationName)
+            require(fresh == stamp) { "The room or connection changed. Configure the door again." }
+        } else require(tileGraphics?.supportsDoorFrame() == true && canAddDoorwayConnection(currentRoomId)) {
+            "The room can no longer accept a standard door."
+        }
         if (!allowOrQueueLayoutEdit {
                 // A private layout fork reloads the same state and clears the transient paint buffer.
-                val updated = stamp.copy(stateId = currentPlmStateId())
-                activeTool = EditorTool.PAINT
-                doorStamp = updated
-                placeDoorStamp(updated, bx, by)
+                val updated = when (stamp) {
+                    is DoorStamp -> stamp.copy(stateId = currentPlmStateId())
+                    is DoorFrame -> stamp.copy(stateId = currentPlmStateId())
+                }
+                activeTool = expectedTool
+                if (!existingFrame) doorStamp = updated
+                placeDoorStamp(updated, bx, by, existingFrame)
             }) return false
         val room = project.getOrCreateRoom(currentRoomId)
         val state = requireNotNull(currentStateEdits()) { "Select a room state first." }
@@ -10932,30 +10949,32 @@ class EditorState(
                 requireNotNull(view.document).entries
             } else applyPlmChanges(parser.parsePlmSet(runtime.plmSetPtr), room.plmChanges + consumer.plmChanges)
             placement.conflict(entries)?.let { error("${stateDisplayName(consumer)} · $it") }
-            require(entries.size < 40) { "${stateDisplayName(consumer)} has no free object slot for the door." }
+            require(existingFrame || entries.size < 40) { "${stateDisplayName(consumer)} has no free object slot for the door." }
             if (cap != null) ShotSwitch.validate(entries + cap, workingBlocksWide, workingBlocksTall, stateDisplayName(consumer))
         }
         if (usesRoomAsmAuthoring) {
-            editSourceDoorStructure(stamp.entry, null, placement = placement)
+            editSourceDoorStructure((stamp as? DoorStamp)?.entry, null, placement = placement)
         } else {
             require(!hasManagedLayouts() && !hasManagedDoors()) { "Reopen this room in its ASM workspace." }
             if (cap != null && blockLinkedPlmMutation(states.size > 1)) return false
-            val seed = project.newRoomForPreviewId(currentRoomId)
-            val index = stamp.index
-            if (seed != null) {
-                project.requireEditableProjectDoors(currentRoomId)
-                require(seed.doors.size == index) { "Reload the project room before adding a door." }
-            }
-            require(room.doorChanges.none { it.doorIndex >= index }) { "Resolve the conflicting door override first." }
-            val entry = stamp.entry
-            val change = DoorChange(index, entry.destRoomPtr, entry.bitflag, entry.doorCapCode,
-                entry.screenX, entry.screenY, entry.distFromDoor, entry.entryCode, added = true)
-            val definition = seed?.let { project.doorDefinition(entry) }
             val before = cap?.let { itemScopeSnapshot() }
-            val operation = EditOperation("Place ${stamp.edge.label.lowercase()} door", placement.edits,
-                appendedDoor = change, appendedProjectDoor = definition?.copy())
-            if (seed != null) seed.doors += requireNotNull(definition) else room.doorChanges += change
-            _workingDoors += entry
+            val operation = if (stamp is DoorStamp) {
+                val seed = project.newRoomForPreviewId(currentRoomId)
+                val index = stamp.index
+                if (seed != null) {
+                    project.requireEditableProjectDoors(currentRoomId)
+                    require(seed.doors.size == index) { "Reload the project room before adding a door." }
+                }
+                require(room.doorChanges.none { it.doorIndex >= index }) { "Resolve the conflicting door override first." }
+                val entry = stamp.entry
+                val change = DoorChange(index, entry.destRoomPtr, entry.bitflag, entry.doorCapCode,
+                    entry.screenX, entry.screenY, entry.distFromDoor, entry.entryCode, added = true)
+                val definition = seed?.let { project.doorDefinition(entry) }
+                if (seed != null) seed.doors += requireNotNull(definition) else room.doorChanges += change
+                _workingDoors += entry
+                EditOperation(if (existingFrame) "Link door" else "Place ${stamp.edge.label.lowercase()} door", placement.edits,
+                    appendedDoor = change, appendedProjectDoor = definition?.copy())
+            } else EditOperation("Place unlinked door", placement.edits)
             placement.edits.forEach { applyTileEdit(it, useNew = true) }
             if (cap == null) pushEditOperation(operation) else {
                 val add = cap.change("add")
@@ -10966,7 +10985,8 @@ class EditorState(
         }
         doorStamp = null
         activeTool = EditorTool.SELECT
-        postStatus("Placed door ${stamp.index + 1} · ${stamp.label}")
+        postStatus(if (stamp is DoorStamp) "Linked door ${stamp.index + 1} · ${stamp.label}"
+            else "Unlinked door placed. Click the frame with Select to link it.")
         true
     }.getOrElse { postStatus("Door placement blocked · ${it.message}"); false }
 
@@ -11098,12 +11118,12 @@ class EditorState(
         val selected = requireNotNull(selectedStateEdits(staged)) { "Select a readable room state." }
         val levels = staged.states.associate { it.id to requireNotNull(effectiveLevelDataForState(staged, it, parser)) { "Read every state before changing doors." } }
         require(levels.getValue(selected.id).contentEquals(workingLevelData)) { "The layout preview changed; review it before changing doors." }
-        val index = if (addition != null) doorEntries.size else requireNotNull(removeIndex)
+        val index = removeIndex ?: doorEntries.size
         val linkEdits = placement?.edits ?: doorway?.let { (x, y) -> doorwayLinkEdits(x, y, index) }.orEmpty()
         if (doorway != null) require(linkEdits.isNotEmpty()) { "Select a doorway tile first." }
         val structure = bridge.doorStructure.plan(room, levels, addition, removeIndex, selected.id, linkEdits)
         val plan = if (placement == null) structure else {
-            require(structure.added?.change?.doorIndex == index && linkEdits.filter { it.newBlockWord ushr 12 == 9 }
+            require((addition == null || structure.added?.change?.doorIndex == index) && linkEdits.filter { it.newBlockWord ushr 12 == 9 }
                 .all { it.newBts == index }) { "The connection list changed. Configure the door again." }
             placement.cap?.let { bridge.withDoorCap(structure, selected.id, it, ::isEditorItemPlm) } ?: structure
         }
@@ -11112,7 +11132,12 @@ class EditorState(
             .resources(plan.after, (plan.after.effectiveHeaderChange?.width ?: native.width) * 16, (plan.after.effectiveHeaderChange?.height ?: native.height) * 16)
         val recordMapTransaction = prepareSourceMapTransaction?.invoke(parser)
         var history: com.supermetroid.editor.asm.AsmRoomAreaMoveHistory? = null
-        recordRoomSourceOperation(roomId, if (addition != null) "Add door connection" else "Remove door connection", fileId = PLM_SOURCE_FILE) { _, undo, redo ->
+        val action = when {
+            addition != null -> "Add door connection"
+            removeIndex != null -> "Remove door connection"
+            else -> "Place unlinked door"
+        }
+        recordRoomSourceOperation(roomId, action, fileId = PLM_SOURCE_FILE) { _, undo, redo ->
             history = bridge.doorStructure.apply(plan, ::idle) { restoring ->
                 if (currentRoomId == roomId) {
                     val id = currentPlmStateId() ?: selectedStateEdits(staged)?.id
@@ -11132,7 +11157,7 @@ class EditorState(
         }
         refreshLinkedPlms()
         recordMapTransaction?.invoke(requireNotNull(history))
-        postStatus(if (addition != null) "Added connection ${index + 1}. Door data and layout are editable in ASM and the editor." else "Removed connection ${index + 1}; doorway indices were updated in all states. Surviving DoorDefs retain their identities.")
+        if (placement == null) postStatus(if (addition != null) "Added connection ${index + 1}. Door data and layout are editable in ASM and the editor." else "Removed connection ${index + 1}; doorway indices were updated in all states. Surviving DoorDefs retain their identities.")
         return index
     }
 
@@ -11437,7 +11462,10 @@ class EditorState(
     ): Boolean {
         val data = workingLevelData ?: return false
         if (newWidth == oldWidth && newHeight == oldHeight) return false
-        if (newWidth !in 1..15 || newHeight !in 1..15) return false
+        roomSizeProblem(newWidth, newHeight)?.let {
+            postStatus(it)
+            return false
+        }
         if (project.rooms.values.any { it.asmDoorSourceVersion != 0 && asmPlmSourceBridge?.doors?.view(it.roomId)?.let { view -> view.problem != null } != false }) {
             postStatus("Resize blocked: repair or load the authored door sources first so incoming connections can be checked.")
             return false

@@ -631,8 +631,19 @@ a blank room, snapshot the currently previewed state or import [room JSON](#room
 one mandatory default state, editable Layer 1/BTS/embedded Layer 2 data, blue scrolls, empty PLM,
 enemy, and enemy-GFX sets, a default FX entry, and an empty terminated door list. A clone snapshots
 the visible layout, scrolls, PLMs, enemies, enemy GFX, FX, state properties, and optionally copies
-outgoing connections into independently allocated DoorDefs. It intentionally clones the selected
-state as the new room's default; additional conditions use the normal state editor.
+outgoing connections into independently allocated DoorDefs. The selected state becomes the new
+room's default. Add any further conditions with the state editor.
+
+Each side must be 1–15 screens and the room can occupy up to 50 screens total. A 7 × 7
+room fits, as does 10 × 5. Older projects with oversized rooms can still open for repair.
+Use **Room Header → Resize** to shrink them before building. Check for cropped objects and exits.
+
+With **Copy outgoing doors** off, the clone keeps its tile art and flips. Each transition
+block becomes solid with zero BTS. Use the door tool to link the exits you want. Export
+checks all final states of project rooms for references to missing connections.
+
+SMEDIT extends [saved exploration](../rom/minimap.md#saved-exploration) automatically when
+a new or moved room needs coverage beyond the original game's map save tables.
 
 To rename a room you created, cloned or imported, select it and edit **Rooms → Info → Room Header → Room Name**
 above **Room ID**. The room list and search update as you type. Press **Enter** to finish or **Esc** to

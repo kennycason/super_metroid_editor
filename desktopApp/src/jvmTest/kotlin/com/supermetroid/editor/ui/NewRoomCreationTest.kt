@@ -28,6 +28,58 @@ import kotlin.test.assertTrue
 
 class NewRoomCreationTest {
     @Test
+    fun `Cavern fits and unsupported sizes fail before changing the project or canvas`() {
+        val base = TestRomHelper.requireRomParser()
+        val editor = EditorState().apply { testMode = true }
+        val request = NewRoomCreationRequest("Cavern", false, area = 0, mapX = 0, mapY = 0,
+            width = 7, height = 7, tileset = 0)
+        for ((w, h) in listOf(16 to 1, 1 to 16, 8 to 8, 13 to 4)) {
+            assertFailsWith<IllegalArgumentException> {
+                editor.createNewRoom(request.copy(width = w, height = h, includeEmbeddedLayer2 = false), base)
+            }
+        }
+        assertTrue(editor.project.newRooms.isEmpty())
+        val seed = editor.createNewRoom(request, base)
+        val parser = editor.prepareWorkspaceParser(base)
+        editor.loadRoom(seed.previewRoomId, parser, requireNotNull(parser.readRoomHeader(seed.previewRoomId)))
+        val before = requireNotNull(editor.workingLevelData).copyOf()
+        assertFalse(editor.resizeRoom(7, 7, 8, 7))
+        assertContentEquals(before, editor.workingLevelData)
+        val rom = base.copyRomData()
+        val built = ProjectRoomExporter(editor.project, RomParser(rom), rom).exportRooms()
+        val room = requireNotNull(RomParser(rom).readRoomHeader(built.newRoomIds.getValue(seed.id)))
+        assertEquals(7 to 7, room.width to room.height)
+        assertTrue(editor.resizeRoom(7, 7, 10, 5))
+    }
+
+    @Test
+    fun `clone without outgoing doors seals only door blocks and clears their BTS in the exported room`() {
+        val base = TestRomHelper.requireRomParser()
+        val editor = EditorState().apply { testMode = true }
+        val source = requireNotNull(base.readRoomHeader(0x92B3))
+        editor.loadRoom(source.roomId, base, source)
+        val before = requireNotNull(editor.workingLevelData).copyOf()
+        val seed = editor.createNewRoom(NewRoomCreationRequest("Sealed", true, copyDoors = false, area = 0,
+            mapX = 0, mapY = 0, width = source.width, height = source.height, tileset = source.tileset), base)
+        val rom = base.copyRomData()
+        val result = ProjectRoomExporter(editor.project, RomParser(rom), rom).exportRooms()
+        val output = RomParser(rom)
+        val clone = requireNotNull(output.readRoomHeader(result.newRoomIds.getValue(seed.id)))
+        assertTrue(output.parseDoorList(clone.doorOut).isEmpty())
+        assertContentEquals(before, output.decompressLZ2(source.levelDataPtr))
+        val expected = before.copyOf()
+        val blocks = source.width * source.height * 256
+        val doors = (0 until blocks).filter { (before[3 + it * 2].toInt() and 0xF0) == 0x90 }
+        assertEquals(8, doors.size)
+        for (index in doors) {
+            val high = 3 + index * 2
+            expected[high] = (expected[high].toInt() xor 0x10).toByte()
+            expected[2 + blocks * 2 + index] = 0
+        }
+        assertContentEquals(expected, output.decompressLZ2(clone.levelDataPtr))
+    }
+
+    @Test
     fun `renaming a project room updates its catalog and exports without replacing its identity or canvas`(@TempDir dir: File) {
         val base = TestRomHelper.requireRomParser()
         val file = File(dir, "rename.smedit")

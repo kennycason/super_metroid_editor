@@ -19,7 +19,12 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonColors
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -72,15 +77,17 @@ internal fun ProjectRunControls(
     }
     Row(horizontalArrangement = Arrangement.spacedBy(ProjectToolbarActionGap), verticalAlignment = Alignment.CenterVertically) {
         if (aiConfigured) {
-            OutlinedButton(
-                modifier = Modifier.defaultMinSize(minWidth = ProjectToolbarActionMinWidth),
-                contentPadding = ProjectToolbarActionPadding,
-                onClick = onToggleAi,
-                shape = shape,
-                colors = ButtonDefaults.outlinedButtonColors(
-                    containerColor = if (aiOpen) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
-                ),
-            ) { Text("AI", fontSize = font.detail, softWrap = false) }
+            ProjectActionTooltip("Toggle AI assistant") {
+                OutlinedButton(
+                    modifier = Modifier.defaultMinSize(minWidth = ProjectToolbarActionMinWidth),
+                    contentPadding = ProjectToolbarActionPadding,
+                    onClick = onToggleAi,
+                    shape = shape,
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = if (aiOpen) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+                    ),
+                ) { Text("AI", fontSize = font.detail, softWrap = false) }
+            }
         }
         // Always reserve both actions, including during ROM/IPS exports and status changes.
         ProjectActionTooltip("$buildAction — $buildState") {
@@ -130,12 +137,45 @@ internal fun ProjectRunControls(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-internal fun ProjectActionTooltip(text: String, content: @Composable () -> Unit) {
+internal fun ProjectActionTooltip(text: String?, content: @Composable () -> Unit) {
+    if (text == null) return content()
     TooltipArea(tooltip = {
         Surface(shape = RoundedCornerShape(4.dp), shadowElevation = 4.dp) {
             Text(text, modifier = Modifier.padding(8.dp), fontSize = LocalEditorTheme.current.fontSize.value.body)
         }
     }, content = content)
+}
+
+internal val commandKeyLabel = if (System.getProperty("os.name", "").contains("mac", ignoreCase = true)) "Cmd" else "Ctrl"
+
+/** Wrap the full hit target so the hint also works when the action is disabled. */
+@Composable
+internal fun TooltipIconButton(
+    hint: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    colors: IconButtonColors = IconButtonDefaults.iconButtonColors(),
+    content: @Composable () -> Unit,
+) {
+    ProjectActionTooltip(hint) {
+        IconButton(onClick, modifier, enabled, colors = colors, content = content)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun TooltipToolChip(
+    hint: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    label: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    ProjectActionTooltip(hint) {
+        FilterChip(selected, onClick, label, modifier, enabled)
+    }
 }
 
 private enum class ToolbarSlot { LEADING, ACTIONS }

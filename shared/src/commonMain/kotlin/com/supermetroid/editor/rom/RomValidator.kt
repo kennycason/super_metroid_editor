@@ -340,6 +340,12 @@ object RomValidator {
         rooms: Map<Int, Room>,
     ): List<Issue> {
         val issues = mutableListOf<Issue>()
+        for (seed in project.newRooms) {
+            val resize = project.rooms[project.roomKey(seed.previewRoomId)]?.effectiveHeaderChange
+            roomSizeProblem(resize?.width ?: seed.header.width, resize?.height ?: seed.header.height)?.let {
+                issues.add(Issue(Severity.ERROR, "Room Header", seed.previewRoomId, seed.name, "${seed.name} · $it"))
+            }
+        }
         for ((roomKey, edits) in project.rooms) {
             val roomId = roomKey.toIntOrNull(16) ?: continue
             val room = rooms[roomId] ?: parser.readRoomHeader(roomId) ?: continue
@@ -347,6 +353,9 @@ object RomValidator {
             val area = header.area ?: room.area
             val width = header.width ?: room.width
             val height = header.height ?: room.height
+            roomSizeProblem(width, height)?.let {
+                issues.add(Issue(Severity.ERROR, "Room Header", roomId, room.name, it))
+            }
             val mapX = header.mapX ?: room.mapX
             val mapY = header.mapY ?: room.mapY
             if (area !in 0 until MinimapData.NUM_AREAS) {
@@ -817,6 +826,9 @@ object RomValidator {
     fun checkRoomDimensions(rooms: Map<Int, Room>): List<Issue> {
         val issues = mutableListOf<Issue>()
         for ((_, room) in rooms) {
+            roomSizeProblem(room.width, room.height)?.let {
+                issues.add(Issue(Severity.ERROR, "Room Header", room.roomId, room.name, it))
+            }
             if (room.mapX + room.width > MinimapData.MAP_WIDTH) {
                 issues.add(Issue(
                     Severity.WARNING, "Room Header", room.roomId, room.name,

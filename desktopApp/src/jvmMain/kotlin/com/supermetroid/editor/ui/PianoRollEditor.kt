@@ -522,25 +522,29 @@ fun PianoRollEditor(
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Button(shape = SoundControlShape,
-                    onClick = { onPlay(selectedChannels) },
-                    contentPadding = PaddingValues(horizontal = 10.dp),
-                    modifier = Modifier.height(28.dp).testTag("piano-roll-play"),
-                    enabled = !isPlaying && selectedChannels.isNotEmpty() && encoding.canEncode
-                ) {
-                    Icon(Icons.Default.PlayArrow, null, Modifier.size(14.dp))
-                    Spacer(Modifier.width(2.dp))
-                    Text("Play", fontSize = 10.sp)
+                ProjectActionTooltip("Play the selected voices from the cursor") {
+                    Button(shape = SoundControlShape,
+                        onClick = { onPlay(selectedChannels) },
+                        contentPadding = PaddingValues(horizontal = 10.dp),
+                        modifier = Modifier.height(28.dp).testTag("piano-roll-play"),
+                        enabled = !isPlaying && selectedChannels.isNotEmpty() && encoding.canEncode
+                    ) {
+                        Icon(Icons.Default.PlayArrow, null, Modifier.size(14.dp))
+                        Spacer(Modifier.width(2.dp))
+                        Text("Play", fontSize = 10.sp)
+                    }
                 }
 
-                OutlinedButton(shape = SoundControlShape,
-                    onClick = onStop,
-                    contentPadding = PaddingValues(horizontal = 10.dp),
-                    modifier = Modifier.height(28.dp).testTag("piano-roll-stop"),
-                ) {
-                    Icon(Icons.Default.Stop, null, Modifier.size(14.dp))
-                    Spacer(Modifier.width(2.dp))
-                    Text("Stop", fontSize = 10.sp)
+                ProjectActionTooltip("Stop playback") {
+                    OutlinedButton(shape = SoundControlShape,
+                        onClick = onStop,
+                        contentPadding = PaddingValues(horizontal = 10.dp),
+                        modifier = Modifier.height(28.dp).testTag("piano-roll-stop"),
+                    ) {
+                        Icon(Icons.Default.Stop, null, Modifier.size(14.dp))
+                        Spacer(Modifier.width(2.dp))
+                        Text("Stop", fontSize = 10.sp)
+                    }
                 }
                 SoundToolbarToggle("Loop", loopEnabled, { onLoopChanged(!loopEnabled) },
                     Modifier.height(28.dp).testTag("piano-roll-loop"), icon = Icons.Default.Loop, minWidth = 64.dp, fontSize = 10.sp)
@@ -550,31 +554,35 @@ fun PianoRollEditor(
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                OutlinedButton(shape = SoundControlShape,
-                    onClick = {
-                        val removed = song.channels[activeChannel].notes.size
-                        mutateSong(historyLabel = "Clear channel") {
-                            song.channels[activeChannel].notes.clear()
-                            clearSelection()
-                        }
-                        pianoRollLog.info { "[SPC-PIANO-EDIT] Clear channel ch=${activeChannel + 1} removed=$removed" }
-                    },
-                    contentPadding = PaddingValues(horizontal = 10.dp),
-                    modifier = Modifier.height(28.dp)
-                ) {
-                    Icon(Icons.Default.Delete, null, Modifier.size(14.dp))
-                    Spacer(Modifier.width(2.dp))
-                    Text("Clear Ch", fontSize = 10.sp)
+                ProjectActionTooltip("Remove every note from voice ${activeChannel + 1}") {
+                    OutlinedButton(shape = SoundControlShape,
+                        onClick = {
+                            val removed = song.channels[activeChannel].notes.size
+                            mutateSong(historyLabel = "Clear channel") {
+                                song.channels[activeChannel].notes.clear()
+                                clearSelection()
+                            }
+                            pianoRollLog.info { "[SPC-PIANO-EDIT] Clear channel ch=${activeChannel + 1} removed=$removed" }
+                        },
+                        contentPadding = PaddingValues(horizontal = 10.dp),
+                        modifier = Modifier.height(28.dp)
+                    ) {
+                        Icon(Icons.Default.Delete, null, Modifier.size(14.dp))
+                        Spacer(Modifier.width(2.dp))
+                        Text("Clear Ch", fontSize = 10.sp)
+                    }
                 }
 
-                OutlinedButton(shape = SoundControlShape,
-                    onClick = onReset,
-                    contentPadding = PaddingValues(horizontal = 10.dp),
-                    modifier = Modifier.height(28.dp)
-                ) {
-                    Icon(Icons.Default.Undo, null, Modifier.size(14.dp))
-                    Spacer(Modifier.width(2.dp))
-                    Text("Reset", fontSize = 10.sp)
+                ProjectActionTooltip("Reset track edits") {
+                    OutlinedButton(shape = SoundControlShape,
+                        onClick = onReset,
+                        contentPadding = PaddingValues(horizontal = 10.dp),
+                        modifier = Modifier.height(28.dp)
+                    ) {
+                        Icon(Icons.Default.Undo, null, Modifier.size(14.dp))
+                        Spacer(Modifier.width(2.dp))
+                        Text("Reset", fontSize = 10.sp)
+                    }
                 }
             }
 
@@ -601,25 +609,29 @@ fun PianoRollEditor(
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                OutlinedButton(shape = SoundControlShape,
-                    onClick = { undoMusicEdit() },
-                    contentPadding = PaddingValues(horizontal = 8.dp),
-                    modifier = Modifier.height(28.dp).testTag("piano-roll-undo"),
-                    enabled = canUndo
-                ) {
-                    Icon(Icons.Default.Undo, "Undo music edit", Modifier.size(15.dp))
-                    Spacer(Modifier.width(3.dp))
-                    Text("Undo", fontSize = 10.sp)
+                ProjectActionTooltip("Undo ($commandKeyLabel+Z)") {
+                    OutlinedButton(shape = SoundControlShape,
+                        onClick = { undoMusicEdit() },
+                        contentPadding = PaddingValues(horizontal = 8.dp),
+                        modifier = Modifier.height(28.dp).testTag("piano-roll-undo"),
+                        enabled = canUndo
+                    ) {
+                        Icon(Icons.Default.Undo, "Undo music edit", Modifier.size(15.dp))
+                        Spacer(Modifier.width(3.dp))
+                        Text("Undo", fontSize = 10.sp)
+                    }
                 }
-                OutlinedButton(shape = SoundControlShape,
-                    onClick = { redoMusicEdit() },
-                    contentPadding = PaddingValues(horizontal = 8.dp),
-                    modifier = Modifier.height(28.dp).testTag("piano-roll-redo"),
-                    enabled = canRedo
-                ) {
-                    Icon(Icons.Default.Redo, "Redo music edit", Modifier.size(15.dp))
-                    Spacer(Modifier.width(3.dp))
-                    Text("Redo", fontSize = 10.sp)
+                ProjectActionTooltip("Redo ($commandKeyLabel+Y or $commandKeyLabel+Shift+Z)") {
+                    OutlinedButton(shape = SoundControlShape,
+                        onClick = { redoMusicEdit() },
+                        contentPadding = PaddingValues(horizontal = 8.dp),
+                        modifier = Modifier.height(28.dp).testTag("piano-roll-redo"),
+                        enabled = canRedo
+                    ) {
+                        Icon(Icons.Default.Redo, "Redo music edit", Modifier.size(15.dp))
+                        Spacer(Modifier.width(3.dp))
+                        Text("Redo", fontSize = 10.sp)
+                    }
                 }
             }
 
@@ -627,7 +639,7 @@ fun PianoRollEditor(
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                FilterChip(
+                TooltipToolChip("Select notes (S)",
                     selected = activeTool == PianoRollTool.Select,
                     onClick = {
                         activeTool = PianoRollTool.Select
@@ -636,7 +648,7 @@ fun PianoRollEditor(
                     label = { Icon(Icons.Default.SelectAll, "Select (S)", Modifier.size(14.dp)) },
                     modifier = Modifier.height(28.dp)
                 )
-                FilterChip(
+                TooltipToolChip("Paint notes or sample an existing note (P)",
                     selected = activeTool == PianoRollTool.Paint,
                     onClick = {
                         activeTool = PianoRollTool.Paint
@@ -645,7 +657,7 @@ fun PianoRollEditor(
                     label = { Icon(Icons.Default.Brush, "Paint (P)", Modifier.size(14.dp)) },
                     modifier = Modifier.height(28.dp)
                 )
-                FilterChip(
+                TooltipToolChip("Erase notes (E)",
                     selected = activeTool == PianoRollTool.Erase,
                     onClick = {
                         activeTool = PianoRollTool.Erase
@@ -666,8 +678,10 @@ fun PianoRollEditor(
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f).testTag("piano-roll-paint-sample")
                 )
-                if (sampled != null) Icon(Icons.Default.Clear, "Clear sampled note",
-                    Modifier.size(24.dp).testTag("piano-roll-clear-sample").clickable { paintSample = null }.padding(4.dp))
+                if (sampled != null) ProjectActionTooltip("Clear sampled note") {
+                    Icon(Icons.Default.Clear, "Clear sampled note",
+                        Modifier.size(24.dp).testTag("piano-roll-clear-sample").clickable { paintSample = null }.padding(4.dp))
+                }
             }
 
             Row(
@@ -755,14 +769,16 @@ fun PianoRollEditor(
                     fontSize = 9.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                OutlinedButton(
-                    onClick = { adjustActiveVoiceVolume(-PianoRollVoiceVolume.STEP) },
-                    shape = SoundControlShape,
-                    contentPadding = PaddingValues(0.dp),
-                    modifier = Modifier.size(24.dp).testTag("piano-roll-volume-down"),
-                    enabled = voiceVolumeEnabled && voiceVolume.canLower,
-                ) {
-                    Icon(Icons.Default.Remove, "Lower voice ${activeChannel + 1} volume", Modifier.size(14.dp))
+                ProjectActionTooltip("Lower voice ${activeChannel + 1} volume") {
+                    OutlinedButton(
+                        onClick = { adjustActiveVoiceVolume(-PianoRollVoiceVolume.STEP) },
+                        shape = SoundControlShape,
+                        contentPadding = PaddingValues(0.dp),
+                        modifier = Modifier.size(24.dp).testTag("piano-roll-volume-down"),
+                        enabled = voiceVolumeEnabled && voiceVolume.canLower,
+                    ) {
+                        Icon(Icons.Default.Remove, "Lower voice ${activeChannel + 1} volume", Modifier.size(14.dp))
+                    }
                 }
                 Text(
                     voiceVolume.readout,
@@ -771,14 +787,16 @@ fun PianoRollEditor(
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                     modifier = Modifier.width(58.dp).testTag("piano-roll-volume-level"),
                 )
-                OutlinedButton(
-                    onClick = { adjustActiveVoiceVolume(PianoRollVoiceVolume.STEP) },
-                    shape = SoundControlShape,
-                    contentPadding = PaddingValues(0.dp),
-                    modifier = Modifier.size(24.dp).testTag("piano-roll-volume-up"),
-                    enabled = voiceVolumeEnabled && voiceVolume.canRaise,
-                ) {
-                    Icon(Icons.Default.Add, "Raise voice ${activeChannel + 1} volume", Modifier.size(14.dp))
+                ProjectActionTooltip("Raise voice ${activeChannel + 1} volume") {
+                    OutlinedButton(
+                        onClick = { adjustActiveVoiceVolume(PianoRollVoiceVolume.STEP) },
+                        shape = SoundControlShape,
+                        contentPadding = PaddingValues(0.dp),
+                        modifier = Modifier.size(24.dp).testTag("piano-roll-volume-up"),
+                        enabled = voiceVolumeEnabled && voiceVolume.canRaise,
+                    ) {
+                        Icon(Icons.Default.Add, "Raise voice ${activeChannel + 1} volume", Modifier.size(14.dp))
+                    }
                 }
             }
 
@@ -786,25 +804,29 @@ fun PianoRollEditor(
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                OutlinedButton(shape = SoundControlShape,
-                    onClick = { setZoomIndex(effectiveZoomIndex - 1) },
-                    contentPadding = PaddingValues(0.dp),
-                    modifier = Modifier.size(24.dp),
-                    enabled = effectiveZoomIndex > 0
-                ) {
-                    Icon(Icons.Default.Remove, null, Modifier.size(14.dp))
+                ProjectActionTooltip("Zoom out") {
+                    OutlinedButton(shape = SoundControlShape,
+                        onClick = { setZoomIndex(effectiveZoomIndex - 1) },
+                        contentPadding = PaddingValues(0.dp),
+                        modifier = Modifier.size(24.dp),
+                        enabled = effectiveZoomIndex > 0
+                    ) {
+                        Icon(Icons.Default.Remove, "Zoom out", Modifier.size(14.dp))
+                    }
                 }
                 Text(ZOOM_LABELS[effectiveZoomIndex], fontSize = 9.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.width(24.dp).testTag("piano-roll-zoom-level"),
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                OutlinedButton(shape = SoundControlShape,
-                    onClick = { setZoomIndex(effectiveZoomIndex + 1) },
-                    contentPadding = PaddingValues(0.dp),
-                    modifier = Modifier.size(24.dp),
-                    enabled = effectiveZoomIndex < ZOOM_LEVELS.lastIndex
-                ) {
-                    Icon(Icons.Default.Add, null, Modifier.size(14.dp))
+                ProjectActionTooltip("Zoom in") {
+                    OutlinedButton(shape = SoundControlShape,
+                        onClick = { setZoomIndex(effectiveZoomIndex + 1) },
+                        contentPadding = PaddingValues(0.dp),
+                        modifier = Modifier.size(24.dp),
+                        enabled = effectiveZoomIndex < ZOOM_LEVELS.lastIndex
+                    ) {
+                        Icon(Icons.Default.Add, "Zoom in", Modifier.size(14.dp))
+                    }
                 }
             }
 

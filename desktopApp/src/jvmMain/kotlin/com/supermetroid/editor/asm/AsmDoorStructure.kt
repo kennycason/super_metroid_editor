@@ -26,7 +26,9 @@ internal class AsmDoorStructure(
         require(owner.asmWorkspace.enabled && owner.asmWorkspace.buildMode == ProjectRomBuildMode.ASM_SOURCE) {
             "Structural doors require ASM source mode."
         }
-        require((addition == null) != (removeIndex == null)) { "Choose one structural door operation." }
+        val frameOnly = addition == null && removeIndex == null && linkState != null && linkEdits.isNotEmpty() &&
+            linkEdits.none { it.oldBlockWord ushr 12 == 9 || it.newBlockWord ushr 12 == 9 }
+        require(frameOnly || (addition == null) != (removeIndex == null)) { "Choose one structural door operation." }
         val key = owner.roomKey(snapshot.roomId)
         val live = owner.rooms[key] ?: snapshot
         val before = snapshotRoomForResize(live)
@@ -36,28 +38,11 @@ internal class AsmDoorStructure(
         val height = (staged.effectiveHeaderChange?.height ?: native.height) * 16
         val before8F = workspace.projectSourceText(PLM_SOURCE_FILE)
         val before83 = workspace.projectSourceText(DOOR_SOURCE_FILE)
-        val emptyListBeforeEdit = context.parser.parseDoorList(native.doorOut).isEmpty() && staged.doorChanges.isEmpty()
-        var text83 = if (staged.asmDoorSourceVersion == 0) {
-            // Empty native rooms have no ordinary preview, but their first structural edit is valid.
-            if (emptyListBeforeEdit) before83 else doors.automaticSource(staged, native.name)
-        } else before83
         var text8F = before8F
         fun append(document: String, addition: String): String {
             val newline = if (document.contains("\r\n")) "\r\n" else "\n"
             return document + newline + addition.replace("\r\n", "\n").replace("\n", newline)
         }
-        staged.doorChanges.clear(); staged.asmDoorSourceVersion = 1
-        val source = if (emptyListBeforeEdit && doors.isManaged(staged.roomId).not())
-            SourceRoomDoors(if (context.identities()[staged.roomId] == null) native.doorOut else 0, emptyList(), structural = true, projectRoomId = context.identities()[staged.roomId])
-        else AsmDoorSource(text83, text8F, catalog.symbols, context.identities(), owner.newRooms).resource(staged, context.parser, ::dimensions)
-        validateSourceDoorOwnership(staged.roomId, source, context.parser)
-        val policies = source.entries.mapIndexedNotNull { index, door ->
-            val definition = owner.newRoomForPreviewId(staged.roomId)?.doors?.getOrNull(door.identity)
-            val policy = cameraDoorOverride(staged, door.doorDefPtr, index, door.identity,
-                definition?.cameraIdentity?.ifBlank { "slot-${door.identity}" })
-            policy?.let { "source-${door.identity}" to it }
-        }.toMap()
-        staged.cameraEntries.clear(); staged.cameraEntries.putAll(policies)
         require(levels.keys == staged.states.map { it.id }.toSet()) { "All room states must be readable before editing door structure." }
         if (staged.asmLayoutSourceVersion == 0) {
             require(!Regex("(?m)^macro ${AsmRoomLayoutSource.prefix(staged.roomId, context.identities()[staged.roomId])}").containsMatchIn(text8F)) {
@@ -73,6 +58,29 @@ internal class AsmDoorStructure(
         }
         val resources = AsmRoomLayoutSource(text8F, context.identities()).resources(staged, width, height)
         require(resources.all { (id, resource) -> resource.bytes().contentEquals(levels.getValue(id)) }) { "Room layout source changed; refresh before changing door structure." }
+        if (frameOnly) {
+            // Only the layout (and possibly a cap) changes. Leave the DoorDef list and ownership untouched.
+            text8F = AsmRoomLayoutSource(text8F, context.identities()).edit(staged, requireNotNull(linkState), width, height, linkEdits)
+            return AsmDoorStructurePlan(owner, live, owner.rooms[key] != null, before, staged,
+                mapOf(PLM_SOURCE_FILE to (before8F to text8F)), workspace.sourceBufferRevision, external(), null, null)
+        }
+        val emptyListBeforeEdit = context.parser.parseDoorList(native.doorOut).isEmpty() && staged.doorChanges.isEmpty()
+        var text83 = if (staged.asmDoorSourceVersion == 0) {
+            // Empty native rooms have no ordinary preview, but their first structural edit is valid.
+            if (emptyListBeforeEdit) before83 else doors.automaticSource(staged, native.name)
+        } else before83
+        staged.doorChanges.clear(); staged.asmDoorSourceVersion = 1
+        val source = if (emptyListBeforeEdit && doors.isManaged(staged.roomId).not())
+            SourceRoomDoors(if (context.identities()[staged.roomId] == null) native.doorOut else 0, emptyList(), structural = true, projectRoomId = context.identities()[staged.roomId])
+        else AsmDoorSource(text83, text8F, catalog.symbols, context.identities(), owner.newRooms).resource(staged, context.parser, ::dimensions)
+        validateSourceDoorOwnership(staged.roomId, source, context.parser)
+        val policies = source.entries.mapIndexedNotNull { index, door ->
+            val definition = owner.newRoomForPreviewId(staged.roomId)?.doors?.getOrNull(door.identity)
+            val policy = cameraDoorOverride(staged, door.doorDefPtr, index, door.identity,
+                definition?.cameraIdentity?.ifBlank { "slot-${door.identity}" })
+            policy?.let { "source-${door.identity}" to it }
+        }.toMap()
+        staged.cameraEntries.clear(); staged.cameraEntries.putAll(policies)
         val entries = source.entries.toMutableList()
         val removed = removeIndex?.let { index ->
             require(index in entries.indices) { "This connection changed; reopen it." }

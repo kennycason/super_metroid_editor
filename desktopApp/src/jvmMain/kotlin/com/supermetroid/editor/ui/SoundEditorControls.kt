@@ -52,16 +52,19 @@ internal fun SoundToolbar(modifier: Modifier = Modifier, content: @Composable Fl
 
 @Composable
 internal fun SoundToolbarButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier,
-    enabled: Boolean = true, primary: Boolean = false, icon: ImageVector? = null, colors: ButtonColors? = null) {
+    enabled: Boolean = true, primary: Boolean = false, icon: ImageVector? = null, colors: ButtonColors? = null,
+    hint: String? = if (icon == null) null else label) {
     val control = modifier.height(SoundToolbarHeight).widthIn(min = 80.dp)
     val content: @Composable RowScope.() -> Unit = {
         if (icon != null) { Icon(icon, null, Modifier.size(14.dp)); Spacer(Modifier.width(4.dp)) }
         Text(label, fontSize = LocalEditorTheme.current.fontSize.value.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
-    if (primary) Button(onClick, control, enabled, shape = SoundControlShape,
-        colors = colors ?: ButtonDefaults.buttonColors(), contentPadding = PaddingValues(horizontal = 10.dp), content = content)
-    else OutlinedButton(onClick, control, enabled, shape = SoundControlShape,
-        colors = colors ?: ButtonDefaults.outlinedButtonColors(), contentPadding = PaddingValues(horizontal = 10.dp), content = content)
+    ProjectActionTooltip(hint) {
+        if (primary) Button(onClick, control, enabled, shape = SoundControlShape,
+            colors = colors ?: ButtonDefaults.buttonColors(), contentPadding = PaddingValues(horizontal = 10.dp), content = content)
+        else OutlinedButton(onClick, control, enabled, shape = SoundControlShape,
+            colors = colors ?: ButtonDefaults.outlinedButtonColors(), contentPadding = PaddingValues(horizontal = 10.dp), content = content)
+    }
 }
 
 @Composable
@@ -109,17 +112,19 @@ internal fun SoundToolbarMenu(
     var expanded by remember(available) { mutableStateOf(false) }
     val font = LocalEditorTheme.current.fontSize.value
     Box {
-        OutlinedButton(
-            onClick = { expanded = true },
-            enabled = available,
-            shape = SoundControlShape,
-            contentPadding = PaddingValues(horizontal = 8.dp),
-            modifier = modifier.height(if (compact) 28.dp else SoundToolbarHeight),
-        ) {
-            Icon(icon, contentDescription, Modifier.size(14.dp))
-            Spacer(Modifier.width(2.dp))
-            Text(label, fontSize = if (compact) 10.sp else font.body, maxLines = 1)
-            Icon(Icons.Default.ArrowDropDown, null, Modifier.size(14.dp))
+        ProjectActionTooltip(contentDescription) {
+            OutlinedButton(
+                onClick = { expanded = true },
+                enabled = available,
+                shape = SoundControlShape,
+                contentPadding = PaddingValues(horizontal = 8.dp),
+                modifier = modifier.height(if (compact) 28.dp else SoundToolbarHeight),
+            ) {
+                Icon(icon, contentDescription, Modifier.size(14.dp))
+                Spacer(Modifier.width(2.dp))
+                Text(label, fontSize = if (compact) 10.sp else font.body, maxLines = 1)
+                Icon(Icons.Default.ArrowDropDown, null, Modifier.size(14.dp))
+            }
         }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             actions.forEach { action ->
@@ -139,15 +144,18 @@ internal fun SoundToolbarMenu(
 
 @Composable
 internal fun SoundToolbarToggle(label: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier,
-    icon: ImageVector? = null, minWidth: Dp = 80.dp, fontSize: TextUnit = LocalEditorTheme.current.fontSize.value.body) {
-    OutlinedButton(onClick, modifier.height(SoundToolbarHeight).widthIn(min = minWidth).semantics { this.selected = selected },
-        shape = SoundControlShape, contentPadding = PaddingValues(horizontal = 10.dp),
-        border = BorderStroke(1.dp, if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline),
-        colors = ButtonDefaults.outlinedButtonColors(
-            containerColor = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
-            contentColor = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant)) {
-        if (icon != null) { Icon(icon, null, Modifier.size(14.dp)); Spacer(Modifier.width(4.dp)) }
-        Text(label, fontSize = fontSize, maxLines = 1)
+    icon: ImageVector? = null, minWidth: Dp = 80.dp, fontSize: TextUnit = LocalEditorTheme.current.fontSize.value.body,
+    hint: String? = if (icon == null) null else label) {
+    ProjectActionTooltip(hint) {
+        OutlinedButton(onClick, modifier.height(SoundToolbarHeight).widthIn(min = minWidth).semantics { this.selected = selected },
+            shape = SoundControlShape, contentPadding = PaddingValues(horizontal = 10.dp),
+            border = BorderStroke(1.dp, if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline),
+            colors = ButtonDefaults.outlinedButtonColors(
+                containerColor = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+                contentColor = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant)) {
+            if (icon != null) { Icon(icon, null, Modifier.size(14.dp)); Spacer(Modifier.width(4.dp)) }
+            Text(label, fontSize = fontSize, maxLines = 1)
+        }
     }
 }
 

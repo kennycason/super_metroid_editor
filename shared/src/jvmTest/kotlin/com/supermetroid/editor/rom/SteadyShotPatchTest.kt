@@ -14,6 +14,13 @@ import kotlin.test.assertTrue
 class SteadyShotPatchTest {
     private fun bundle() = PatchRepository.loadBundledPatches().single { it.id == SteadyShotPatch.PATCH_ID }
 
+    @Test fun `refresh preserves the order of current project resources`() {
+        val patch = bundle()
+        val before = patch.resources.toList()
+        SteadyShotPatch.refreshBundleMetadata(patch, bundle())
+        assertEquals(before, patch.resources)
+    }
+
     @Test fun `default and configured damage words preserve the checked hooks and immutable bundle`() {
         val patch = bundle()
         val original = patch.writes.toList()

@@ -307,6 +307,46 @@ class DoorControlsLayoutTest {
         return workspace
     }
 
+    @Test fun `place first in ASM keeps the door list untouched until linking and undoes each stage`() = runBlocking<Unit> {
+        val f = fixture(asm = true)
+        val workspace = bindWorkspace(f)
+        val editor = f.editor
+        editor.setCurrentLayoutEditScope(LayoutEditScope.ALL_SHARING_STATES)
+        val before = workspace.projectSourceText(PLM_SOURCE_FILE)
+        val doors = workspace.projectSourceText(DOOR_SOURCE_FILE)
+        val prior = editor.doorEntries.toList()
+        withScene(height = 620, content = { DoorStampForm(editor, f.parser, f.rooms) {} }) { scene, render ->
+            click(nodes(scene).single { text(it) == "Green" }); render()
+            click(nodes(scene).single { text(it) == "Place first" }); render()
+        }
+        val frame = assertNotNull(editor.doorStamp as? DoorFrame)
+        val spot = (0 until editor.workingBlocksTall step 16).firstNotNullOf { y ->
+            (0 until editor.workingBlocksWide step 16).firstNotNullOfOrNull { x ->
+                frame.placement(editor, x, y)?.takeIf { it.conflict(editor.workingPlms) == null }
+            }
+        }
+        assertTrue(editor.paintAt(spot.x, spot.y), editor.statusMessage)
+        assertEquals(prior, editor.doorEntries)
+        assertEquals(doors, workspace.projectSourceText(DOOR_SOURCE_FILE))
+        val sealed = workspace.projectSourceText(PLM_SOURCE_FILE)
+        assertNotEquals(before, sealed)
+        assertEquals(frame, editor.unlinkedDoorAt(spot.x, spot.y))
+        val target = editor.effectiveDoorwayOpenings(0x91F8, 0, f.parser).first()
+        val stamp = editor.planDoorStamp(f.parser, frame.edge, frame.cap, target, "Landing Site")
+        assertTrue(editor.placeDoorStamp(stamp, spot.x, spot.y, existingFrame = true), editor.statusMessage)
+        assertEquals(prior.size + 1, editor.doorEntries.size)
+        assertEquals(1, editor.workingPlms.count { it == spot.cap })
+        assertNotEquals(doors, workspace.projectSourceText(DOOR_SOURCE_FILE))
+        assertTrue(editor.undo(), editor.statusMessage)
+        assertEquals(doors, workspace.projectSourceText(DOOR_SOURCE_FILE))
+        assertEquals(sealed, workspace.projectSourceText(PLM_SOURCE_FILE))
+        assertTrue(editor.undo(), editor.statusMessage)
+        assertEquals(before, workspace.projectSourceText(PLM_SOURCE_FILE))
+        assertTrue(editor.redo(), editor.statusMessage)
+        assertTrue(editor.redo(), editor.statusMessage)
+        assertEquals(prior.size + 1, editor.doorEntries.size)
+    }
+
     @Test fun `placing a door in ASM adopts frame cap and route as one reversible edit`() = runBlocking<Unit> {
         val f = fixture(asm = true)
         val workspace = bindWorkspace(f)

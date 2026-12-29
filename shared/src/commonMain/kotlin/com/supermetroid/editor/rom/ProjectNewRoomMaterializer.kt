@@ -27,6 +27,8 @@ class ProjectNewRoomMaterializer(
     private val onLog: (String) -> Unit = {},
     private val arrivalSymbols: Map<String, Int> = emptyMap(),
     private val allowUnresolvedArrivals: Boolean = false,
+    // Old projects may need to be opened so the author can shrink a previously accepted room.
+    private val previewOnly: Boolean = false,
     private val roomAreaOverrides: Map<Int, Int> = project.rooms.values.mapNotNull { room ->
         room.effectiveHeaderChange?.area?.let { room.roomId to it }
     }.toMap(),
@@ -213,7 +215,14 @@ class ProjectNewRoomMaterializer(
         if (h.mapX !in 0 until MinimapData.MAP_WIDTH || h.mapY !in 0 until MinimapData.ROOM_MAP_HEIGHT) {
             fail("Project room '${room.name}' map position is outside the 64x31 room-coordinate area")
         }
-        if (h.width !in 1..16 || h.height !in 1..16) fail("Project room '${room.name}' dimensions must be 1-16 screens")
+        val sizeProblem = roomSizeProblem(h.width, h.height)
+        if (sizeProblem != null) {
+            val resize = project.rooms[project.roomKey(room.previewRoomId)]?.effectiveHeaderChange
+            val repaired = resize != null && roomSizeProblem(resize.width ?: h.width, resize.height ?: h.height) == null
+            if (h.width !in 1..16 || h.height !in 1..16 || (!previewOnly && !repaired)) {
+                fail("Project room '${room.name}' · $sizeProblem")
+            }
+        }
         if (h.mapX + h.width > MinimapData.MAP_WIDTH || h.mapY + h.height > MinimapData.ROOM_MAP_HEIGHT) {
             fail("Project room '${room.name}' map rectangle exceeds the 64x31 room-coordinate area")
         }

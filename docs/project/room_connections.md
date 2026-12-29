@@ -35,6 +35,17 @@ editor updates **From**; switching projects clears the old destination.
 4. Click once to place the frame, shootable cap and outgoing connection.
    Choose the layout scope if prompted. **Undo** removes the placement together.
 
+To decide where a door leads after positioning it, choose **Place first**.
+Click the map, then choose **Link door** or **Leave unlinked**. **Shift-click**
+while placing this draft skips the prompt and leaves the door unlinked.
+Canceling the prompt returns to the preview.
+
+An unlinked door has a solid outer wall, so it takes no connection slot and
+blocks passage even if you shoot the cap. With **Select**, click any tile in
+the intact frame to link it. Shift-click keeps ordinary tile selection.
+Linking changes the four outer blocks together and keeps the existing cap.
+The wizard also offers these frames as destinations for one-way trips.
+
 Side doors replace a 2 × 4 rectangle. Ceiling and floor doors replace 4 × 3.
 A red cross marks an occupied spot. Make sure Samus has a clear approach.
 The wizard leaves the destination room intact. To add a return trip, open the

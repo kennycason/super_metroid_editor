@@ -26,6 +26,14 @@ class RoomJsonTest {
     }
 
     @Test
+    fun `oversized room imports are rejected before decoding the layout`() {
+        for ((w, h) in listOf(16 to 1, 1 to 16, 13 to 4)) {
+            val problem = assertFails { RoomJson.validateLayout(example.copy(width = w, height = h)) }
+            assertTrue(problem.message.orEmpty().contains("Room size"))
+        }
+    }
+
+    @Test
     fun `legacy layout keeps graphics but removes door collision and dependencies`() {
         val parser = TestRomHelper.requireRomParser()
         val editor = EditorState().apply { testMode = true }

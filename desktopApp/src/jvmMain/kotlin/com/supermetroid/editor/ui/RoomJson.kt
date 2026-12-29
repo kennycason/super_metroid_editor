@@ -31,8 +31,9 @@ internal object RoomJson {
     }
 
     fun validateLayout(data: RoomExportData): ByteArray = with(data) {
-        require(width in 1..16 && height in 1..16 && tileset in 0 until TileGraphics.NUM_TILESETS && area in 0..6) {
-            "Invalid room dimensions, tileset or area."
+        roomSizeProblem(width, height)?.let { throw IllegalArgumentException(it) }
+        require(tileset in 0 until TileGraphics.NUM_TILESETS && area in 0..6) {
+            "Invalid room tileset or area."
         }
         require(roomName.isNotBlank() && roomId.matches(Regex("[0-9A-Fa-f]{1,4}"))) { "Invalid room name or ID." }
         require(supported.matches(version)) { "Unsupported room version $version. Expected 1.x." }

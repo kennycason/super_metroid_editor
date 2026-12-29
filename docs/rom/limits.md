@@ -14,7 +14,7 @@ logic (`EditorState.exportToRom()`).
 | **Enemies** | **32 native slots**, terminated by `0xFFFF` | Leave room for actors spawned by AI | 16 bytes | `$0F78..1777` holds 32 × `$40`-byte runtime slots; the preview parser's 64-record bound is not an engine limit. Authored population includes the trailing kill-quota byte. |
 | **FX entries** | Full Default header (`doorSelect == 0`) or 2-byte `$FFFF` stop | **16** (parser/authoring safety cap, not hardware) | 16 bytes | Bank `$83`; runtime-indexed tails need separate ownership |
 | **Room scrolls** | 1 byte per screen | **50 bytes** (max 50 screens) | 1 byte | Bank `$8F` |
-| **Room dimensions** | 0x0F × 0x0F (16 × 16 screens) | **50 screens** max area | — | `width × height ≤ 50` |
+| **Room dimensions** | 1–15 screens per axis | **50 screens** max area | — | `$82:DED9` multiplies 8-bit block counts. 16 screens wraps to zero. The scroll grid at `$7E:CD20` holds 50 bytes. |
 | **Room map rectangle** | 64 × 31 coordinate cells | `x + width ≤ 64`, `y + height ≤ 31` | — | Pause-map storage is 64×32, but its first stored row is engine padding |
 | **Door-out entries** | No terminator; count derived from next pointer | ~20 | 2 bytes (ptr) | DDB is 12 bytes in bank `$83` |
 | **Save stations per normal area** | PLM parameter is masked with `AND #$0007` | **8 slots** | 14-byte load-station record | Occupied ROM records count even without a `$B76F` PLM; Crateria slot 0 belongs to the gunship |

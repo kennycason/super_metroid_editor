@@ -51,7 +51,6 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
@@ -340,7 +339,7 @@ fun PatternEditorCanvas(
             Text(pattern.name, fontWeight = FontWeight.Medium, fontSize = 11.sp,
                 color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.clickable { showRenameDialog = true })
-            IconButton(onClick = { showRenameDialog = true }, modifier = Modifier.size(28.dp)) {
+            TooltipIconButton("Rename pattern", onClick = { showRenameDialog = true }, modifier = Modifier.size(28.dp)) {
                 Icon(Icons.Default.Edit, "Rename", Modifier.size(14.dp),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -352,31 +351,31 @@ fun PatternEditorCanvas(
 
             Text("│", fontSize = 10.sp, color = MaterialTheme.colorScheme.outlineVariant)
 
-            FilterChip(
+            TooltipToolChip("Select (S)",
                 selected = editorState.activeTool == EditorTool.SELECT,
                 onClick = { editorState.activeTool = EditorTool.SELECT; focusReq.requestFocus() },
                 label = { Icon(Icons.Default.SelectAll, "Select", Modifier.size(14.dp)) },
                 modifier = Modifier.height(28.dp)
             )
-            FilterChip(
+            TooltipToolChip("Paint (P)",
                 selected = editorState.activeTool == EditorTool.PAINT,
                 onClick = { editorState.activeTool = EditorTool.PAINT; focusReq.requestFocus() },
                 label = { Icon(Icons.Default.Brush, "Paint", Modifier.size(14.dp)) },
                 modifier = Modifier.height(28.dp)
             )
-            FilterChip(
+            TooltipToolChip("Fill (F)",
                 selected = editorState.activeTool == EditorTool.FILL,
                 onClick = { editorState.activeTool = EditorTool.FILL; focusReq.requestFocus() },
                 label = { Icon(Icons.Default.FormatColorFill, "Fill (F)", Modifier.size(14.dp)) },
                 modifier = Modifier.height(28.dp)
             )
-            FilterChip(
+            TooltipToolChip("Sample (I)",
                 selected = editorState.activeTool == EditorTool.SAMPLE,
                 onClick = { editorState.activeTool = EditorTool.SAMPLE; focusReq.requestFocus() },
                 label = { Icon(Icons.Default.Colorize, "Sample", Modifier.size(14.dp)) },
                 modifier = Modifier.height(28.dp)
             )
-            FilterChip(
+            TooltipToolChip("Erase (E)",
                 selected = editorState.activeTool == EditorTool.ERASE,
                 onClick = { editorState.activeTool = EditorTool.ERASE; focusReq.requestFocus() },
                 label = { Icon(Icons.Default.Clear, "Erase", Modifier.size(14.dp)) },
@@ -385,13 +384,13 @@ fun PatternEditorCanvas(
 
             Text("│", fontSize = 10.sp, color = MaterialTheme.colorScheme.outlineVariant)
 
-            IconButton(onClick = { editorState.patUndo(); focusReq.requestFocus() },
+            TooltipIconButton("Undo ($commandKeyLabel+Z)", onClick = { editorState.patUndo(); focusReq.requestFocus() },
                 enabled = editorState.patternUndoStack.isNotEmpty(), modifier = Modifier.size(28.dp)) {
                 Icon(Icons.Default.Undo, "Undo", Modifier.size(16.dp),
                     tint = if (editorState.patternUndoStack.isNotEmpty()) MaterialTheme.colorScheme.onSurface
                     else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f))
             }
-            IconButton(onClick = { editorState.patRedo(); focusReq.requestFocus() },
+            TooltipIconButton("Redo ($commandKeyLabel+Y)", onClick = { editorState.patRedo(); focusReq.requestFocus() },
                 enabled = editorState.patternRedoStack.isNotEmpty(), modifier = Modifier.size(28.dp)) {
                 Icon(Icons.Default.Redo, "Redo", Modifier.size(16.dp),
                     tint = if (editorState.patternRedoStack.isNotEmpty()) MaterialTheme.colorScheme.onSurface
@@ -400,14 +399,14 @@ fun PatternEditorCanvas(
 
             Text("│", fontSize = 10.sp, color = MaterialTheme.colorScheme.outlineVariant)
 
-            IconButton(onClick = { editorState.flipOrCaptureH(); focusReq.requestFocus() },
+            TooltipIconButton("Flip horizontally (H)", onClick = { editorState.flipOrCaptureH(); focusReq.requestFocus() },
                 enabled = editorState.brush != null, modifier = Modifier.size(28.dp)) {
                 Icon(Icons.Default.Flip, "H-Flip", Modifier.size(16.dp),
                     tint = if (editorState.brush?.hFlip == true) MaterialTheme.colorScheme.primary
                     else if (editorState.brush != null) MaterialTheme.colorScheme.onSurface
                     else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f))
             }
-            IconButton(onClick = { editorState.flipOrCaptureV(); focusReq.requestFocus() },
+            TooltipIconButton("Flip vertically (V)", onClick = { editorState.flipOrCaptureV(); focusReq.requestFocus() },
                 enabled = editorState.brush != null, modifier = Modifier.size(28.dp)) {
                 Icon(Icons.Default.Flip, "V-Flip", Modifier.size(16.dp).graphicsLayer(rotationZ = 90f),
                     tint = if (editorState.brush?.vFlip == true) MaterialTheme.colorScheme.primary
@@ -449,13 +448,15 @@ fun PatternEditorCanvas(
 
             Text("${(zoomLevel * 100).toInt()}%", fontSize = 10.sp,
                 modifier = Modifier.width(36.dp))
-            Slider(
-                value = zoomLevel,
-                onValueChange = { zoomLevel = it },
-                valueRange = 1f..8f,
-                steps = 13,
-                modifier = Modifier.width(80.dp).height(28.dp)
-            )
+            ProjectActionTooltip("Zoom in (+) or out (−)") {
+                Slider(
+                    value = zoomLevel,
+                    onValueChange = { zoomLevel = it },
+                    valueRange = 1f..8f,
+                    steps = 13,
+                    modifier = Modifier.width(80.dp).height(28.dp)
+                )
+            }
         }
 
         // ─── Canvas ──────────────────────────────────────────────
@@ -691,8 +692,10 @@ fun PatternEditorCanvas(
                                 "($propsBlockX,$propsBlockY) #$propsMetatile ${blockTypeName(propsBlockType)}",
                                 fontSize = 11.sp, fontWeight = FontWeight.Bold
                             )
-                            Text("✕", modifier = Modifier.clickable { propsExpanded = false }.padding(4.dp),
-                                fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            ProjectActionTooltip("Close tile properties") {
+                                Text("✕", modifier = Modifier.clickable { propsExpanded = false }.padding(4.dp),
+                                    fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
                         }
 
                         Spacer(Modifier.height(8.dp))
@@ -865,10 +868,12 @@ fun PatternEditorCanvas(
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Text(plmName, fontSize = 10.sp)
-                                Text("✕", modifier = Modifier
-                                    .clickable { editorState.patRemoveCellPlm(propsBlockX, propsBlockY) }
-                                    .padding(horizontal = 4.dp),
-                                    fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
+                                ProjectActionTooltip("Remove $plmName from this tile") {
+                                    Text("✕", modifier = Modifier
+                                        .clickable { editorState.patRemoveCellPlm(propsBlockX, propsBlockY) }
+                                        .padding(horizontal = 4.dp),
+                                        fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
+                                }
                             }
                         } else {
                             Text("None", fontSize = 9.sp, color = MaterialTheme.colorScheme.outline)

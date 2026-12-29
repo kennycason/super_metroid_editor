@@ -376,6 +376,7 @@ class ProjectRoomExporter(
             val effectiveWidth = headerChange?.width ?: room.width
             val effectiveHeight = headerChange?.height ?: room.height
             val isResized = effectiveWidth != room.width || effectiveHeight != room.height
+            if (isResized) roomSizeProblem(effectiveWidth, effectiveHeight)?.let { failExport("Room 0x$roomKey · $it") }
 
             if (roomEdits.asmLayoutSourceVersion == 0 && (roomEdits.hasTileEdits || isResized)) {
                 if (room.levelDataPtr == 0) {
@@ -570,6 +571,7 @@ class ProjectRoomExporter(
         val finalParser = RomParser(romData)
         for (roomId in materialized.roomIdsByProjectId.values) {
             val room = requireNotNull(finalParser.readRoomHeader(roomId))
+            roomSizeProblem(room.width, room.height)?.let { failExport("Room ${project.roomKey(roomId)} · $it") }
             for (offset in finalParser.findAllStateDataOffsets(roomId)) {
                 val data = finalParser.decompressLZ2(readU24(romData, offset))
                 if (embeddedLayer2StartOffset(data, room.width * room.height * 256) == null) {
@@ -577,7 +579,10 @@ class ProjectRoomExporter(
                 }
             }
         }
-        for ((roomId, count) in structuralDoorCounts) {
+        // A project room's initial list can be empty even without a structural edit.
+        // A later authored replacement takes precedence over that initial count.
+        val newDoorCounts = project.newRooms.associate { materialized.roomIdsByProjectId.getValue(it.id) to it.doors.size }
+        for ((roomId, count) in newDoorCounts + structuralDoorCounts) {
             val header = requireNotNull(finalParser.readRoomHeader(roomId))
             val states = finalParser.inspectRoomStates(roomId)
             require(states.isComplete && states.states.isNotEmpty()) {

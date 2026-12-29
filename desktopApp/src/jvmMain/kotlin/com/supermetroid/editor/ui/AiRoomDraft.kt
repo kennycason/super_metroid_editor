@@ -6,6 +6,7 @@ import com.supermetroid.editor.data.RoomEdits
 import com.supermetroid.editor.rom.BackgroundTilemap
 import com.supermetroid.editor.rom.MapRenderer
 import com.supermetroid.editor.rom.RomParser
+import com.supermetroid.editor.rom.roomSizeProblem
 import com.supermetroid.editor.rom.TileGraphics
 import com.supermetroid.editor.rom.baseSourceStateIndex
 import com.supermetroid.editor.rom.embeddedLayer2StartOffset
@@ -42,7 +43,8 @@ internal class DraftLayout(val room: Room, val data: ByteArray, val library: Bac
     }
 
     init {
-        require(room.width in 1..16 && room.height in 1..16 && data.size >= 2)
+        roomSizeProblem(room.width, room.height)?.let { throw IllegalArgumentException(it) }
+        require(data.size >= 2)
         val size = (data[0].toInt() and 255) or ((data[1].toInt() and 255) shl 8)
         require(size % 2 == 0 && size >= 2 * width * height && data.size >= 2 + size + size / 2) {
             "The layout has incomplete terrain or BTS data."

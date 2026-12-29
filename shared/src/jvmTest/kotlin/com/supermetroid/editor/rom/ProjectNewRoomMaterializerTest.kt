@@ -16,10 +16,59 @@ import kotlinx.serialization.json.Json
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
 class ProjectNewRoomMaterializerTest {
+    @Test
+    fun `old oversized rooms can be previewed for repair but cannot be built until resized`() {
+        val base = TestRomHelper.requireRomBytes()
+        val seed = blankRoom("room-oversize", "Old Cavern", 13, 4)
+        val project = SmEditProject("base.smc", newRooms = mutableListOf(seed))
+        val preview = base.copyOf()
+        val parser = RomParser(preview)
+        seed.previewRoomId = ProjectNewRoomMaterializer(project, parser, preview, previewOnly = true)
+            .materialize().roomIdsByProjectId.getValue(seed.id)
+        assertEquals(13, parser.readRoomHeader(seed.previewRoomId)?.width)
+        fun export(): Pair<Int, Int> {
+            val bytes = base.copyOf()
+            val result = ProjectRoomExporter(project, RomParser(bytes), bytes).exportRooms()
+            val room = requireNotNull(RomParser(bytes).readRoomHeader(result.newRoomIds.getValue(seed.id)))
+            return room.width to room.height
+        }
+        val error = assertFailsWith<ProjectRoomExportException> { export() }
+        assertTrue("Old Cavern" in error.message.orEmpty() && "52 screens" in error.message.orEmpty())
+        project.getOrCreateRoom(seed.previewRoomId).roomHeaderChange =
+            com.supermetroid.editor.data.RoomHeaderChange(width = 12, height = 4)
+        assertEquals(12 to 4, export())
+    }
+
+    @Test
+    fun `legacy beta grouping round trips without adding a field to ordinary rooms`() {
+        val room = blankRoom("room-1", "North", 1, 1)
+        val project = SmEditProject("base.smc", newRooms = mutableListOf(room))
+        val text = SmEditProjectFormat.encode(project)
+        assertTrue("subareaName" !in text)
+        val beta = SmEditProjectFormat.encode(project.copy(newRooms = mutableListOf(room.copy(subareaName = "Ridge"))))
+        val loaded = SmEditProjectFormat.decode(beta)
+        assertEquals("Ridge", loaded.newRooms.single().subareaName)
+        assertEquals("Ridge", SmEditProjectFormat.decode(SmEditProjectFormat.encode(loaded)).newRooms.single().subareaName)
+    }
+
+    @Test
+    fun `a doorless project room with live transition tiles is rejected at export`() {
+        val bytes = TestRomHelper.requireRomBytes().copyOf()
+        val seed = blankRoom("room-1", "Bad clone", 1, 1)
+        val level = blankLevel(1, 1).also { it[3] = 0x90.toByte() }
+        val room = seed.copy(initialState = seed.initialState.copy(levelDataBase64 = Base64.getEncoder().encodeToString(level)))
+        val project = SmEditProject("base.smc", newRooms = mutableListOf(room))
+        val error = assertFailsWith<IllegalArgumentException> {
+            ProjectRoomExporter(project, RomParser(bytes), bytes).exportRooms()
+        }
+        assertTrue("missing connection" in error.message.orEmpty())
+    }
+
     @Test
     fun `a cloned room seed keeps switch art and coordinates through physical allocation`() {
         val rom = TestRomHelper.requireRomBytes().copyOf()

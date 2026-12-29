@@ -136,7 +136,7 @@ internal fun MusicSamplePicker(currentSrcn: Int, browser: MusicSampleBrowserStat
                                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             Text(if (sample.isNoise) "${sample.srcn and 31}" else "#${sample.srcn}", fontSize = fs.detail)
-                            IconButton(onClick = { candidate = sample.srcn; onPreview(sample.srcn, reference) }, enabled = previewAvailable,
+                            TooltipIconButton("Preview ${title(sample)}", onClick = { candidate = sample.srcn; onPreview(sample.srcn, reference) }, enabled = previewAvailable,
                                 modifier = Modifier.size(32.dp).testTag("sample-preview-${sample.srcn}")) {
                                 if (browser.previewBusy && browser.previewSource == sample.srcn) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                                 else Icon(Icons.Default.PlayArrow, "Preview ${title(sample)}", Modifier.size(18.dp))

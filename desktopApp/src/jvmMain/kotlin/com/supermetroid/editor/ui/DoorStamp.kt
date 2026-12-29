@@ -29,8 +29,8 @@ internal enum class DoorEdge(val label: String, val travel: Int, val capFaces: S
     }
 
     /** Native CRE frame, passage and shootable cap. Offsets on extensions point back to the first cap tile. */
-    fun brush(index: Int, cap: DoorCapDef): TileBrush {
-        require(index in 0..15 && cap.direction == capFaces)
+    fun brush(index: Int?, cap: DoorCapDef): TileBrush {
+        require((index == null || index in 0..15) && cap.direction == capFaces)
         val types = mutableMapOf<Long, Int>()
         val bts = mutableMapOf<Long, Int>()
         val flips = mutableMapOf<Long, Int>()
@@ -44,8 +44,9 @@ internal enum class DoorEdge(val label: String, val travel: Int, val capFaces: S
                 else (if (offset < 2) 1 else 0) or (if (this == TOP) 2 else 0)
             when {
                 depth == 0 -> {
-                    types[k] = 9
-                    bts[k] = index
+                    // A missing route must never send Samus through slot zero.
+                    types[k] = if (index == null) 8 else 9
+                    bts[k] = index ?: 0
                     if (side) (if (outer) 0x40 else 0x60) else (if (outer) 0x63 else 0x62)
                 }
                 !side && depth == 1 -> {
@@ -72,12 +73,29 @@ internal fun DoorwayOpening.isStandardEntrance(): Boolean =
         screenX in 0..15 && screenY in 0..15
 
 internal data class DoorStamp(
-    val roomId: Int, val stateId: String?, val edge: DoorEdge, val cap: DoorCapDef,
-    val opening: DoorwayOpening, val index: Int, val entry: RomParser.DoorEntry,
+    override val roomId: Int, override val stateId: String?, override val edge: DoorEdge, override val cap: DoorCapDef,
+    override val opening: DoorwayOpening, val index: Int, val entry: RomParser.DoorEntry,
     val destinationName: String,
-) {
-    val brush = edge.brush(index, cap)
-    val label get() = "${edge.label} edge · ${cap.color} → $destinationName · ${doorDestinationLabel(edge.travel, opening.screenX, opening.screenY)}"
+) : DoorPaint {
+    override val brush = edge.brush(index, cap)
+    override val label get() = "${edge.label} edge · ${cap.color} → $destinationName · ${doorDestinationLabel(edge.travel, opening.screenX, opening.screenY)}"
+}
+
+internal data class DoorFrame(
+    override val roomId: Int, override val stateId: String?, override val edge: DoorEdge, override val cap: DoorCapDef,
+) : DoorPaint {
+    override val brush = edge.brush(null, cap)
+    override val label get() = "${edge.label} edge · ${cap.color} · Choose a link on click · Shift-click to leave unlinked"
+}
+
+internal sealed interface DoorPaint {
+    val roomId: Int
+    val stateId: String?
+    val edge: DoorEdge
+    val cap: DoorCapDef
+    val opening: DoorwayOpening? get() = null
+    val label: String
+    val brush: TileBrush
 
     fun capAt(x: Int, y: Int) = brush.plmAt(edge.capY, edge.capX)?.let { (id, param) ->
         RomParser.PlmEntry(id, x + edge.capX, y + edge.capY, param)
@@ -96,13 +114,61 @@ internal data class DoorStamp(
                     editor.readBts(x + c, y + r), brush.btsAt(r, c)))
             }
         }
-        val first = edits.first { it.newBlockWord ushr 12 == 9 }
+        val first = edits.first { it.newBlockWord ushr 12 in 8..9 }
         val joinsOpening = listOf(-1, 4).any { offset ->
             val neighborX = first.blockX + if (edge.side) 0 else offset
             val neighborY = first.blockY + if (edge.side) offset else 0
             editor.readBlockWord(neighborX, neighborY) ushr 12 == 9
         }
         return DoorPlacement(x, y, edits, capAt(x, y), joinsOpening)
+    }
+}
+
+/** Recognise only a complete, centered, sealed frame including flips, cap extensions and BTS.
+ * This also works after reloading a project or editing its layout through ASM. */
+private val sealedFrames = DoorEdge.entries.associateWith { edge ->
+    edge.brush(null, RomParser.DOOR_CAP_PLMS.single { it.direction == edge.capFaces && it.color == "Blue" })
+}
+
+private inline fun DoorEdge.matchesFrame(x: Int, y: Int, word: (Int, Int) -> Int, bts: (Int, Int) -> Int): Boolean {
+    val frame = sealedFrames.getValue(this)
+    for (r in 0 until rows) for (c in 0 until cols) {
+        if (word(x + c, y + r) != frame.blockWordAt(r, c) || bts(x + c, y + r) != frame.btsAt(r, c)) return false
+    }
+    return true
+}
+
+internal fun EditorState.unlinkedDoorAt(bx: Int, by: Int): DoorFrame? {
+    if (workingLevelData == null || activeRoomLayer != RoomEditLayer.LAYER1) return null
+    for (edge in DoorEdge.entries) {
+        val (x, y) = edge.snap(bx, by, workingBlocksWide, workingBlocksTall) ?: continue
+        if (bx !in x until x + edge.cols || by !in y until y + edge.rows ||
+            !edge.matchesFrame(x, y, ::readBlockWord, ::readBts)) continue
+        val lock = workingPlms.firstOrNull { it.x == x + edge.capX && it.y == y + edge.capY && RomParser.isDoorCapPlm(it.id) }
+        val cap = RomParser.DOOR_CAP_PLMS.singleOrNull {
+            it.direction == edge.capFaces && (if (lock == null) it.color == "Blue" else it.plmId == lock.id)
+        } ?: return null
+        return DoorFrame(currentRoomId, currentPlmStateId(), edge, cap)
+    }
+    return null
+}
+
+/** The picker and connection diagnostics can see sealed arrivals. They have no outgoing graph edge. */
+internal fun EditorState.doorStampTargets(roomId: Int, direction: Int, parser: RomParser): List<DoorwayOpening> {
+    val grid = effectiveRoomGridsForRoom(roomId, parser) ?: return emptyList()
+    val incoming = direction and 3
+    val edge = DoorEdge.entries.single { it.travel == oppositeDoorDirection(incoming) }
+    return buildList {
+        addAll(doorwayOpenings(roomId, grid, incoming))
+        for (sy in 0 until grid.height / 16) for (sx in 0 until grid.width / 16) {
+            val (x, y) = edge.snap(sx * 16, sy * 16, grid.width, grid.height) ?: continue
+            if (!edge.matchesFrame(x, y, { a, b -> grid.words[b * grid.width + a] },
+                    { a, b -> grid.bts[b * grid.width + a] })) continue
+            val outerX = if (edge == DoorEdge.RIGHT) x + 1 else x
+            val outerY = if (edge == DoorEdge.BOTTOM) y + 2 else y
+            add(DoorwayOpening(roomId, incoming, sx, sy, outerX, outerY, 4,
+                ((y + edge.capY) shl 8) or (x + edge.capX), connectionIndex = SEALED_DOOR_INDEX))
+        }
     }
 }
 
@@ -131,7 +197,7 @@ internal fun EditorState.planDoorStamp(
     parser: RomParser, edge: DoorEdge, cap: DoorCapDef, opening: DoorwayOpening, destinationName: String,
 ): DoorStamp {
     require(opening.direction == edge.travel && opening.isStandardEntrance()) { "Choose a centered doorway on the opposite edge." }
-    require(opening in effectiveDoorwayOpenings(opening.roomId, edge.travel, parser)) { "The destination changed. Choose its doorway again." }
+    require(opening in doorStampTargets(opening.roomId, edge.travel, parser)) { "The destination changed. Choose its doorway again." }
     require(effectiveDoorsForRoom(opening.roomId, parser).getOrNull(opening.connectionIndex)?.isElevatorPlaceholder != true) {
         "Choose a normal doorway instead of an elevator."
     }

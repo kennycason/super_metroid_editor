@@ -69,6 +69,32 @@ Logical row 31 represents the preserved padding row. A room must never extend in
 it: the exploration routine adds one to room Y without wrapping, so a room screen
 at Y=31 would write into the next page or beyond the 256-byte explored-map buffer.
 
+## Saved exploration
+
+The HUD and pause map use a 256-byte explored bitset per area. Map stations have
+separate reveal masks. The original `SaveMap` and `LoadMap` routines persist only
+the bytes listed in bank `$81`, covering 327 groups of eight horizontal screens
+across areas 0–5. Ceres and Debug do not have normal exploration saves.
+
+During desktop and headless ROM builds, `MapExplorationSave` checks the final
+coordinates of new, moved and resized rooms. If their groups are already covered,
+the native routines stay unchanged. Otherwise, two checked bank-local jumps at
+`$81:8348` and `$81:839C` run extra load and save code after the original loops.
+The allocator places the code in bank `$81` and a long-addressed list of missing
+group offsets in a single available bank.
+
+The extension uses `$7E:DA64–DE1A` in the existing checksummed save mirror. Each
+slot keeps its original size and native map offsets. A six-byte header holds the
+four bytes `SMX 01` and a little-endian payload length. Up to 315 records follow.
+Each stores a two-byte offset from `$7E:CD52` and one byte of exploration bits.
+Coordinates travel with each record, so changing the ROM's group order cannot
+move a prior visit to a different map location. Older saves without the tag load
+normally. Players must revisit any previously forgotten cells.
+
+A conflicting save routine, insufficient space or a conflicting memory claim blocks
+the build. Custom ASM using the spare save mirror or its SRAM equivalents must
+reserve those resources explicitly. Rebuild from the project's original base ROM.
+
 ## Tile Index Reference
 **Verified from the source-owned standard 4bpp pixels at `$B6:8000`.** Pixel
 indices are interpreted through the pause-screen palette selected by the tile word.

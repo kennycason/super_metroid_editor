@@ -455,10 +455,12 @@ private fun SampleListContent(
                             Text("${sample.pcmData.size} pcm" + if (sample.loopStart >= 0) " (loop)" else "",
                                 fontSize = fs.detail, color = MaterialTheme.colorScheme.onSurfaceVariant, lineHeight = fs.body)
                         }
-                        Icon(Icons.Default.PlayArrow, "Play",
-                            modifier = Modifier.size(18.dp).clickable {
-                                state.playSample(sample)
-                            }, tint = MaterialTheme.colorScheme.primary)
+                        ProjectActionTooltip("Play sample ${sample.dirEntry.index}") {
+                            Icon(Icons.Default.PlayArrow, "Play",
+                                modifier = Modifier.size(18.dp).clickable {
+                                    state.playSample(sample)
+                                }, tint = MaterialTheme.colorScheme.primary)
+                        }
                     }
                 }
             }
@@ -961,17 +963,17 @@ internal fun SoundTransportToolbar(
                 else state.playTrackPreview()
             }
         }, Modifier.testTag("sound-play"), enabled = (sample != null || waveform != null) && !loading,
-            primary = true, icon = Icons.Default.PlayArrow)
+            primary = true, icon = Icons.Default.PlayArrow, hint = "Play from the cursor")
         if (track != null) SoundToolbarToggle("Play All", state.playAllEnabled, {
             state.playAllEnabled = !state.playAllEnabled
             if (state.playAllEnabled && !state.isPlaying) scope.launch { state.playTrackPreview() }
-        }, Modifier.testTag("sound-play-all"), icon = Icons.Default.QueueMusic)
+        }, Modifier.testTag("sound-play-all"), icon = Icons.Default.QueueMusic, hint = "Play tracks in sequence")
         SoundToolbarButton("Stop", state::stopPlayback,
-            Modifier.testTag("sound-stop"), icon = Icons.Default.Stop)
+            Modifier.testTag("sound-stop"), icon = Icons.Default.Stop, hint = "Stop playback")
         SoundToolbarToggle("Loop", state.loopEnabled, { state.loopEnabled = !state.loopEnabled },
-            Modifier.testTag("sound-loop"), icon = Icons.Default.Loop)
+            Modifier.testTag("sound-loop"), icon = Icons.Default.Loop, hint = "Repeat playback")
         if (track != null && romParser != null) SoundToolbarButton("Edit Track", { state.openPianoRoll(romParser, editorState) },
-            Modifier.testTag("sound-edit-track"), primary = true, icon = Icons.Default.MusicNote)
+            Modifier.testTag("sound-edit-track"), primary = true, icon = Icons.Default.MusicNote, hint = "Open the piano roll")
         val trackParser = romParser?.takeIf { track != null }
         SoundExportMenu(
             enabled = !loading,
@@ -985,11 +987,11 @@ internal fun SoundTransportToolbar(
         )
         if (sample != null && romParser != null) {
             SoundToolbarButton("Replace WAV", { state.replaceSampleInRom(romParser, editorState, sample.dirEntry.index) },
-                Modifier.testTag("sound-replace-wav"), primary = true, icon = Icons.Default.PublishedWithChanges,
+                Modifier.testTag("sound-replace-wav"), primary = true, icon = Icons.Default.PublishedWithChanges, hint = "Replace this sample with a WAV file",
                 colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error, contentColor = MaterialTheme.colorScheme.onError))
             if (state.isSampleReplaced(editorState, sample.dirEntry.index)) SoundToolbarButton("Reset", {
                 state.resetSampleReplacement(editorState, sample.dirEntry.index)
-            }, Modifier.testTag("sound-reset-sample"), icon = Icons.Default.Undo)
+            }, Modifier.testTag("sound-reset-sample"), icon = Icons.Default.Undo, hint = "Restore the original sample")
         }
         Spacer(Modifier.weight(1f))
         Row(Modifier.height(SoundToolbarHeight), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -101,13 +101,17 @@ internal fun SoundAuditionKeyboard(
 private fun AuditionOctave(octave: Int, onChange: (Int) -> Unit) {
     val fs = LocalEditorTheme.current.fontSize.value
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        OutlinedButton(onClick = { onChange(octave - 1) }, enabled = octave > 1, shape = SoundControlShape,
-            contentPadding = PaddingValues(0.dp), modifier = Modifier.size(32.dp).testTag("audition-octave-down")
-                .semantics { contentDescription = "Lower audition octave" }) { Text("−", fontSize = fs.body) }
+        ProjectActionTooltip("Lower audition octave") {
+            OutlinedButton(onClick = { onChange(octave - 1) }, enabled = octave > 1, shape = SoundControlShape,
+                contentPadding = PaddingValues(0.dp), modifier = Modifier.size(32.dp).testTag("audition-octave-down")
+                    .semantics { contentDescription = "Lower audition octave" }) { Text("−", fontSize = fs.body) }
+        }
         Text("Octave $octave", fontSize = fs.detail, modifier = Modifier.testTag("audition-octave"))
-        OutlinedButton(onClick = { onChange(octave + 1) }, enabled = octave < 6, shape = SoundControlShape,
-            contentPadding = PaddingValues(0.dp), modifier = Modifier.size(32.dp).testTag("audition-octave-up")
-                .semantics { contentDescription = "Raise audition octave" }) { Text("+", fontSize = fs.body) }
+        ProjectActionTooltip("Raise audition octave") {
+            OutlinedButton(onClick = { onChange(octave + 1) }, enabled = octave < 6, shape = SoundControlShape,
+                contentPadding = PaddingValues(0.dp), modifier = Modifier.size(32.dp).testTag("audition-octave-up")
+                    .semantics { contentDescription = "Raise audition octave" }) { Text("+", fontSize = fs.body) }
+        }
     }
 }
 

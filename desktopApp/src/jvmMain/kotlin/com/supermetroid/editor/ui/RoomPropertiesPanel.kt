@@ -56,6 +56,7 @@ import com.supermetroid.editor.data.StateDataChange
 import com.supermetroid.editor.rom.RomConstants
 import com.supermetroid.editor.rom.toProjectCondition
 import com.supermetroid.editor.rom.RomParser
+import com.supermetroid.editor.rom.roomSizeProblem
 import com.supermetroid.editor.data.ProjectRomBuildMode
 import com.supermetroid.editor.rom.baseSourceStateIndex
 import com.supermetroid.editor.rom.projectRoomStateCondition
@@ -1285,38 +1286,50 @@ private fun RoomResizeRow(room: Room, editorState: EditorState) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text("Width", fontSize = ROOM_INFO_COMPACT_FONT_SIZE, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Surface(
-                            modifier = Modifier.size(24.dp).clickable { if (newWidth > 1) newWidth-- },
-                            shape = androidx.compose.foundation.shape.RoundedCornerShape(4.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                        ) { Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) { Text("\u2212", fontSize = ROOM_INFO_BODY_FONT_SIZE, fontWeight = FontWeight.Bold) } }
+                        ProjectActionTooltip("Decrease room width") {
+                            Surface(
+                                modifier = Modifier.size(24.dp).clickable { if (newWidth > 1) newWidth-- },
+                                shape = androidx.compose.foundation.shape.RoundedCornerShape(4.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                            ) { Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) { Text("\u2212", fontSize = ROOM_INFO_BODY_FONT_SIZE, fontWeight = FontWeight.Bold) } }
+                        }
                         Text("$newWidth", fontSize = ROOM_INFO_BODY_FONT_SIZE, fontWeight = FontWeight.Bold, modifier = Modifier.width(24.dp),
                             textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                        Surface(
-                            modifier = Modifier.size(24.dp).clickable { if (newWidth < 15) newWidth++ },
-                            shape = androidx.compose.foundation.shape.RoundedCornerShape(4.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                        ) { Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) { Text("+", fontSize = ROOM_INFO_BODY_FONT_SIZE, fontWeight = FontWeight.Bold) } }
+                        ProjectActionTooltip("Increase room width") {
+                            Surface(
+                                modifier = Modifier.size(24.dp).clickable { if (newWidth < 15) newWidth++ },
+                                shape = androidx.compose.foundation.shape.RoundedCornerShape(4.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                            ) { Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) { Text("+", fontSize = ROOM_INFO_BODY_FONT_SIZE, fontWeight = FontWeight.Bold) } }
+                        }
                     }
                 }
                 Text("\u00D7", fontSize = ROOM_INFO_BODY_FONT_SIZE, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text("Height", fontSize = ROOM_INFO_COMPACT_FONT_SIZE, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Surface(
-                            modifier = Modifier.size(24.dp).clickable { if (newHeight > 1) newHeight-- },
-                            shape = androidx.compose.foundation.shape.RoundedCornerShape(4.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                        ) { Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) { Text("\u2212", fontSize = ROOM_INFO_BODY_FONT_SIZE, fontWeight = FontWeight.Bold) } }
+                        ProjectActionTooltip("Decrease room height") {
+                            Surface(
+                                modifier = Modifier.size(24.dp).clickable { if (newHeight > 1) newHeight-- },
+                                shape = androidx.compose.foundation.shape.RoundedCornerShape(4.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                            ) { Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) { Text("\u2212", fontSize = ROOM_INFO_BODY_FONT_SIZE, fontWeight = FontWeight.Bold) } }
+                        }
                         Text("$newHeight", fontSize = ROOM_INFO_BODY_FONT_SIZE, fontWeight = FontWeight.Bold, modifier = Modifier.width(24.dp),
                             textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                        Surface(
-                            modifier = Modifier.size(24.dp).clickable { if (newHeight < 15) newHeight++ },
-                            shape = androidx.compose.foundation.shape.RoundedCornerShape(4.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                        ) { Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) { Text("+", fontSize = ROOM_INFO_BODY_FONT_SIZE, fontWeight = FontWeight.Bold) } }
+                        ProjectActionTooltip("Increase room height") {
+                            Surface(
+                                modifier = Modifier.size(24.dp).clickable { if (newHeight < 15) newHeight++ },
+                                shape = androidx.compose.foundation.shape.RoundedCornerShape(4.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                            ) { Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) { Text("+", fontSize = ROOM_INFO_BODY_FONT_SIZE, fontWeight = FontWeight.Bold) } }
+                        }
                     }
                 }
+            }
+            val sizeProblem = roomSizeProblem(newWidth, newHeight)
+            if (sizeProblem != null) {
+                Text(sizeProblem, color = MaterialTheme.colorScheme.error, fontSize = ROOM_INFO_COMPACT_FONT_SIZE)
             }
             // Delta preview
             if (newWidth != currentWidth || newHeight != currentHeight) {
@@ -1340,7 +1353,7 @@ private fun RoomResizeRow(room: Room, editorState: EditorState) {
             }
             Spacer(Modifier.height(6.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                val changed = newWidth != currentWidth || newHeight != currentHeight
+                val changed = sizeProblem == null && (newWidth != currentWidth || newHeight != currentHeight)
                 Surface(
                     modifier = Modifier.weight(1f).height(26.dp)
                         .clickable(enabled = changed) {

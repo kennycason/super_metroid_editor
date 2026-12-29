@@ -377,6 +377,10 @@ data class ProjectNewRoom(
     val header: ProjectNewRoomHeader,
     val initialState: ProjectNewRoomState,
     val doors: MutableList<ProjectDoorDefinition> = mutableListOf(),
+    // Read and preserve the short-lived beta field in existing projects only.
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val subareaName: String? = null,
 )
 
 /**

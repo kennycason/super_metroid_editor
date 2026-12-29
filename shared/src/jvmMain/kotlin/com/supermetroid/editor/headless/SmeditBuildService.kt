@@ -27,6 +27,7 @@ import com.supermetroid.editor.rom.SuitPatches
 import com.supermetroid.editor.rom.LZ5Compressor
 import com.supermetroid.editor.rom.PaletteEffects
 import com.supermetroid.editor.rom.ProjectRoomExportException
+import com.supermetroid.editor.rom.MapExplorationSave
 import com.supermetroid.editor.rom.ProjectRoomExporter
 import com.supermetroid.editor.rom.RomFreeSpaceAllocator
 import com.supermetroid.editor.rom.RomConstants
@@ -996,6 +997,8 @@ class SmeditBuildService(
                 overlapPolicy = RomOverlapPolicy.ALLOW_SAME_OWNER,
             )
             rootAllocator.adoptPlanning(planningAllocator, roomExportResult.allocations)
+            MapExplorationSave.install(RomParser(beforeRooms), project.rooms.values.map { it.roomId },
+                roomExportResult.newRoomIds.values, context.writePlan, rootAllocator)
             context.newRoomIds.addAll(roomExportResult.newRoomIds.values)
             roomsPatched.addAll(roomExportResult.roomsPatched)
         } catch (e: ProjectRoomExportException) {

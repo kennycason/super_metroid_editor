@@ -40,7 +40,6 @@ import androidx.compose.material3.Divider
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -458,7 +457,7 @@ fun FloatingEmulatorWindow(
                                 tint = Color(0xFF4CAF50),
                             )
                         }
-                        IconButton(
+                        TooltipIconButton("Close emulator",
                             onClick = onClose,
                             modifier = Modifier.size(20.dp),
                         ) {
@@ -600,7 +599,11 @@ fun FloatingEmulatorWindow(
                     val btnShape = RoundedCornerShape(6.dp)
 
                     // Play / Pause
-                    IconButton(
+                    TooltipIconButton(when {
+                        workspaceState.isRunning -> "Pause emulation (Space)"
+                        workspaceState.session.active -> "Resume emulation (Space)"
+                        else -> "Start emulation"
+                    },
                         onClick = {
                             scope.launch {
                                 if (!workspaceState.isConnected) workspaceState.connectBridge()
@@ -643,7 +646,7 @@ fun FloatingEmulatorWindow(
                         Spacer(Modifier.width(4.dp))
 
                         // Fast forward
-                        IconButton(
+                        TooltipIconButton(if (fastForwarding) "Return to normal speed" else "Fast forward",
                             onClick = { fastForwarding = !fastForwarding },
                             enabled = workspaceState.session.active && !workspaceState.isBusy,
                             modifier = Modifier.size(30.dp).clip(btnShape),
@@ -660,7 +663,7 @@ fun FloatingEmulatorWindow(
                     Spacer(Modifier.width(4.dp))
 
                     // Restart (rebuild patched ROM + restart session — fresh, no save state)
-                    IconButton(
+                    TooltipIconButton("Restart with latest patches",
                         onClick = {
                             scope.launch {
                                 workspaceState.disconnectBridge()
@@ -701,68 +704,74 @@ fun FloatingEmulatorWindow(
                         Spacer(Modifier.width(4.dp))
 
                         // SAVE text button
-                        Surface(
-                            onClick = {
-                                scope.launch { workspaceState.saveQuickState("slot_${workspaceState.saveSlotIndex}") }
-                            },
-                            enabled = workspaceState.session.active && !workspaceState.isBusy,
-                            color = Color.Transparent,
-                            shape = btnShape,
-                        ) {
-                            Text(
-                                "SAVE",
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
-                            )
+                        ProjectActionTooltip("Save the game state to slot ${workspaceState.saveSlotIndex}") {
+                            Surface(
+                                onClick = {
+                                    scope.launch { workspaceState.saveQuickState("slot_${workspaceState.saveSlotIndex}") }
+                                },
+                                enabled = workspaceState.session.active && !workspaceState.isBusy,
+                                color = Color.Transparent,
+                                shape = btnShape,
+                            ) {
+                                Text(
+                                    "SAVE",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                                )
+                            }
                         }
 
                         Spacer(Modifier.width(2.dp))
 
                         // LOAD text button
-                        Surface(
-                            onClick = {
-                                scope.launch { workspaceState.loadNamedState("slot_${workspaceState.saveSlotIndex}") }
-                            },
-                            enabled = workspaceState.session.active && !workspaceState.isBusy,
-                            color = Color.Transparent,
-                            shape = btnShape,
-                        ) {
-                            Text(
-                                "LOAD",
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
-                            )
+                        ProjectActionTooltip("Load the game state from slot ${workspaceState.saveSlotIndex}") {
+                            Surface(
+                                onClick = {
+                                    scope.launch { workspaceState.loadNamedState("slot_${workspaceState.saveSlotIndex}") }
+                                },
+                                enabled = workspaceState.session.active && !workspaceState.isBusy,
+                                color = Color.Transparent,
+                                shape = btnShape,
+                            ) {
+                                Text(
+                                    "LOAD",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                                )
+                            }
                         }
 
                         Spacer(Modifier.width(2.dp))
 
                         // Slot number + dropdown with metadata
                         Box {
-                            Surface(
-                                onClick = { showSaveMenu = !showSaveMenu },
-                                color = Color.Transparent,
-                                shape = btnShape,
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.padding(horizontal = 2.dp),
+                            ProjectActionTooltip("Select a save slot") {
+                                Surface(
+                                    onClick = { showSaveMenu = !showSaveMenu },
+                                    color = Color.Transparent,
+                                    shape = btnShape,
                                 ) {
-                                    Text(
-                                        "${workspaceState.saveSlotIndex}",
-                                        fontSize = 10.sp,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.primary,
-                                    )
-                                    Icon(
-                                        Icons.Default.ArrowDropDown, "Select slot",
-                                        Modifier.size(14.dp),
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.padding(horizontal = 2.dp),
+                                    ) {
+                                        Text(
+                                            "${workspaceState.saveSlotIndex}",
+                                            fontSize = 10.sp,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.primary,
+                                        )
+                                        Icon(
+                                            Icons.Default.ArrowDropDown, "Select slot",
+                                            Modifier.size(14.dp),
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
                                 }
                             }
                             DropdownMenu(
@@ -805,7 +814,7 @@ fun FloatingEmulatorWindow(
                         Spacer(Modifier.width(2.dp))
 
                         // Mute toggle
-                        IconButton(
+                        TooltipIconButton("Toggle mute",
                             onClick = { workspaceState.toggleAudioMute() },
                             enabled = workspaceState.isConnected,
                             modifier = Modifier.size(24.dp).clip(btnShape),
@@ -847,7 +856,7 @@ fun FloatingEmulatorWindow(
 
                         // Dev tools toggle + popup
                         Box {
-                            IconButton(
+                            TooltipIconButton("Emulator tools",
                                 onClick = { showDevTools = !showDevTools },
                                 modifier = Modifier
                                     .size(32.dp)

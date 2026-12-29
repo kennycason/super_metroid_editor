@@ -246,6 +246,11 @@ and [validation matrix](docs/validation/README.md) for setup, focused checks, an
 - [AI Assistant Beta setup, privacy, supported tools, and limits](docs/ai/README.md).
 - [Development roadmap](docs/project/roadmap.md) and [open issues](https://github.com/kennycason/super_metroid_editor/issues).
 
+### Possible future room formats
+
+- [ ] Import and export rooms in SMR format.
+- [ ] Import and export rooms in SMART format.
+
 ## Contributing
 
 Pull requests welcome. Run `./gradlew :shared:jvmTest :desktopApp:jvmTest` before submitting.

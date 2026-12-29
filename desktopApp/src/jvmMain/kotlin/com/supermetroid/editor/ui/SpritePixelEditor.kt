@@ -37,7 +37,6 @@ import androidx.compose.material3.Divider
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -90,9 +89,6 @@ import java.awt.event.InputEvent
 import java.awt.event.MouseEvent
 import kotlin.math.abs
 import kotlin.math.roundToInt
-
-private val IS_MAC = System.getProperty("os.name", "").lowercase().contains("mac")
-private val MOD_KEY = if (IS_MAC) "Cmd" else "Ctrl"
 
 /**
  * General-purpose pixel editor for ARGB images (enemy sprites, tile sheets, etc.)
@@ -327,27 +323,27 @@ fun SpritePixelEditor(
                 Text("│", fontSize = LocalEditorTheme.current.fontSize.value.body, color = MaterialTheme.colorScheme.outlineVariant)
 
                 // Draw tools
-                FilterChip(selected = state.activeTool == PixelTool.PENCIL, onClick = { setTool(PixelTool.PENCIL) },
+                TooltipToolChip("Pencil (P or B)", selected = state.activeTool == PixelTool.PENCIL, onClick = { setTool(PixelTool.PENCIL) },
                     label = { Icon(Icons.Default.Brush, "Pencil (P)", Modifier.size(14.dp)) },
                     modifier = Modifier.height(28.dp))
-                FilterChip(selected = state.activeTool == PixelTool.ERASER, onClick = { setTool(PixelTool.ERASER) },
+                TooltipToolChip("Eraser (E)", selected = state.activeTool == PixelTool.ERASER, onClick = { setTool(PixelTool.ERASER) },
                     label = { Icon(Icons.Default.Clear, "Eraser (E)", Modifier.size(14.dp)) },
                     modifier = Modifier.height(28.dp))
-                FilterChip(selected = state.activeTool == PixelTool.FILL, onClick = { setTool(PixelTool.FILL) },
+                TooltipToolChip("Fill (F or G)", selected = state.activeTool == PixelTool.FILL, onClick = { setTool(PixelTool.FILL) },
                     label = { Icon(Icons.Default.FormatColorFill, "Fill (F)", Modifier.size(14.dp)) },
                     modifier = Modifier.height(28.dp))
-                FilterChip(selected = state.activeTool == PixelTool.EYEDROPPER, onClick = { setTool(PixelTool.EYEDROPPER) },
+                TooltipToolChip("Eyedropper (I or D)", selected = state.activeTool == PixelTool.EYEDROPPER, onClick = { setTool(PixelTool.EYEDROPPER) },
                     label = { Icon(Icons.Default.Colorize, "Eyedrop (I)", Modifier.size(14.dp)) },
                     modifier = Modifier.height(28.dp))
-                FilterChip(selected = state.activeTool == PixelTool.SELECT, onClick = { setTool(PixelTool.SELECT) },
-                    label = { Text("Select (S)", fontSize = LocalEditorTheme.current.fontSize.value.detail) },
+                TooltipToolChip("Select pixels (S)", selected = state.activeTool == PixelTool.SELECT, onClick = { setTool(PixelTool.SELECT) },
+                    label = { Text("Select", fontSize = LocalEditorTheme.current.fontSize.value.detail) },
                     modifier = Modifier.height(28.dp))
 
                 Text("│", fontSize = LocalEditorTheme.current.fontSize.value.body, color = MaterialTheme.colorScheme.outlineVariant)
 
-                SmallButton("Copy", "$MOD_KEY+C", enabled = state.hasTransformTarget, onClick = ::copyPixels)
-                SmallButton("Cut", "$MOD_KEY+X", enabled = state.hasTransformTarget, onClick = ::cutPixels)
-                SmallButton("Paste", "$MOD_KEY+V", enabled = state.clipboardPixels != null, onClick = ::pastePixels)
+                SmallButton("Copy", "$commandKeyLabel+C", enabled = state.hasTransformTarget, onClick = ::copyPixels)
+                SmallButton("Cut", "$commandKeyLabel+X", enabled = state.hasTransformTarget, onClick = ::cutPixels)
+                SmallButton("Paste", "$commandKeyLabel+V", enabled = state.clipboardPixels != null, onClick = ::pastePixels)
                 if (state.floatingSelection != null) {
                     SmallButton("Place pixels", "Enter") {
                         state.commitFloatingSelection()
@@ -364,17 +360,17 @@ fun SpritePixelEditor(
                 // Transform buttons operate only on an active selection or its floating preview.
                 SmallButton("Flip H", "H", enabled = state.hasTransformTarget) { applySelectionTransform(Transform.FLIP_H) }
                 SmallButton("Flip V", "V", enabled = state.hasTransformTarget) { applySelectionTransform(Transform.FLIP_V) }
-                SmallButton("↻", "R", enabled = state.hasTransformTarget) { applySelectionTransform(Transform.ROTATE_CW) }
-                SmallButton("↺", "⇧R", enabled = state.hasTransformTarget) { applySelectionTransform(Transform.ROTATE_CCW) }
+                SmallButton("↻", "R", enabled = state.hasTransformTarget, action = "Rotate clockwise") { applySelectionTransform(Transform.ROTATE_CW) }
+                SmallButton("↺", "Shift+R", enabled = state.hasTransformTarget, action = "Rotate counterclockwise") { applySelectionTransform(Transform.ROTATE_CCW) }
 
                 Text("│", fontSize = LocalEditorTheme.current.fontSize.value.body, color = MaterialTheme.colorScheme.outlineVariant)
 
-                IconButton(onClick = { state.undo(); refreshVersion() }, enabled = state.undoStack.isNotEmpty(), modifier = Modifier.size(28.dp)) {
+                TooltipIconButton("Undo ($commandKeyLabel+Z)", onClick = { state.undo(); refreshVersion() }, enabled = state.undoStack.isNotEmpty(), modifier = Modifier.size(28.dp)) {
                     Icon(Icons.Default.Undo, "Undo",  Modifier.size(16.dp),
                         tint = if (state.undoStack.isNotEmpty()) MaterialTheme.colorScheme.onSurface
                                else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f))
                 }
-                IconButton(onClick = { state.redo(); refreshVersion() }, enabled = state.redoStack.isNotEmpty(), modifier = Modifier.size(28.dp)) {
+                TooltipIconButton("Redo ($commandKeyLabel+Y or $commandKeyLabel+Shift+Z)", onClick = { state.redo(); refreshVersion() }, enabled = state.redoStack.isNotEmpty(), modifier = Modifier.size(28.dp)) {
                     Icon(Icons.Default.Redo, "Redo", Modifier.size(16.dp),
                         tint = if (state.redoStack.isNotEmpty()) MaterialTheme.colorScheme.onSurface
                                else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f))
@@ -393,13 +389,13 @@ fun SpritePixelEditor(
                         label = { Text("Ref", fontSize = LocalEditorTheme.current.fontSize.value.detail) }, modifier = Modifier.height(28.dp))
                 }
 
-                IconButton(onClick = { zoomLevel = (zoomLevel - 4).coerceAtLeast(2) },
+                TooltipIconButton("Zoom out (−)", onClick = { zoomLevel = (zoomLevel - 4).coerceAtLeast(2) },
                     enabled = zoomLevel > 2, modifier = Modifier.size(28.dp)) {
                     Text("−", fontSize = LocalEditorTheme.current.fontSize.value.heading, color = MaterialTheme.colorScheme.onSurface)
                 }
                 Text("${zoomLevel}x", fontSize = LocalEditorTheme.current.fontSize.value.body, color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.width(30.dp), textAlign = TextAlign.Center)
-                IconButton(onClick = { zoomLevel = (zoomLevel + 4).coerceAtMost(48) },
+                TooltipIconButton("Zoom in (+)", onClick = { zoomLevel = (zoomLevel + 4).coerceAtMost(48) },
                     enabled = zoomLevel < 48, modifier = Modifier.size(28.dp)) {
                     Text("+", fontSize = LocalEditorTheme.current.fontSize.value.heading, color = MaterialTheme.colorScheme.onSurface)
                 }
@@ -839,11 +835,11 @@ fun SpritePixelEditor(
                     "R" to "Rot ↻",
                     "⇧R" to "Rot ↺",
                     "Enter" to "Place",
-                    "${MOD_KEY}+C" to "Copy",
-                    "${MOD_KEY}+V" to "Paste",
-                    "${MOD_KEY}+X" to "Cut",
-                    "${MOD_KEY}+Z/Y" to "Undo/Redo",
-                    "${MOD_KEY}+A" to "Sel All",
+                    "${commandKeyLabel}+C" to "Copy",
+                    "${commandKeyLabel}+V" to "Paste",
+                    "${commandKeyLabel}+X" to "Cut",
+                    "${commandKeyLabel}+Z/Y" to "Undo/Redo",
+                    "${commandKeyLabel}+A" to "Sel All",
                     "Esc" to "Deselect"
                 )
                 shortcuts.forEach { (key, action) ->
@@ -1056,26 +1052,28 @@ private fun ReferenceControlButton(label: String, enabled: Boolean = true, onCli
 }
 
 @Composable
-private fun SmallButton(label: String, hint: String, enabled: Boolean = true, onClick: () -> Unit) {
-    Surface(
-        modifier = Modifier.height(28.dp).clickable(enabled = enabled, onClick = onClick),
-        shape = MaterialTheme.shapes.small,
-        color = if (enabled) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant,
-        tonalElevation = 1.dp
-    ) {
-        Box(
-            modifier = Modifier.padding(horizontal = 6.dp),
-            contentAlignment = Alignment.Center
+private fun SmallButton(label: String, hint: String, enabled: Boolean = true, action: String = label, onClick: () -> Unit) {
+    ProjectActionTooltip("$action ($hint)") {
+        Surface(
+            modifier = Modifier.height(28.dp).clickable(enabled = enabled, onClick = onClick),
+            shape = MaterialTheme.shapes.small,
+            color = if (enabled) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+            tonalElevation = 1.dp
         ) {
-            Text(
-                "$label ($hint)",
-                fontSize = LocalEditorTheme.current.fontSize.value.detail,
-                color = if (enabled) {
-                    MaterialTheme.colorScheme.onSecondaryContainer
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
-                }
-            )
+            Box(
+                modifier = Modifier.padding(horizontal = 6.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    label,
+                    fontSize = LocalEditorTheme.current.fontSize.value.detail,
+                    color = if (enabled) {
+                        MaterialTheme.colorScheme.onSecondaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                    }
+                )
+            }
         }
     }
 }

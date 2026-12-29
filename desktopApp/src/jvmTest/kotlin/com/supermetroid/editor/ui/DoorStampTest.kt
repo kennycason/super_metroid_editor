@@ -155,6 +155,90 @@ class DoorStampTest {
         assertEquals(prior + stamp.entry, reopened.doorEntries)
     }
 
+    @Test fun `sealed door survives export and reopen then links without replacing its cap`() {
+        val parser = TestRomHelper.requireRomParser()
+        val editor = editor(parser)
+        val prior = editor.doorEntries.toList()
+        val stamp = editor.draft(parser)
+        val frame = DoorFrame(stamp.roomId, stamp.stateId, stamp.edge, stamp.cap)
+        val placement = assertNotNull(frame.placement(editor, 34, 2))
+        editor.setCurrentLayoutEditScope(LayoutEditScope.ALL_SHARING_STATES)
+        editor.armDoorStamp(frame)
+        assertTrue(editor.paintAt(34, 2), editor.statusMessage)
+        assertEquals(prior, editor.doorEntries)
+        assertTrue(editor.dirty)
+        assertTrue(editor.saveProject(parser))
+        val reopened = EditorState().apply {
+            testMode = true
+            initForProject(projectFile, ProjectFileService.loadProject(projectFile))
+            loadRoom(landing, parser, assertNotNull(parser.readRoomHeader(landing)))
+            setCurrentLayoutEditScope(LayoutEditScope.ALL_SHARING_STATES)
+        }
+        for (edit in placement.edits) assertEquals(frame, reopened.unlinkedDoorAt(edit.blockX, edit.blockY))
+        val built = RomParser(assertNotNull(RomExporter(reopened.project, parser).build()).resultRom)
+        val header = assertNotNull(built.readRoomHeader(landing))
+        assertEquals(prior.size, built.parseDoorList(header.doorOut).size)
+        for (state in built.parseRoomStatesWithData(landing)) {
+            val grid = assertNotNull(LevelGrid.parse(built.decompressLZ2(state.levelDataPtr), header.width * 16, header.height * 16))
+            for (y in 6..9) {
+                assertEquals(8, grid.type(47, y))
+                assertEquals(0, grid.bts(47, y))
+            }
+        }
+        val plms = reopened.workingPlms.toList()
+        assertEquals(1, plms.count { it == placement.cap })
+        assertTrue(reopened.placeDoorStamp(stamp, 47, 9, existingFrame = true), reopened.statusMessage)
+        assertNull(reopened.unlinkedDoorAt(47, 9))
+        assertEquals(prior + stamp.entry, reopened.doorEntries)
+        assertEquals(plms, reopened.workingPlms)
+        assertFalse(reopened.placeDoorStamp(stamp, 47, 9, existingFrame = true))
+        assertTrue(reopened.undo(), reopened.statusMessage)
+        assertEquals(prior, reopened.doorEntries)
+        assertEquals(frame, reopened.unlinkedDoorAt(46, 6))
+        assertTrue(reopened.redo(), reopened.statusMessage)
+        assertEquals(prior + stamp.entry, reopened.doorEntries)
+    }
+
+    @Test fun `blank rooms can target all four sealed arrivals without creating a return link`() {
+        val source = TestRomHelper.requireRomParser()
+        val editor = editor(source)
+        val room = editor.createNewRoom(NewRoomCreationRequest("Sealed", false, area = 0, mapX = 2, mapY = 2,
+            width = 1, height = 1, tileset = 0), source)
+        val parser = editor.prepareWorkspaceParser(source)
+        val id = room.previewRoomId
+        editor.loadRoom(id, parser, assertNotNull(parser.readRoomHeader(id)))
+        editor.currentLayoutEditingContext()
+        for (edge in DoorEdge.entries) {
+            val frame = DoorFrame(id, editor.currentPlmStateId(), edge,
+                RomParser.DOOR_CAP_PLMS.single { it.direction == edge.capFaces && it.color == "Blue" })
+            editor.armDoorStamp(frame)
+            assertTrue(editor.paintAt(8, 8), editor.statusMessage)
+            val direction = edge.travel xor 1
+            assertTrue(editor.effectiveDoorwayOpenings(id, direction, parser).isEmpty())
+            val arrival = editor.doorStampTargets(id, direction, parser).single()
+            assertEquals(-1, arrival.connectionIndex)
+            val (x, y) = assertNotNull(edge.snap(8, 8, 16, 16))
+            assertEquals(((y + edge.capY) shl 8) or (x + edge.capX), arrival.doorCapCode)
+            assertEquals(frame, editor.unlinkedDoorAt(x, y))
+        }
+        assertTrue(room.doors.isEmpty())
+        val target = editor.doorStampTargets(id, 0, parser).single()
+        val right = assertNotNull(editor.unlinkedDoorAt(15, 6))
+        val stamp = editor.planDoorStamp(parser, right.edge, right.cap, target, "Sealed")
+        assertTrue(editor.placeDoorStamp(stamp, 15, 6, existingFrame = true), editor.statusMessage)
+        assertEquals(1, room.doors.size)
+        val diagnostic = doorDiagnosticsForRoom(id, parser, editor, parser.roomCatalog.rooms).getValue(0)
+        assertEquals(DoorConnectionIssueKind.RETURN_LINK_MISSING, diagnostic.issues.single().kind)
+        assertTrue(diagnostic.returnDoorIndices.isEmpty())
+        assertTrue(editor.undo())
+        assertTrue(room.doors.isEmpty())
+        assertEquals(right, editor.unlinkedDoorAt(15, 6))
+        editor.applyBulkEdits("Change cap", listOf(com.supermetroid.editor.data.TileEdit(14, 6, editor.readBlockWord(14, 6), 0x80FF)))
+        assertNull(editor.unlinkedDoorAt(15, 6))
+        assertFalse(editor.placeDoorStamp(stamp, 15, 6, existingFrame = true))
+        assertTrue(room.doors.isEmpty())
+    }
+
     @Test fun `an occupied sibling blocks shared placement but allows a private layout`() {
         val parser = TestRomHelper.requireRomParser()
         val editor = editor(parser)

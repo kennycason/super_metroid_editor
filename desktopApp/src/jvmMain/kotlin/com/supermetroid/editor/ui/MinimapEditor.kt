@@ -28,7 +28,6 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -464,14 +463,14 @@ private fun MinimapToolbar(
             }
 
             Text("│", fontSize = 10.sp, color = MaterialTheme.colorScheme.outlineVariant)
-            IconButton(
+            TooltipIconButton("Undo ($commandKeyLabel+Z)",
                 onClick = { state.undo(editorState); requestFocus() },
                 enabled = state.undoStack.isNotEmpty(),
                 modifier = Modifier.size(28.dp),
             ) {
                 Icon(Icons.Default.Undo, "Undo (Ctrl/Cmd+Z)", Modifier.size(16.dp))
             }
-            IconButton(
+            TooltipIconButton("Redo ($commandKeyLabel+Y or $commandKeyLabel+Shift+Z)",
                 onClick = { state.redo(editorState); requestFocus() },
                 enabled = state.redoStack.isNotEmpty(),
                 modifier = Modifier.size(28.dp),
@@ -480,7 +479,7 @@ private fun MinimapToolbar(
             }
 
             Text("│", fontSize = 10.sp, color = MaterialTheme.colorScheme.outlineVariant)
-            IconButton(
+            TooltipIconButton("Flip map tile horizontally (H)",
                 onClick = { state.flipSelectedHorizontal(); requestFocus() },
                 modifier = Modifier.size(28.dp),
             ) {
@@ -491,7 +490,7 @@ private fun MinimapToolbar(
                     tint = if (state.selectedHFlip) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                 )
             }
-            IconButton(
+            TooltipIconButton("Flip map tile vertically (V)",
                 onClick = { state.flipSelectedVertical(); requestFocus() },
                 modifier = Modifier.size(28.dp),
             ) {
@@ -502,7 +501,7 @@ private fun MinimapToolbar(
                     tint = if (state.selectedVFlip) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                 )
             }
-            IconButton(
+            TooltipIconButton("Rotate clockwise (R) or counterclockwise (Shift+R)",
                 onClick = { state.rotateSelected(clockwise = true, editorState); requestFocus() },
                 modifier = Modifier.size(28.dp),
             ) {
@@ -510,13 +509,13 @@ private fun MinimapToolbar(
             }
 
             Text("│", fontSize = 10.sp, color = MaterialTheme.colorScheme.outlineVariant)
-            IconButton(
+            TooltipIconButton("Zoom out (−)",
                 onClick = { state.cellSize = (state.cellSize - 4).coerceAtLeast(MINIMAP_MIN_CELL_SIZE); requestFocus() },
                 enabled = state.cellSize > MINIMAP_MIN_CELL_SIZE,
                 modifier = Modifier.size(28.dp),
             ) { Text("−", fontSize = 14.sp) }
             Text("${state.cellSize.toInt()}x", fontSize = 10.sp, modifier = Modifier.width(32.dp))
-            IconButton(
+            TooltipIconButton("Zoom in (+)",
                 onClick = { state.cellSize = (state.cellSize + 4).coerceAtMost(MINIMAP_MAX_CELL_SIZE); requestFocus() },
                 enabled = state.cellSize < MINIMAP_MAX_CELL_SIZE,
                 modifier = Modifier.size(28.dp),
@@ -544,7 +543,7 @@ private fun MinimapToolbarTextAction(label: String, color: Color, onClick: () ->
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 private fun MinimapToolChip(icon: ImageVector, description: String, selected: Boolean, onClick: () -> Unit) {
-    FilterChip(
+    TooltipToolChip(description,
         selected = selected,
         onClick = onClick,
         label = { Icon(icon, description, Modifier.size(14.dp)) },

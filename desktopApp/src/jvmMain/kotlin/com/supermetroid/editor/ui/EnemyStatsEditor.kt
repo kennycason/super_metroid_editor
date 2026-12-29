@@ -471,12 +471,14 @@ private fun EnemyDetailSection(
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text(label, fontSize = LocalEditorTheme.current.fontSize.value.detail, fontWeight = FontWeight.Bold, color = Color(0xFF80C0FF))
                                     Spacer(Modifier.weight(1f))
-                                    Text("✕", fontSize = LocalEditorTheme.current.fontSize.value.body, color = MaterialTheme.colorScheme.error,
-                                        modifier = Modifier.clickable {
-                                            editorState.project.customAsm.remove(asmKey)
-                                            editorState.markDirty()
-                                            showEditor = false
-                                        })
+                                    ProjectActionTooltip("Remove custom ASM for $label") {
+                                        Text("✕", fontSize = LocalEditorTheme.current.fontSize.value.body, color = MaterialTheme.colorScheme.error,
+                                            modifier = Modifier.clickable {
+                                                editorState.project.customAsm.remove(asmKey)
+                                                editorState.markDirty()
+                                                showEditor = false
+                                            })
+                                    }
                                 }
                                 BasicTextField(
                                     value = labelText,

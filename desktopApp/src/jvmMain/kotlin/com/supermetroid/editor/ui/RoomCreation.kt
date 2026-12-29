@@ -57,7 +57,7 @@ internal fun EditorState.createProjectRoom(request: NewRoomCreationRequest, romP
         request.mapX in 0 until MinimapData.MAP_WIDTH &&
             request.mapY in 0 until MinimapData.ROOM_MAP_HEIGHT
     ) { "Map position is outside the 64x31 room-coordinate area" }
-    require(request.width in 1..16 && request.height in 1..16) { "Room dimensions must be 1-16 screens" }
+    roomSizeProblem(request.width, request.height)?.let { throw IllegalArgumentException(it) }
     require(request.tileset in 0 until TileGraphics.NUM_TILESETS) { "Tileset ${request.tileset} is invalid" }
 
     val sourceBase = if (request.cloneCurrentRoom) {
@@ -75,6 +75,7 @@ internal fun EditorState.createProjectRoom(request: NewRoomCreationRequest, romP
     val sourceRoom = sourceBase?.let { applyHeaderChanges(applyCurrentStateData(it, romParser)) }
     val width = sourceRoom?.width ?: request.width
     val height = sourceRoom?.height ?: request.height
+    roomSizeProblem(width, height)?.let { throw IllegalArgumentException(it) }
     val tileset = sourceRoom?.tileset ?: request.tileset
     require(
         request.mapX + width <= MinimapData.MAP_WIDTH &&
@@ -227,6 +228,18 @@ internal fun EditorState.captureRoomSeed(sourceRoom: Room?, romParser: RomParser
     val levelData = request.includeEmbeddedLayer2?.let { enabled ->
         withEmbeddedLayer2(seedLevelData, width * height * 256, enabled)
     } ?: seedLevelData
+    if (sourceRoom != null && !request.copyDoors) {
+        // roomSeedLayout gave us a private, compact copy. Preserve tiles and flips,
+        // including the frame, but seal the transition strip like an unlinked stamp.
+        val blocks = width * height * 256
+        for (index in 0 until blocks) {
+            val high = 3 + 2 * index
+            val attributes = levelData[high].toInt()
+            if (attributes and 0xF0 != 0x90) continue
+            levelData[high] = ((attributes and 0x0F) or 0x80).toByte()
+            levelData[2 + 2 * blocks + index] = 0
+        }
+    }
     require(levelData.size <= LZ5Codec.MAX_ENGINE_OUTPUT) {
         "The room layout exceeds the level data buffer. Reduce the room size or clear ${TileOverlay.LAYER2.label}."
     }

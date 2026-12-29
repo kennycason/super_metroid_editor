@@ -581,14 +581,14 @@ fun TilesetCanvas(
                 },
                 actions = {
                     if (selectedMeta >= 0 && editorState.editorTileGraphics != null) {
-                        FilterChip(
+                        TooltipToolChip("Arrange the four 8×8 pieces of this tile",
                             selected = false,
                             onClick = { showComposer = true },
                             enabled = !showPixelEditor,
                             label = { Text("Compose", fontSize = fs.body, softWrap = false) },
                             modifier = Modifier.height(28.dp)
                         )
-                        FilterChip(
+                        TooltipToolChip("Edit this tile’s pixels and palette",
                             selected = showPixelEditor,
                             onClick = { showPixelEditor = true },
                             label = {
@@ -607,19 +607,21 @@ fun TilesetCanvas(
                     // Export/Import buttons (Surface like Rooms Tile Meta dropdown)
                     var exportMenuExpanded by remember { mutableStateOf(false) }
                     Box {
-                        Surface(
-                            modifier = Modifier.heightIn(min = 28.dp).clickable { exportMenuExpanded = true },
-                            shape = MaterialTheme.shapes.small,
-                            color = MaterialTheme.colorScheme.surfaceVariant
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ProjectActionTooltip("Export area tiles, common tiles or the palette reference") {
+                            Surface(
+                                modifier = Modifier.heightIn(min = 28.dp).clickable { exportMenuExpanded = true },
+                                shape = MaterialTheme.shapes.small,
+                                color = MaterialTheme.colorScheme.surfaceVariant
                             ) {
-                                Icon(Icons.Default.GetApp, contentDescription = null, modifier = Modifier.size(14.dp))
-                                Text("Export", fontSize = fs.body, color = MaterialTheme.colorScheme.onSurfaceVariant, softWrap = false)
-                                Text("▾", fontSize = fs.detail, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f))
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(Icons.Default.GetApp, contentDescription = null, modifier = Modifier.size(14.dp))
+                                    Text("Export", fontSize = fs.body, color = MaterialTheme.colorScheme.onSurfaceVariant, softWrap = false)
+                                    Text("▾", fontSize = fs.detail, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f))
+                                }
                             }
                         }
                         DropdownMenu(
@@ -674,22 +676,24 @@ fun TilesetCanvas(
 
                     var importMenuExpanded by remember { mutableStateOf(false) }
                     Box {
-                        Surface(
-                            modifier = Modifier.heightIn(min = 28.dp).clickable(enabled = !showPixelEditor) { importMenuExpanded = true },
-                            shape = MaterialTheme.shapes.small,
-                            color = MaterialTheme.colorScheme.surfaceVariant
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ProjectActionTooltip("Import area or common tiles from an image") {
+                            Surface(
+                                modifier = Modifier.heightIn(min = 28.dp).clickable(enabled = !showPixelEditor) { importMenuExpanded = true },
+                                shape = MaterialTheme.shapes.small,
+                                color = MaterialTheme.colorScheme.surfaceVariant
                             ) {
-                                Icon(Icons.Default.Publish, contentDescription = null, modifier = Modifier.size(14.dp))
-                                Text("Import", fontSize = fs.body, color = MaterialTheme.colorScheme.onSurfaceVariant, softWrap = false)
-                                if (editorState.hasCustomVarGfx() || editorState.hasCustomCreGfx()) {
-                                    Text("●", fontSize = fs.detail, color = Color(0xFF66BB6A))
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(Icons.Default.Publish, contentDescription = null, modifier = Modifier.size(14.dp))
+                                    Text("Import", fontSize = fs.body, color = MaterialTheme.colorScheme.onSurfaceVariant, softWrap = false)
+                                    if (editorState.hasCustomVarGfx() || editorState.hasCustomCreGfx()) {
+                                        Text("●", fontSize = fs.detail, color = Color(0xFF66BB6A))
+                                    }
+                                    Text("▾", fontSize = fs.detail, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f))
                                 }
-                                Text("▾", fontSize = fs.detail, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f))
                             }
                         }
                         DropdownMenu(
@@ -760,48 +764,50 @@ fun TilesetCanvas(
                     val hasPaletteOverride = editorState.hasCustomPalette(tilesetId) ||
                             editorState.getPaletteEffect("tileset:$tilesetId") != null
                     Box {
-                        Surface(
-                            modifier = Modifier
-                                .heightIn(min = 28.dp)
-                                .clickable(enabled = hasRevertOptions && !showPixelEditor) { revertMenuExpanded = true },
-                            shape = MaterialTheme.shapes.small,
-                            color = if (hasRevertOptions) {
-                                MaterialTheme.colorScheme.surfaceVariant
-                            } else {
-                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
-                            }
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Icon(
-                                    Icons.Default.Refresh,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(14.dp),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(
-                                        alpha = if (hasRevertOptions) 1f else 0.45f
-                                    )
-                                )
-                                Text(
-                                    "Revert",
-                                    fontSize = fs.body,
-                                    softWrap = false,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(
-                                        alpha = if (hasRevertOptions) 1f else 0.45f
-                                    )
-                                )
-                                if (hasRevertOptions) {
-                                    Text("●", fontSize = fs.detail, color = Color(0xFF66BB6A))
+                        ProjectActionTooltip("Restore tiles from the base ROM") {
+                            Surface(
+                                modifier = Modifier
+                                    .heightIn(min = 28.dp)
+                                    .clickable(enabled = hasRevertOptions && !showPixelEditor) { revertMenuExpanded = true },
+                                shape = MaterialTheme.shapes.small,
+                                color = if (hasRevertOptions) {
+                                    MaterialTheme.colorScheme.surfaceVariant
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
                                 }
-                                Text(
-                                    "▾",
-                                    fontSize = fs.detail,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(
-                                        alpha = if (hasRevertOptions) 0.8f else 0.35f
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Default.Refresh,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(14.dp),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(
+                                            alpha = if (hasRevertOptions) 1f else 0.45f
+                                        )
                                     )
-                                )
+                                    Text(
+                                        "Revert",
+                                        fontSize = fs.body,
+                                        softWrap = false,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(
+                                            alpha = if (hasRevertOptions) 1f else 0.45f
+                                        )
+                                    )
+                                    if (hasRevertOptions) {
+                                        Text("●", fontSize = fs.detail, color = Color(0xFF66BB6A))
+                                    }
+                                    Text(
+                                        "▾",
+                                        fontSize = fs.detail,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(
+                                            alpha = if (hasRevertOptions) 0.8f else 0.35f
+                                        )
+                                    )
+                                }
                             }
                         }
                         DropdownMenu(

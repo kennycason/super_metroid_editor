@@ -290,9 +290,13 @@ private fun DraftCanvas(
                             FilterChip(panMode, { panMode = true }, { Text("Pan", fontSize = fs.detail) })
                         }
                         TextButton(onClick = { zoom = 1f; pan = Offset.Zero }) { Text("Fit") }
-                        TextButton(onClick = { zoom /= 2; pan = Offset.Zero }, enabled = zoom > 1f) { Text("−") }
+                        ProjectActionTooltip("Zoom out") {
+                            TextButton(onClick = { zoom /= 2; pan = Offset.Zero }, enabled = zoom > 1f) { Text("−") }
+                        }
                         Text("${zoom.toInt()}×", fontSize = fs.detail)
-                        TextButton(onClick = { zoom *= 2; pan *= 2f }, enabled = zoom < 16f) { Text("+") }
+                        ProjectActionTooltip("Zoom in") {
+                            TextButton(onClick = { zoom *= 2; pan *= 2f }, enabled = zoom < 16f) { Text("+") }
+                        }
                         if (layers == null || panMode) Text("Drag to pan", fontSize = fs.detail)
                     }
                     if (layers != null) {

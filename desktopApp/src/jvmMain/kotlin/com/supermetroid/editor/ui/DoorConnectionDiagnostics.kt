@@ -48,7 +48,10 @@ internal fun doorTileWarningSeverity(
     }
 }
 
-/** One contiguous type-9 opening on the edge used by an incoming door. */
+/** Editor-only marker for arrivals without a trigger. Never written to the layout or the door list. */
+internal const val SEALED_DOOR_INDEX = -1
+
+/** An arrival on a screen edge. */
 internal data class DoorwayOpening(
     val roomId: Int,
     val direction: Int,
@@ -184,7 +187,14 @@ internal fun evaluateDoorConnection(
     }
 
     val returnDoors: List<Int>
-    if (destinationOpeningConnectionIndex != null) {
+    if (destinationOpeningConnectionIndex == SEALED_DOOR_INDEX) {
+        returnDoors = emptyList()
+        issues += DoorConnectionIssue(
+            kind = DoorConnectionIssueKind.RETURN_LINK_MISSING,
+            severity = DoorConnectionSeverity.WARNING,
+            message = "This is a one-way trip. To add a return link, click the unlinked door in $destinationRoomName with Select.",
+        )
+    } else if (destinationOpeningConnectionIndex != null) {
         val returnDoor = destinationDoors.getOrNull(destinationOpeningConnectionIndex)
         returnDoors = if (returnDoor?.destRoomPtr == sourceRoomId) {
             listOf(destinationOpeningConnectionIndex)
@@ -274,7 +284,7 @@ internal fun doorDiagnosticsForRoom(
                     door.doorCapCode,
                 )
                 destinationOpenings.getOrPut(key) {
-                    val choices = editorState.effectiveDoorwayOpenings(
+                    val choices = editorState.doorStampTargets(
                         door.destRoomPtr, door.direction, parser,
                     ).filter { it.screenX == door.screenX && it.screenY == door.screenY }
                     choices.firstOrNull { it.doorCapCode == door.doorCapCode }

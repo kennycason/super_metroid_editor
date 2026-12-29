@@ -626,7 +626,7 @@ internal class AsmPlmSourceBridge(
     /** Stage the cap in the same pending bank 8F text as the frame, before publishing either bank. */
     internal fun withDoorCap(plan: AsmDoorStructurePlan, stateId: String, cap: RomParser.PlmEntry,
                              isItem: (Int) -> Boolean): AsmDoorStructurePlan {
-        require(plan.added != null && RomParser.isDoorCapPlm(cap.id))
+        require(plan.removed == null && RomParser.isDoorCapPlm(cap.id))
         catalog.requireStandardMacro(workspace.projectSourceText("macros.asm"))
         val staged = plan.after
         val roomId = staged.roomId

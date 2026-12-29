@@ -58,7 +58,6 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Slider
@@ -569,6 +568,14 @@ internal fun MapCanvas(
 
     val mapFocusReq = remember { FocusRequester() }
     var showDoorWizard by remember(selectedRoomId, editorState?.currentStateId, romParser, layer2Selected) { mutableStateOf(false) }
+    var doorDrop by remember(selectedRoomId, editorState?.currentStateId, romParser, layer2Selected) { mutableStateOf<DoorDrop?>(null) }
+    val pendingDoor = doorDrop
+    if (pendingDoor != null && editorState != null && romParser != null) {
+        DoorLinkDialog(editorState, romParser, rooms, pendingDoor) {
+            doorDrop = null
+            mapFocusReq.requestFocus()
+        }
+    }
     if (showDoorWizard && editorState != null && romParser != null) {
         DoorStampDialog(editorState, romParser, rooms) {
             showDoorWizard = false
@@ -925,37 +932,43 @@ internal fun MapCanvas(
                     // Zoom
                     Text("${(zoomLevel * 100).toInt()}%", fontSize = toolbarFont.detail,
                         modifier = Modifier.widthIn(min = (toolbarFont.detail.value * 3.2f).dp).alignByBaseline())
-                    Slider(
-                        value = roomZoomSliderStep(zoomLevel),
-                        onValueChange = { zoomState.value = roomZoomFromSlider(it); mapFocusReq.requestFocus() },
-                        valueRange = 0f..31f,
-                        steps = 30,
-                        modifier = Modifier.width(112.dp).height(controlHeight).semantics {
-                            contentDescription = "Room zoom"
-                            // Expose the zoom itself to accessibility clients, independent of slider spacing.
-                            progressBarRangeInfo = ProgressBarRangeInfo(zoomLevel, ROOM_MIN_ZOOM..ROOM_MAX_ZOOM)
-                            setProgress { value ->
-                                zoomState.value = value
-                                mapFocusReq.requestFocus()
-                                true
+                    ProjectActionTooltip("Zoom in (+) or out (−)") {
+                        Slider(
+                            value = roomZoomSliderStep(zoomLevel),
+                            onValueChange = { zoomState.value = roomZoomFromSlider(it); mapFocusReq.requestFocus() },
+                            valueRange = 0f..31f,
+                            steps = 30,
+                            modifier = Modifier.width(112.dp).height(controlHeight).semantics {
+                                contentDescription = "Room zoom"
+                                // Expose the zoom itself to accessibility clients, independent of slider spacing.
+                                progressBarRangeInfo = ProgressBarRangeInfo(zoomLevel, ROOM_MIN_ZOOM..ROOM_MAX_ZOOM)
+                                setProgress { value ->
+                                    zoomState.value = value
+                                    mapFocusReq.requestFocus()
+                                    true
+                                }
                             }
-                        }
-                    )
+                        )
+                    }
 
                     // Grid toggle
-                    FilterChip(
-                        selected = showGrid,
-                        onClick = { showGrid = !showGrid; mapFocusReq.requestFocus() },
-                        label = { Text("Grid", fontSize = toolbarFont.detail) },
-                        modifier = Modifier.height(controlHeight)
-                    )
+                    ProjectActionTooltip("Toggle the tile grid") {
+                        FilterChip(
+                            selected = showGrid,
+                            onClick = { showGrid = !showGrid; mapFocusReq.requestFocus() },
+                            label = { Text("Grid", fontSize = toolbarFont.detail) },
+                            modifier = Modifier.height(controlHeight)
+                        )
+                    }
                     // Short Charge Ruler toggle
-                    FilterChip(
-                        selected = showShortChargeRuler,
-                        onClick = { showShortChargeRuler = !showShortChargeRuler; mapFocusReq.requestFocus() },
-                        label = { Text("Ruler", fontSize = toolbarFont.detail) },
-                        modifier = Modifier.height(controlHeight)
-                    )
+                    ProjectActionTooltip("Measure short charge distance") {
+                        FilterChip(
+                            selected = showShortChargeRuler,
+                            onClick = { showShortChargeRuler = !showShortChargeRuler; mapFocusReq.requestFocus() },
+                            label = { Text("Ruler", fontSize = toolbarFont.detail) },
+                            modifier = Modifier.height(controlHeight)
+                        )
+                    }
                     if (showShortChargeRuler) {
                         StutterSelector(
                             selectedStutters = shortChargeStutters,
@@ -1164,21 +1177,21 @@ internal fun MapCanvas(
                         Text("│", fontSize = toolbarFont.detail, color = MaterialTheme.colorScheme.outlineVariant)
 
                         // Tool selection with icons
-                        FilterChip(
+                        TooltipToolChip("Select tiles (Q or S)",
                             selected = editorState.activeTool == EditorTool.SELECT,
                             enabled = !viewingLibraryLayer2,
                             onClick = { selectRoomTool(EditorTool.SELECT) },
                             label = { Icon(Icons.Default.SelectAll, contentDescription = "Select (Q)", modifier = Modifier.size(toolIcon)) },
                             modifier = Modifier.height(controlHeight)
                         )
-                        FilterChip(
+                        TooltipToolChip("Paint tiles (P)",
                             selected = editorState.activeTool == EditorTool.PAINT,
                             enabled = !viewingLibraryLayer2,
                             onClick = { selectRoomTool(EditorTool.PAINT) },
                             label = { Icon(Icons.Default.Brush, contentDescription = "Paint (P)", modifier = Modifier.size(toolIcon)) },
                             modifier = Modifier.height(controlHeight)
                         )
-                        FilterChip(
+                        TooltipToolChip("Place a centered door with its frame and cap",
                             selected = editorState.doorStamp != null,
                             enabled = !layer2Selected && editorState.currentRoomId == selectedRoomId &&
                                 editorState.workingLevelData != null && editorState.floatingSelection == null,
@@ -1186,14 +1199,14 @@ internal fun MapCanvas(
                             label = { Text("+ Door", fontSize = toolbarFont.tabLabel) },
                             modifier = Modifier.height(controlHeight)
                         )
-                        FilterChip(
+                        TooltipToolChip("Fill connected tiles (F or G)",
                             selected = editorState.activeTool == EditorTool.FILL,
                             enabled = !viewingLibraryLayer2,
                             onClick = { selectRoomTool(EditorTool.FILL) },
                             label = { Icon(Icons.Default.FormatColorFill, contentDescription = "Fill (F)", modifier = Modifier.size(toolIcon)) },
                             modifier = Modifier.height(controlHeight)
                         )
-                        FilterChip(
+                        TooltipToolChip(if (editingLibraryLayer2) "Restore tile (E)" else "Erase tiles (E)",
                             selected = editorState.activeTool == EditorTool.ERASE,
                             enabled = !viewingLibraryLayer2,
                             onClick = { selectRoomTool(EditorTool.ERASE) },
@@ -1203,7 +1216,7 @@ internal fun MapCanvas(
                             },
                             modifier = Modifier.height(controlHeight)
                         )
-                        FilterChip(
+                        TooltipToolChip("Sample tile (I)",
                             selected = editorState.activeTool == EditorTool.SAMPLE,
                             enabled = !viewingLibraryLayer2,
                             onClick = { selectRoomTool(EditorTool.SAMPLE) },
@@ -1215,7 +1228,7 @@ internal fun MapCanvas(
 
                         // Undo / Redo with icons
                         @Suppress("UNUSED_VARIABLE") val uv = editorState.undoVersion
-                        IconButton(
+                        TooltipIconButton("Undo ($commandKeyLabel+Z)",
                             onClick = { editorState.undo(); mapFocusReq.requestFocus() },
                             enabled = editorState.undoStack.isNotEmpty(),
                             modifier = Modifier.size(controlHeight)
@@ -1225,7 +1238,7 @@ internal fun MapCanvas(
                                 tint = if (editorState.undoStack.isNotEmpty()) MaterialTheme.colorScheme.onSurface
                                        else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f))
                         }
-                        IconButton(
+                        TooltipIconButton("Redo ($commandKeyLabel+Y or $commandKeyLabel+Shift+Z)",
                             onClick = { editorState.redo(); mapFocusReq.requestFocus() },
                             enabled = editorState.redoStack.isNotEmpty(),
                             modifier = Modifier.size(controlHeight)
@@ -1242,7 +1255,7 @@ internal fun MapCanvas(
                         // Flip / Rotate buttons
                         val canTransformBrushOrSelection = editingLibraryLayer2 || (!librarySelected && editorState.doorStamp == null &&
                             (editorState.brush != null || (editorState.mapSelStart != null && editorState.mapSelEnd != null)))
-                        IconButton(
+                        TooltipIconButton("Flip horizontally (X or H)",
                             onClick = { transformRoomTiles(RoomTileTransformShortcut.FLIP_HORIZONTAL) },
                             enabled = canTransformBrushOrSelection,
                             modifier = Modifier.size(controlHeight)
@@ -1254,7 +1267,7 @@ internal fun MapCanvas(
                                        else if (canTransformBrushOrSelection) MaterialTheme.colorScheme.onSurface
                                        else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f))
                         }
-                        IconButton(
+                        TooltipIconButton("Flip vertically (Y or V)",
                             onClick = { transformRoomTiles(RoomTileTransformShortcut.FLIP_VERTICAL) },
                             enabled = canTransformBrushOrSelection,
                             modifier = Modifier.size(controlHeight)
@@ -1266,7 +1279,7 @@ internal fun MapCanvas(
                                        else if (canTransformBrushOrSelection) MaterialTheme.colorScheme.onSurface
                                        else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f))
                         }
-                        IconButton(
+                        TooltipIconButton("Rotate clockwise (R)",
                             onClick = { transformRoomTiles(RoomTileTransformShortcut.ROTATE_CLOCKWISE) },
                             enabled = canTransformBrushOrSelection,
                             modifier = Modifier.size(controlHeight)
@@ -1283,7 +1296,7 @@ internal fun MapCanvas(
                             val coroutineScopeForSave = rememberCoroutineScope()
                             var exportMenuExpanded by remember { mutableStateOf(false) }
                             Box {
-                                IconButton(
+                                TooltipIconButton("Export room",
                                     onClick = { exportMenuExpanded = true },
                                     modifier = Modifier.size(controlHeight)
                                 ) {
@@ -1374,7 +1387,7 @@ internal fun MapCanvas(
 
                 val stamp = editorState?.doorStamp
                 val placement = if (editorState != null && stamp != null)
-                    stamp.placement(editorState, editorState.hoverBlockX, editorState.hoverBlockY) else null
+                    stamp.placement(editorState, pendingDoor?.x ?: editorState.hoverBlockX, pendingDoor?.y ?: editorState.hoverBlockY) else null
                 val conflict = placement?.conflict(editorState?.workingPlms.orEmpty())
                 if (stamp != null) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1382,7 +1395,9 @@ internal fun MapCanvas(
                             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, fontSize = toolbarFont.body,
                             color = if (conflict == null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
                         TextButton(onClick = { showDoorWizard = true }) { Text("Configure") }
-                        TextButton(onClick = { editorState.cancelDoorStamp(); mapFocusReq.requestFocus() }) { Text("Cancel (Esc)") }
+                        ProjectActionTooltip("Cancel door placement (Esc)") {
+                            TextButton(onClick = { editorState.cancelDoorStamp(); mapFocusReq.requestFocus() }) { Text("Cancel") }
+                        }
                     }
                 }
 
@@ -1808,7 +1823,11 @@ internal fun MapCanvas(
                                             }
                                             if (ne.isMetaDown || ne.isControlDown) return@onPointerEvent
                                             if (editorState.doorStamp != null) {
-                                                editorState.paintAt(bx, by)
+                                                val paint = editorState.doorStamp
+                                                if (paint is DoorFrame && !ne.isShiftDown &&
+                                                    paint.placement(editorState, bx, by)?.let { it.conflict(editorState.workingPlms) == null } == true) {
+                                                    doorDrop = DoorDrop(paint, bx, by, existing = false)
+                                                } else editorState.paintAt(bx, by)
                                                 return@onPointerEvent
                                             }
                                             if (editorState.floatingSelection != null) {
@@ -1818,6 +1837,10 @@ internal fun MapCanvas(
                                             }
                                             when (editorState.activeTool) {
                                                 EditorTool.SELECT -> {
+                                                    if (!ne.isShiftDown) editorState.unlinkedDoorAt(bx, by)?.let { frame ->
+                                                        doorDrop = DoorDrop(frame, bx, by, existing = true)
+                                                        return@onPointerEvent
+                                                    }
                                                     editorState.mapSelStart = Pair(bx, by)
                                                     editorState.mapSelEnd = Pair(bx, by)
                                                     isPainting = true
@@ -2719,7 +2742,7 @@ internal fun MapCanvas(
                     Text(prompt.sharingStateNames.joinToString())
                     Text(
                         if (editorState.doorStamp != null)
-                            "The frame and cap will appear in every state above. Make the layout unique to place the door only in this state. The connection belongs to the room."
+                            "The frame and cap will appear in every state above. Make the layout unique to place the door only in this state. Any connection you add belongs to the room."
                         else "${TileOverlay.LAYER1.label}, BTS/collision, and ${TileOverlay.LAYER2.label} changes affect every state above. " +
                             "Enemies, objects, effects, music, and other state data remain separate.",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,

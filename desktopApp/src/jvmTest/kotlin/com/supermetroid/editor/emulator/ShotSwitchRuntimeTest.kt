@@ -13,6 +13,9 @@ import com.supermetroid.editor.rom.TestRomHelper
 import com.supermetroid.editor.rom.TileGraphics
 import com.supermetroid.editor.ui.EditorState
 import com.supermetroid.editor.ui.DoorEdge
+import com.supermetroid.editor.ui.DoorFrame
+import com.supermetroid.editor.ui.NewRoomCreationRequest
+import com.supermetroid.editor.ui.doorStampTargets
 import com.supermetroid.editor.ui.LayoutEditScope
 import com.supermetroid.editor.ui.planDoorStamp
 import com.supermetroid.editor.data.TileEdit
@@ -31,32 +34,59 @@ import kotlin.test.assertTrue
 class ShotSwitchRuntimeTest {
     @TempDir lateinit var temporary: File
 
-    @Test fun `a stamped blue door opens to a real beam and walking through follows its new connection`() {
+    @Test fun `a stamped blue door opens to a real beam and walking through follows its new connection`() =
+        exerciseDoor(link = true)
+
+    @Test fun `a shot through a sealed blue door leaves the outer wall solid and cannot trigger slot zero`() =
+        exerciseDoor(link = false)
+
+    @Test fun `a one way door enters a new project room through a frame with no return slot`() =
+        exerciseDoor(link = true, newDestination = true)
+
+    private fun exerciseDoor(link: Boolean, newDestination: Boolean = false) {
         val cap = PlmEntry(0, 78, 70, 0) // Coordinates only. Blue doors open through a shot block.
         var index = -1
         var destination = 0
-        withSwitches(emptyList(), setup = { project, parser ->
+        withSwitches(emptyList(), setup = { project, base ->
             val editor = EditorState().apply {
                 testMode = true
                 initForProject(File(temporary, "door.smedit"), project)
-                loadRoom(0x91F8, parser, assertNotNull(parser.readRoomHeader(0x91F8)))
-                setCurrentLayoutEditScope(LayoutEditScope.ALL_SHARING_STATES)
             }
+            val parser = if (newDestination) {
+                val room = editor.createNewRoom(NewRoomCreationRequest("One way", false, area = 0,
+                    mapX = 2, mapY = 2, width = 1, height = 1, tileset = 0), base)
+                val workspace = editor.prepareWorkspaceParser(base)
+                destination = room.previewRoomId
+                editor.loadRoom(destination, workspace, assertNotNull(workspace.readRoomHeader(destination)))
+                editor.currentLayoutEditingContext()
+                editor.applyBulkEdits("Arrival corridor", buildList {
+                    for (x in 0..12) for (y in 6..10) add(TileEdit(x, y, editor.readBlockWord(x, y),
+                        if (y == 10) 0x80FF else 0x00FF, editor.readBts(x, y), 0))
+                })
+                editor.armDoorStamp(DoorFrame(destination, editor.currentPlmStateId(), DoorEdge.LEFT,
+                    RomParser.DOOR_CAP_PLMS.single { it.name == "Blue Right" }))
+                assertTrue(editor.paintAt(1, 6), editor.statusMessage)
+                editor.prepareWorkspaceParser()
+            } else base
+            editor.loadRoom(0x91F8, parser, assertNotNull(parser.readRoomHeader(0x91F8)))
+            editor.setCurrentLayoutEditScope(LayoutEditScope.ALL_SHARING_STATES)
             // A short level corridor near the ship, ending at the right edge of screen (5, 5).
             editor.applyBulkEdits("Approach", buildList {
                 for (x in 73..79) for (y in 70..74) add(TileEdit(x, y, editor.readBlockWord(x, y),
                     if (y == 74) 0x80FF else 0x00FF, editor.readBts(x, y), 0))
             })
             val native = editor.doorEntries.first { it.direction == 4 && !it.isElevator }
-            destination = native.destRoomPtr
-            val opening = editor.effectiveDoorwayOpenings(destination, 0, parser).first { it.doorCapCode == native.doorCapCode }
+            if (!newDestination) destination = native.destRoomPtr
+            val opening = if (newDestination) editor.doorStampTargets(destination, 0, parser).single()
+                else editor.effectiveDoorwayOpenings(destination, 0, parser).first { it.doorCapCode == native.doorCapCode }
             val stamp = editor.planDoorStamp(parser, DoorEdge.RIGHT, RomParser.DOOR_CAP_PLMS.first(), opening, "Test")
             index = stamp.index
-            editor.armDoorStamp(stamp)
+            editor.armDoorStamp(if (link) stamp else DoorFrame(stamp.roomId, stamp.stateId, stamp.edge, stamp.cap))
             assertTrue(editor.paintAt(74, 71), editor.statusMessage)
         }) { rom, header ->
-            val door = rom.parseDoorList(header.doorOut)[index]
-            assertEquals(index, bts(cap.copy(x = cap.x + 1)))
+            val doors = rom.parseDoorList(header.doorOut)
+            val outer = cap.copy(x = cap.x + 1)
+            assertEquals(if (link) index else 0, bts(outer))
             frames(40, 7)
             frames(20)
             move(75 * 16, 74 * 16 - 21)
@@ -65,9 +95,26 @@ class ShotSwitchRuntimeTest {
             frames(2, 9)
             frames(55)
             assertEquals(0, tile(cap) ushr 12)
-            awaitWord(0x078D, door.doorDefPtr, 7)
-            frames(350)
-            assertEquals(destination, word(0x079B))
+            if (link) {
+                awaitWord(0x078D, doors[index].doorDefPtr, 7)
+                frames(350)
+                val roomId = doors[index].destRoomPtr
+                assertEquals(roomId, word(0x079B))
+                if (newDestination) {
+                    val arrival = assertNotNull(rom.readRoomHeader(roomId))
+                    assertEquals(0, arrival.area)
+                    assertTrue(rom.parseDoorList(arrival.doorOut).isEmpty())
+                    val x = word(0x0AF6)
+                    frames(20, 7)
+                    assertTrue(word(0x0AF6) > x, "Samus should be free to walk into the room")
+                } else assertEquals(destination, roomId)
+            } else {
+                assertEquals(index, doors.size)
+                frames(150, 7)
+                assertEquals(8, tile(outer) ushr 12)
+                assertEquals(0x91F8, word(0x079B))
+                assertTrue(word(0x0AF6) in 77 * 16 until 79 * 16)
+            }
             assertEquals(8, word(0x0998))
         }
     }
