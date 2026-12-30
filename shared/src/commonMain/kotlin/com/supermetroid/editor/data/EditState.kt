@@ -1494,6 +1494,10 @@ data class ProjectSourceImageReference(
     val byteSize: Int,
 )
 
+/** Position of an area grid in the editor's world map, measured in screens. */
+@Serializable
+data class WorldMapOffset(val x: Int, val y: Int)
+
 @Serializable
 data class SmEditProject(
     val romPath: String,
@@ -1540,6 +1544,10 @@ data class SmEditProject(
     @Required val projectFormat: String = PROJECT_FORMAT,
     /** Latest exact source image for each stable editor asset identity. Older hashed files remain on disk. */
     val sourceImages: MutableMap<String, ProjectSourceImageReference> = mutableMapOf(),
+    /** Overrides for the world map's area origins, keyed by the native area ID. */
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val worldMapOffsets: MutableMap<Int, WorldMapOffset> = mutableMapOf(),
 ) {
     companion object {
         const val PROJECT_FORMAT = "smedit-project"

@@ -12,6 +12,11 @@ the loaded ROM remains the private asset source and comparison input. The curren
 tileset defaults, patches, custom graphics, patterns, minimap and map-station edits, text and room
 name overrides, custom ASM, music edits, project UI settings, and ROM build-label fields.
 
+The optional `worldMapOffsets` object stores the Areas workspace's world layout.
+Its keys are numeric area IDs and each value contains signed `x` and `y`
+offsets in screens. Areas with no override use the vanilla arrangement.
+These coordinates drive the combined map and image exports.
+
 The optional `archivedMusicTracks` list stores a song set, play index and any
 saved edit for each removed track. A missing or null `definition` marks a
 disabled original whose slot stays reserved. A project track includes its

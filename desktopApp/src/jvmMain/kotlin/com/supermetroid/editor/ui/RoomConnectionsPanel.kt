@@ -81,7 +81,7 @@ internal fun RoomRoutingTab(
             Text("Room connections", fontSize = fs.body, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
             TextButton(onClick = { refresh++ }) { Text("Refresh", fontSize = fs.detail) }
         }
-        RoomConnectionsPanel(graph, selectedRoomId, onOpenRoom, Modifier.weight(1f), compact = true, state = state, scrollState = scrollState)
+        RoomConnectionsPanel(graph, selectedRoomId, onOpenRoom, Modifier.weight(1f), compact = true, state = state, scrollState = scrollState, areaNames = editorState.areaDisplayNames(parser))
     }
 }
 
@@ -95,7 +95,9 @@ internal fun RoomConnectionsPanel(
     compact: Boolean = false,
     state: RoomConnectionsState = remember { RoomConnectionsState(initialRoomId) },
     scrollState: ScrollState = rememberScrollState(),
+    areaNames: List<String> = ROOM_AREA_NAMES,
 ) {
+    fun RoomConnectionNode.areaLabel() = areaNames.getOrNull(ROOM_AREA_NAMES.indexOf(area)) ?: area
     val fs = LocalEditorTheme.current.fontSize.value
     var sourceId by state.sourceRoomId
     val source = graph.roomsById[sourceId] ?: graph.rooms.firstOrNull()
@@ -136,9 +138,9 @@ internal fun RoomConnectionsPanel(
             OutlinedTextField(query, onValueChange = { query = it }, singleLine = true,
                 label = { Text("Search rooms by name, area or ID", fontSize = fs.body) },
                 modifier = Modifier.fillMaxWidth().focusRequester(pickerFocus))
-            val matches = remember(graph, query) {
+            val matches = remember(graph, areaNames, query) {
                 val term = query.trim().lowercase().removePrefix("0x").removePrefix("$")
-                graph.rooms.filter { term in it.name.lowercase() || term in it.area.lowercase() || term in roomHex(it.roomId).drop(2).lowercase() }
+                graph.rooms.filter { term in it.name.lowercase() || term in it.area.lowercase() || term in it.areaLabel().lowercase() || term in roomHex(it.roomId).drop(2).lowercase() }
                     .sortedWith(compareBy({ it.area }, { it.name }, { it.roomId }))
             }
             Text("${matches.size} ${if (matches.size == 1) "room" else "rooms"}", fontSize = fs.detail,
@@ -146,7 +148,7 @@ internal fun RoomConnectionsPanel(
             ScrollablePickerList(Modifier.fillMaxWidth().heightIn(max = 160.dp)) {
                 if (matches.isEmpty()) item { Text("No matching rooms", fontSize = fs.body) }
                 items(matches, key = { it.roomId }) { room ->
-                    Text("${room.label()} · ${room.area}", fontSize = fs.body,
+                    Text("${room.label()} · ${room.areaLabel()}", fontSize = fs.body,
                         modifier = Modifier.fillMaxWidth().testTag("connection-choice-${room.roomId}")
                             .clickable(role = Role.Button, onClickLabel = "Choose ${room.name}") {
                                 if (picker == "source") sourceId = room.roomId else destinationId = room.roomId

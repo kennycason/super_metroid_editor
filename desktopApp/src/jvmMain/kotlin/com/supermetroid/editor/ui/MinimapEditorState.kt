@@ -204,30 +204,50 @@ class MinimapEditorState {
 
     /** Freeze all requested areas without navigating, changing selection or resetting history. */
     internal fun mapImage(
-        editor: EditorState, allAreas: Boolean, artwork: Boolean, fullResolution: Boolean = false, showExits: Boolean = false,
+        editor: EditorState,
+        allAreas: Boolean,
+        artwork: Boolean,
+        fullResolution: Boolean = false,
+        showExits: Boolean = false,
+        world: WorldMapPrint? = null,
     ): MapImage {
         check(pendingStroke == null && !isMovingRoom) { "Finish the current stroke or room move before exporting." }
-        require(!fullResolution || (artwork && !allAreas)) { "Choose a single area for full-resolution artwork." }
+        require(!fullResolution || (artwork && (!allAreas || world != null))) { "Choose an area or a world layout for full-resolution artwork." }
         val parser = requireNotNull(loadedParser) { "Open a map before exporting." }
-        val areas = if (allAreas) MinimapData.AREA_NAMES.indices else selectedArea..selectedArea
-        val exits = if (showExits) editor.captureMapExits(parser, areas) else null
-        if (artwork) return roomArtworkMap(editor, parser, areas, fullResolution, exits)
+        val areas = if (allAreas || world != null) MinimapData.AREA_NAMES.indices else selectedArea..selectedArea
+        val names = editor.areaDisplayNames(parser)
+        val includeLinks = world?.showLinks == true
+        val exitSnapshot = if (showExits || includeLinks) editor.captureMapExits(parser, areas, names, includeLinks) else null
+        val labels = exitSnapshot.takeIf { showExits }
+        val links = exitSnapshot?.links.orEmpty()
+        return if (artwork) roomArtworkMap(editor, parser, areas, fullResolution, labels, names, world, links)
+        else pauseMapImage(pauseMaps(editor, parser, areas, strict = true), requireNotNull(tileGraphics), labels, names, world, links)
+    }
+
+    internal fun worldPreview(editor: EditorState, parser: RomParser, artwork: Boolean): MapImage {
+        val areas = MinimapData.AREA_NAMES.indices
+        return if (artwork) roomArtworkMap(editor, parser, areas)
+        else pauseMapImage(pauseMaps(editor, parser, areas, strict = false),
+            if (loadedParser === parser) tileGraphics ?: parser.readMinimapTileGraphics() else parser.readMinimapTileGraphics(),
+            cellSize = 8)
+    }
+
+    private fun pauseMaps(editor: EditorState, parser: RomParser, areas: IntRange, strict: Boolean): List<MinimapData> {
         val bridge = editor.asmPlmSourceBridge?.minimaps?.takeIf {
             editor.project.asmWorkspace.buildMode == ProjectRomBuildMode.ASM_SOURCE && it.isAvailable()
         }
-        val maps = areas.map { area ->
+        return areas.map { area ->
             val view = bridge?.view(area)
+            if (strict && view?.editable == false) {
+                error("${MinimapData.AREA_NAMES[area]} map is ASM only. ${view.problem.orEmpty()}")
+            }
             val data = when {
-                view != null -> {
-                    check(view.editable) { "${MinimapData.AREA_NAMES[area]} map is ASM only. ${view.problem.orEmpty()}" }
-                    applyMinimapEdits(requireNotNull(view.map), editor.project)
-                }
-                area == selectedArea -> mapData
+                view?.editable == true -> applyMinimapEdits(requireNotNull(view.map), editor.project)
+                strict && area == selectedArea -> mapData
                 else -> effectiveMinimapData(parser, editor.project, area)
             }
             data.copy(tiles = data.tiles.copyOf())
         }
-        return pauseMapImage(maps, requireNotNull(tileGraphics), exits)
     }
 
     private fun requireEditableSource(editorState: EditorState): Boolean {

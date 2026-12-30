@@ -405,7 +405,7 @@ internal fun RoomPropertiesPanel(
             asmLinkCallback?.let { navigate -> { navigate(RomConstants.BANK_ROOM_DATA or room.roomId) } },
         )
         PropertyRow("Room Index", "0x${(savedHeader?.index ?: room.index).toString(16).uppercase().padStart(2, '0')}")
-        AreaDropdown(effectiveArea) { targetArea ->
+        AreaDropdown(effectiveArea, editorState.areaDisplayNames(romParser) + ROOM_AREA_NAMES.last()) { targetArea ->
             if (onReassignRoomArea != null) onReassignRoomArea(room.roomId, targetArea)
             else editorState.reassignRoomArea(room.roomId, targetArea, romParser)
         }
@@ -418,7 +418,7 @@ internal fun RoomPropertiesPanel(
             Text("($displayMapX, $displayMapY)", fontSize = ROOM_INFO_BODY_FONT_SIZE, modifier = Modifier.weight(1f))
             if (onNavigateToMap != null && effectiveArea in ROOM_AREA_NAMES.indices) {
                 Text(
-                    "Edit on Map",
+                    "Edit in Areas",
                     fontSize = ROOM_INFO_COMPACT_FONT_SIZE,
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.clickable { onNavigateToMap() }.padding(horizontal = 4.dp),

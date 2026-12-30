@@ -167,6 +167,7 @@ fun MinimapSidebar(
     editorState: EditorState,
     onNavigateToAsm: ((Int) -> Unit)? = null,
     modifier: Modifier = Modifier,
+    areaNames: List<String> = MinimapData.AREA_NAMES,
 ) {
     val asmLink = editorState.projectAsmNavigation(onNavigateToAsm)
     val fs = LocalEditorTheme.current.fontSize.value
@@ -174,38 +175,6 @@ fun MinimapSidebar(
     state.initIfNeeded(parser, editorState)
 
     Column(modifier = modifier.fillMaxSize().padding(6.dp).verticalScroll(rememberScrollState())) {
-        // Area
-        Text("Area", fontWeight = FontWeight.Bold, fontSize = fs.heading)
-        for (area in 0 until MinimapData.NUM_AREAS) {
-            val sel = area == state.selectedArea
-            Surface(
-                modifier = Modifier.fillMaxWidth().clickable { state.loadArea(parser, area, editorState) },
-                color = if (sel) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
-                shape = RoundedCornerShape(3.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(start = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        MinimapData.AREA_NAMES[area],
-                        fontSize = fs.body,
-                        modifier = Modifier.weight(1f).padding(vertical = 2.dp),
-                        color = if (sel) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
-                    )
-                    if (asmLink != null) {
-                        AsmNavigationLink(
-                            parser.readMinimapTilemapAddress(area),
-                            asmLink,
-                            label = "ASM",
-                        )
-                    }
-                }
-            }
-        }
-
-        Spacer(Modifier.height(4.dp)); Divider(); Spacer(Modifier.height(4.dp))
-
         // Display toggles
         Row(verticalAlignment = Alignment.CenterVertically) {
             Checkbox(state.showGrid, onCheckedChange = { state.showGrid = it }, modifier = Modifier.size(16.dp))
@@ -318,14 +287,14 @@ fun MinimapSidebar(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Text("Area: ${MinimapData.AREA_NAMES[state.selectedArea]}", fontSize = fs.body)
+                        Text("Area: ${areaNames[state.selectedArea]}", fontSize = fs.body)
                         Text("Move… ▾", fontSize = fs.detail, color = MaterialTheme.colorScheme.primary)
                     }
                 }
                 DropdownMenu(expanded = areaMenuExpanded, onDismissRequest = { areaMenuExpanded = false }) {
                     for (area in 0 until MinimapData.NUM_AREAS) {
                         DropdownMenuItem(
-                            text = { Text(MinimapData.AREA_NAMES[area], fontSize = fs.body) },
+                            text = { Text(areaNames[area], fontSize = fs.body) },
                             enabled = area != selRoom.area,
                             onClick = {
                                 areaMenuExpanded = false
@@ -402,6 +371,7 @@ private fun MinimapToolbar(
     editorState: EditorState,
     onExplainSourceProblem: () -> Unit,
     onRestoreBaseline: () -> Unit,
+    areaNames: List<String>,
     requestFocus: () -> Unit,
 ) {
     Surface(modifier = Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.surface) {
@@ -412,12 +382,12 @@ private fun MinimapToolbar(
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Text(
-                "Area Map — ${MinimapData.AREA_NAMES[state.selectedArea]}",
+                "Area Map · ${areaNames[state.selectedArea]}",
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Medium,
                 color = MaterialTheme.colorScheme.primary,
             )
-            MapExportButton(state, editorState, requestFocus)
+            MapExportButton(state, editorState, requestFocus, areaNames)
             if (state.sourceBacked) {
                 if (state.sourceOwnershipProblem == null) {
                     Text("ASM data", fontSize = 10.sp, color = MaterialTheme.colorScheme.tertiary)
@@ -551,7 +521,12 @@ private fun MinimapToolChip(icon: ImageVector, description: String, selected: Bo
 /** Main canvas for the minimap editor. */
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
-fun MinimapCanvas(state: MinimapEditorState, editorState: EditorState, modifier: Modifier = Modifier) {
+fun MinimapCanvas(
+    state: MinimapEditorState,
+    editorState: EditorState,
+    modifier: Modifier = Modifier,
+    areaNames: List<String> = MinimapData.AREA_NAMES,
+) {
     val focusRequester = remember { FocusRequester() }
     var showSourceProblem by remember(state.sourceOwnershipProblem) { mutableStateOf(false) }
     var showRestoreConfirmation by remember(state.selectedArea) { mutableStateOf(false) }
@@ -583,7 +558,7 @@ fun MinimapCanvas(state: MinimapEditorState, editorState: EditorState, modifier:
     if (showRestoreConfirmation) {
         AlertDialog(
             onDismissRequest = { showRestoreConfirmation = false },
-            title = { Text("Restore ${MinimapData.AREA_NAMES[state.selectedArea]} map?") },
+            title = { Text("Restore ${areaNames[state.selectedArea]} map?") },
             text = {
                 Text(
                     "Replace this area's map tiles and station-reveal data with the immutable project ASM baseline. " +
@@ -608,6 +583,7 @@ fun MinimapCanvas(state: MinimapEditorState, editorState: EditorState, modifier:
             editorState,
             onExplainSourceProblem = { showSourceProblem = true },
             onRestoreBaseline = { showRestoreConfirmation = true },
+            areaNames = areaNames,
         ) { focusRequester.requestFocus() }
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
         val hScroll = rememberScrollState()
@@ -897,7 +873,7 @@ fun MinimapCanvas(state: MinimapEditorState, editorState: EditorState, modifier:
                 )
                 for (area in 0 until MinimapData.NUM_AREAS) {
                     DropdownMenuItem(
-                        text = { Text(MinimapData.AREA_NAMES[area], fontSize = 10.sp) },
+                        text = { Text(areaNames[area], fontSize = 10.sp) },
                         enabled = area != room.area,
                         onClick = {
                             contextMenuExpanded = false

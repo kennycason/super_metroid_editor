@@ -71,19 +71,19 @@ at Y=31 would write into the next page or beyond the 256-byte explored-map buffe
 
 ## Find a room
 
-Open **Map** with **Ctrl+7** or **Cmd+7** on macOS. The **Room** menu
+Open **Areas** with **Ctrl+7** or **Cmd+7** on macOS. The **Room** menu
 searches the current area by name or hexadecimal ID, such as `91F8` or
 `0x91F8`. Use the arrows to browse, **Enter** to select or **Esc** to cancel.
 Searching preserves a pending move. Choosing a room cancels that preview.
 
 ## Export a map image
 
-Use **Map → Export PNG** next to the area name. Choose the current area or
+Use **Areas → Export PNG** next to the area name. Choose the current area or
 **All areas** for a labeled sheet of the seven separate area grids. A single-area
 export includes the entire grid regardless of zoom. The combined sheet trims
 empty margins and uses one scale for all areas. Finish pending strokes and room moves first.
 
-- **Pause map PNG** uses the Map tab's pixel art, palette and flips. The export
+- **Pause map PNG** uses the Areas tab's pixel art, palette and flips. The export
   leaves out the cursor, grid, station overlay and room highlights.
 - **Room artwork PNG (overview)** places terrain and backgrounds at the rooms' map positions.
   It uses the active room's selected state and the usual preview state elsewhere.
@@ -109,10 +109,36 @@ can fit the text, the editor skips the affected labels and flags incomplete
 coverage in the status bar. These images show placement and connections.
 They do not verify that an exit is reachable in the game.
 
-Each area has its own origin. Even in the original game, door pairs can imply
-different offsets between the same two areas. The all-area sheet preserves
-those separate grids. For a custom world layout, export the individual areas
-at the same scale and position them in an image editor.
+## Arrange all areas
+
+Choose **Areas → All Areas** to place the seven area maps on a shared grid.
+The default layout uses vanilla connections as a starting point and places
+Ceres alongside the main map. Different connections can imply different
+offsets between the same areas.
+
+- Drag occupied screens to move an area. Use WASD or the arrow keys to move
+  the selected area by one screen, or hold Shift to move it by five. Drag
+  empty space to pan, scroll to zoom and use **Fit** to recenter.
+- Turn on connections to see aligned exits in green, other links in yellow
+  and elevators in blue. Red highlights mark screens occupied by several
+  areas. Double-click an area to open its minimap.
+- Use **Lock area** to hold the selection in place while arranging its
+  neighbors. **Copy Layout** copies all seven coordinates, and completed
+  moves appear in the editor log. Save the project to keep the arrangement.
+  **Reset layout** restores the default and can be undone.
+- Choose **World** in **Export PNG** to use those positions for a pause map
+  or room artwork at 64 or 256 pixels per screen. Area names, exit labels,
+  connections, transparent background and cropping are export options.
+  **All areas (sheet)** exports a labeled sheet of separate panels.
+
+Positions are project metadata for the editor and image exports. The game
+uses the individual area grids.
+
+## Rename an area
+
+Select an area and open **Properties** to edit the pause-map label. The native
+field accepts up to 12 uppercase letters and spaces. This is the same field
+in **Text → Area Names**, including its source ownership in ASM projects.
 
 ## Saved exploration
 

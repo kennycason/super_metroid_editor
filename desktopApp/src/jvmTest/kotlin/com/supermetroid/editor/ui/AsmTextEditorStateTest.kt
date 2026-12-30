@@ -15,6 +15,7 @@ import com.supermetroid.editor.data.SmEditProject
 import com.supermetroid.editor.rom.RomParser
 import com.supermetroid.editor.rom.TextCategory
 import java.io.File
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
@@ -41,7 +42,7 @@ class AsmTextEditorStateTest {
             initForProject(fixture.projectFile, project)
             attachAsmWorkspaceState(workspace)
         }
-        val native = state.textEntries(parser).first { it.category == TextCategory.AREA_NAME }
+        val native = state.areaNameEntries(parser).first()
         val bridge = AsmTextSourceBridge(repository)
         val access = assertIs<AsmTextSourceAccess.Editable>(
             bridge.accessAll(fixture.projectFile.path, listOf(native)).getValue(native.id),
@@ -49,6 +50,7 @@ class AsmTextEditorStateTest {
 
         val directSaved = bridge.save(fixture.projectFile.path, native, "ZEBES", access.sourceText)
         assertTrue(workspace.refreshPersistedSourceFiles(setOf(directSaved.sourceFileId)))
+        assertEquals("ZEBES", state.areaDisplayNames(parser).first())
         assertTrue(state.textEntries(parser).first { it.id == native.id }.text == "ZEBES")
         val directRestored = bridge.restore(fixture.projectFile.path, native, directSaved.sourceText)
         assertTrue(workspace.refreshPersistedSourceFiles(setOf(directRestored.sourceFileId)))

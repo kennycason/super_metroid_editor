@@ -152,7 +152,10 @@ import com.supermetroid.editor.ui.MapCanvas
 import com.supermetroid.editor.ui.SamusTrackerState
 import com.supermetroid.editor.ui.MinimapCanvas
 import com.supermetroid.editor.ui.MinimapEditorState
-import com.supermetroid.editor.ui.MinimapSidebar
+import com.supermetroid.editor.ui.AreasSidebar
+import com.supermetroid.editor.ui.AreasWorkspaceState
+import com.supermetroid.editor.ui.WorldMapCanvas
+import com.supermetroid.editor.rom.MinimapData
 import com.supermetroid.editor.ui.PatchEditorCanvas
 import com.supermetroid.editor.ui.PatchListPanel
 import com.supermetroid.editor.ui.PatternEditorCanvas
@@ -200,7 +203,7 @@ private const val TAB_TILES = 2
 private const val TAB_PATCHES = 3
 private const val TAB_SOUND = 4
 private const val TAB_SPRITES = 5
-private const val TAB_MAP = 6
+private const val TAB_AREAS = 6
 private const val TAB_TEXT = 7
 private const val TAB_ENEMY = 8
 private const val TAB_BOSS = 9
@@ -219,7 +222,7 @@ internal val mainTabs = listOf(
     WorkspaceTab(TAB_PATCHES, "Patches", "Configure gameplay patches", 4),
     WorkspaceTab(TAB_SOUND, "Sound", "Edit music and sound effects", 5),
     WorkspaceTab(TAB_SPRITES, "Sprites", "Edit sprite graphics and palettes", 6),
-    WorkspaceTab(TAB_MAP, "Map", "Arrange rooms and edit the pause map", 7),
+    WorkspaceTab(TAB_AREAS, "Areas", "Edit area names and pause maps, and arrange the world map", 7),
     WorkspaceTab(TAB_TEXT, "Text", "Edit game text", 8),
     WorkspaceTab(TAB_ENEMY, "Enemy", "Adjust enemy settings", 9),
     WorkspaceTab(TAB_BOSS, "Boss", "Adjust boss settings", 0),
@@ -243,7 +246,7 @@ private val READ_ONLY_INSPECTABLE_TABS = setOf(
     TAB_PATCHES,
     TAB_SOUND,
     TAB_SPRITES,
-    TAB_MAP,
+    TAB_AREAS,
     TAB_TEXT,
     TAB_ENEMY,
     TAB_BOSS,
@@ -680,6 +683,11 @@ fun main() = application {
             val tilesetEditorState = remember { TilesetEditorState() }
             val soundEditorState = remember { SoundEditorState() }
             val minimapEditorState = remember { MinimapEditorState() }
+            val areasWorkspace = remember(editorState.project.projectId, System.identityHashCode(editorState.project)) {
+                AreasWorkspaceState()
+            }
+            val areaNames = if (leftTab == TAB_AREAS) romParser?.let(editorState::areaDisplayNames) ?: MinimapData.AREA_NAMES
+                else MinimapData.AREA_NAMES
             val textEditorState = remember { TextEditorState() }
             var tilesetSubTab by remember { mutableStateOf(0) } // 0 = Tilesets, 1 = Patterns, 2 = Palette
             val navigationHistory = remember { EditorNavigationHistory<EditorNavigationLocation>() }
@@ -694,6 +702,7 @@ fun main() = application {
                 soundTrackId = soundEditorState.selectedTrackId,
                 minimapArea = minimapEditorState.selectedArea,
                 minimapRoomId = minimapEditorState.selectedRoom?.roomId,
+                allAreas = areasWorkspace.allAreas,
                 textEntryId = textEditorState.selectedEntryId,
                 asmLocation = asmWorkspaceState.locationSnapshot(),
             )
@@ -725,7 +734,8 @@ fun main() = application {
                     MusicCatalog.tracks(editorState.project).firstOrNull { it.id == location.soundTrackId }
                         ?.let(soundEditorState::selectTrack)
                 }
-                if (location.tab == TAB_MAP && parser != null) {
+                if (location.tab == TAB_AREAS && parser != null) {
+                    areasWorkspace.allAreas = location.allAreas
                     minimapEditorState.loadArea(
                         parser = parser,
                         area = location.minimapArea,
@@ -745,6 +755,16 @@ fun main() = application {
                 action()
                 if (captureNavigationLocation() != previous) {
                     navigationHistory.recordDeparture(previous)
+                }
+            }
+
+            fun openArea(area: Int) {
+                val parser = romParser ?: return
+                navigate {
+                    if (minimapEditorState.selectedArea != area) minimapEditorState.loadArea(parser, area, editorState)
+                    areasWorkspace.world.selectedArea = area
+                    if (areasWorkspace.allAreas) areasWorkspace.showProperties = false
+                    areasWorkspace.allAreas = false
                 }
             }
 
@@ -956,7 +976,9 @@ fun main() = application {
                                 area = target.area ?: minimapEditorState.selectedArea,
                                 editorState = editorState,
                             )
-                            leftTab = TAB_MAP
+                            areasWorkspace.allAreas = false
+                            areasWorkspace.showProperties = false
+                            leftTab = TAB_AREAS
                         }
                         is AsmEditorTarget.Text -> {
                             textEditorState.select(target.entryId)
@@ -979,7 +1001,11 @@ fun main() = application {
                             roomsSidebarState.select(com.supermetroid.editor.ui.RoomSidebarTab.ROOM_INFO)
                             leftTab = TAB_ROOMS
                         }
-                        AsmIntegrationVisualEditor.MINIMAP -> leftTab = TAB_MAP
+                        AsmIntegrationVisualEditor.MINIMAP -> {
+                            areasWorkspace.allAreas = false
+                            areasWorkspace.showProperties = false
+                            leftTab = TAB_AREAS
+                        }
                         AsmIntegrationVisualEditor.TILESET_GRAPHICS -> {
                             tilesetSubTab = 0
                             leftTab = TAB_TILES
@@ -1711,7 +1737,9 @@ fun main() = application {
                                                     if (parser != null && roomId != null) {
                                                         minimapEditorState.openRoom(parser, roomId, editorState)
                                                     }
-                                                    leftTab = TAB_MAP
+                                                    areasWorkspace.allAreas = false
+                                                    areasWorkspace.showProperties = false
+                                                    leftTab = TAB_AREAS
                                                 }
                                             },
                                             onNavigateToAsm = editorAsmAddressLink,
@@ -1789,12 +1817,21 @@ fun main() = application {
                                         },
                                         onNavigateToAsm = editorAsmAddressLink,
                                     )
-                                    TAB_MAP -> MinimapSidebar(
-                                        state = minimapEditorState,
-                                        romParser = romParser,
-                                        editorState = editorState,
+                                    TAB_AREAS -> AreasSidebar(
+                                        workspace = areasWorkspace,
+                                        minimap = minimapEditorState,
+                                        parser = romParser,
+                                        editor = editorState,
+                                        names = areaNames,
+                                        onShowWorld = {
+                                            navigate {
+                                                if (!areasWorkspace.allAreas) areasWorkspace.world.selectedArea = minimapEditorState.selectedArea
+                                                areasWorkspace.allAreas = true
+                                            }
+                                        },
+                                        onOpenArea = ::openArea,
                                         onNavigateToAsm = editorAsmAddressLink,
-                                        modifier = Modifier.fillMaxSize()
+                                        modifier = Modifier.fillMaxSize(),
                                     )
                                     TAB_TEXT -> TextEditorSidebar(
                                         romParser = romParser,
@@ -1963,11 +2000,14 @@ fun main() = application {
                                         modifier = Modifier.fillMaxSize(),
                                         onOpenTileset = { id, palette -> openAsmEditorTarget(AsmEditorTarget.Tileset(id, palette)) },
                                     )
-                                    TAB_MAP -> MinimapCanvas(
-                                        state = minimapEditorState,
-                                        editorState = editorState,
-                                        modifier = Modifier.fillMaxSize()
-                                    )
+                                    TAB_AREAS -> if (areasWorkspace.allAreas) {
+                                        romParser?.let { parser ->
+                                            WorldMapCanvas(areasWorkspace.world, minimapEditorState, parser, editorState,
+                                                areaNames, ::openArea, Modifier.fillMaxSize())
+                                        }
+                                    } else {
+                                        MinimapCanvas(minimapEditorState, editorState, Modifier.fillMaxSize(), areaNames)
+                                    }
                                     TAB_TEXT -> TextEditorPreview(
                                         romParser = romParser,
                                         editorState = editorState,
@@ -2089,7 +2129,7 @@ fun main() = application {
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 maxLines = 1
                                             )
-                                        } else if (leftTab == TAB_MAP) {
+                                        } else if (leftTab == TAB_AREAS && !areasWorkspace.allAreas) {
                                             val ms = minimapEditorState
                                             val mhx = ms.hoverX; val mhy = ms.hoverY
                                             if (mhx in 0 until com.supermetroid.editor.rom.MinimapData.MAP_WIDTH &&

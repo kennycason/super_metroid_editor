@@ -32,7 +32,7 @@ class AiNavigationTest {
     @Test
     fun `sidebar contains the editor tabs in order`() {
         assertEquals(
-            listOf("Rooms", "Items", "Tiles", "Patches", "Sound", "Sprites", "Map", "Text", "Enemy", "Boss", "ASM"),
+            listOf("Rooms", "Items", "Tiles", "Patches", "Sound", "Sprites", "Areas", "Text", "Enemy", "Boss", "ASM"),
             mainTabs.map { (_, label) -> label },
         )
     }

@@ -17,6 +17,7 @@ internal data class EditorNavigationLocation(
     val minimapRoomId: Int?,
     val textEntryId: String?,
     val asmLocation: AsmWorkspaceLocation?,
+    val allAreas: Boolean = false,
 )
 
 /**

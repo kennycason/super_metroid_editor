@@ -711,22 +711,7 @@ object TextData {
             ))
         }
 
-        // Area names
-        val areaNameEntries = resolveAreaNameEntries(rom)
-        for (i in 0 until AREA_LABELS.size) {
-            val areaName = areaNameEntries[i]
-            entries.add(TextEntry(
-                id = "area_$i",
-                label = AREA_LABELS[i],
-                category = TextCategory.AREA_NAME,
-                pcOffset = areaName.pcOffset,
-                snesAddress = areaName.snesAddress,
-                maxLength = AREA_NAME_CHAR_COUNT,
-                text = areaName.text,
-                rawBytes = areaName.rawBytes,
-                writable = areaName.writable,
-            ))
-        }
+        entries += readAreaNameEntries(rom)
 
         // Escape text
         for ((id, label, pc, snes, size) in listOf(
@@ -791,6 +776,22 @@ object TextData {
         val rawBytes: ByteArray,
         val writable: Boolean,
     )
+
+    /** The native pause-map labels, independent of the other text resources. */
+    fun readAreaNameEntries(rom: ByteArray): List<TextEntry> =
+        resolveAreaNameEntries(rom).mapIndexed { i, areaName ->
+            TextEntry(
+                id = "area_$i",
+                label = AREA_LABELS[i],
+                category = TextCategory.AREA_NAME,
+                pcOffset = areaName.pcOffset,
+                snesAddress = areaName.snesAddress,
+                maxLength = AREA_NAME_CHAR_COUNT,
+                text = areaName.text,
+                rawBytes = areaName.rawBytes,
+                writable = areaName.writable,
+            )
+        }
 
     private fun resolveAreaNameEntries(rom: ByteArray): List<AreaNameEntry> {
         val vanilla = (0 until AREA_LABELS.size).map { i ->

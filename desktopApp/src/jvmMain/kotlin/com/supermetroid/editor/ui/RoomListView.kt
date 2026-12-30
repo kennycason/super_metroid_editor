@@ -129,6 +129,7 @@ fun RoomListView(
     var deletePreview by remember { mutableStateOf<ProjectRoomDeletionPreview?>(null) }
     val listState = rememberLazyListState()
     val editVersion = editorState?.editVersion ?: 0
+    val areaNames = if (romParser != null) editorState?.areaDisplayNames(romParser).orEmpty() else emptyList()
 
     // A name edit only changes the labels and filtering. Keep focus and reuse the ROM scans.
     val roomKeys = remember(rooms) { rooms.map { it.id to it.handle } }
@@ -158,7 +159,7 @@ fun RoomListView(
     val editOrder = editorState?.roomEditOrder ?: emptyMap()
     val editedRoomIds = remember(editOrder, editVersion) { editOrder.keys }
 
-    val filteredSortedRooms = remember(rooms, roomAreas, query, matchingItems, sortMode, editOrder, editVersion) {
+    val filteredSortedRooms = remember(rooms, roomAreas, areaNames, query, matchingItems, sortMode, editOrder, editVersion) {
         val filtered = when {
             query.isEmpty() -> rooms
             exactPickup != null -> rooms.filter { it.handle in matchingItems }
@@ -166,6 +167,7 @@ fun RoomListView(
                 room.name.contains(query, ignoreCase = true) ||
                     room.id.contains(query, ignoreCase = true) ||
                     room.handle.contains(query, ignoreCase = true) ||
+                    areaNames.getOrNull(roomAreas[room.handle] ?: -1)?.contains(query, ignoreCase = true) == true ||
                     areaInfo[roomAreas[room.handle]]?.first?.contains(query, ignoreCase = true) == true ||
                     room.handle in matchingItems
             }
@@ -431,7 +433,7 @@ fun RoomListView(
                     groupedRooms.forEach { (area, areaRooms) ->
                         if (area >= 0) {
                             item(key = "header_$area") {
-                                AreaHeader(area)
+                                AreaHeader(area, areaNames.getOrNull(area))
                             }
                         }
                         items(areaRooms, key = { it.handle }) { room ->
@@ -560,6 +562,7 @@ private fun NewRoomDialog(
             }
         }
     }
+    val areaNames = editorState.areaDisplayNames(romParser)
     val initialArea = selectedHeader?.area?.takeIf { it in areaInfo } ?: 0
     val initialWidth = selectedHeader?.width ?: 1
     val initialHeight = selectedHeader?.height ?: 1
@@ -680,12 +683,12 @@ private fun NewRoomDialog(
                 )
                 Box {
                     OutlinedButton(onClick = { areaMenuOpen = true }, modifier = Modifier.fillMaxWidth()) {
-                        Text(areaInfo[area]?.first ?: "Area $area")
+                        Text(areaNames.getOrNull(area) ?: "Area $area")
                     }
                     DropdownMenu(expanded = areaMenuOpen, onDismissRequest = { areaMenuOpen = false }) {
-                        areaInfo.toSortedMap().forEach { (value, info) ->
+                        areaNames.forEachIndexed { value, name ->
                             DropdownMenuItem(
-                                text = { Text(info.first) },
+                                text = { Text(name) },
                                 onClick = {
                                     areaMenuOpen = false
                                     if (area != value) {
@@ -803,7 +806,7 @@ private fun CompactNumberField(
 }
 
 @Composable
-private fun AreaHeader(area: Int) {
+private fun AreaHeader(area: Int, displayName: String?) {
     val fs = LocalEditorTheme.current.fontSize.value
     val (areaName, areaColor) = areaInfo[area] ?: ("Unknown" to Color.Gray)
     Surface(
@@ -811,7 +814,7 @@ private fun AreaHeader(area: Int) {
         modifier = Modifier.fillMaxWidth()
     ) {
         Text(
-            text = areaName,
+            text = displayName ?: areaName,
             fontSize = fs.detail,
             fontWeight = FontWeight.Bold,
             color = areaColor,

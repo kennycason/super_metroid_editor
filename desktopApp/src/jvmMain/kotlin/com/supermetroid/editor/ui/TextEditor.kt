@@ -873,13 +873,14 @@ private fun CreditsNameRow(
 }
 
 @Composable
-private fun TextEntryEditor(
+internal fun TextEntryEditor(
     entry: TextEntry,
     editorState: EditorState,
     selected: Boolean,
     navigationSerial: Long,
     onNavigateToAsm: ((Int) -> Unit)?,
     managedIntroIndex: Int? = null,
+    stacked: Boolean = false,
 ) {
     val fs = LocalEditorTheme.current.fontSize.value
     val editVersion = editorState.editVersion // observe edit changes for recomposition
@@ -957,7 +958,7 @@ private fun TextEntryEditor(
         shape = RoundedCornerShape(6.dp),
     ) {
         Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
-            if (singleLine) {
+            if (singleLine && !stacked) {
                 // Compact: label + field on one row
                 Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(entry.label, fontWeight = FontWeight.Bold, fontSize = fs.body, modifier = Modifier.width(120.dp))

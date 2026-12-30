@@ -43,10 +43,11 @@ internal fun DoorDestinationPicker(
         var doorExpanded by remember { mutableStateOf(false) }
         var stagedRoomId by remember { mutableStateOf<Int?>(null) }
         var choiceProblem by remember { mutableStateOf<String?>(null) }
-        val roomOptions = remember(rooms, romParser) {
+        val areaNames = editorState.areaDisplayNames(romParser)
+        val roomOptions = remember(rooms, romParser, areaNames) {
             rooms.mapNotNull { info ->
                 romParser.readRoomHeader(info.getRoomIdAsInt())?.let(editorState::applyHeaderChanges)
-                    ?.let { header -> Triple(info, header.areaName, header.area) }
+                    ?.let { header -> Triple(info, areaNames.getOrNull(header.area) ?: header.areaName, header.area) }
             }.sortedWith(compareBy({ it.third }, { it.first.name.lowercase() }))
         }
         val destinationId = stagedRoomId ?: draftOpening?.roomId ?: currentDoor?.destRoomPtr

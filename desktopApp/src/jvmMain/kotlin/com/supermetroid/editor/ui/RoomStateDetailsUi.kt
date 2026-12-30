@@ -308,7 +308,7 @@ internal fun BgScrollDropdown(selectedValue: Int, onSelect: (Int) -> Unit) {
 // ── Shared UI Components ──────────────────────────────────────────
 
 @Composable
-internal fun AreaDropdown(selectedArea: Int, onSelect: (Int) -> Unit) {
+internal fun AreaDropdown(selectedArea: Int, names: List<String> = ROOM_AREA_NAMES, onSelect: (Int) -> Unit) {
     var expanded by remember(selectedArea) { mutableStateOf(false) }
     Row(
         modifier = Modifier.fillMaxWidth().padding(vertical = 1.dp),
@@ -334,7 +334,7 @@ internal fun AreaDropdown(selectedArea: Int, onSelect: (Int) -> Unit) {
                     Text(
                         when (selectedArea) {
                             7 -> "Debug/Unused (no pause map)"
-                            else -> ROOM_AREA_NAMES.getOrElse(selectedArea) { "Invalid area $selectedArea" }
+                            else -> names.getOrElse(selectedArea) { "Invalid area $selectedArea" }
                         },
                         fontSize = ROOM_INFO_BODY_FONT_SIZE,
                     )
@@ -342,7 +342,7 @@ internal fun AreaDropdown(selectedArea: Int, onSelect: (Int) -> Unit) {
                 }
             }
             DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                ROOM_AREA_NAMES.forEachIndexed { area, name ->
+                names.forEachIndexed { area, name ->
                     DropdownMenuItem(
                         text = {
                             Text(

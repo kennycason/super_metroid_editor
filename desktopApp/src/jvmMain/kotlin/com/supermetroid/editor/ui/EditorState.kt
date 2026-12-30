@@ -2722,6 +2722,42 @@ class EditorState(
     private fun asmIntroStoryTextAccess(entry: TextEntry): AsmIntroStoryTextAccess? =
         asmIntroStoryTextAccessAll(listOf(entry))[entry.id]
 
+    private var areaTextParser: RomParser? = null
+    private var nativeAreaText = emptyList<TextEntry>()
+
+    internal fun areaNameEntries(parser: RomParser): List<TextEntry> {
+        if (areaTextParser !== parser) {
+            nativeAreaText = TextData.readAreaNameEntries(parser.getRomData())
+            areaTextParser = parser
+        }
+        val accesses = asmTextAccessAll(nativeAreaText)
+        return nativeAreaText.map { entry ->
+            val source = accesses[entry.id] as? AsmTextSourceAccess.Editable
+            if (source == null) entry else entry.copy(text = source.text, rawBytes = source.rawData.copyOf())
+        }
+    }
+
+    internal fun effectiveText(entry: TextEntry): String =
+        if (textEntryEditingStatus(entry).sourceManaged) entry.text else project.textEdits[entry.id] ?: entry.text
+
+    internal fun areaDisplayNames(parser: RomParser): List<String> {
+        editVersion
+        asmVisualSourceRevision
+        return areaNameEntries(parser).mapIndexed { area, entry ->
+            val raw = effectiveText(entry).trim()
+            val canonical = MinimapData.AREA_NAMES[area]
+            if (raw.isEmpty() || raw.equals(canonical, true) || area == 6 && raw == "COLONY") canonical else raw
+        }
+    }
+
+    /** World layout changes affect project saves and image exports only. */
+    internal fun updateWorldMapOffsets(offsets: Map<Int, com.supermetroid.editor.data.WorldMapOffset>) {
+        if (project.worldMapOffsets == offsets) return
+        project.worldMapOffsets.clear()
+        project.worldMapOffsets.putAll(offsets)
+        saves.recordDirty(true, affectsBuild = false)
+    }
+
     internal fun textEntries(parser: RomParser): List<TextEntry> {
         val native = TextData.readAllText(parser.getRomData())
         val accesses = asmTextAccessAll(native)

@@ -11,6 +11,7 @@ import java.awt.Point
 import java.awt.Rectangle
 import java.awt.RenderingHints
 import java.awt.geom.Line2D
+import java.awt.geom.Point2D
 import java.awt.image.BufferedImage
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -23,7 +24,13 @@ internal data class MapExit(val area: Int, val x: Float, val y: Float, val edge:
     }
 }
 
-internal data class MapExits(val exits: List<MapExit>, val incomplete: Boolean)
+internal data class MapLink(val source: MapExit, val targetArea: Int, val target: Point2D.Float, val exact: Boolean)
+
+internal data class MapExits(
+    val exits: List<MapExit>,
+    val incomplete: Boolean,
+    val links: List<MapLink> = emptyList(),
+)
 
 private fun DoorwayOpening.exit(room: Room, destination: String, elevator: Boolean): MapExit {
     val x = when (direction) { 0 -> 0f; 1 -> 1f; else -> tileCount / 2f }
@@ -34,33 +41,62 @@ private fun DoorwayOpening.exit(room: Room, destination: String, elevator: Boole
 
 /** A connection's screen fields describe the arrival. Its slot identifies the actual departure
  * triggers, including elevator exits. The graph excludes elevator routing placeholders. */
-internal fun EditorState.captureMapExits(parser: RomParser, areas: IntRange): MapExits {
+internal fun EditorState.captureMapExits(
+    parser: RomParser,
+    areas: IntRange,
+    names: List<String> = MinimapData.AREA_NAMES,
+    includeLinks: Boolean = false,
+): MapExits {
     val graph = captureRoomConnections(parser, emptyList())
     val exits = mutableListOf<MapExit>()
+    val links = mutableListOf<MapLink>()
     var incomplete = !graph.complete
-    for (node in graph.rooms) {
-        if (MinimapData.AREA_NAMES.indexOf(node.area) !in areas) continue
-        val links = graph.outgoing(node.roomId).filter {
-            val target = graph.roomsById[it.destinationRoomId]
-            target != null && target.area.isNotBlank() && target.area != node.area
-        }
-        if (links.isEmpty()) continue
-        val room = parser.readRoomHeader(node.roomId)?.let(::applyHeaderChanges)
-        val grids = if (node.roomId == currentRoomId && layoutPreviewProblem != null) null
-            else runCatching { effectiveRoomGridsForRoom(node.roomId, parser) }.getOrNull()
-        if (room == null || grids == null) {
-            incomplete = true
-            continue
-        }
-        val openings = (0..3).flatMap { doorwayOpenings(node.roomId, grids, it) }
-        for (link in links) {
-            val destination = graph.roomsById.getValue(link.destinationRoomId).area
-            val triggers = openings.filter { it.connectionIndex == link.doorIndex }
-            if (triggers.isEmpty()) incomplete = true
-            for (opening in triggers) exits += opening.exit(room, destination, link.elevator)
+    val headers = mutableMapOf<Int, Room?>()
+    val openings = mutableMapOf<Int, List<DoorwayOpening>?>()
+    fun header(id: Int) = headers.getOrPut(id) { parser.readRoomHeader(id)?.let(::applyHeaderChanges) }
+    fun openings(id: Int) = openings.getOrPut(id) {
+        if (id == currentRoomId && layoutPreviewProblem != null) null
+        else runCatching { effectiveRoomGridsForRoom(id, parser) }.getOrNull()?.let { grids ->
+            (0..3).flatMap { doorwayOpenings(id, grids, it) }
         }
     }
-    return MapExits(exits.distinct(), incomplete)
+
+    for (node in graph.rooms) {
+        if (MinimapData.AREA_NAMES.indexOf(node.area) !in areas) continue
+        val room = header(node.roomId) ?: continue
+        for (link in graph.outgoing(room.roomId)) {
+            val targetRoom = header(link.destinationRoomId) ?: continue
+            if (targetRoom.area == room.area) continue
+            val destination = names.getOrNull(targetRoom.area) ?: targetRoom.areaName
+            val triggers = openings(room.roomId).orEmpty().filter { it.connectionIndex == link.doorIndex }
+            if (triggers.isEmpty()) incomplete = true
+            for (opening in triggers) {
+                val exit = opening.exit(room, destination, link.elevator)
+                exits += exit
+                if (!includeLinks || targetRoom.area !in areas ||
+                    link.screenX !in 0 until targetRoom.width || link.screenY !in 0 until targetRoom.height) continue
+                val edge = when (link.direction) {
+                    "Right" -> 0
+                    "Left" -> 1
+                    "Down" -> 2
+                    "Up" -> 3
+                    else -> continue
+                }
+                val candidates = openings(targetRoom.roomId).orEmpty().filter {
+                    it.direction == edge && it.screenX == link.screenX && it.screenY == link.screenY
+                }
+                val arrival = candidates.singleOrNull() ?: candidates.singleOrNull { candidate ->
+                    graph.outgoing(targetRoom.roomId).any {
+                        it.doorIndex == candidate.connectionIndex && it.destinationRoomId == room.roomId
+                    }
+                }
+                val point = if (arrival != null) arrival.exit(targetRoom, "", link.elevator).let { Point2D.Float(it.x, it.y) }
+                else Point2D.Float(targetRoom.mapX + link.screenX + .5f, targetRoom.mapY + link.screenY + .5f)
+                links += MapLink(exit, targetRoom.area, point, arrival != null)
+            }
+        }
+    }
+    return MapExits(exits.distinct(), incomplete, links.distinct())
 }
 
 internal data class MapExitLabel(val exits: List<MapExit>, val box: Rectangle, val leaders: List<Line2D.Float>)
@@ -97,16 +133,17 @@ internal class MapExitLabels(val labels: List<MapExitLabel>, val incomplete: Boo
 /** Lay out once in area coordinates, before the sheet is trimmed or native artwork split into strips.
  * Reserve the actual artwork and earlier callouts. Never cover an exit to force a label to fit. */
 internal fun layoutMapExits(
-    exits: MapExits, area: Int, cell: Int, occupied: List<Rectangle>,
+    exits: MapExits, area: Int?, cell: Int, occupied: List<Rectangle>,
+    screenBounds: Rectangle = Rectangle(0, 0, MinimapData.MAP_WIDTH, MinimapData.MAP_HEIGHT),
 ): MapExitLabels {
     val font = Font(Font.SANS_SERIF, Font.BOLD, maxOf(12, cell / 5))
     val graphics = BufferedImage(1, 1, BufferedImage.TYPE_INT_RGB).createGraphics()
     val metrics = try { graphics.getFontMetrics(font) } finally { graphics.dispose() }
     val gap = maxOf(3, font.size / 4)
-    val grid = Rectangle(0, 0, MinimapData.MAP_WIDTH * cell, MinimapData.MAP_HEIGHT * cell)
+    val grid = Rectangle(screenBounds.x * cell, screenBounds.y * cell, screenBounds.width * cell, screenBounds.height * cell)
     val reserved = occupied.map { Rectangle(it.x * cell, it.y * cell, it.width * cell, it.height * cell) }.toMutableList()
     val labels = mutableListOf<MapExitLabel>()
-    val local = exits.exits.filter { it.area == area }
+    val local = if (area == null) exits.exits else exits.exits.filter { it.area == area }
     fun anchor(exit: MapExit) = Point((exit.x * cell).roundToInt(), (exit.y * cell).roundToInt())
     for (exit in local) {
         val p = anchor(exit)
@@ -116,13 +153,13 @@ internal fun layoutMapExits(
     val groups = mutableListOf<MutableList<MapExit>>()
     for (exit in local) {
         val group = groups.firstOrNull { group ->
-            group.all { it.text == exit.text && abs(it.x - exit.x) <= 2 && abs(it.y - exit.y) <= 2 }
+            group.all { it.area == exit.area && it.text == exit.text && abs(it.x - exit.x) <= 2 && abs(it.y - exit.y) <= 2 }
         }
         if (group == null) groups += mutableListOf(exit) else group += exit
     }
     for (group in groups.sortedByDescending { it.size }) {
         val points = group.map(::anchor)
-        if (points.any { it.x !in 0..grid.width || it.y !in 0..grid.height }) continue
+        if (points.any { it.x !in grid.x..grid.x + grid.width || it.y !in grid.y..grid.y + grid.height }) continue
         val exit = group.first()
         val width = metrics.stringWidth(exit.text) + font.size
         val height = metrics.height + gap * 2
