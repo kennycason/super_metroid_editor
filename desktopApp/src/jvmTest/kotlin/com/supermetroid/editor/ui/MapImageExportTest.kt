@@ -5,6 +5,7 @@ import com.supermetroid.editor.data.SmEditProjectFormat
 import com.supermetroid.editor.data.SmEditProject
 import com.supermetroid.editor.rom.MinimapData
 import com.supermetroid.editor.rom.TestRomHelper
+import java.awt.Rectangle
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import javax.imageio.ImageIO
@@ -12,6 +13,35 @@ import kotlin.test.*
 
 class MapImageExportTest {
     @TempDir lateinit var temp: File
+
+    @Test fun `full area PNG keeps native room pixels across strip boundaries`() {
+        val parser = TestRomHelper.requireRomParser()
+        val room = requireNotNull(parser.readRoomHeader(0x91F8))
+        val editor = EditorState().apply { testMode = true }
+        val state = MinimapEditorState().apply { loadArea(parser, room.area, editor) }
+        assertFailsWith<IllegalArgumentException> { state.mapImage(editor, true, true, fullResolution = true) }
+        val file = File(temp, "area.png")
+        state.mapImage(editor, false, true, fullResolution = true).write(file)
+        val renderer = editor.roomArtworkRenderer(parser, room.tileset)
+        val level = parser.decompressLZ2(room.levelDataPtr)
+        val terrain = requireNotNull(renderer.renderRoomFromLevelData(room, level, emptyList(), emptyList()))
+        val expected = buildCompositeImage(terrain, setOf(TileOverlay.LAYER2), showGrid = false,
+            layer2Pixels = renderer.renderLayer2(room, level))
+        val reader = ImageIO.getImageReadersByFormatName("PNG").next()
+        ImageIO.createImageInputStream(file).use { input ->
+            try {
+                reader.input = input
+                assertEquals(16384, reader.getWidth(0))
+                assertEquals(8192, reader.getHeight(0))
+                // Landing Site straddles screen rows 3 and 4. Decode only the comparison region.
+                val params = reader.defaultReadParam.apply { sourceRegion = Rectangle(room.mapX * 256, 960, 256, 128) }
+                val actual = reader.read(0, params)
+                val pixels = expected.getRGB(0, 960, 256, 128, null, 0, 256)
+                assertTrue(pixels.distinct().size > 5)
+                assertContentEquals(pixels, actual.getRGB(0, 0, 256, 128, null, 0, 256))
+            } finally { reader.dispose() }
+        }
+    }
 
     @Test fun `PNG preserves editor palette flips and both edges of the entire map`() {
         val gfx = Array(256) { IntArray(64) }

@@ -54,7 +54,7 @@ data class EditOperation(
     @OptIn(ExperimentalSerializationApi::class)
     @EncodeDefault(EncodeDefault.Mode.NEVER)
     val appendedProjectDoor: ProjectDoorDefinition? = null,
-    @Transient val doorConnectionReset: DoorConnectionReset? = null,
+    @Transient val doorConnectionHistory: DoorConnectionHistory? = null,
     @Transient val libraryBackgroundChange: LibraryBackgroundChange? = null,
     @Transient val embeddedLayer2Change: EmbeddedLayer2Change? = null,
     /** Layout and object records from the same gesture share this sequence number. */
@@ -93,7 +93,11 @@ data class RoomPlmHistorySnapshot(
     val stateScrollCommands: Map<String, Map<String, List<ScrollCommand>>> = emptyMap(),
 )
 
-data class DoorConnectionReset(val roomId: Int, val doorDefPtr: Int, val previousChanges: List<DoorChange>)
+/** Session history for a visual connection edit or a reset to the native door. */
+data class DoorConnectionHistory(
+    val roomId: Int, val index: Int, val doorDefPtr: Int,
+    val before: List<DoorChange>, val after: List<DoorChange>,
+)
 
 @Serializable
 data class LibraryBackgroundEdits(

@@ -36,6 +36,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Brush
 import androidx.compose.material.icons.filled.Colorize
 import androidx.compose.material.icons.filled.Flip
@@ -371,9 +372,9 @@ internal fun shouldSaveRoomZoom(
     hasSavedZoom || kotlin.math.abs(zoomLevel - fitZoom) > ROOM_ZOOM_EPSILON
 
 /** Applies the current canvas fit until the user sets a zoom for the room. */
-private class RoomCanvasZoom(private val roomId: Int?) : MutableState<Float> {
+private class RoomCanvasZoom(private val roomId: Int?, arrivalZoom: Float?) : MutableState<Float> {
     var fitZoom by mutableStateOf(1f)
-    private var manualZoom by mutableStateOf(roomId?.let(inMemoryRoomZooms::get))
+    private var manualZoom by mutableStateOf(arrivalZoom ?: roomId?.let(inMemoryRoomZooms::get))
 
     override var value: Float
         get() = manualZoom ?: fitZoom
@@ -479,6 +480,7 @@ internal fun MapCanvas(
     emulatorConnected: Boolean = false,
     onMoveSamusHere: ((x: Int, y: Int) -> Unit)? = null,
     onRoomSelected: ((RoomInfo) -> Unit)? = null,
+    onRoomHistory: ((forward: Boolean) -> Unit)? = null,
     onWorkspaceChanged: (() -> Unit)? = null,
     onNavigateToAsm: ((Int) -> Unit)? = null,
     onNavigateToDoorArrival: ((Int, Boolean, Int?) -> Unit)? = null,
@@ -515,7 +517,12 @@ internal fun MapCanvas(
     val overlayPreferences = remember { TileOverlayPreferences() }
     val overlayToggles = overlayPreferences.toggles
     val selectedRoomId = room?.getRoomIdAsInt()
-    val zoomState = remember(selectedRoomId) { RoomCanvasZoom(selectedRoomId) }
+    var doorTarget by remember(editorState, romParser) { mutableStateOf<DoorCanvasTarget?>(null) }
+    val arrival = doorTarget?.takeIf { it.door.destRoomPtr == selectedRoomId }
+    val zoomState = remember(selectedRoomId) { RoomCanvasZoom(selectedRoomId, arrival?.zoom) }
+    LaunchedEffect(selectedRoomId) {
+        if (doorTarget?.door?.destRoomPtr != selectedRoomId) doorTarget = null
+    }
     val hScrollState = remember(selectedRoomId) { ScrollState(0) }
     val vScrollState = remember(selectedRoomId) { ScrollState(0) }
     val romVersion = editorState?.romVersion ?: 0
@@ -579,7 +586,12 @@ internal fun MapCanvas(
     var doorDrop by remember(selectedRoomId, editorState?.currentStateId, romParser, layer2Selected) { mutableStateOf<DoorDrop?>(null) }
     val pendingDoor = doorDrop
     if (pendingDoor != null && editorState != null && romParser != null) {
-        DoorLinkDialog(editorState, romParser, rooms, pendingDoor) {
+        DoorLinkDialog(editorState, romParser, rooms, pendingDoor, onSetUpReturn = onRoomSelected?.let { navigate ->
+            { stamp, destination ->
+                doorTarget = DoorCanvasTarget(stamp.entry, zoomLevel, returnFrom = stamp)
+                navigate(destination)
+            }
+        }) {
             doorDrop = null
             mapFocusReq.requestFocus()
         }
@@ -1220,14 +1232,32 @@ internal fun MapCanvas(
                             label = { Icon(Icons.Default.Brush, contentDescription = "Paint (P)", modifier = Modifier.size(toolIcon)) },
                             modifier = Modifier.height(controlHeight)
                         )
-                        TooltipToolChip("Place a centered door with its frame and cap",
-                            selected = editorState.doorStamp != null,
-                            enabled = !layer2Selected && editorState.currentRoomId == selectedRoomId &&
-                                editorState.workingLevelData != null && editorState.floatingSelection == null,
-                            onClick = { showDoorWizard = true },
-                            label = { Text("+ Door", fontSize = toolbarFont.tabLabel) },
-                            modifier = Modifier.height(controlHeight)
-                        )
+                        Box {
+                            val enabled = !layer2Selected && editorState.currentRoomId == selectedRoomId &&
+                                editorState.workingLevelData != null && editorState.floatingSelection == null
+                            var menuOpen by remember(selectedRoomId, editorState.currentStateId, romParser, enabled) {
+                                mutableStateOf(false)
+                            }
+                            TooltipToolChip("Choose a door, place it on the map, then link it",
+                                selected = menuOpen || editorState.doorStamp != null,
+                                enabled = enabled,
+                                onClick = { menuOpen = true },
+                                label = {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text("+ Door", fontSize = toolbarFont.tabLabel)
+                                        Icon(Icons.Default.ArrowDropDown, null, Modifier.size(toolIcon))
+                                    }
+                                },
+                                modifier = Modifier.height(controlHeight)
+                            )
+                            val dismiss = { menuOpen = false; mapFocusReq.requestFocus() }
+                            DropdownMenu(expanded = menuOpen, onDismissRequest = dismiss) {
+                                DoorStampPicker(editorState, romParser, onPick = dismiss, onConfigure = {
+                                    menuOpen = false
+                                    showDoorWizard = true
+                                })
+                            }
+                        }
                         TooltipToolChip("Fill connected tiles (F or G)",
                             selected = editorState.activeTool == EditorTool.FILL,
                             enabled = !viewingLibraryLayer2,
@@ -1420,7 +1450,8 @@ internal fun MapCanvas(
                 val conflict = placement?.conflict(editorState?.workingPlms.orEmpty())
                 if (stamp != null) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(conflict ?: "Click to place · ${stamp.label}", Modifier.weight(1f), maxLines = 1,
+                        val hint = if (stamp is DoorFrame) stamp.label else "Click to place · ${stamp.label}"
+                        Text(conflict ?: hint, Modifier.weight(1f), maxLines = 1,
                             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, fontSize = toolbarFont.body,
                             color = if (conflict == null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
                         TextButton(onClick = { showDoorWizard = true }) { Text("Configure") }
@@ -1645,7 +1676,8 @@ internal fun MapCanvas(
 
                             val canvasViewW = canvasViewport.width
                             val canvasViewH = canvasViewport.height
-                            var isPainting by remember(layer2Selected, librarySelected) { mutableStateOf(false) }
+                            var isPainting by remember(currentRoomId, layer2Selected, librarySelected) { mutableStateOf(false) }
+                            var toolHint by remember(currentRoomId) { mutableStateOf<RoomToolHint?>(null) }
 
                             // Right-click properties popup state
                             var propsBlockX by remember { mutableStateOf(-1) }
@@ -1799,6 +1831,26 @@ internal fun MapCanvas(
                                     editorState.scrollTargetBlockY = -1
                                 }
                             }
+                            if (arrival != null) {
+                                val maximum = IntOffset(hScrollState.maxValue, vScrollState.maxValue)
+                                LaunchedEffect(arrival, canvasViewport, maximum) {
+                                    if (canvasViewW <= 0 || canvasViewH <= 0 ||
+                                        maximum.x == Int.MAX_VALUE || maximum.y == Int.MAX_VALUE) return@LaunchedEffect
+                                    if (arrival.door.screenX in 0 until data.blocksWide / 16 &&
+                                        arrival.door.screenY in 0 until data.blocksTall / 16) {
+                                        val offset = arrival.scroll(canvasViewport, maximum, density)
+                                        hScrollState.scrollTo(offset.x)
+                                        vScrollState.scrollTo(offset.y)
+                                        if (arrival.hasCap) locatedBlock = arrival.capX to arrival.capY
+                                    }
+                                    doorTarget = null
+                                    if (arrival.returnFrom != null && editorState != null) {
+                                        doorDrop = editorState.returnDoorDrop(arrival.returnFrom, romParser)
+                                        if (doorDrop == null) editorState.postStatus(
+                                            "First door linked. Check both openings before setting up a return link.")
+                                    }
+                                }
+                            }
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
@@ -1811,7 +1863,26 @@ internal fun MapCanvas(
                                     .roomCanvasNavigation(zoomState, hScrollState, vScrollState, ROOM_MIN_ZOOM, ROOM_MAX_ZOOM)
                                     .onPointerEvent(PointerEventType.Press) { event ->
                                         mapFocusReq.requestFocus()
-                                        if (event.changes.first().isConsumed || librarySelected) return@onPointerEvent
+                                        if (event.changes.first().isConsumed) return@onPointerEvent
+                                        val side = event.roomSideButton()
+                                        if (side != null && editorState != null && roomKeyboardNavigationEnabled) {
+                                            event.changes.first().consume()
+                                            if (isPainting || librarySelected || pixelDraft != null ||
+                                                editorState.floatingSelection != null || editorState.pendingLayoutEditScope != null
+                                            ) return@onPointerEvent
+                                            when (side) {
+                                                SideButtonAction.UNDO -> editorState.undo()
+                                                SideButtonAction.REDO -> editorState.redo()
+                                                SideButtonAction.PREVIOUS_ROOM, SideButtonAction.NEXT_ROOM ->
+                                                    onRoomHistory?.invoke(side == SideButtonAction.NEXT_ROOM)
+                                                SideButtonAction.PREVIOUS_TOOL, SideButtonAction.NEXT_TOOL -> {
+                                                    selectRoomTool(adjacentCanvasTool(editorState.activeTool, side == SideButtonAction.NEXT_TOOL))
+                                                    toolHint = RoomToolHint(editorState.activeTool, event.changes.first().position)
+                                                }
+                                            }
+                                            return@onPointerEvent
+                                        }
+                                        if (librarySelected) return@onPointerEvent
                                         val ne = event.nativeEvent as? MouseEvent
                                         if ((event.button == PointerButton.Secondary || ne?.button == MouseEvent.BUTTON3) && editorState != null) {
                                             if (editorState.cancelDoorStamp()) return@onPointerEvent
@@ -1833,23 +1904,17 @@ internal fun MapCanvas(
                                         } else if (ne != null && ne.button == MouseEvent.BUTTON1 && editorState != null) {
                                             val (bx, by) = pointerToBlock(event.changes.first().position.x, event.changes.first().position.y)
                                             if (bx !in 0 until effectiveBlocksWide || by !in 0 until effectiveBlocksTall) return@onPointerEvent
-                                            // Cmd/Ctrl+click on a door block → navigate to connected room
-                                            if ((ne.isMetaDown || ne.isControlDown) && onRoomSelected != null) {
-                                                val word = editorState.readBlockWord(bx, by)
-                                                val blockType = (word shr 12) and 0xF
-                                                if (blockType == 0x9) {
-                                                    val bts = editorState.readBts(bx, by)
-                                                    val door = editorState.doorEntries.getOrNull(bts and 0x7F)
-                                                    if (door != null) {
-                                                        val destRoom = rooms.firstOrNull { it.getRoomIdAsInt() == door.destRoomPtr }
-                                                        if (destRoom != null) {
-                                                            onRoomSelected(destRoom)
-                                                            return@onPointerEvent
-                                                        }
-                                                    }
+                                            if (ne.isMetaDown || ne.isControlDown) {
+                                                if (onRoomSelected != null) {
+                                                    val door = editorState.doorForNavigation(bx, by) ?: return@onPointerEvent
+                                                    val destRoom = rooms.firstOrNull { it.getRoomIdAsInt() == door.destRoomPtr }
+                                                        ?: return@onPointerEvent
+                                                    if (!canOpenProperties()) return@onPointerEvent
+                                                    doorTarget = DoorCanvasTarget(door, zoomLevel)
+                                                    onRoomSelected(destRoom)
                                                 }
+                                                return@onPointerEvent
                                             }
-                                            if (ne.isMetaDown || ne.isControlDown) return@onPointerEvent
                                             if (editorState.doorStamp != null) {
                                                 val paint = editorState.doorStamp
                                                 if (paint is DoorFrame && !ne.isShiftDown &&
@@ -1889,6 +1954,7 @@ internal fun MapCanvas(
                                         }
                                     }
                                     .onPointerEvent(PointerEventType.Release) { event ->
+                                        if (event.button == PointerButton.Back || event.button == PointerButton.Forward) return@onPointerEvent
                                         if (event.changes.first().isConsumed || librarySelected) return@onPointerEvent
                                         if (isPainting && editorState?.activeTool == EditorTool.SELECT) {
                                             isPainting = false
@@ -2596,6 +2662,10 @@ internal fun MapCanvas(
                                         .requiredWidth((data.width * layoutZoom).dp)
                                         .requiredHeight((data.height * layoutZoom).dp))
                                 }
+                            }
+
+                            toolHint?.let { hint ->
+                                RoomToolHint(hint, canvasViewport, Modifier.align(Alignment.TopStart)) { toolHint = null }
                             }
 
                             // ─── Right-click context menu (multi-tile selection only) ──────

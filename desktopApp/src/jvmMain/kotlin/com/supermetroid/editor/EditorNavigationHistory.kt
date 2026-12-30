@@ -69,6 +69,18 @@ internal class EditorNavigationHistory<T>(
         return target
     }
 
+    /** Skip intervening tabs without dropping them from the regular Back/Forward trail. */
+    fun goToMatching(current: T, forward: Boolean, matches: (T) -> Boolean): T? {
+        val stack = if (forward) forwardStack else backStack
+        val index = stack.indexOfLast(matches)
+        if (index < 0) return null
+        var location = current
+        repeat(stack.size - index) {
+            location = requireNotNull(if (forward) goForward(location) else goBack(location))
+        }
+        return location
+    }
+
     fun clear() {
         if (backStack.isEmpty() && forwardStack.isEmpty()) return
         backStack.clear()

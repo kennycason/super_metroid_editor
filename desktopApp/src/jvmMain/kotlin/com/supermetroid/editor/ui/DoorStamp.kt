@@ -85,7 +85,7 @@ internal data class DoorFrame(
     override val roomId: Int, override val stateId: String?, override val edge: DoorEdge, override val cap: DoorCapDef,
 ) : DoorPaint {
     override val brush = edge.brush(null, cap)
-    override val label get() = "${edge.label} edge · ${cap.color} · Choose a link on click · Shift-click to leave unlinked"
+    override val label get() = "${edge.label} edge · ${cap.color} · Click to place and link · Shift-click to leave unlinked"
 }
 
 internal sealed interface DoorPaint {

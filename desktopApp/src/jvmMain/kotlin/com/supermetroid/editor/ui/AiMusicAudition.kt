@@ -75,12 +75,10 @@ internal fun AiMusicAudition(plan: SmeditMutationPlan, access: MusicPreviewAcces
                         Text(slot?.let { "Sound #$it" } ?: trackLabel, fontSize = fs.body)
                         Icon(Icons.Default.ArrowDropDown, null)
                     }
-                    DropdownMenu(choose, { choose = false }, Modifier.heightIn(max = 280.dp)) {
-                        for (value in listOf(null) + slots) DropdownMenuItem(
-                            text = { Text(value?.let { "Sound #$it" } ?: trackLabel, fontSize = fs.body) },
-                            onClick = { stop(); choose = false; slot = value },
-                            modifier = Modifier.testTag("ai-music-source-${value ?: "track"}"))
-                    }
+                    SearchableMenu(choose, { choose = false }, listOf(null) + slots,
+                        label = { value -> value?.let { "Sound #$it" } ?: trackLabel },
+                        selected = { it == slot }, tag = { "ai-music-source-${it ?: "track"}" },
+                        onSelect = { stop(); slot = it })
                 }
                 if (slot != null) for (value in listOf(154, 164, 166, 188)) {
                     FilterChip(pitch == value, { stop(); pitch = value }, enabled = enabled,

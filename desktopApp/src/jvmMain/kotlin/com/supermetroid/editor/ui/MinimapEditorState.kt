@@ -203,11 +203,15 @@ class MinimapEditorState {
     }
 
     /** Freeze all requested areas without navigating, changing selection or resetting history. */
-    internal fun mapImage(editor: EditorState, allAreas: Boolean, artwork: Boolean): MapImage {
+    internal fun mapImage(
+        editor: EditorState, allAreas: Boolean, artwork: Boolean, fullResolution: Boolean = false, showExits: Boolean = false,
+    ): MapImage {
         check(pendingStroke == null && !isMovingRoom) { "Finish the current stroke or room move before exporting." }
+        require(!fullResolution || (artwork && !allAreas)) { "Choose a single area for full-resolution artwork." }
         val parser = requireNotNull(loadedParser) { "Open a map before exporting." }
         val areas = if (allAreas) MinimapData.AREA_NAMES.indices else selectedArea..selectedArea
-        if (artwork) return roomArtworkMap(editor, parser, areas)
+        val exits = if (showExits) editor.captureMapExits(parser, areas) else null
+        if (artwork) return roomArtworkMap(editor, parser, areas, fullResolution, exits)
         val bridge = editor.asmPlmSourceBridge?.minimaps?.takeIf {
             editor.project.asmWorkspace.buildMode == ProjectRomBuildMode.ASM_SOURCE && it.isAvailable()
         }
@@ -223,7 +227,7 @@ class MinimapEditorState {
             }
             data.copy(tiles = data.tiles.copyOf())
         }
-        return pauseMapImage(maps, requireNotNull(tileGraphics))
+        return pauseMapImage(maps, requireNotNull(tileGraphics), exits)
     }
 
     private fun requireEditableSource(editorState: EditorState): Boolean {

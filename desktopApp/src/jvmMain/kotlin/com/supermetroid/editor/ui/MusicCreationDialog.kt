@@ -97,9 +97,9 @@ internal fun MusicCreationForm(draft: MusicCreationDraft, source: SpcData.TrackI
                             trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(choosingBank) },
                             textStyle = LocalTextStyle.current.copy(fontSize = fs.body),
                             modifier = Modifier.fillMaxWidth().menuAnchor().testTag("new-track-palette"))
-                        ExposedDropdownMenu(choosingBank, { choosingBank = false }) {
-                            for ((id, name) in banks) DropdownMenuItem({ Text(name, fontSize = fs.body) }, { draft.palette = id; choosingBank = false })
-                        }
+                        SearchableMenu(choosingBank, { choosingBank = false }, banks,
+                            label = { it.second }, selected = { it.first == draft.palette },
+                            placeholder = "Search sound banks…", onSelect = { draft.palette = it.first })
                     }
                     if (draft.newBank) {
                         OutlinedTextField(draft.bankName, { draft.bankName = it }, label = { Text("Bank name", fontSize = fs.detail) }, singleLine = true,

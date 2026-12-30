@@ -25,23 +25,27 @@ editor updates **From**; switching projects clears the old destination.
 
 ## Place a complete door
 
-1. In **Rooms**, select **Layer 1 → + Door** beside Paint. Pick the edge Samus
-   will leave through and a cap color. The preview uses the room’s tileset.
-2. Search for the destination room and choose an existing centered opening on
-   its opposite edge. The menu shows where each opening currently leads back.
-3. Click **Apply**, then move over the map. The preview snaps to the chosen
-   edge of each 16 × 16 screen. **Configure** revises the draft. **Esc** or a
-   right-click cancels it. Your ordinary tile clipboard stays available.
-4. Click once to place the frame, shootable cap and outgoing connection.
-   Choose the layout scope if prompted. **Undo** removes the placement together.
+1. In **Rooms**, select **Layer 1 → + Door** beside Paint. Click a door in
+   the row for its cap color and the column for the edge Samus leaves through.
+   Hover over a door to see what opens it.
+2. Move over the map. The preview uses the room’s tileset and snaps to the
+   chosen edge of each 16 × 16 screen. Click to hold it there and open the
+   link dialog. **Cancel** returns to the preview without changing the room.
+3. Search for the destination room and choose a centered opening on its
+   opposite edge. The menu shows where each opening currently leads back.
+4. Click **Link door** to place the frame, shootable cap and outgoing connection.
+   Choose the layout scope if prompted. **Undo** removes them together.
+
+Choose **Leave unlinked** to place just the frame and cap. **Shift-click**
+on the map skips the dialog and leaves the door unlinked.
+
+To plan the link before placement, use **+ Door → Choose destination first…**.
+Pick the edge, cap and destination, click **Apply**, then click the map.
+During placement, **Configure** revises the draft. **Esc** or a right-click
+cancels it. Your ordinary tile clipboard stays available.
 
 If the door wizard covers part of the room, drag the title bar of either
 **Add door** or **Link door** to move it without losing your selections.
-
-To decide where a door leads after positioning it, choose **Place first**.
-Click the map, then choose **Link door** or **Leave unlinked**. **Shift-click**
-while placing this draft skips the prompt and leaves the door unlinked.
-Canceling the prompt returns to the preview.
 
 An unlinked door has a solid outer wall, so it takes no connection slot and
 blocks passage even if you shoot the cap. With **Select**, click any tile in
@@ -51,8 +55,18 @@ The wizard also offers these frames as destinations for one-way trips.
 
 Side doors replace a 2 × 4 rectangle. Ceiling and floor doors replace 4 × 3.
 A red cross marks an occupied spot. Make sure Samus has a clear approach.
-The wizard leaves the destination room intact. To add a return trip, open the
-destination and right-click its doorway to edit the return connection in Tile Meta.
+If the destination is an unlinked frame in another room, check **Set up the
+return link** before clicking **Link door**. Once the first edit succeeds,
+the editor opens the other room with the source doorway preselected. Review
+it and click **Link return door**. Each room has its own undo step. Canceling
+the second dialog leaves the first link one-way. Existing exits keep their
+connections. Right-click a linked doorway to edit it in Tile Meta.
+
+**Ctrl-click** (**Cmd-click** on macOS) a doorway tile or its cap to follow the link.
+The canvas keeps your zoom for this visit and centers the arrival screen
+where space permits. At high zoom it follows the cap. Over the Rooms canvas,
+the mouse Back and Forward buttons undo and redo. Hold **Shift** to move
+through visited rooms or **Alt** to cycle tools.
 
 Blue doors use the built-in shootable tiles. Colored locks reset on room entry
 so they do not share another door’s saved unlock flag. Set grey door conditions

@@ -18,7 +18,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Divider
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.MaterialTheme
@@ -383,21 +382,12 @@ internal fun RoomStateSimulatorDialog(
                                     fontSize = ROOM_INFO_BODY_FONT_SIZE,
                                 )
                             }
-                            ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                                DropdownMenuItem(
-                                    text = { Text("Choose entrance") },
-                                    onClick = { context = context.copy(incomingDoorPointer = null, incomingSourceDoor = null); expanded = false },
-                                )
-                                incomingDoors.forEach { door ->
-                                    DropdownMenuItem(
-                                        text = { Text(door.label) },
-                                        onClick = {
-                                            context = context.copy(incomingDoorPointer = door.pointer, incomingSourceDoor = door.sourceDoor)
-                                            expanded = false
-                                        },
-                                    )
-                                }
-                            }
+                            SearchableMenu(expanded, { expanded = false }, listOf(null) + incomingDoors,
+                                label = { it?.label ?: "Choose entrance" }, placeholder = "Search incoming doors…",
+                                selected = { it?.pointer == context.incomingDoorPointer && it?.sourceDoor == context.incomingSourceDoor },
+                                onSelect = { door ->
+                                    context = context.copy(incomingDoorPointer = door?.pointer, incomingSourceDoor = door?.sourceDoor)
+                                })
                         }
                     }
                 }
@@ -705,32 +695,10 @@ internal fun StateConditionEditor(
                     modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
                 )
             }
-            ExposedDropdownMenu(
-                expanded = kindExpanded,
-                onDismissRequest = { kindExpanded = false },
-                modifier = Modifier.requiredSizeIn(maxHeight = 560.dp),
-            ) {
-                availableGroups.forEachIndexed { groupIndex, group ->
-                    group.title?.let { title ->
-                        if (groupIndex > 0) Divider()
-                        Text(
-                            title,
-                            fontSize = ROOM_INFO_CAPTION_FONT_SIZE,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(start = 10.dp, end = 10.dp, top = 7.dp, bottom = 2.dp),
-                        )
-                    }
-                    for (kind in group.kinds) {
-                        DropdownMenuItem(
-                            text = { Text(stateConditionKindPickerLabel(kind), fontSize = ROOM_INFO_BODY_FONT_SIZE) },
-                            onClick = { kindExpanded = false; onChange(selectKind(kind)) },
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                            modifier = Modifier.height(32.dp),
-                        )
-                    }
-                }
-            }
+            SearchableMenu(kindExpanded, { kindExpanded = false }, availableGroups.flatMap { it.kinds },
+                label = ::stateConditionKindPickerLabel, selected = { it == selectedKind },
+                group = { kind -> availableGroups.firstOrNull { kind in it.kinds }?.title },
+                placeholder = "Search conditions…", onSelect = { onChange(selectKind(it)) })
         }
     }
 
@@ -811,50 +779,23 @@ internal fun StateConditionEditor(
                         modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
                     )
                 }
-                ExposedDropdownMenu(
-                    expanded = argumentExpanded,
-                    onDismissRequest = { argumentExpanded = false },
-                    modifier = Modifier.requiredSizeIn(maxHeight = 520.dp),
-                ) {
-                    for ((index, argument) in arguments.withIndex()) {
-                        val (value, label) = argument
-                        val menuLabel = if (condition.kind == ProjectRoomStateConditionKind.BOSS_DEFEATED) {
-                            label.substringAfter(" — ")
-                        } else {
-                            label
-                        }
-                        val bossArea = value ushr 8
-                        if (condition.kind == ProjectRoomStateConditionKind.BOSS_DEFEATED &&
-                            arguments.getOrNull(index - 1)?.first?.ushr(8) != bossArea) {
-                            if (index > 0) Divider()
-                            Text(
-                                ROOM_AREA_NAMES[bossArea],
-                                fontSize = ROOM_INFO_CAPTION_FONT_SIZE,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.padding(start = 10.dp, end = 10.dp, top = 7.dp, bottom = 2.dp),
-                            )
-                        }
-                        DropdownMenuItem(
-                            text = { Text(menuLabel, fontSize = ROOM_INFO_BODY_FONT_SIZE) },
-                            onClick = {
-                                argumentExpanded = false
-                                onChange(when {
-                                    equipmentPicker -> {
-                                        val equipment = GREY_DOOR_EQUIPMENT_OPTIONS[value]
-                                        if (equipment.matches(condition)) condition
-                                        else projectRoomStateCondition(equipment.kind, equipment.argument, condition.negated)
-                                    }
-                                    condition.kind == ProjectRoomStateConditionKind.INCOMING_DOOR ->
-                                        incomingDoors[value].condition(condition.negated)
-                                    else -> projectRoomStateCondition(condition.kind, value, condition.negated)
-                                })
-                            },
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                            modifier = Modifier.height(32.dp),
-                        )
-                    }
-                }
+                SearchableMenu(argumentExpanded, { argumentExpanded = false }, arguments,
+                    label = { if (condition.kind == ProjectRoomStateConditionKind.BOSS_DEFEATED) it.second.substringAfter(" — ") else it.second },
+                    group = { if (condition.kind == ProjectRoomStateConditionKind.BOSS_DEFEATED) ROOM_AREA_NAMES[it.first ushr 8] else null },
+                    selected = { it.second == selectedLabel },
+                    placeholder = "Search by name…", width = 420.dp,
+                    onSelect = { (value, _) ->
+                        onChange(when {
+                            equipmentPicker -> {
+                                val equipment = GREY_DOOR_EQUIPMENT_OPTIONS[value]
+                                if (equipment.matches(condition)) condition
+                                else projectRoomStateCondition(equipment.kind, equipment.argument, condition.negated)
+                            }
+                            condition.kind == ProjectRoomStateConditionKind.INCOMING_DOOR ->
+                                incomingDoors[value].condition(condition.negated)
+                            else -> projectRoomStateCondition(condition.kind, value, condition.negated)
+                        })
+                    })
             }
         }
     }

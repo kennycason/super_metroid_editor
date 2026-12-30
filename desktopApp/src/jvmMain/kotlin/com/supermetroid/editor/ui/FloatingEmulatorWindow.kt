@@ -16,13 +16,11 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -36,7 +34,6 @@ import androidx.compose.material.icons.filled.VolumeOff
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Divider
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -1149,11 +1146,7 @@ private fun FloatingDevToolsPanel(
     var doorExpanded by remember { mutableStateOf(false) }
 
     val filteredRooms = remember(searchQuery, rooms) {
-        if (searchQuery.isBlank()) rooms
-        else rooms.filter {
-            it.name.contains(searchQuery, ignoreCase = true) ||
-                it.id.contains(searchQuery, ignoreCase = true)
-        }.take(50)
+        rooms.filter { matchesPickerText("${it.name} ${it.id}", searchQuery) }
     }
 
     val source = selectedRoom?.let(::physical)
@@ -1181,14 +1174,9 @@ private fun FloatingDevToolsPanel(
         )
 
         // Room list
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
-                .verticalScroll(rememberScrollState())
-                .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(6.dp)),
-        ) {
-            filteredRooms.forEach { room ->
+        ScrollablePickerList(Modifier.fillMaxWidth().weight(1f)
+            .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(6.dp))) {
+            items(filteredRooms, key = { it.id }) { room ->
                 val isSelected = selectedRoom?.id == room.id
                 Row(
                     modifier = Modifier

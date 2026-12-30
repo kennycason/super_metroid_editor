@@ -69,20 +69,50 @@ Logical row 31 represents the preserved padding row. A room must never extend in
 it: the exploration routine adds one to room Y without wrapping, so a room screen
 at Y=31 would write into the next page or beyond the 256-byte explored-map buffer.
 
+## Find a room
+
+Open **Map** with **Ctrl+7** or **Cmd+7** on macOS. The **Room** menu
+searches the current area by name or hexadecimal ID, such as `91F8` or
+`0x91F8`. Use the arrows to browse, **Enter** to select or **Esc** to cancel.
+Searching preserves a pending move. Choosing a room cancels that preview.
+
 ## Export a map image
 
-Use **Map → Export map as PNG** (the download icon). Choose the current area or
+Use **Map → Export PNG** next to the area name. Choose the current area or
 **All areas** for a labeled sheet of the seven separate area grids. A single-area
 export includes the entire grid regardless of zoom. The combined sheet trims
 empty margins and uses one scale for all areas. Finish pending strokes and room moves first.
 
 - **Pause map PNG** uses the Map tab's pixel art, palette and flips. The export
   leaves out the cursor, grid, station overlay and room highlights.
-- **Room artwork PNG** places terrain and backgrounds at the rooms' map positions.
+- **Room artwork PNG (overview)** places terrain and backgrounds at the rooms' map positions.
   It uses the active room's selected state and the usual preview state elsewhere.
   The overview leaves out sprites and editor labels. Where rooms overlap, smaller
   rectangles draw last. Each screen occupies 64 pixels per side in an area export
-  or 40 pixels in the full sheet. Use the Rooms export for a full-resolution room.
+  or 40 pixels in the full sheet.
+- **Full-resolution room artwork PNG** saves the selected area's entire 64 × 32
+  grid at 256 × 256 pixels per screen (16,384 × 8,192 pixels). This uses the
+  same terrain, backgrounds and overlap order as the overview. For a single
+  room at native resolution with the current overlays, use **Rooms → Export
+  room → Export as PNG**. Canvas zoom does not affect either image.
+
+Turn on **Show area exits** inside **Export PNG** to include destination names
+on pause maps, artwork and sheets. Teal arrows mark doors and gold arrows
+mark elevators. Follow the lines back to their exit triggers. Nearby exits
+facing the same way can share a label. This option starts off and only
+affects the PNG. Annotated filenames end in `_exits.png` by default.
+
+Labels use the current directed connections and the source room's doorway
+tiles, including pending edits. One-way exits need no matching return door.
+If a source is unavailable, a trigger cannot be located, or no nearby space
+can fit the text, the editor skips the affected labels and flags incomplete
+coverage in the status bar. These images show placement and connections.
+They do not verify that an exit is reachable in the game.
+
+Each area has its own origin. Even in the original game, door pairs can imply
+different offsets between the same two areas. The all-area sheet preserves
+those separate grids. For a custom world layout, export the individual areas
+at the same scale and position them in an image editor.
 
 ## Saved exploration
 

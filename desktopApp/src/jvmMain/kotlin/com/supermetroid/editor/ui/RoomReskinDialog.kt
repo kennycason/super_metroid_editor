@@ -20,8 +20,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -187,11 +185,9 @@ private fun ReskinMenu(label: String, options: List<String>, selected: Int, onSe
         OutlinedButton(shape = reskinButtonShape, onClick = { open = true }) {
             Text(options.getOrNull(selected)?.let { "$label · $it" } ?: "Choose tileset…")
         }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            options.forEachIndexed { index, name ->
-                DropdownMenuItem(text = { Text(name) }, onClick = { open = false; onSelect(index) })
-            }
-        }
+        SearchableMenu(open, { open = false }, options.indices.toList(),
+            label = { options[it] }, selected = { it == selected }, onSelect = onSelect,
+            placeholder = "Search ${label.lowercase()}…")
     }
 }
 

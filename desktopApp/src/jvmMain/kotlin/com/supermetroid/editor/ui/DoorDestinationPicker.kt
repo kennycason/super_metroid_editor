@@ -1,14 +1,8 @@
 package com.supermetroid.editor.ui
 
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -47,7 +41,6 @@ internal fun DoorDestinationPicker(
     key(sourceRoomId, selectionKey, currentDoor, requiredDirection, canvasRoomId, stateId, revision, enabled) {
         var roomExpanded by remember { mutableStateOf(false) }
         var doorExpanded by remember { mutableStateOf(false) }
-        var search by remember { mutableStateOf("") }
         var stagedRoomId by remember { mutableStateOf<Int?>(null) }
         var choiceProblem by remember { mutableStateOf<String?>(null) }
         val roomOptions = remember(rooms, romParser) {
@@ -76,75 +69,47 @@ internal fun DoorDestinationPicker(
             openings.isEmpty() -> "No compatible doors"
             else -> "Choose destination door…"
         }
-        val filteredRooms = if (search.isBlank()) roomOptions else roomOptions.filter { (info, areaName, _) ->
-            val query = search.trim()
-            info.name.contains(query, true) || info.id.contains(query, true) || areaName.contains(query, true)
-        }
 
         TilePickerField("Room:", destinationName, "door-room-picker", enabled, { roomExpanded = true }) {
-            DropdownMenu(expanded = roomExpanded, onDismissRequest = { roomExpanded = false; search = "" },
-                modifier = Modifier.width(420.dp).heightIn(max = 420.dp)) {
-                AppTextInput(value = search, onValueChange = { search = it }, placeholder = "Search room or area…",
-                    fontSize = LocalEditorTheme.current.fontSize.value.body,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp).fillMaxWidth())
-                for ((info, areaName, _) in filteredRooms) {
+            SearchableMenu(roomExpanded, { roomExpanded = false }, roomOptions,
+                label = { it.first.name }, detail = { "${it.second} · 0x${it.first.getRoomIdAsInt().toString(16).uppercase()}" },
+                selected = { it.first.getRoomIdAsInt() == destinationId },
+                placeholder = "Search room, area or ID…", searchable = true, width = 420.dp,
+                onSelect = { (info, _, _) ->
                     val roomId = info.getRoomIdAsInt()
-                    DropdownMenuItem(text = {
-                        Column(Modifier.padding(vertical = 4.dp)) {
-                            Text(info.name, fontSize = LocalEditorTheme.current.fontSize.value.body,
-                                fontWeight = if (roomId == destinationId) FontWeight.Bold else FontWeight.Normal)
-                            Text(areaName, fontSize = LocalEditorTheme.current.fontSize.value.statusBar,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }, onClick = {
-                        // No door data, source, history, or project changes while browsing rooms.
-                        stagedRoomId = roomId.takeUnless { it == currentDoor?.destRoomPtr }
-                        if (roomId != destinationId) onRoomChanged?.invoke()
-                        choiceProblem = null
-                        roomExpanded = false
-                        search = ""
-                    })
-                }
-                if (filteredRooms.isEmpty()) Text("No matching rooms", modifier = Modifier.padding(8.dp),
-                    fontSize = LocalEditorTheme.current.fontSize.value.detail, color = MaterialTheme.colorScheme.outline)
-            }
+                    stagedRoomId = roomId.takeUnless { it == currentDoor?.destRoomPtr }
+                    if (roomId != destinationId) onRoomChanged?.invoke()
+                    choiceProblem = null
+                })
         }
         TilePickerField("Destination:", doorLabel, "door-destination-picker", enabled && openings.isNotEmpty(), { doorExpanded = true }) {
-            DropdownMenu(expanded = doorExpanded, onDismissRequest = { doorExpanded = false },
-                modifier = Modifier.width(420.dp).heightIn(max = 420.dp)) {
-                Text(destinationName, fontSize = LocalEditorTheme.current.fontSize.value.body, fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
-                for (opening in openings) {
+            SearchableMenu(doorExpanded, { doorExpanded = false }, openings, width = 420.dp,
+                label = { doorDestinationLabel(it.direction, it.screenX, it.screenY) },
+                selected = { it == draftOpening || (stagedRoomId == null && currentDoor?.doorCapCode == it.doorCapCode) },
+                header = {
+                    Text(destinationName, fontSize = LocalEditorTheme.current.fontSize.value.body, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+                },
+                detail = { opening ->
                     val linkedDoor = destinationDoors.getOrNull(opening.connectionIndex)
                     val returnTarget = linkedDoor?.takeIf { it.isConnection }?.let { linked ->
                         if (linked.destRoomPtr == sourceRoomId) "this room"
                         else roomOptions.firstOrNull { it.first.getRoomIdAsInt() == linked.destRoomPtr }?.first?.name ?: "another room"
                     }
-                    val nativeElevatorRouting = linkedDoor?.isElevatorPlaceholder == true
-                    DropdownMenuItem(text = {
-                        Column(Modifier.padding(vertical = 4.dp)) {
-                            Text(doorDestinationLabel(opening.direction, opening.screenX, opening.screenY),
-                                fontSize = LocalEditorTheme.current.fontSize.value.body, fontWeight = FontWeight.Bold)
-                            Text("Door tile ${oneBasedRoomCoordinate(opening.blockX, opening.blockY)} · " +
-                                (if (opening.tileCount == 1) "1 block" else "${opening.tileCount} blocks") +
-                                if (opening.connectionIndex == SEALED_DOOR_INDEX) " · no return link yet"
-                                else if (nativeElevatorRouting) " · native elevator routing"
-                                else if (returnTarget != null) " · returns to $returnTarget" else " · unlinked opening",
-                                fontSize = LocalEditorTheme.current.fontSize.value.statusBar,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }, onClick = {
-                        doorExpanded = false
-                        // Recheck a live doorway, not an old popup snapshot. Parent handlers retain
-                        // source identity/shared-record checks and atomic source/layout publication.
-                        if (enabled && editorState.doorPreviewProblem == null && editorState.editVersion == revision &&
-                            editorState.currentRoomId == canvasRoomId && editorState.currentStateId == stateId &&
-                            opening in targets(opening.roomId)) {
-                            onDoorwaySelected(opening)
-                        } else choiceProblem = "Room data changed. Choose the destination door again."
-                    })
-                }
-            }
+                    "Door tile ${oneBasedRoomCoordinate(opening.blockX, opening.blockY)} · " +
+                        (if (opening.tileCount == 1) "1 block" else "${opening.tileCount} blocks") +
+                        if (opening.connectionIndex == SEALED_DOOR_INDEX) " · no return link yet"
+                        else if (linkedDoor?.isElevatorPlaceholder == true) " · native elevator routing"
+                        else if (returnTarget != null) " · returns to $returnTarget" else " · unlinked opening"
+                },
+                onSelect = { opening ->
+                    // Recheck the live doorway before committing a popup selection.
+                    if (enabled && editorState.doorPreviewProblem == null && editorState.editVersion == revision &&
+                        editorState.currentRoomId == canvasRoomId && editorState.currentStateId == stateId &&
+                        opening in targets(opening.roomId)) {
+                        onDoorwaySelected(opening)
+                    } else choiceProblem = "Room data changed. Choose the destination door again."
+                })
         }
         if (destinationId != null && openings.isEmpty()) Text(
             if (standardOnly) "Choose a room with a centered doorway on its ${incomingDoorEdgeName(requiredDirection)} edge."

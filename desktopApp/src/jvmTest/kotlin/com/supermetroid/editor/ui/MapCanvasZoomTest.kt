@@ -1,5 +1,8 @@
 package com.supermetroid.editor.ui
 
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import com.supermetroid.editor.rom.RomParser
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -7,6 +10,17 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class MapCanvasZoomTest {
+    @Test
+    fun `door jump centers a screen when visible and prefers the cap at high zoom`() {
+        val door = RomParser.DoorEntry(0x91F8, 0x0500, 0x262E, 2, 2, 0x8000, 0)
+        val target = DoorCanvasTarget(door, 1f)
+        val maximum = IntOffset(4096, 4096)
+        assertEquals(IntOffset.Zero, target.scroll(IntSize(2048, 2048), IntOffset.Zero, 1f))
+        assertEquals(IntOffset(384, 384), target.scroll(IntSize(512, 512), maximum, 1f))
+        assertEquals(IntOffset(2720, 2304), target.copy(zoom = 2f).scroll(IntSize(512, 512), maximum, 2f))
+        assertEquals(IntOffset(120, 0), target.scroll(IntSize(512, 512), IntOffset(120, 0), 1f))
+    }
+
     @Test
     fun `manual zoom keeps quarter steps then reaches twenty times independently of auto fit`() {
         val levels = (0..31).map { roomZoomFromSlider(it.toFloat()) }

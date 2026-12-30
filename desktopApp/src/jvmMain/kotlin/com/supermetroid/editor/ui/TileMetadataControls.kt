@@ -5,7 +5,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -16,7 +15,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Divider
 import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
@@ -155,23 +153,16 @@ private fun TileMetadataMenu(
                 Text("▾", fontSize = font.body)
             }
         }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }, modifier = Modifier.width(menuWidth)) {
-            header()
-            for ((value, text) in labels) {
-                DropdownMenuItem(
-                    text = {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(itemSpacing)) {
-                            RadioButton(selected = selected == value, onClick = null, modifier = Modifier.size(radioSize))
-                            Text(text, style = labelStyle)
-                        }
-                    },
-                    onClick = {
-                        expanded = false
-                        onSelect(value)
-                    },
-                    contentPadding = PaddingValues(horizontal = itemPadding),
-                    modifier = Modifier.fillMaxWidth().height(28.dp),
-                )
+        if (labels.isEmpty()) {
+            DropdownMenu(expanded, { expanded = false }, modifier = Modifier.width(menuWidth)) { header() }
+        } else {
+            SearchableMenu(expanded, { expanded = false }, labels, width = menuWidth + 16.dp,
+                label = { it.second }, selected = { it.first == selected }, header = header,
+                onSelect = { onSelect(it.first) }) { (value, text) ->
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(itemSpacing)) {
+                    RadioButton(selected = selected == value, onClick = null, modifier = Modifier.size(radioSize))
+                    Text(text, style = labelStyle)
+                }
             }
         }
     }

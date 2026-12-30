@@ -22,8 +22,6 @@ import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -1399,15 +1397,9 @@ private fun FxTypeDropdown(selectedType: Int, onSelect: (Int) -> Unit) {
                     Text("▾", fontSize = ROOM_INFO_COMPACT_FONT_SIZE)
                 }
             }
-            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                for ((code, name) in FX_TYPE_OPTIONS) {
-                    DropdownMenuItem(
-                        text = { Text("${hex8(code)} — $name", fontSize = ROOM_INFO_BODY_FONT_SIZE) },
-                        onClick = { expanded = false; onSelect(code) },
-                        modifier = Modifier.height(24.dp)
-                    )
-                }
-            }
+            SearchableMenu(expanded, { expanded = false }, FX_TYPE_OPTIONS,
+                label = { "${hex8(it.first)} — ${it.second}" }, selected = { it.first == selectedType },
+                placeholder = "Search FX types…", onSelect = { onSelect(it.first) })
         }
     }
 }

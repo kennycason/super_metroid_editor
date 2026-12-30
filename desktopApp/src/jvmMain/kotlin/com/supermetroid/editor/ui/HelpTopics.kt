@@ -4,6 +4,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.ui.graphics.vector.ImageVector
+import com.supermetroid.editor.mainTabs
 
 internal data class HelpStep(val title: String, val text: String, val tool: ImageVector? = null)
 
@@ -31,7 +32,7 @@ internal enum class HelpTopic(val section: String, val label: String) {
     ASSISTANT("Other editors", "AI assistant"),
     RUN("Testing and sharing", "Build and run"),
     EXPORT("Testing and sharing", "Export and logs"),
-    KEYS("Reference", "Room shortcuts");
+    KEYS("Reference", "Keyboard shortcuts");
 
     val article by lazy { articleFor(this) }
     private val searchText by lazy {
@@ -134,10 +135,11 @@ private fun articleFor(topic: HelpTopic): HelpArticle = when (topic) {
         "Place and link a door",
         "The frame, cap and opening move together. The exit edge determines which side of a screen the door can use.",
         listOf(
-            HelpStep("Choose a frame", "In L1 (Terrain), click + Door. Choose the exit edge and cap color. The preview shows the shape and the text explains what opens the cap."),
-            HelpStep("Choose when to link", "Pick a destination room and entrance, then click Apply. If the other room is unfinished, click Place first instead."),
-            HelpStep("Click the target screen", "Move the preview to the screen you want. It snaps to the center of the chosen edge. Click to place it. With Place first, choose a destination or Leave unlinked."),
-            HelpStep("Finish the route", "An unlinked door blocks passage. Click it with Select to link it later. Set up the return door separately and test both directions."),
+            HelpStep("Choose a door", "In L1 (Terrain), click + Door. Find the cap color on the left and the exit edge across the top. Hover over a door to see what opens it, then click its picture."),
+            HelpStep("Preview the placement", "Move over the map. The door snaps to the center of the chosen edge on each screen. Click to open the link dialog, or Shift-click to leave the door unlinked."),
+            HelpStep("Link the door", "Choose a destination room and entrance, then click Link door. You can drag the title bar to see the preview. Cancel returns to placement. Leave unlinked creates a blocked door you can click with Select to link later."),
+            HelpStep("Set up a return trip", "When the destination is an unlinked frame in another room, check Set up the return link. After you link the first door, review the suggested trip back and click Link return door. Cancel keeps the first link one-way."),
+            HelpStep("Follow a link", "$commandKeyLabel-click a doorway tile to see the destination at your current zoom. To choose a destination before placement, use + Door → Choose destination first."),
         ),
         listOf(HelpTopic.SWITCHES, HelpTopic.STATES, HelpTopic.RUN),
     )
@@ -177,8 +179,11 @@ private fun articleFor(topic: HelpTopic): HelpArticle = when (topic) {
         "Choose the game’s pause map for a route overview, or room artwork for a picture of the terrain.",
         listOf(
             HelpStep("Choose the area", "Open Map and select an area. Finish any brush stroke or room move so the export control is available.", Icons.Default.Map),
-            HelpStep("Export an area or the world", "Click Export map as PNG. Choose the current area or All areas, then Pause map PNG or Room artwork PNG.", Icons.Default.SaveAlt),
-            HelpStep("Export a single room", "In Rooms, open the room and click Export room → Export as PNG. Export as JSON is for transferring editable room data.", Icons.Default.SaveAlt),
+            HelpStep("Find a room", "Open the Room menu and type a name or hexadecimal ID. Use the arrow keys to browse, Enter to select or Esc to cancel."),
+            HelpStep("Label area exits", "In Export PNG, turn on Show area exits to label doors and elevators with their destination area. Turn it off for clean images."),
+            HelpStep("Export a map", "Click Export PNG. Choose a pause map or a room artwork overview for the selected area. All areas puts the seven separate maps on a labeled sheet.", Icons.Default.SaveAlt),
+            HelpStep("Export full-resolution artwork", "Choose Full-resolution room artwork PNG for the selected area. Each screen is 256 × 256 pixels. The full grid is 16,384 × 8,192 pixels."),
+            HelpStep("Export a single room", "In Rooms, open the room and click Export room → Export as PNG. The PNG keeps the active overlays and native resolution at any zoom. Export as JSON transfers editable room data.", Icons.Default.SaveAlt),
         ),
         listOf(HelpTopic.EXPORT, HelpTopic.BACKGROUNDS),
     )
@@ -214,15 +219,17 @@ private fun articleFor(topic: HelpTopic): HelpArticle = when (topic) {
         listOf(HelpTopic.RUN, HelpTopic.MAP, HelpTopic.SOUND),
     )
     HelpTopic.KEYS -> HelpArticle(
-        "Room keyboard shortcuts",
+        "Workspace and room shortcuts",
         "Move the pointer over the room first. When typing in a field, click back on the canvas to use room shortcuts.",
         listOf(
+            HelpStep("Switch workspaces", mainTabs.joinToString("  ·  ") { "${it.shortcut} ${it.name}" }),
             HelpStep("Q or S   ·   Select", "Drag a rectangle. Press Esc to stop painting or cancel a floating preview.", Icons.Default.SelectAll),
             HelpStep("P or $commandKeyLabel+C   ·   Paint a selection", "Click for each copy. Use $commandKeyLabel+V for a floating paste, nudge with the arrow keys and confirm with Enter.", Icons.Default.Brush),
             HelpStep("$commandKeyLabel+P   ·   Save a pattern", "Select a rectangle, name the pattern and press Enter.", Icons.Default.Save),
             HelpStep("I, F and E   ·   Sample, fill and erase", "Use I to sample one tile, F to fill an area or E to erase. Delete or Backspace clears selected room tiles.", Icons.Default.Colorize),
             HelpStep("X, Y and R   ·   Transform", "Flip horizontally with X, vertically with Y or rotate clockwise with R.", Icons.Default.RotateRight),
             HelpStep("$commandKeyLabel+Z   ·   Undo", "Use $commandKeyLabel+Shift+Z to redo and $commandKeyLabel+S to save the project.", Icons.Default.Undo),
+            HelpStep("Mouse side buttons", "Over the Rooms canvas, Back undoes and Forward redoes. Hold Shift to visit the previous or next room in your history. Hold Alt to cycle tools and see the tool name beside the pointer."),
         ),
         listOf(HelpTopic.PAINT, HelpTopic.PATTERNS),
     )

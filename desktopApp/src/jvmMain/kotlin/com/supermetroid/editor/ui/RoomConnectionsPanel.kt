@@ -4,13 +4,11 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -145,7 +143,7 @@ internal fun RoomConnectionsPanel(
             }
             Text("${matches.size} ${if (matches.size == 1) "room" else "rooms"}", fontSize = fs.detail,
                 modifier = Modifier.testTag("connection-search-count"))
-            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 160.dp), contentPadding = PaddingValues(vertical = 4.dp)) {
+            ScrollablePickerList(Modifier.fillMaxWidth().heightIn(max = 160.dp)) {
                 if (matches.isEmpty()) item { Text("No matching rooms", fontSize = fs.body) }
                 items(matches, key = { it.roomId }) { room ->
                     Text("${room.label()} · ${room.area}", fontSize = fs.body,

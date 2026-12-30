@@ -8,6 +8,7 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DragIndicator
@@ -29,6 +30,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -121,6 +123,82 @@ private fun DoorChoice(label: String, selected: Boolean, dot: Color? = null, onC
     }
 }
 
+private fun EditorState.doorPlacementProblem(hasGraphics: Boolean): String? = when {
+    !hasGraphics -> "This tileset has no standard door graphics."
+    doorEntries.size >= 16 -> "This room already has 16 connections. Remove an unused connection first."
+    !canAddDoorwayConnection(currentRoomId) -> "This room’s door list is reserved for elevator routing or unavailable for editing."
+    else -> doorPreviewProblem ?: layoutPreviewProblem ?: objectPreviewProblem
+}
+
+private fun doorCapHint(color: String) = when (color) {
+    "Red" -> "Missiles or a super missile. Resets on re-entry."
+    "Green" -> "Super missile. Resets on re-entry."
+    "Yellow" -> "Power bomb. Resets on re-entry."
+    "Grey" -> "Set the unlock condition in Tile Meta after placement."
+    else -> "Opens with a beam shot."
+}
+
+@Composable
+private fun DoorFrameOption(editor: EditorState, parser: RomParser, frame: DoorFrame, onClick: () -> Unit) {
+    val image = rememberDoorImage(editor, parser, frame.brush)
+    val label = "${frame.cap.color} door on the ${frame.edge.label.lowercase()} edge"
+    val selected = editor.doorStamp?.cap == frame.cap
+    ProjectActionTooltip("$label · ${doorCapHint(frame.cap.color)}") {
+        Surface(
+            onClick = onClick,
+            modifier = Modifier.fillMaxWidth().height(48.dp).pointerHoverIcon(PointerIcon.Hand),
+            enabled = image != null,
+            shape = MaterialTheme.shapes.small,
+            color = EditorColors.romBackground,
+            border = if (selected) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
+        ) {
+            if (image != null) Image(image, label, Modifier.padding(4.dp), filterQuality = FilterQuality.None)
+        }
+    }
+}
+
+@Composable
+internal fun DoorStampPicker(editor: EditorState, parser: RomParser, onPick: () -> Unit, onConfigure: () -> Unit) {
+    val font = LocalEditorTheme.current.fontSize.value
+    val colors = MaterialTheme.colorScheme
+    val blocked = editor.doorPlacementProblem(editor.tileGraphics?.supportsDoorFrame() == true)
+    var error by remember { mutableStateOf<String?>(null) }
+    Column(Modifier.width(344.dp).padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (blocked != null) {
+            Text(blocked, fontSize = font.body, color = colors.error)
+            return@Column
+        }
+        Text("Pick a door to place and link", fontSize = font.body, fontWeight = FontWeight.SemiBold)
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("Cap", Modifier.width(64.dp), fontSize = font.body, color = colors.onSurfaceVariant)
+            for (edge in DoorEdge.entries) {
+                Text(edge.label, Modifier.weight(1f), textAlign = TextAlign.Center, fontSize = font.body,
+                    color = colors.onSurfaceVariant)
+            }
+        }
+        val capsByColor = remember { RomParser.DOOR_CAP_PLMS.groupBy { it.color } }
+        val roomId = editor.currentRoomId
+        val stateId = editor.currentPlmStateId()
+        for ((color, caps) in capsByColor) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(color, Modifier.width(64.dp), fontSize = font.body)
+                for (edge in DoorEdge.entries) {
+                    val cap = caps.single { it.direction == edge.capFaces }
+                    val frame = remember(roomId, stateId, edge, cap) { DoorFrame(roomId, stateId, edge, cap) }
+                    Box(Modifier.weight(1f)) {
+                        DoorFrameOption(editor, parser, frame) {
+                            runCatching { editor.armDoorStamp(frame) }
+                                .onSuccess { onPick() }.onFailure { error = it.message }
+                        }
+                    }
+                }
+            }
+        }
+        error?.let { Text(it, fontSize = font.body, color = colors.error) }
+        TextButton(onClick = onConfigure, modifier = Modifier.align(Alignment.End)) { Text("Choose destination first…") }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun DoorStampDialog(editor: EditorState, parser: RomParser, rooms: List<RoomInfo>, onDismiss: () -> Unit) {
@@ -138,12 +216,7 @@ internal fun DoorStampDialog(editor: EditorState, parser: RomParser, rooms: List
         mutableStateOf(previous?.opening?.takeIf { previous.edge == edge })
     }
     var error by remember(edge, cap, opening) { mutableStateOf<String?>(null) }
-    val blocked = when {
-        image == null -> "This tileset has no standard door graphics."
-        editor.doorEntries.size >= 16 -> "This room already has 16 connections. Remove an unused connection first."
-        !editor.canAddDoorwayConnection(editor.currentRoomId) -> "This room’s door list is reserved for elevator routing or unavailable for editing."
-        else -> editor.doorPreviewProblem ?: editor.layoutPreviewProblem ?: editor.objectPreviewProblem
-    }
+    val blocked = editor.doorPlacementProblem(image != null)
     MovableDoorDialog("Add door", 600.dp, onDismiss) {
         Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -167,13 +240,7 @@ internal fun DoorStampDialog(editor: EditorState, parser: RomParser, rooms: List
                         for (choice in caps) DoorChoice(choice.color, choice == cap,
                             RomParser.doorCapColor(choice.plmId)?.let { Color(it) }) { color = choice.color }
                     }
-                    Text(when (color) {
-                        "Red" -> "Missiles or a super missile. Resets on re-entry."
-                        "Green" -> "Super missile. Resets on re-entry."
-                        "Yellow" -> "Power bomb. Resets on re-entry."
-                        "Grey" -> "Set the unlock condition in Tile Meta after placement."
-                        else -> "Opens with a beam shot."
-                    }, fontSize = font.detail, color = colors.onSurfaceVariant)
+                    Text(doorCapHint(color), fontSize = font.detail, color = colors.onSurfaceVariant)
                 }
             }
             Divider()
@@ -209,25 +276,65 @@ internal fun DoorStampDialog(editor: EditorState, parser: RomParser, rooms: List
     }
 }
 
-internal data class DoorDrop(val frame: DoorFrame, val x: Int, val y: Int, val existing: Boolean)
+internal data class DoorDrop(
+    val frame: DoorFrame, val x: Int, val y: Int, val existing: Boolean, val returnTo: DoorwayOpening? = null,
+)
+
+/** Re-read both ends after the destination loads. The first link never authorizes replacing an exit. */
+internal fun EditorState.returnDoorDrop(source: DoorStamp, parser: RomParser): DoorDrop? {
+    val here = source.opening
+    if (currentRoomId != here.roomId || here.connectionIndex != SEALED_DOOR_INDEX ||
+        doorPreviewProblem != null || layoutPreviewProblem != null || objectPreviewProblem != null ||
+        !canAddDoorwayConnection(currentRoomId)) return null
+    val x = here.doorCapCode and 0xFF
+    val y = here.doorCapCode ushr 8
+    val frame = unlinkedDoorAt(x, y) ?: return null
+    if (frame.edge.travel != oppositeDoorDirection(here.direction)) return null
+    val entrance = roomEntrances(currentRoomId, parser, source.roomId).singleOrNull { it.index == source.index } ?: return null
+    val door = entrance.door
+    if (door.isElevator || door.screenX != here.screenX || door.screenY != here.screenY ||
+        door.direction and 3 != here.direction || door.doorCapCode != here.doorCapCode) return null
+    val back = effectiveDoorwayOpenings(source.roomId, frame.edge.travel, parser)
+        .singleOrNull { it.connectionIndex == source.index && it.isStandardEntrance() } ?: return null
+    return DoorDrop(frame, x, y, existing = true, returnTo = back)
+}
 
 @Composable
-internal fun DoorLinkDialog(editor: EditorState, parser: RomParser, rooms: List<RoomInfo>, drop: DoorDrop, onDismiss: () -> Unit) {
+internal fun DoorLinkDialog(
+    editor: EditorState, parser: RomParser, rooms: List<RoomInfo>, drop: DoorDrop,
+    onSetUpReturn: ((DoorStamp, RoomInfo) -> Unit)? = null, onDismiss: () -> Unit,
+) {
     val frame = drop.frame
     val options = rooms.ifEmpty { parser.roomCatalog.rooms }
-    var target by remember(drop, editor.editVersion) { mutableStateOf<DoorwayOpening?>(null) }
+    var target by remember(drop, editor.editVersion) { mutableStateOf(drop.returnTo) }
+    val returnRoom = target?.takeIf { onSetUpReturn != null && it.connectionIndex == SEALED_DOOR_INDEX &&
+        it.roomId != frame.roomId }?.let { opening -> options.firstOrNull { it.getRoomIdAsInt() == opening.roomId } }
+    var setUpReturn by remember(drop, target) { mutableStateOf(false) }
     var error by remember(drop, target) { mutableStateOf<String?>(null) }
     fun place(paint: DoorPaint) {
-        if (editor.placeDoorStamp(paint, drop.x, drop.y, drop.existing) || editor.pendingLayoutEditScope != null) onDismiss()
+        val after = if (setUpReturn && paint is DoorStamp && returnRoom != null && onSetUpReturn != null) {
+            { onSetUpReturn(paint, returnRoom) }
+        } else null
+        if (editor.placeDoorStamp(paint, drop.x, drop.y, drop.existing, after) || editor.pendingLayoutEditScope != null) onDismiss()
         else error = editor.statusMessage
     }
     MovableDoorDialog("Link ${frame.edge.label.lowercase()} door", 540.dp, onDismiss) {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("Choose a destination on the ${incomingDoorEdgeName(frame.edge.travel)} edge. The return link is separate.")
+            Text(if (drop.returnTo != null) "Review the return trip. Cancel keeps the first link one-way."
+                else "Choose a destination on the ${incomingDoorEdgeName(frame.edge.travel)} edge.")
             DoorDestinationPicker(null, editor.currentRoomId, frame.edge.travel, options, parser, editor,
                 enabled = true, standardOnly = true, draftOpening = target, onRoomChanged = { target = null }) { target = it }
-            Text("An unlinked door blocks passage. Click it with Select to link it later.",
-                fontSize = LocalEditorTheme.current.fontSize.value.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (returnRoom != null) {
+                Row(Modifier.fillMaxWidth().toggleable(setUpReturn) { setUpReturn = it },
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(setUpReturn, onCheckedChange = null)
+                    Text("Set up the return link in ${returnRoom.name} next", Modifier.padding(start = 8.dp))
+                }
+            } else if (drop.returnTo == null) {
+                Text(if (target == null) "An unlinked door blocks passage. Click it with Select to link it later."
+                    else "The destination’s return link stays as it is.",
+                    fontSize = LocalEditorTheme.current.fontSize.value.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
                 TextButton(onClick = onDismiss) { Text("Cancel") }
@@ -237,7 +344,7 @@ internal fun DoorLinkDialog(editor: EditorState, parser: RomParser, rooms: List<
                     val name = options.firstOrNull { it.getRoomIdAsInt() == opening.roomId }?.name ?: "Destination"
                     runCatching { editor.planDoorStamp(parser, frame.edge, frame.cap, opening, name) }
                         .onSuccess(::place).onFailure { error = it.message }
-                }) { Text("Link door") }
+                }) { Text(if (drop.returnTo != null && target == drop.returnTo) "Link return door" else "Link door") }
             }
         }
     }

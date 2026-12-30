@@ -286,18 +286,14 @@ fun MinimapSidebar(
                     color = if (selRoom != null) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            androidx.compose.material3.DropdownMenu(
-                expanded = roomDropdownExpanded,
-                onDismissRequest = { roomDropdownExpanded = false },
-                modifier = Modifier.height(300.dp),
-            ) {
-                for ((i, room) in rooms.withIndex()) {
-                    androidx.compose.material3.DropdownMenuItem(
-                        text = { Text("0x${room.roomId.toString(16).uppercase()} ${room.name}", fontSize = fs.body) },
-                        onClick = { state.selectRoomByIndex(i, editorState); roomDropdownExpanded = false },
-                    )
-                }
-            }
+            SearchableMenu(roomDropdownExpanded, { roomDropdownExpanded = false }, rooms,
+                label = { "0x${it.roomId.toString(16).uppercase()}  ${it.name}" },
+                placeholder = "Search rooms by name or ID…", searchable = true,
+                selected = { it.roomId == selRoom?.roomId },
+                onSelect = { room ->
+                    val index = state.areaRooms.indexOfFirst { it.roomId == room.roomId }
+                    if (index >= 0) state.selectRoomByIndex(index, editorState)
+                })
         }
         // D-pad + position inputs for selected room
         if (selRoom != null) {

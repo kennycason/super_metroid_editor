@@ -72,7 +72,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.key
@@ -205,19 +208,33 @@ private const val TAB_ASM = 10
 private const val ASM_VISUAL_PREVIEW_IDLE_DELAY_MS = 300L
 private val asmNativeSpritePreviewMutex = Mutex()
 
+internal data class WorkspaceTab(val id: Int, val name: String, val description: String, val digit: Int, val shift: Boolean = false) {
+    val shortcut get() = if (shift) "$commandKeyLabel+Shift+$digit" else "$commandKeyLabel+$digit"
+}
+
 internal val mainTabs = listOf(
-    TAB_ROOMS to "Rooms",
-    TAB_ITEMS to "Items",
-    TAB_TILES to "Tiles",
-    TAB_PATCHES to "Patches",
-    TAB_SOUND to "Sound",
-    TAB_SPRITES to "Sprites",
-    TAB_MAP to "Map",
-    TAB_TEXT to "Text",
-    TAB_ENEMY to "Enemy",
-    TAB_BOSS to "Boss",
-    TAB_ASM to "ASM",
+    WorkspaceTab(TAB_ROOMS, "Rooms", "Edit room layouts, doors and objects", 1),
+    WorkspaceTab(TAB_ITEMS, "Items", "Find and edit item pickups", 2),
+    WorkspaceTab(TAB_TILES, "Tiles", "Edit tilesets, patterns and palettes", 3),
+    WorkspaceTab(TAB_PATCHES, "Patches", "Configure gameplay patches", 4),
+    WorkspaceTab(TAB_SOUND, "Sound", "Edit music and sound effects", 5),
+    WorkspaceTab(TAB_SPRITES, "Sprites", "Edit sprite graphics and palettes", 6),
+    WorkspaceTab(TAB_MAP, "Map", "Arrange rooms and edit the pause map", 7),
+    WorkspaceTab(TAB_TEXT, "Text", "Edit game text", 8),
+    WorkspaceTab(TAB_ENEMY, "Enemy", "Adjust enemy settings", 9),
+    WorkspaceTab(TAB_BOSS, "Boss", "Adjust boss settings", 0),
+    WorkspaceTab(TAB_ASM, "ASM", "Browse and edit assembly source", 0, shift = true),
 )
+
+private val digitKeys = listOf(Key.Zero, Key.One, Key.Two, Key.Three, Key.Four, Key.Five, Key.Six, Key.Seven, Key.Eight, Key.Nine)
+
+internal fun workspaceShortcut(event: KeyEvent, mac: Boolean = commandKeyLabel == "Cmd"): Int? {
+    if (event.type != KeyEventType.KeyDown || event.isAltPressed) return null
+    val commandOnly = if (mac) event.isMetaPressed && !event.isCtrlPressed else event.isCtrlPressed && !event.isMetaPressed
+    if (!commandOnly) return null
+    val digit = digitKeys.indexOf(event.key)
+    return mainTabs.firstOrNull { it.digit == digit && it.shift == event.isShiftPressed }?.id
+}
 
 private val READ_ONLY_INSPECTABLE_TABS = setOf(
     TAB_ROOMS,
@@ -508,7 +525,10 @@ fun main() = application {
             }
     }
 
+    // The window also receives shortcuts when switching tabs disposes the focused control.
+    var switchWorkspace by remember { mutableStateOf<(Int) -> Boolean>({ false }) }
     Window(
+        onKeyEvent = { event -> workspaceShortcut(event)?.let(switchWorkspace) ?: false },
         onCloseRequest = {
             floatingWindowConfig(windowState)?.let { window ->
                 AppConfig.update { copy(window = window) }
@@ -727,6 +747,14 @@ fun main() = application {
                     navigationHistory.recordDeparture(previous)
                 }
             }
+
+            fun selectWorkspace(tabId: Int): Boolean {
+                if (!isTabAvailableForRom(tabId, romReadOnly)) return false
+                if (leftTab != tabId) navigate { leftTab = tabId }
+                if (!romReadOnly && (tabId == TAB_PATCHES || tabId == TAB_ITEMS)) editorState.seedDefaultPatches()
+                return true
+            }
+            androidx.compose.runtime.SideEffect { switchWorkspace = { selectWorkspace(it) } }
 
             fun selectRoomFromNavigation(room: RoomInfo, showRooms: Boolean = false) {
                 navigate {
@@ -1616,27 +1644,24 @@ fun main() = application {
                                 horizontalArrangement = Arrangement.spacedBy(1.dp),
                                 verticalArrangement = Arrangement.spacedBy(2.dp),
                             ) {
-                                mainTabs.forEach { (tabId, name) ->
-                                    val selected = leftTab == tabId
-                                    val tabEnabled = isTabAvailableForRom(tabId, romReadOnly)
-                                    Text(
-                                        text = name,
-                                        fontSize = fs.tabLabel,
-                                        color = when {
-                                            !tabEnabled -> MaterialTheme.colorScheme.outlineVariant
-                                            selected -> MaterialTheme.colorScheme.primary
-                                            else -> MaterialTheme.colorScheme.onSurfaceVariant
-                                        },
-                                        fontWeight = if (selected) androidx.compose.ui.text.font.FontWeight.Bold else null,
-                                        modifier = Modifier
-                                            .clickable(enabled = tabEnabled) {
-                                                if (leftTab != tabId) navigate { leftTab = tabId }
-                                                if (!romReadOnly && (tabId == TAB_PATCHES || tabId == TAB_ITEMS)) {
-                                                    editorState.seedDefaultPatches()
-                                                }
-                                            }
-                                            .padding(horizontal = 7.dp, vertical = 6.dp)
-                                    )
+                                mainTabs.forEach { tab ->
+                                    val selected = leftTab == tab.id
+                                    val tabEnabled = isTabAvailableForRom(tab.id, romReadOnly)
+                                    ProjectActionTooltip("${tab.description} (${tab.shortcut})") {
+                                        Text(
+                                            text = tab.name,
+                                            fontSize = fs.tabLabel,
+                                            color = when {
+                                                !tabEnabled -> MaterialTheme.colorScheme.outlineVariant
+                                                selected -> MaterialTheme.colorScheme.primary
+                                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                            fontWeight = if (selected) androidx.compose.ui.text.font.FontWeight.Bold else null,
+                                            modifier = Modifier
+                                                .clickable(enabled = tabEnabled) { selectWorkspace(tab.id) }
+                                                .padding(horizontal = 7.dp, vertical = 6.dp)
+                                        )
+                                    }
                                 }
                             }
 
@@ -1862,6 +1887,13 @@ fun main() = application {
                                                 scope.launch { emulatorWorkspaceState.moveSamusTo(x, y) }
                                             } else null,
                                             onRoomSelected = ::selectRoomFromNavigation,
+                                            onRoomHistory = { forward ->
+                                                val current = captureNavigationLocation()
+                                                navigationHistory.goToMatching(current, forward) { location ->
+                                                    location.tab == TAB_ROOMS && location.roomId != current.roomId &&
+                                                        rooms.any { it.getRoomIdAsInt() == location.roomId }
+                                                }?.let(::restoreNavigationLocation)
+                                            },
                                             onWorkspaceChanged = {
                                                 romParser = editorState.prepareWorkspaceParser()
                                             },

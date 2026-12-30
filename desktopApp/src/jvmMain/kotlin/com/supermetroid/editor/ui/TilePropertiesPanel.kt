@@ -21,7 +21,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSizeIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -71,13 +70,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntRect
-import androidx.compose.ui.unit.IntSize
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
-import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -210,38 +204,31 @@ internal fun TilePropertiesPanel(
                     if (canChooseConnection) Text("▾", fontSize = LocalEditorTheme.current.fontSize.value.detail)
                 }
             }
-            DropdownMenu(
-                expanded = connectionDropExpanded && canChooseConnection,
-                onDismissRequest = { connectionDropExpanded = false },
-                modifier = Modifier.width(panelWidth + 120.dp).heightIn(max = 420.dp),
-            ) {
-                doorConnections.forEachIndexed { index, door ->
-                    if (!door.isConnection) return@forEachIndexed
-                    val identity = editorState.doorSourceIdentities[index]
-                    val destination = rooms.firstOrNull {
-                        it.getRoomIdAsInt() == door.destRoomPtr
-                    }?.name ?: "Unknown destination"
-                    DropdownMenuItem(
-                        text = { Text("Connection ${index + 1} → $destination", fontSize = LocalEditorTheme.current.fontSize.value.body,
-                            modifier = Modifier.padding(vertical = 4.dp)) },
-                        onClick = {
-                            connectionDropExpanded = false
-                            if (index != connectionIndex || propsBtsMixed) {
-                                if (selectionTileCount > 1) {
-                                    propsBts = index
+            if (connectionDropExpanded && canChooseConnection) {
+                val slots = doorConnections.indices.filter { doorConnections[it].isConnection }
+                    .map { it to editorState.doorSourceIdentities[it] }
+                SearchableMenu(true, { connectionDropExpanded = false }, slots, width = panelWidth + 120.dp,
+                    label = { (index, _) ->
+                        val destination = rooms.firstOrNull {
+                            it.getRoomIdAsInt() == doorConnections[index].destRoomPtr
+                        }?.name ?: "Unknown destination"
+                        "Connection ${index + 1} → $destination"
+                    },
+                    selected = { !propsBtsMixed && it.first == connectionIndex },
+                    onSelect = { (index, identity) ->
+                        if (index != connectionIndex || propsBtsMixed) {
+                            if (selectionTileCount > 1) {
+                                propsBts = index
+                                propsBtsMixed = false
+                                applyProperties(0x9, index)
+                            } else {
+                                editorState.linkDoorwayTilesToConnection(blockX, blockY, index, identity) {
+                                    propsBts = it
                                     propsBtsMixed = false
-                                    applyProperties(0x9, index)
-                                } else {
-                                    editorState.linkDoorwayTilesToConnection(blockX, blockY, index, identity) {
-                                        propsBts = it
-                                        propsBtsMixed = false
-                                    }
                                 }
                             }
-                        },
-                        modifier = Modifier.heightIn(min = 32.dp),
-                    )
-                }
+                        }
+                    })
             }
         }
         Spacer(modifier = Modifier.height(4.dp))
@@ -1115,10 +1102,6 @@ internal fun TilePropertiesPanel(
             // Add Item button + dropdown
             Spacer(modifier = Modifier.height(4.dp))
             var addItemExpanded by remember { mutableStateOf(false) }
-            var addItemStyle by remember { mutableStateOf(0) }
-            val placementCustomItems = remember(editorState.patchVersion, editorState.project.patches) {
-                editorState.enabledCustomItems()
-            }
             Box {
                 Surface(
                     modifier = Modifier.fillMaxWidth().height(28.dp)
@@ -1134,68 +1117,8 @@ internal fun TilePropertiesPanel(
                             color = MaterialTheme.colorScheme.onPrimaryContainer)
                     }
                 }
-                DropdownMenu(
-                    expanded = addItemExpanded,
-                    onDismissRequest = { addItemExpanded = false }
-                ) {
-                    Row(modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        listOf("Visible" to 0, "Chozo" to 1, "Hidden" to 2).forEach { (label, idx) ->
-                            FilterChip(
-                                selected = addItemStyle == idx,
-                                onClick = { addItemStyle = idx },
-                                label = { Text(label, fontSize = LocalEditorTheme.current.fontSize.value.detail) },
-                                modifier = Modifier.height(24.dp)
-                            )
-                        }
-                    }
-                    Divider()
-                    for (item in RomParser.ITEM_DEFS) {
-                        val plmId = when (addItemStyle) {
-                            1 -> item.chozoId
-                            2 -> item.hiddenId
-                            else -> item.visibleId
-                        }
-                        DropdownMenuItem(
-                            text = {
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalAlignment = Alignment.CenterVertically) {
-                                    Text(item.shortLabel, fontSize = LocalEditorTheme.current.fontSize.value.detail,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
-                                    Text(item.name, fontSize = LocalEditorTheme.current.fontSize.value.body)
-                                }
-                            },
-                            onClick = {
-                                addItemExpanded = false
-                                editorState.addPlm(plmId, blockX, blockY, 0)
-                            },
-                            modifier = Modifier.height(28.dp)
-                        )
-                    }
-                    for (item in placementCustomItems) {
-                        val plmId = when (addItemStyle) {
-                            1 -> item.chozoPlmId
-                            2 -> item.hiddenPlmId
-                            else -> item.visiblePlmId
-                        } ?: continue
-                        DropdownMenuItem(
-                            text = {
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalAlignment = Alignment.CenterVertically) {
-                                    Text(item.shortLabel, fontSize = LocalEditorTheme.current.fontSize.value.detail,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
-                                    Text(item.name, fontSize = LocalEditorTheme.current.fontSize.value.body)
-                                }
-                            },
-                            onClick = {
-                                addItemExpanded = false
-                                editorState.addPlm(plmId, blockX, blockY, 0)
-                            },
-                            modifier = Modifier.height(28.dp)
-                        )
-                    }
+                ItemPlacementMenu(editorState, addItemExpanded, { addItemExpanded = false }) { id ->
+                    editorState.addPlm(id, blockX, blockY, 0)
                 }
             }
 
@@ -1217,46 +1140,9 @@ internal fun TilePropertiesPanel(
                             color = MaterialTheme.colorScheme.onSecondaryContainer)
                     }
                 }
-                DropdownMenu(
-                    expanded = addStationExpanded,
-                    onDismissRequest = { addStationExpanded = false }
-                ) {
-                    Text("Stations", fontSize = LocalEditorTheme.current.fontSize.value.detail, modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
-                    for (station in editorState.stationPlacementCatalog()) {
-                        DropdownMenuItem(
-                            text = {
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalAlignment = Alignment.CenterVertically) {
-                                    Text(station.shortLabel, fontSize = LocalEditorTheme.current.fontSize.value.detail,
-                                        color = MaterialTheme.colorScheme.secondary,
-                                        fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
-                                    Text(station.name, fontSize = LocalEditorTheme.current.fontSize.value.body)
-                                }
-                            },
-                            onClick = {
-                                addStationExpanded = false
-                                editorState.placeStation(station, blockX, blockY)
-                            },
-                            modifier = Modifier.height(28.dp)
-                        )
-                    }
-                    Divider()
-                    Text("Gates", fontSize = LocalEditorTheme.current.fontSize.value.detail, modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
-                    for (gate in RomParser.GATE_PLMS) {
-                        DropdownMenuItem(
-                            text = { Text(gate.name, fontSize = LocalEditorTheme.current.fontSize.value.body) },
-                            onClick = {
-                                addStationExpanded = false
-                                editorState.addPlm(gate.plmId, blockX, blockY, gate.param)
-                            },
-                            modifier = Modifier.height(28.dp)
-                        )
-                    }
-                }
+                StationGateMenu(editorState, addStationExpanded, { addStationExpanded = false },
+                    placeStation = { editorState.placeStation(it, blockX, blockY) },
+                    placeGate = { editorState.addPlm(it.plmId, blockX, blockY, it.param) })
             }
 
             if (selectionTileCount == 1 && shotSwitch == null) {
@@ -1308,70 +1194,26 @@ internal fun TilePropertiesPanel(
                             color = MaterialTheme.colorScheme.onTertiaryContainer)
                     }
                 }
-                DropdownMenu(
-                    expanded = addDoorCapExpanded,
-                    onDismissRequest = { addDoorCapExpanded = false }
-                ) {
-                    if (existingDoorCap != null && canRestoreDoorCap) {
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    "Restore ROM Default",
-                                    fontSize = LocalEditorTheme.current.fontSize.value.body,
-                                    fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
-                                )
-                            },
-                            onClick = {
-                                addDoorCapExpanded = false
-                                editorState.restoreDoorCapRomDefault(existingDoorCap)
-                            },
-                            modifier = Modifier.height(28.dp),
-                        )
-                        Divider()
-                    }
-                    // If on screen edge, show auto-detected direction first
-                    if (autoDir != null) {
-                        Text(
-                            if (doorCapSuggestion?.snappedToDoorway == true) {
-                                "Cap faces $autoDir · anchor ${oneBasedRoomCoordinate(doorCapSuggestion.anchorX, doorCapSuggestion.anchorY)}"
-                            } else {
-                                "Auto: $autoDir"
-                            },
-                            fontSize = LocalEditorTheme.current.fontSize.value.detail,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                            color = Color(0xFF00CC66),
-                            fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
-                        val autoCaps = RomParser.DOOR_CAP_PLMS.filter { it.direction == autoDir }
-                        for (cap in autoCaps) {
-                            DropdownMenuItem(
-                                text = { DoorCapLabel(cap) },
-                                onClick = {
-                                    addDoorCapExpanded = false
-                                    placeDoorCap(cap.plmId)
-                                },
-                                modifier = Modifier.height(28.dp)
-                            )
-                        }
-                        Divider()
-                    }
-                    val doorColors = listOf("Blue", "Red", "Green", "Yellow", "Grey")
-                    for (color in doorColors) {
-                        val caps = RomParser.DOOR_CAP_PLMS.filter { it.color == color }
-                        Text(color, fontSize = LocalEditorTheme.current.fontSize.value.detail, modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                            color = MaterialTheme.colorScheme.primary,
-                            fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
-                        for (cap in caps) {
-                            DropdownMenuItem(
-                                text = { DoorCapLabel(cap) },
-                                onClick = {
-                                    addDoorCapExpanded = false
-                                    placeDoorCap(cap.plmId)
-                                },
-                                modifier = Modifier.height(28.dp)
-                            )
-                        }
-                        if (color != doorColors.last()) Divider()
-                    }
+                if (addDoorCapExpanded) {
+                    val suggested = if (doorCapSuggestion?.snappedToDoorway == true) {
+                        "Cap faces $autoDir · anchor ${oneBasedRoomCoordinate(doorCapSuggestion.anchorX, doorCapSuggestion.anchorY)}"
+                    } else "Suggested · $autoDir"
+                    val caps = RomParser.DOOR_CAP_PLMS.sortedByDescending { it.direction == autoDir }
+                    SearchableMenu(true, { addDoorCapExpanded = false }, caps,
+                        label = { "${it.name} 0x${it.plmId.toString(16)}" },
+                        placeholder = "Search color, direction or PLM ID…",
+                        group = { if (it.direction == autoDir) suggested else it.color },
+                        onSelect = { placeDoorCap(it.plmId) },
+                        header = {
+                            if (existingDoorCap != null && canRestoreDoorCap) {
+                                DropdownMenuItem(text = { Text("Restore ROM Default", fontSize = uiFont.body, fontWeight = FontWeight.Bold) },
+                                    onClick = {
+                                        addDoorCapExpanded = false
+                                        editorState.restoreDoorCapRomDefault(existingDoorCap)
+                                    })
+                                Divider()
+                            }
+                        }) { DoorCapLabel(it) }
                 }
             }
             if (doorCapSuggestion?.snappedToDoorway == true) {
@@ -1829,17 +1671,6 @@ internal fun TilePropertiesPanel(
 }
 
 
-/** Keep the catalog against its button, flipping above it when the room below is too short. */
-private object EnemyMenuPosition : PopupPositionProvider {
-    override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection, popupContentSize: IntSize): IntOffset {
-        val x = if (layoutDirection == LayoutDirection.Ltr) anchorBounds.left else anchorBounds.right - popupContentSize.width
-        val y = if (anchorBounds.bottom + popupContentSize.height <= windowSize.height) anchorBounds.bottom
-            else anchorBounds.top - popupContentSize.height
-        return IntOffset(x.coerceIn(0, (windowSize.width - popupContentSize.width).coerceAtLeast(0)),
-            y.coerceIn(0, (windowSize.height - popupContentSize.height).coerceAtLeast(0)))
-    }
-}
-
 @Composable
 private fun EnemyPlacementMenu(
     editor: EditorState, slots: EnemyGraphicsSlots?, expanded: Boolean, search: String, changeSearch: (String) -> Unit,
@@ -1858,7 +1689,7 @@ private fun EnemyPlacementMenu(
             }
         }
     }
-    Popup(EnemyMenuPosition, onDismissRequest = onDismiss, properties = PopupProperties(focusable = true)) {
+    Popup(PickerMenuPosition, onDismissRequest = onDismiss, properties = PopupProperties(focusable = true)) {
         Surface(modifier = Modifier.width(440.dp), shape = MaterialTheme.shapes.small, tonalElevation = 3.dp, shadowElevation = 3.dp) {
             val focusManager = LocalFocusManager.current
             Column(Modifier.padding(vertical = 4.dp).onPreviewKeyEvent { event ->
@@ -1882,7 +1713,7 @@ private fun EnemyPlacementMenu(
                 if (rows.isEmpty()) {
                     Text("No matches", fontSize = font.body, modifier = Modifier.padding(8.dp), color = MaterialTheme.colorScheme.outline)
                 } else key(search) {
-                    LazyColumn(Modifier.fillMaxWidth().heightIn(max = 360.dp)) {
+                    ScrollablePickerList(Modifier.fillMaxWidth().heightIn(max = 360.dp)) {
                         items(rows, key = { it.first }) { (id, name) ->
                             val formation = EnemyFormation.forSpecies(id)
                             val spaceProblem = editor.enemyPlacementProblem(id, slots)

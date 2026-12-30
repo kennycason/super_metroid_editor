@@ -243,6 +243,28 @@ class DoorControlsLayoutTest {
         }
     }
 
+    @Test fun `door picker previews every cap on its exit edge without editing the room`() {
+        val f = fixture(asm = false)
+        val editor = f.editor
+        val before = Json.encodeToString(SmEditProject.serializer(), editor.project)
+        withScene(font = FontSize.LARGER, height = 400, content = {
+            DoorStampPicker(editor, f.parser, onPick = {}, onConfigure = {})
+        }) { scene, _ ->
+            nodes(scene).filter { text(it).isNotEmpty() }.forEach { assertFits(it, text(it)) }
+            for (cap in RomParser.DOOR_CAP_PLMS) {
+                val edge = DoorEdge.entries.single { it.capFaces == cap.direction }
+                val label = "${cap.color} door on the ${edge.label.lowercase()} edge"
+                val image = nodes(scene).single { label in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() }
+                assertTrue(image.boundsInRoot.height > 0 && image.boundsInRoot.width > 0, label)
+                click(image)
+                assertEquals(DoorFrame(editor.currentRoomId, editor.currentPlmStateId(), edge, cap), editor.doorStamp)
+            }
+            editor.cancelDoorStamp()
+            assertTrue(editor.undoStack.isEmpty())
+            assertEquals(before, Json.encodeToString(SmEditProject.serializer(), editor.project))
+        }
+    }
+
     @Test fun `door wizard keeps a live draft and Apply stages Paint until the click`() {
         val f = fixture(asm = false)
         val editor = f.editor

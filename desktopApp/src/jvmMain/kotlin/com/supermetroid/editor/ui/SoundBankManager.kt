@@ -9,7 +9,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -80,32 +79,23 @@ internal fun SoundBankManagerContent(bankName: String, initialSource: Int, overv
                                     Text("Copy from #$source", fontSize = fs.body)
                                     Icon(Icons.Default.ArrowDropDown, null, Modifier.size(18.dp))
                                 }
-                                DropdownMenu(choosingSource, { choosingSource = false }, modifier = Modifier.widthIn(min = 280.dp, max = 420.dp).heightIn(max = 360.dp)) {
-                                    Text("Copy settings from · scroll for more", fontSize = fs.detail, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
-                                    for (entry in info.instruments.filter(InstrumentDescriptions::playable)) DropdownMenuItem(text = {
-                                        Column {
-                                            Text("#${entry.index} · ${InstrumentDescriptions.title(entry, info.soundNames)}", fontSize = fs.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            Text(InstrumentDescriptions.detail(entry), fontSize = fs.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        }
-                                    }, onClick = { source = entry.index; choosingSource = false })
-                                }
+                                if (choosingSource) SearchableMenu(true, { choosingSource = false },
+                                    info.instruments.filter(InstrumentDescriptions::playable),
+                                    label = { "#${it.index} · ${InstrumentDescriptions.title(it, info.soundNames)}" },
+                                    detail = { InstrumentDescriptions.detail(it) }, selected = { it.index == source },
+                                    placeholder = "Copy settings from…", width = 420.dp, onSelect = { source = it.index })
                             }
                             Box {
                                 OutlinedButton({ choosingDestination = true }, enabled = !busy, shape = SoundControlShape) {
                                     Text(destination?.let { "Replace #$it" } ?: "Choose destination", fontSize = fs.body)
                                     Icon(Icons.Default.ArrowDropDown, null, Modifier.size(18.dp))
                                 }
-                                DropdownMenu(choosingDestination, { choosingDestination = false }, modifier = Modifier.widthIn(min = 280.dp, max = 420.dp).heightIn(max = 360.dp)) {
-                                    Text("Replace slot · scroll for more", fontSize = fs.detail, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
-                                    for (entry in info.instruments.filter { it.index != source }) DropdownMenuItem(text = {
-                                        Column {
-                                            Text("#${entry.index} · ${if (entry.index in info.emptySounds) "Empty slot" else InstrumentDescriptions.title(entry, info.soundNames)}", fontSize = fs.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            Text(if (InstrumentDescriptions.empty(entry)) "No sample assigned" else InstrumentDescriptions.detail(entry), fontSize = fs.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        }
-                                    }, onClick = { destination = entry.index; choosingDestination = false })
-                                }
+                                if (choosingDestination) SearchableMenu(true, { choosingDestination = false },
+                                    info.instruments.filter { it.index != source },
+                                    label = { "#${it.index} · ${if (it.index in info.emptySounds) "Empty slot" else InstrumentDescriptions.title(it, info.soundNames)}" },
+                                    detail = { if (InstrumentDescriptions.empty(it)) "No sample assigned" else InstrumentDescriptions.detail(it) },
+                                    selected = { it.index == destination }, placeholder = "Replace slot…", width = 420.dp,
+                                    onSelect = { destination = it.index })
                             }
                             Button({ destination?.let { onCopy(source, it) } },
                                 enabled = !busy && destination != null && source != destination, shape = SoundControlShape, modifier = Modifier.testTag("bank-copy-sound")) { Text("Copy into slot", fontSize = fs.body) }

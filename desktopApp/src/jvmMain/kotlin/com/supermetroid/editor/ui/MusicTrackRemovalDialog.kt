@@ -166,9 +166,8 @@ private fun ReplacementMenu(placeholder: String, selected: Int?, choices: List<S
                 fontSize = fs.body, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             Text(" ▾", fontSize = fs.body)
         }
-        DropdownMenu(expanded, { expanded = false }, Modifier.heightIn(max = 360.dp)) {
-            for (choice in choices) DropdownMenuItem({ Text(choice.label(), fontSize = fs.body) },
-                { select(choice.id); expanded = false }, Modifier.testTag("music-choice-${choice.id}"))
-        }
+        SearchableMenu(expanded, { expanded = false }, choices,
+            label = { it.label() }, selected = { it.id == selected }, placeholder = "Search tracks…",
+            tag = { "music-choice-${it.id}" }, onSelect = { select(it.id) })
     }
 }

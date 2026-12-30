@@ -39,6 +39,17 @@ class EditorNavigationHistoryTest {
     }
 
     @Test
+    fun `room jumps skip other tabs without losing them or consuming unmatched history`() {
+        val history = EditorNavigationHistory<String>()
+        listOf("Landing", "Map", "ASM").forEach(history::recordDeparture)
+        assertNull(history.goToMatching("Tube", false) { it == "Missing" })
+        assertEquals("Landing", history.goToMatching("Tube", false) { it == "Landing" })
+        assertEquals("Tube", history.goToMatching("Landing", true) { it == "Tube" })
+        assertEquals("ASM", history.goBack("Tube"))
+        assertEquals("Map", history.goBack("ASM"))
+    }
+
+    @Test
     fun `history is bounded`() {
         val history = EditorNavigationHistory<Int>(maxEntries = 2)
 

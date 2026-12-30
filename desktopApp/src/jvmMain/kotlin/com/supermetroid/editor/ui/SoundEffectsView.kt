@@ -68,10 +68,9 @@ internal fun SoundEffectsToolbar(parser: RomParser?, editor: EditorState, state:
         Box {
             SoundToolbarButton(if (state.bank == 0) "Preview · Common" else "Preview · Bank ${state.bank.toString(16).uppercase()}",
                 { banks = true }, Modifier.testTag("effect-bank"), icon = Icons.Default.ArrowDropDown)
-            DropdownMenu(banks, { banks = false }) {
-                DropdownMenuItem({ Text("Common samples") }, { state.selectBank(0); banks = false })
-                for (set in MusicCatalog.banks(editor.project)) DropdownMenuItem({ Text(MusicCatalog.bankName(editor.project, set)) }, { state.selectBank(set); banks = false })
-            }
+            if (banks) SearchableMenu(true, { banks = false }, listOf(0) + MusicCatalog.banks(editor.project),
+                label = { if (it == 0) "Common samples" else MusicCatalog.bankName(editor.project, it) },
+                selected = { it == state.bank }, placeholder = "Search sound banks…", onSelect = state::selectBank)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             for (seconds in listOf(1, 3, 6, 10)) SoundToolbarToggle("${seconds}s", state.duration == seconds, { state.duration = seconds },

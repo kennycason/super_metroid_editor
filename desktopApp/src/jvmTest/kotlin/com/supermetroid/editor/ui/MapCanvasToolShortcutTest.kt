@@ -1,6 +1,7 @@
 package com.supermetroid.editor.ui
 
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.ComposeScene
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.geometry.Offset
@@ -9,6 +10,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerButtons
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerKeyboardModifiers
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -32,11 +34,145 @@ import kotlin.test.assertTrue
 
 @OptIn(ExperimentalComposeUiApi::class)
 class MapCanvasToolShortcutTest {
+    @Test fun `optional return setup targets the exact source and requires a second confirmation`() = runBlocking<Unit> {
+        val base = TestRomHelper.requireRomParser()
+        val editor = EditorState().apply { testMode = true }
+        val newRoom = editor.createNewRoom(NewRoomCreationRequest("Return test", false, area = 0, mapX = 2, mapY = 2,
+            width = 1, height = 1, tileset = 0), base)
+        val parser = editor.prepareWorkspaceParser(base)
+        val id = newRoom.previewRoomId
+        editor.loadRoom(id, parser, requireNotNull(parser.readRoomHeader(id)))
+        editor.currentLayoutEditingContext()
+        val cap = com.supermetroid.editor.rom.RomParser.DOOR_CAP_PLMS.single { it.name == "Green Right" }
+        editor.armDoorStamp(DoorFrame(id, editor.currentPlmStateId(), DoorEdge.LEFT, cap))
+        assertTrue(editor.paintAt(8, 8), editor.statusMessage)
+        val source = parser.roomCatalog.rooms.single { it.getRoomIdAsInt() == 0x92B3 }
+        val destination = parser.roomCatalog.rooms.single { it.getRoomIdAsInt() == id }
+        val room = mutableStateOf(source)
+        withHeadlessComposeScene(Constraints(maxWidth = 1500, maxHeight = 720), content = {
+            MaterialTheme { MapCanvas(room.value, parser, editor, listOf(source, destination), onRoomSelected = { room.value = it }) }
+        }) { scene, render ->
+            awaitComposeValue(render, "Expected source room") { scene.described(source.name) }
+            editor.setCurrentLayoutEditScope(LayoutEditScope.ALL_SHARING_STATES)
+            fun text(label: String) = scene.nodes().lastOrNull { node ->
+                node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == label }
+            }
+            suspend fun click(label: String) {
+                val node = requireNotNull(text(label)) { "$label missing · ${editor.statusMessage}" }
+                val button = generateSequence(node) { it.parent }.first { it.config.contains(SemanticsActions.OnClick) }
+                assertTrue(button.config[SemanticsActions.OnClick].action!!.invoke())
+                render()
+            }
+            val blue = com.supermetroid.editor.rom.RomParser.DOOR_CAP_PLMS.single { it.name == "Blue Left" }
+            editor.armDoorStamp(DoorFrame(editor.currentRoomId, editor.currentPlmStateId(), DoorEdge.RIGHT, blue))
+            render()
+            val image = requireNotNull(scene.described(source.name))
+            val at = image.positionInRoot + Offset(image.size.width * 18.5f / editor.workingBlocksWide, 32f)
+            scene.sendPointerEvent(PointerEventType.Press, at, button = PointerButton.Primary,
+                nativeEvent = MouseEvent(Canvas(), MouseEvent.MOUSE_PRESSED, 0L, 0, 0, 0, 1, false, MouseEvent.BUTTON1))
+            scene.sendPointerEvent(PointerEventType.Release, at, button = PointerButton.Primary)
+            render()
+            click("Choose room…")
+            click(destination.name)
+            click("Choose destination door…")
+            click(doorDestinationLabel(0, 0, 0))
+            click("Set up the return link in ${destination.name} next")
+            click("Link door")
+            assertEquals(destination, room.value)
+            assertTrue(newRoom.doors.isEmpty())
+            assertEquals(id, editor.effectiveDoorsForRoom(source.getRoomIdAsInt(), parser).last().destRoomPtr)
+            assertTrue(text(source.name) != null && text(doorDestinationLabel(1, 1, 0)) != null, editor.statusMessage)
+            click("Link return door")
+            val back = editor.doorEntries.single()
+            assertEquals(source.getRoomIdAsInt(), back.destRoomPtr)
+            assertEquals(1, back.screenX)
+            assertEquals(0x061E, back.doorCapCode)
+            assertTrue(editor.undo())
+            assertEquals(cap, editor.unlinkedDoorAt(1, 6)?.cap)
+            assertEquals(id, editor.effectiveDoorsForRoom(source.getRoomIdAsInt(), parser).last().destRoomPtr)
+        }
+    }
+
+    @Test fun `Ctrl click carries zoom and reveals the far corner door of Landing Site`() = runBlocking<Unit> {
+        val parser = TestRomHelper.requireRomParser()
+        val editor = EditorState().apply { testMode = true }
+        val tube = parser.roomCatalog.rooms.single { it.getRoomIdAsInt() == 0x95D4 }
+        val destination = parser.roomCatalog.rooms.single { it.getRoomIdAsInt() == 0x91F8 }
+        val room = mutableStateOf(tube)
+        withHeadlessComposeScene(Constraints(maxWidth = 960, maxHeight = 540), content = {
+            MaterialTheme { MapCanvas(room.value, parser, editor, parser.roomCatalog.rooms, onRoomSelected = { room.value = it }) }
+        }) { scene, render ->
+            val source = awaitComposeValue(render, "Expected Crateria Tube") { scene.described(tube.name) }
+            render()
+            val screenWidth = source.size.width
+            assertEquals(editor.doorEntries.first(), editor.doorForNavigation(0, 6))
+            assertEquals(editor.doorEntries.first(), editor.doorForNavigation(1, 9))
+            assertNull(editor.doorForNavigation(2, 7))
+            val at = source.positionInRoot + Offset(screenWidth / 32f, screenWidth * 7.5f / 16f)
+            scene.sendPointerEvent(PointerEventType.Press, at, button = PointerButton.Primary,
+                nativeEvent = MouseEvent(Canvas(), MouseEvent.MOUSE_PRESSED, 0L, InputEvent.CTRL_DOWN_MASK,
+                    0, 0, 1, false, MouseEvent.BUTTON1))
+            scene.sendPointerEvent(PointerEventType.Release, at, button = PointerButton.Primary)
+            render()
+            assertEquals(destination, room.value)
+            val image = requireNotNull(scene.described(destination.name))
+            assertEquals(screenWidth * 9, image.size.width)
+            assertTrue(image.positionInRoot.x < 0 && image.positionInRoot.y < 0)
+            val cap = image.positionInRoot + Offset((8 + 14.5f / 16) * screenWidth, (4 + 6.5f / 16) * screenWidth)
+            assertTrue(image.boundsInRoot.contains(cap), "Expected $cap in ${image.boundsInRoot}")
+            assertTrue(editor.undoStack.isEmpty())
+        }
+    }
+
+    @Test fun `canvas side buttons separate edit history room history and tool cycling`() = runBlocking<Unit> {
+        val parser = TestRomHelper.requireRomParser()
+        val editor = EditorState().apply { testMode = true }
+        val room = parser.roomCatalog.rooms.single { it.getRoomIdAsInt() == 0x95D4 }
+        val history = mutableListOf<Boolean>()
+        withHeadlessComposeScene(Constraints(maxWidth = 960, maxHeight = 540), content = {
+            MaterialTheme { MapCanvas(room, parser, editor, onRoomHistory = { history += it }) }
+        }) { scene, render ->
+            val at = awaitComposeValue(render, "Expected room") { scene.described(room.name) }.boundsInRoot.center
+            suspend fun press(button: PointerButton, shift: Boolean = false, alt: Boolean = false) {
+                scene.sendPointerEvent(PointerEventType.Press, at, button = button,
+                    keyboardModifiers = PointerKeyboardModifiers(isShiftPressed = shift, isAltPressed = alt))
+                scene.sendPointerEvent(PointerEventType.Release, at, button = button)
+                render()
+            }
+            editor.setCurrentLayoutEditScope(LayoutEditScope.ALL_SHARING_STATES)
+            val before = editor.readBts(1, 1)
+            val after = before xor 1
+            editor.setTileProperties(1, 1, editor.readBlockWord(1, 1) ushr 12, after)
+            assertEquals(1, editor.undoStack.size)
+            press(PointerButton.Back)
+            assertEquals(before, editor.readBts(1, 1))
+            press(PointerButton.Forward)
+            assertEquals(after, editor.readBts(1, 1))
+            val original = editor.doorEntries.first()
+            val edited = original.copy(distFromDoor = original.distFromDoor xor 1)
+            editor.updateDoor(0, edited)
+            press(PointerButton.Back)
+            assertEquals(original, editor.doorEntries.first())
+            assertTrue(editor.project.getOrCreateRoom(editor.currentRoomId).doorChanges.isEmpty())
+            press(PointerButton.Forward)
+            assertEquals(edited, editor.doorEntries.first())
+            press(PointerButton.Back, shift = true)
+            press(PointerButton.Forward, shift = true)
+            assertEquals(listOf(false, true), history)
+            press(PointerButton.Forward, alt = true)
+            assertEquals(EditorTool.PAINT, editor.activeTool)
+            assertTrue(scene.nodes().any { node -> node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == "Paint" } })
+            press(PointerButton.Back, alt = true)
+            assertEquals(EditorTool.SELECT, editor.activeTool)
+            assertEquals(after, editor.readBts(1, 1))
+        }
+    }
+
     @Test fun `both door dialogs can move before committing and Shift can skip the link popup`() = runBlocking<Unit> {
         val parser = TestRomHelper.requireRomParser()
         val editor = EditorState().apply { testMode = true }
         val room = RoomInfo("0x92B3", "gauntletEntrance", "Gauntlet Entrance")
-        withHeadlessComposeScene(Constraints.fixed(1500, 720), content = {
+        withHeadlessComposeScene(Constraints(maxWidth = 1500, maxHeight = 720), content = {
             MaterialTheme { MapCanvas(room, parser, editorState = editor) }
         }) { scene, render ->
             awaitComposeValue(render, "Waiting for room") { scene.described(room.name) }
@@ -44,7 +180,8 @@ class MapCanvasToolShortcutTest {
             val frame = DoorFrame(editor.currentRoomId, editor.currentPlmStateId(), DoorEdge.RIGHT,
                 com.supermetroid.editor.rom.RomParser.DOOR_CAP_PLMS.single { it.name == "Red Left" })
             val doors = editor.doorEntries.toList()
-            fun text(label: String) = scene.nodes().firstOrNull { node ->
+            // The link dialog and the toolbar behind it both have a Cancel button.
+            fun text(label: String) = scene.nodes().lastOrNull { node ->
                 node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == label }
             }
             suspend fun click(label: String) {
@@ -87,20 +224,35 @@ class MapCanvasToolShortcutTest {
                 scene.sendPointerEvent(PointerEventType.Release, at, button = PointerButton.Primary)
                 render()
             }
-            click("+ Door")
+            clickAt(requireNotNull(text("+ Door")).boundsInWindow.center)
+            assertNull(text("Add door"))
+            assertNull(text("Choose room…"))
+            click("Choose destination first…")
             val initialTitle = requireNotNull(text("Add door")).boundsInRoot.center
             moveDialog("Add door", Offset(1499f, 719f))
             clickAt(initialTitle)
             assertNull(text("Add door"))
             assertNull(editor.doorStamp)
             click("+ Door")
+            clickAt(requireNotNull(scene.described("Red door on the right edge")).boundsInWindow.center)
+            assertEquals(frame, editor.doorStamp)
+            assertNull(text("Choose destination first…"))
+            place()
+            assertTrue(text("Link right door") != null)
+            assertTrue(scene.described("Door placement preview") != null)
+            clickAt(requireNotNull(text("Cancel")).boundsInWindow.center)
+            assertNull(text("Link right door"))
+            assertTrue(editor.undoStack.isEmpty())
+            assertEquals(frame, editor.doorStamp)
+            click("Configure")
             assertEquals(initialTitle, requireNotNull(text("Add door")).boundsInRoot.center)
-            click("Red")
+            assertTrue(scene.described("Red Left cap on the right edge") != null)
             moveDialog("Add door", Offset(1f, 1f))
             clickAt(requireNotNull(text("Place first")).boundsInRoot.center)
             assertEquals(frame, editor.doorStamp)
             place()
             moveDialog("Link right door", Offset(1499f, 719f))
+            assertTrue(scene.described("Door placement preview") != null)
             clickAt(requireNotNull(text("Leave unlinked")).boundsInRoot.center)
             assertEquals(frame, editor.unlinkedDoorAt(30, 6), editor.statusMessage)
             assertEquals(doors, editor.doorEntries)

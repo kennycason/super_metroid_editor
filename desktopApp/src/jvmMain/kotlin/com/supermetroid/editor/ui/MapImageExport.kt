@@ -1,6 +1,9 @@
 package com.supermetroid.editor.ui
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.SaveAlt
@@ -20,18 +23,78 @@ import java.awt.Graphics2D
 import java.awt.Rectangle
 import java.awt.RenderingHints
 import java.awt.image.BufferedImage
+import java.awt.image.Raster
+import java.awt.image.RenderedImage
+import java.awt.image.WritableRaster
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import javax.imageio.ImageIO
 import javax.swing.JOptionPane
 
+private const val NATIVE_SCREEN = MapRenderer.BLOCK_SIZE * MapRenderer.BLOCKS_PER_SCREEN
+
+/** ImageIO's PNG writer reads one scanline at a time. Cache four screen rows
+ * so a native area export never needs a single 512 MiB canvas. */
+private class AreaStrips(
+    private val paint: (BufferedImage, Int) -> Unit,
+    private val strip: BufferedImage = BufferedImage(MinimapData.MAP_WIDTH * NATIVE_SCREEN,
+        4 * NATIVE_SCREEN, BufferedImage.TYPE_INT_RGB),
+) : RenderedImage by strip {
+    private var current = -1
+    override fun getHeight() = MinimapData.MAP_HEIGHT * NATIVE_SCREEN
+    override fun getNumYTiles() = height / strip.height
+
+    override fun getTile(tileX: Int, tileY: Int): Raster {
+        require(tileX == 0 && tileY in 0 until numYTiles)
+        val y = tileY * strip.height
+        if (current != tileY) {
+            paint(strip, y)
+            current = tileY
+        }
+        return strip.raster.createTranslatedChild(0, y)
+    }
+
+    override fun getData(rect: Rectangle): Raster {
+        val first = rect.y / strip.height
+        if (rect.y + rect.height <= (first + 1) * strip.height) {
+            return getTile(0, first).createChild(rect.x, rect.y, rect.width, rect.height, rect.x, rect.y, null)
+        }
+        return copyData(strip.raster.createCompatibleWritableRaster(rect))
+    }
+
+    override fun getData(): Raster = copyData(null)
+
+    override fun copyData(dest: WritableRaster?): WritableRaster {
+        val result = dest ?: strip.raster.createCompatibleWritableRaster(width, height)
+        for (row in 0 until numYTiles) {
+            if (result.bounds.intersects(Rectangle(0, row * strip.height, width, strip.height))) result.setRect(getTile(0, row))
+        }
+        return result
+    }
+}
+
 /** One area occupies its own grid. Never superimpose different areas at the same map coordinates. */
 internal class MapImage(
-    private val bounds: Map<Int, Rectangle>,
+    contentBounds: Map<Int, Rectangle>,
     private val cell: Int,
+    val exitLabels: Map<Int, MapExitLabels> = emptyMap(),
     private val drawArea: (Graphics2D, Int, Int) -> Unit,
 ) {
+    // The all-area sheet crops to content. Keep callouts and their anchors inside each panel, too.
+    private val bounds = contentBounds.mapValues { (area, content) ->
+        val rect = Rectangle(content)
+        for ((exits, box) in exitLabels[area]?.labels.orEmpty()) {
+            rect.add(box.x / cell, box.y / cell)
+            rect.add((box.x + box.width + cell - 1) / cell, (box.y + box.height + cell - 1) / cell)
+            for (exit in exits) {
+                rect.add(exit.x.toInt(), exit.y.toInt())
+                rect.add(kotlin.math.ceil(exit.x).toInt(), kotlin.math.ceil(exit.y).toInt())
+            }
+        }
+        rect
+    }
+
     fun render(): BufferedImage {
         if (bounds.size == 1) {
             val image = BufferedImage(MinimapData.MAP_WIDTH * cell, MinimapData.MAP_HEIGHT * cell, BufferedImage.TYPE_INT_RGB)
@@ -86,11 +149,14 @@ internal class MapImage(
             g.fillRect(x, y, w, h)
             g.translate(x + dx, y + dy)
             drawArea(g, area, cell)
+            exitLabels[area]?.draw(g)
         } finally { g.dispose() }
     }
 
     fun write(file: File) {
-        val image = render()
+        val image = if (cell == NATIVE_SCREEN && bounds.size == 1) AreaStrips(paint = { strip, y ->
+            panel(strip, bounds.keys.single(), 0, 0, strip.width, strip.height, 0, -y)
+        }) else render()
         val temp = Files.createTempFile(file.absoluteFile.parentFile.toPath(), ".smedit-map-", ".png")
         try {
             check(ImageIO.write(image, "png", temp.toFile())) { "No PNG encoder available." }
@@ -99,16 +165,22 @@ internal class MapImage(
     }
 }
 
-internal fun pauseMapImage(maps: List<MinimapData>, tiles: Array<IntArray>): MapImage {
+internal fun pauseMapImage(maps: List<MinimapData>, tiles: Array<IntArray>, exits: MapExits? = null): MapImage {
     val byArea = maps.associateBy { it.area }
-    val bounds = byArea.mapValues { (_, map) ->
+    val labels = mutableMapOf<Int, MapExitLabels>()
+    val bounds = byArea.mapValues { (area, map) ->
+        val occupied = mutableListOf<Rectangle>()
         val rect = Rectangle(0, 0, -1, -1)
         for (y in 0 until MinimapData.MAP_HEIGHT) for (x in 0 until MinimapData.MAP_WIDTH) {
-            if (MinimapData.tileIndex(map.getTile(x, y)) !in EMPTY_TILES) rect.add(Rectangle(x, y, 1, 1))
+            if (MinimapData.tileIndex(map.getTile(x, y)) in EMPTY_TILES) continue
+            val tile = Rectangle(x, y, 1, 1)
+            rect.add(tile)
+            if (exits != null) occupied += tile
         }
+        if (exits != null) labels[area] = layoutMapExits(exits, area, 32, occupied)
         if (rect.isEmpty) Rectangle(0, 0, 1, 1) else rect
     }
-    return MapImage(bounds, 32) { g, area, cell ->
+    return MapImage(bounds, 32, labels) { g, area, cell ->
         val map = byArea.getValue(area)
         val scale = cell / 8
         for (y in 0 until MinimapData.MAP_HEIGHT) for (x in 0 until MinimapData.MAP_WIDTH) {
@@ -129,7 +201,10 @@ internal fun pauseMapImage(maps: List<MinimapData>, tiles: Array<IntArray>): Map
 
 /** Use the same detached, state-aware terrain and backgrounds as the room preview.
  * Capture on the UI thread, then render one room at a time with private tileset caches. */
-internal fun roomArtworkMap(editor: EditorState, parser: RomParser, areas: IntRange): MapImage {
+internal fun roomArtworkMap(
+    editor: EditorState, parser: RomParser, areas: IntRange, fullResolution: Boolean = false, exits: MapExits? = null,
+): MapImage {
+    require(!fullResolution || areas.count() == 1) { "Choose a single area for full-resolution artwork." }
     val renderers = mutableMapOf<Int, MapRenderer>()
     val layouts = parser.roomCatalog.rooms.mapNotNull { info ->
         val id = info.getRoomIdAsInt()
@@ -156,14 +231,23 @@ internal fun roomArtworkMap(editor: EditorState, parser: RomParser, areas: IntRa
     }
     // Small side rooms often occupy unused screens of larger, irregularly shaped rooms.
     val byArea = layouts.sortedByDescending { it.width * it.height }.groupBy { it.room.area }
-    val bounds = areas.associateWith { area ->
+    val occupied = areas.associateWith { area ->
         byArea[area].orEmpty().map { it.room }.map { Rectangle(it.mapX, it.mapY, it.width, it.height) }
-            .reduceOrNull(Rectangle::union) ?: Rectangle(0, 0, 1, 1)
     }
-    return MapImage(bounds, if (bounds.size == 1) 64 else 40) { g, area, cell ->
+    val bounds = occupied.mapValues { (_, rooms) -> rooms.reduceOrNull(Rectangle::union) ?: Rectangle(0, 0, 1, 1) }
+    val scale = when {
+        fullResolution -> NATIVE_SCREEN
+        bounds.size == 1 -> 64
+        else -> 40
+    }
+    val labels = if (exits == null) emptyMap() else occupied.mapValues { (area, rooms) ->
+        layoutMapExits(exits, area, scale, rooms)
+    }
+    return MapImage(bounds, scale, labels) { g, area, cell ->
         g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR)
         for (layout in byArea[area].orEmpty()) {
             val room = layout.room
+            if (!g.hitClip(room.mapX * cell, room.mapY * cell, room.width * cell, room.height * cell)) continue
             val renderer = renderers.getValue(room.tileset)
             val terrain = requireNotNull(renderer.renderRoomFromLevelData(room, layout.data, emptyList(), emptyList()))
             val background = renderer.renderLayer2(room, layout.data, libraryTilemap = layout.library)
@@ -177,20 +261,24 @@ internal fun roomArtworkMap(editor: EditorState, parser: RomParser, areas: IntRa
 internal fun MapExportButton(state: MinimapEditorState, editor: EditorState, requestFocus: () -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
+    var showExits by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    fun export(all: Boolean, artwork: Boolean) {
+    fun export(all: Boolean, artwork: Boolean, fullResolution: Boolean = false) {
         expanded = false
         val area = if (all) "All_areas" else MinimapData.AREA_NAMES[state.selectedArea].replace(' ', '_')
-        val kind = if (artwork) "rooms" else "map"
-        val file = choosePngFile("Save map as PNG", "${area}_$kind.png") ?: return
+        val kind = if (fullResolution) "rooms_full" else if (artwork) "rooms" else "map"
+        val annotated = showExits
+        val suffix = if (annotated) "_exits" else ""
+        val file = choosePngFile("Save map as PNG", "${area}_$kind$suffix.png") ?: return
         if (file.exists() && JOptionPane.showConfirmDialog(null, "Replace ${file.name}?", "Export map",
                 JOptionPane.YES_NO_OPTION) != JOptionPane.YES_OPTION) return
         busy = true
         scope.launch {
             try {
-                val snapshot = state.mapImage(editor, all, artwork)
+                val snapshot = state.mapImage(editor, all, artwork, fullResolution, annotated)
                 withContext(Dispatchers.IO) { snapshot.write(file) }
-                editor.postStatus("Exported map to ${file.absolutePath}")
+                val note = if (snapshot.exitLabels.values.any { it.incomplete }) " · Some area exits could not be labeled" else ""
+                editor.postStatus("Exported map to ${file.absolutePath}$note")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -201,18 +289,32 @@ internal fun MapExportButton(state: MinimapEditorState, editor: EditorState, req
     }
     Box {
         val pending = state.pendingStroke != null || state.isMovingRoom
-        TooltipIconButton(if (pending) "Finish the stroke or room move before exporting" else "Export map as PNG",
-            onClick = { expanded = true }, enabled = !busy && !pending && state.tileGraphics != null,
-            modifier = Modifier.size(28.dp)) {
-            if (busy) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-            else Icon(Icons.Default.SaveAlt, "Export map as PNG", Modifier.size(16.dp))
+        ProjectActionTooltip(if (pending) "Finish the stroke or room move before exporting" else "Export map as PNG") {
+            TextButton(onClick = { expanded = true }, enabled = !busy && !pending && state.tileGraphics != null,
+                modifier = Modifier.height(28.dp), contentPadding = PaddingValues(horizontal = 6.dp)) {
+                if (busy) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                else Icon(Icons.Default.SaveAlt, "Export map as PNG", Modifier.size(16.dp))
+                Text(if (busy) " Exporting…" else " Export PNG ▾", fontSize = LocalEditorTheme.current.fontSize.value.body)
+            }
         }
         DropdownMenu(expanded, onDismissRequest = { expanded = false; requestFocus() }) {
+            DropdownMenuItem(
+                text = { Text("Show area exits") },
+                leadingIcon = { Checkbox(checked = showExits, onCheckedChange = null) },
+                onClick = { showExits = !showExits },
+            )
+            Divider()
             for (all in listOf(false, true)) {
                 if (all) Divider()
-                val label = if (all) "All areas" else MinimapData.AREA_NAMES[state.selectedArea]
+                val label = if (all) "All areas (sheet)" else MinimapData.AREA_NAMES[state.selectedArea]
                 DropdownMenuItem(text = { Text("$label · Pause map PNG") }, onClick = { export(all, false) })
-                DropdownMenuItem(text = { Text("$label · Room artwork PNG") }, onClick = { export(all, true) })
+                DropdownMenuItem(text = { Text("$label · Room artwork PNG (overview)") }, onClick = { export(all, true) })
+                if (!all) DropdownMenuItem(text = {
+                    Column {
+                        Text("$label · Full-resolution room artwork PNG")
+                        Text("16,384 × 8,192 px · 256 px per screen", fontSize = LocalEditorTheme.current.fontSize.value.detail)
+                    }
+                }, onClick = { export(false, true, fullResolution = true) })
             }
         }
     }

@@ -383,20 +383,15 @@ private fun SwitchTargetMenu(
             Text(chosen?.let { targetName(it, toggle, rewards) } ?: "Choose target", fontSize = font.detail, modifier = Modifier.weight(1f))
             Text("▾", fontSize = font.detail)
         }
-        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-            targets.forEach { option ->
-                DropdownMenuItem(text = { Text(targetName(option, toggle, rewards), fontSize = font.body) },
-                    onClick = {
-                        onSelect(option)
-                        menu = false
-                    })
-            }
-            if (targets.none { ShotSwitch.isPickup(it.id, rewards) }) {
-                Divider()
-                Text(REWARD_HELP, modifier = Modifier.widthIn(max = 256.dp).padding(12.dp),
-                    fontSize = font.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
+        SearchableMenu(menu, { menu = false }, targets,
+            label = { targetName(it, toggle, rewards) }, selected = { it == chosen },
+            placeholder = "Search targets…", onSelect = onSelect, header = {
+                if (targets.none { ShotSwitch.isPickup(it.id, rewards) }) {
+                    Text(REWARD_HELP, modifier = Modifier.padding(12.dp),
+                        fontSize = font.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Divider()
+                }
+            })
     }
 }
 

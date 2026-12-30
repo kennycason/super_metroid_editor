@@ -46,14 +46,11 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Divider
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -721,28 +718,15 @@ fun PatternEditorCanvas(
                                     Text("▾", fontSize = 10.sp)
                                 }
                             }
-                            DropdownMenu(expanded = btExpanded, onDismissRequest = { btExpanded = false }) {
-                                for ((tv, tn) in editableBlockTypes) {
-                                    DropdownMenuItem(
-                                        text = {
-                                            Row(verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                                RadioButton(selected = propsBlockType == tv, onClick = null,
-                                                    modifier = Modifier.size(16.dp))
-                                                Text("0x${tv.toString(16).uppercase()} $tn", fontSize = 11.sp)
-                                            }
-                                        },
-                                        onClick = {
-                                            btExpanded = false
-                                            if (tv != propsBlockType) {
-                                                propsBlockType = tv
-                                                editorState.patSetCellProperties(propsBlockX, propsBlockY, tv, propsBts)
-                                            }
-                                        },
-                                        modifier = Modifier.height(28.dp)
-                                    )
-                                }
-                            }
+                            SearchableMenu(btExpanded, { btExpanded = false }, editableBlockTypes,
+                                label = { "0x${it.first.toString(16).uppercase()} ${it.second}" },
+                                selected = { it.first == propsBlockType },
+                                onSelect = { (type, _) ->
+                                    if (type != propsBlockType) {
+                                        propsBlockType = type
+                                        editorState.patSetCellProperties(propsBlockX, propsBlockY, type, propsBts)
+                                    }
+                                })
                         }
 
                         Spacer(Modifier.height(8.dp))
@@ -785,31 +769,15 @@ fun PatternEditorCanvas(
                                         Text("▾", fontSize = 10.sp)
                                     }
                                 }
-                                DropdownMenu(expanded = btsDropExpanded,
-                                    onDismissRequest = { btsDropExpanded = false }) {
-                                    for ((bv, bn) in btsOpts) {
-                                        DropdownMenuItem(
-                                            text = {
-                                                Row(verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                                    RadioButton(selected = propsBts == bv, onClick = null,
-                                                        modifier = Modifier.size(16.dp))
-                                                    Text("0x${bv.toString(16).uppercase().padStart(2, '0')} $bn",
-                                                        fontSize = 11.sp)
-                                                }
-                                            },
-                                            onClick = {
-                                                btsDropExpanded = false
-                                                if (bv != propsBts) {
-                                                    propsBts = bv
-                                                    editorState.patSetCellProperties(
-                                                        propsBlockX, propsBlockY, propsBlockType, bv)
-                                                }
-                                            },
-                                            modifier = Modifier.height(28.dp)
-                                        )
-                                    }
-                                }
+                                SearchableMenu(btsDropExpanded, { btsDropExpanded = false }, btsOpts,
+                                    label = { "0x${it.first.toString(16).uppercase().padStart(2, '0')} ${it.second}" },
+                                    selected = { it.first == propsBts },
+                                    onSelect = { (value, _) ->
+                                        if (value != propsBts) {
+                                            propsBts = value
+                                            editorState.patSetCellProperties(propsBlockX, propsBlockY, propsBlockType, value)
+                                        }
+                                    })
                             }
                             Spacer(Modifier.height(4.dp))
                         }
@@ -885,10 +853,6 @@ fun PatternEditorCanvas(
                         // Add Item
                         Spacer(Modifier.height(4.dp))
                         var addItemExpanded by remember { mutableStateOf(false) }
-                        var addItemStyle by remember { mutableStateOf(0) }
-                        val customItems = remember(editorState.patchVersion, editorState.project.patches) {
-                            editorState.enabledCustomItems()
-                        }
                         Box {
                             Surface(
                                 modifier = Modifier.fillMaxWidth().height(28.dp)
@@ -902,64 +866,8 @@ fun PatternEditorCanvas(
                                         color = MaterialTheme.colorScheme.onPrimaryContainer)
                                 }
                             }
-                            DropdownMenu(expanded = addItemExpanded,
-                                onDismissRequest = { addItemExpanded = false }) {
-                                Row(modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    listOf("Visible" to 0, "Chozo" to 1, "Hidden" to 2).forEach { (label, idx) ->
-                                        FilterChip(
-                                            selected = addItemStyle == idx,
-                                            onClick = { addItemStyle = idx },
-                                            label = { Text(label, fontSize = 9.sp) },
-                                            modifier = Modifier.height(24.dp)
-                                        )
-                                    }
-                                }
-                                Divider()
-                                for (item in RomParser.ITEM_DEFS) {
-                                    val plmId = when (addItemStyle) {
-                                        1 -> item.chozoId; 2 -> item.hiddenId; else -> item.visibleId
-                                    }
-                                    DropdownMenuItem(
-                                        text = {
-                                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                                verticalAlignment = Alignment.CenterVertically) {
-                                                Text(item.shortLabel, fontSize = 9.sp,
-                                                    color = MaterialTheme.colorScheme.primary,
-                                                    fontWeight = FontWeight.Bold)
-                                                Text(item.name, fontSize = 11.sp)
-                                            }
-                                        },
-                                        onClick = {
-                                            addItemExpanded = false
-                                            editorState.patSetCellPlm(propsBlockX, propsBlockY, plmId, 0)
-                                        },
-                                        modifier = Modifier.height(28.dp)
-                                    )
-                                }
-                                for (item in customItems) {
-                                    val plmId = when (addItemStyle) {
-                                        1 -> item.chozoPlmId
-                                        2 -> item.hiddenPlmId
-                                        else -> item.visiblePlmId
-                                    } ?: continue
-                                    DropdownMenuItem(
-                                        text = {
-                                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                                verticalAlignment = Alignment.CenterVertically) {
-                                                Text(item.shortLabel, fontSize = 9.sp,
-                                                    color = MaterialTheme.colorScheme.primary,
-                                                    fontWeight = FontWeight.Bold)
-                                                Text(item.name, fontSize = 11.sp)
-                                            }
-                                        },
-                                        onClick = {
-                                            addItemExpanded = false
-                                            editorState.patSetCellPlm(propsBlockX, propsBlockY, plmId, 0)
-                                        },
-                                        modifier = Modifier.height(28.dp)
-                                    )
-                                }
+                            ItemPlacementMenu(editorState, addItemExpanded, { addItemExpanded = false }) { id ->
+                                editorState.patSetCellPlm(propsBlockX, propsBlockY, id, 0)
                             }
                         }
 
@@ -979,46 +887,9 @@ fun PatternEditorCanvas(
                                         color = MaterialTheme.colorScheme.onSecondaryContainer)
                                 }
                             }
-                            DropdownMenu(expanded = addStationExpanded,
-                                onDismissRequest = { addStationExpanded = false }) {
-                                Text("Stations", fontSize = 9.sp,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                                    color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
-                                for (station in editorState.stationPlacementCatalog()) {
-                                    DropdownMenuItem(
-                                        text = {
-                                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                                verticalAlignment = Alignment.CenterVertically) {
-                                                Text(station.shortLabel, fontSize = 9.sp,
-                                                    color = MaterialTheme.colorScheme.secondary,
-                                                    fontWeight = FontWeight.Bold)
-                                                Text(station.name, fontSize = 11.sp)
-                                            }
-                                        },
-                                        onClick = {
-                                            addStationExpanded = false
-                                            editorState.patSetCellPlm(
-                                                propsBlockX, propsBlockY, station.plmId, station.defaultParam)
-                                        },
-                                        modifier = Modifier.height(28.dp)
-                                    )
-                                }
-                                Divider()
-                                Text("Gates", fontSize = 9.sp,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                                    color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
-                                for (gate in RomParser.GATE_PLMS) {
-                                    DropdownMenuItem(
-                                        text = { Text(gate.name, fontSize = 11.sp) },
-                                        onClick = {
-                                            addStationExpanded = false
-                                            editorState.patSetCellPlm(
-                                                propsBlockX, propsBlockY, gate.plmId, gate.param)
-                                        },
-                                        modifier = Modifier.height(28.dp)
-                                    )
-                                }
-                            }
+                            StationGateMenu(editorState, addStationExpanded, { addStationExpanded = false },
+                                placeStation = { editorState.patSetCellPlm(propsBlockX, propsBlockY, it.plmId, it.defaultParam) },
+                                placeGate = { editorState.patSetCellPlm(propsBlockX, propsBlockY, it.plmId, it.param) })
                         }
                     }
                 }

@@ -1880,34 +1880,25 @@ private fun AsmAddProjectModuleMenu(state: AsmWorkspaceState, onCreateModule: ()
     var open by remember { mutableStateOf(false) }
     Box {
         TextButton(onClick = { open = true }, enabled = !state.busy) { Text("+ Module", fontSize = fs.detail) }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            DropdownMenuItem(
-                text = { Text("New module…", fontSize = fs.body) },
-                onClick = {
-                    open = false
-                    onCreateModule()
-                },
-            )
+        if (open) {
             val library = state.moduleLibrary
             val modules = remember(library, library.revision) { runCatching(library::editorEntries) }
             val available = modules.getOrDefault(emptyList()).filter { state.installedProjectModule(it.id) == null }
-            if (available.isNotEmpty() || modules.isFailure) {
-                Divider()
-                TreeHeading("ASM Modules")
-            }
-            modules.exceptionOrNull()?.let { problem ->
-                Text(problem.message ?: "Could not read ASM Modules.", fontSize = fs.detail, modifier = Modifier.padding(8.dp))
-            }
-            available.forEach { module ->
-                DropdownMenuItem(
-                    text = { Text(module.title, fontSize = fs.body) },
-                    enabled = !state.busy,
-                    onClick = {
-                        open = false
-                        scope.launch { state.addModuleToProject(module.id, openSource = true) }
-                    },
-                )
-            }
+            SearchableMenu(true, { open = false }, available, label = { it.title }, detail = { it.id },
+                placeholder = "Search ASM modules…", header = {
+                    DropdownMenuItem(text = { Text("New module…", fontSize = fs.body) },
+                        onClick = { open = false; onCreateModule() })
+                    if (available.isNotEmpty() || modules.isFailure) {
+                        Divider()
+                        TreeHeading("ASM Modules")
+                    }
+                    modules.exceptionOrNull()?.let { problem ->
+                        Text(problem.message ?: "Could not read ASM Modules.", fontSize = fs.detail, modifier = Modifier.padding(8.dp))
+                    }
+                },
+                onSelect = { module ->
+                    if (!state.busy) scope.launch { state.addModuleToProject(module.id, openSource = true) }
+                })
         }
     }
 }

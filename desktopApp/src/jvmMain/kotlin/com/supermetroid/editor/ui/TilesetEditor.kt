@@ -2,6 +2,7 @@ package com.supermetroid.editor.ui
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.HorizontalScrollbar
+import androidx.compose.foundation.VerticalScrollbar
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -310,34 +311,32 @@ fun TilesetListPanel(
                 modifier = Modifier.padding(8.dp, 6.dp, 8.dp, 4.dp)
             )
 
-            // Scrollable tileset list
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-            ) {
-                for (id in 0 until TileGraphics.NUM_TILESETS) {
-                    val isSelected = id == tilesetId
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                requestVerticalSelectionFocus(navigationFocusRequester)
-                                loadTileset(id)
-                            },
-                        color = if (isSelected) MaterialTheme.colorScheme.primaryContainer
-                               else Color.Transparent
-                    ) {
-                        Text(
-                            "Tileset $id",
-                            fontSize = fs.body,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-                            color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
-                                   else MaterialTheme.colorScheme.onSurface
-                        )
+            val tilesetScroll = rememberScrollState()
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                Column(Modifier.fillMaxWidth().padding(end = 12.dp).verticalScroll(tilesetScroll)) {
+                    for (id in 0 until TileGraphics.NUM_TILESETS) {
+                        val isSelected = id == tilesetId
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    requestVerticalSelectionFocus(navigationFocusRequester)
+                                    loadTileset(id)
+                                },
+                            color = if (isSelected) MaterialTheme.colorScheme.primaryContainer
+                                   else Color.Transparent
+                        ) {
+                            Text(
+                                "Tileset $id",
+                                fontSize = fs.body,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                                color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
+                                       else MaterialTheme.colorScheme.onSurface
+                            )
+                        }
                     }
                 }
+                VerticalScrollbar(rememberScrollbarAdapter(tilesetScroll), Modifier.align(Alignment.CenterEnd).fillMaxHeight())
             }
 
             // Palette bar at the bottom

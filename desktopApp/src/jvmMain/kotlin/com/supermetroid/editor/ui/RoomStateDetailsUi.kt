@@ -5,7 +5,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -113,31 +112,11 @@ internal fun MusicDropdown(
                     ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded)
                 }
             }
-            ExposedDropdownMenu(
-                expanded = expanded,
-                onDismissRequest = { expanded = false },
-                modifier = Modifier.requiredSizeIn(maxHeight = 400.dp)
-            ) {
-                for (option in options) {
-                    val isSelected = option.songSet == musicData && option.playIndex == musicTrack
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                option.label,
-                                fontSize = ROOM_INFO_BODY_FONT_SIZE,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                            )
-                        },
-                        onClick = {
-                            onMusicChange(option.songSet, option.playIndex)
-                            expanded = false
-                        },
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                        modifier = Modifier.height(28.dp).testTag("room-music-${option.songSet}-${option.playIndex}")
-                    )
-                }
-            }
+            SearchableMenu(expanded, { expanded = false }, options,
+                label = { it.label }, selected = { it == current },
+                placeholder = "Search music by name, area or ID…", width = 420.dp,
+                tag = { "room-music-${it.songSet}-${it.playIndex}" },
+                onSelect = { onMusicChange(it.songSet, it.playIndex) })
         }
     }
 }
@@ -319,21 +298,9 @@ internal fun BgScrollDropdown(selectedValue: Int, onSelect: (Int) -> Unit) {
                     Text("▾", fontSize = ROOM_INFO_COMPACT_FONT_SIZE)
                 }
             }
-            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                for (code in VANILLA_LAYER_2_MOTION_VALUES) {
-                    val isSelected = code == selectedValue
-                    DropdownMenuItem(
-                        text = {
-                            Text("${hex16(code)} — ${describeLayer2Scrolling(code)}", fontSize = ROOM_INFO_BODY_FONT_SIZE,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                            )
-                        },
-                        onClick = { expanded = false; onSelect(code) },
-                        modifier = Modifier.height(24.dp)
-                    )
-                }
-            }
+            SearchableMenu(expanded, { expanded = false }, VANILLA_LAYER_2_MOTION_VALUES,
+                label = { "${hex16(it)} — ${describeLayer2Scrolling(it)}" }, selected = { it == selectedValue },
+                placeholder = "Search motion settings…", onSelect = onSelect)
         }
     }
 }

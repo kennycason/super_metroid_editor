@@ -58,7 +58,7 @@ import com.supermetroid.editor.data.PickupAppearance
 import com.supermetroid.editor.data.CustomItemDef
 import com.supermetroid.editor.data.CommunitySamusSpriteSource
 import com.supermetroid.editor.data.DoorChange
-import com.supermetroid.editor.data.DoorConnectionReset
+import com.supermetroid.editor.data.DoorConnectionHistory
 import com.supermetroid.editor.data.RoomCameraSnapshot
 import com.supermetroid.editor.data.RoomCameraChange
 import com.supermetroid.editor.data.cameraSnapshot
@@ -10892,7 +10892,9 @@ class EditorState(
         return true
     }
 
-    internal fun placeDoorStamp(stamp: DoorPaint, bx: Int, by: Int, existingFrame: Boolean = false): Boolean = runCatching {
+    internal fun placeDoorStamp(
+        stamp: DoorPaint, bx: Int, by: Int, existingFrame: Boolean = false, onPlaced: (() -> Unit)? = null,
+    ): Boolean = runCatching {
         val parser = requireNotNull(currentRomParser)
         val expectedTool = if (existingFrame) EditorTool.SELECT else EditorTool.PAINT
         require(activeRoomLayer == RoomEditLayer.LAYER1 && currentRoomId == stamp.roomId && stamp.stateId == currentPlmStateId() &&
@@ -10926,7 +10928,7 @@ class EditorState(
                 }
                 activeTool = expectedTool
                 if (!existingFrame) doorStamp = updated
-                placeDoorStamp(updated, bx, by, existingFrame)
+                placeDoorStamp(updated, bx, by, existingFrame, onPlaced)
             }) return false
         val room = project.getOrCreateRoom(currentRoomId)
         val state = requireNotNull(currentStateEdits()) { "Select a room state first." }
@@ -10988,6 +10990,7 @@ class EditorState(
             else "Unlinked door placed. Click the frame with Select to link it.")
         true
     }.getOrElse { postStatus("Door placement blocked · ${it.message}"); false }
+        .also { placed -> if (placed) onPlaced?.invoke() }
 
     private fun ensureProjectObjectEdit(): Boolean =
         !usesRoomAsmAuthoring || project.newRoomForPreviewId(currentRoomId) == null || hasManagedPlms() ||
@@ -11208,7 +11211,8 @@ class EditorState(
                 val changes = room.doorChanges.filter { it.doorIndex == index }
                 room.doorChanges.removeAll { it.doorIndex == index }
                 doorEntries = effectiveDoorsForRoom(roomId, parser)
-                undoStack.add(EditOperation(description, doorConnectionReset = DoorConnectionReset(roomId, expected.doorDefPtr, changes)))
+                undoStack.add(EditOperation(description,
+                    doorConnectionHistory = DoorConnectionHistory(roomId, index, expected.doorDefPtr, changes, emptyList())))
                 redoStack.clear()
                 undoVersion++
                 dirty = true
@@ -11219,18 +11223,20 @@ class EditorState(
         }.getOrElse { postStatus("Connection restore blocked: ${it.message}"); false }
 
     private fun restoreDoorConnectionHistory(operation: EditOperation, undo: Boolean): Boolean = runCatching {
-        val reset = requireNotNull(operation.doorConnectionReset)
+        val history = requireNotNull(operation.doorConnectionHistory)
         val parser = requireNotNull(currentRomParser)
-        val index = reset.previousChanges.first().doorIndex
-        val room = project.rooms[project.roomKey(reset.roomId)]
-        val expectedChanges = if (undo) emptyList() else reset.previousChanges
-        require(currentRoomId == reset.roomId && !hasManagedDoors() &&
-            romDefaultDoor(index)?.doorDefPtr == reset.doorDefPtr &&
+        val index = history.index
+        val room = project.rooms[project.roomKey(history.roomId)]
+        val expectedChanges = if (undo) history.after else history.before
+        require(currentRoomId == history.roomId && !hasManagedDoors() &&
+            doorEntries.getOrNull(index)?.doorDefPtr == history.doorDefPtr &&
+            (history.after.isNotEmpty() || romDefaultDoor(index)?.doorDefPtr == history.doorDefPtr) &&
             room?.doorChanges?.filter { it.doorIndex == index } == expectedChanges) {
-            "Connection changed since the reset. Review the current connection first."
+            "Connection changed since this edit. Review the current connection first."
         }
         val changes = requireNotNull(room).doorChanges
-        if (undo) changes.addAll(reset.previousChanges) else changes.removeAll { it.doorIndex == index }
+        changes.removeAll { it.doorIndex == index }
+        changes.addAll(if (undo) history.before else history.after)
         doorEntries = effectiveDoorsForRoom(currentRoomId, parser)
         val from = if (undo) undoStack else redoStack
         val to = if (undo) redoStack else undoStack
@@ -11281,8 +11287,10 @@ class EditorState(
             }.onFailure { postStatus("Door edit blocked: ${it.message}") }
             return
         }
-        _workingDoors[index] = entry
+        val original = _workingDoors[index]
+        _workingDoors[index] = entry.copy(doorDefPtr = original.doorDefPtr)
         val roomEdits = project.getOrCreateRoom(currentRoomId)
+        val before = roomEdits.doorChanges.filter { it.doorIndex == index }
         val dc = DoorChange(
             doorIndex = index,
             destRoomPtr = entry.destRoomPtr,
@@ -11292,10 +11300,14 @@ class EditorState(
             screenY = entry.screenY,
             distFromDoor = entry.distFromDoor,
             entryCode = entry.entryCode,
-            added = roomEdits.doorChanges.any { it.doorIndex == index && it.added },
+            added = before.any { it.added },
         )
         roomEdits.doorChanges.removeAll { it.doorIndex == index }
         roomEdits.doorChanges.add(dc)
+        undoStack.add(EditOperation("Edit connection ${index + 1}",
+            doorConnectionHistory = DoorConnectionHistory(currentRoomId, index, original.doorDefPtr, before, listOf(dc))))
+        redoStack.clear()
+        undoVersion++
         dirty = true
         editVersion++
     }
@@ -14251,7 +14263,7 @@ class EditorState(
         if (pending in introSequenceHistory) return restoreIntroSequence(pending, true)
         if (pending in creditsHistory) return restoreCredits(pending, true)
         if (pending in musicCatalogHistory) return restoreMusicCatalogHistory(pending, true)
-        if (pending.doorConnectionReset != null) return restoreDoorConnectionHistory(pending, true)
+        if (pending.doorConnectionHistory != null) return restoreDoorConnectionHistory(pending, true)
         if (hasManagedLayouts() && pending.edits.isNotEmpty() && pending !in managedPlmUndo) {
             postStatus("Undo the layout source adoption in ASM before undoing older GUI tile edits."); return false
         }
@@ -14358,7 +14370,7 @@ class EditorState(
         if (pending in introSequenceHistory) return restoreIntroSequence(pending, false)
         if (pending in creditsHistory) return restoreCredits(pending, false)
         if (pending in musicCatalogHistory) return restoreMusicCatalogHistory(pending, false)
-        if (pending.doorConnectionReset != null) return restoreDoorConnectionHistory(pending, false)
+        if (pending.doorConnectionHistory != null) return restoreDoorConnectionHistory(pending, false)
         if (hasManagedEnemies() && (pending.enemyAdds.isNotEmpty() || pending.enemyRemoves.isNotEmpty() || pending.enemyUpdates.isNotEmpty())) {
             postStatus("Enemy edit blocked: older ROM enemy edits cannot overwrite authored population source."); return false
         }

@@ -105,12 +105,15 @@ internal fun MusicExpressionPanel(song: NspcSequence.Song, channel: Int, onEdit:
                                 Text("Type · ${if (editable) kind.name else MusicExpression.name(original?.command ?: kind.opcode)}", fontSize = fs.detail)
                                 Icon(Icons.Default.ArrowDropDown, null, Modifier.size(18.dp))
                             }
-                            DropdownMenu(menu, { menu = false }, modifier = Modifier.heightIn(max = 320.dp)) {
-                                for (value in MusicExpression.kinds) DropdownMenuItem({ Text(value.name, fontSize = fs.body) }, {
-                                    if (kind != value) { kind = value; params = value.parameters.map { it.initial and 255 }.toIntArray() }
-                                    menu = false
-                                }, modifier = Modifier.testTag("expression-kind-${value.opcode.toString(16)}"))
-                            }
+                            SearchableMenu(menu, { menu = false }, MusicExpression.kinds,
+                                label = { it.name }, selected = { it == kind }, placeholder = "Search music events…",
+                                tag = { "expression-kind-${it.opcode.toString(16)}" },
+                                onSelect = { value ->
+                                    if (kind != value) {
+                                        kind = value
+                                        params = value.parameters.map { it.initial and 255 }.toIntArray()
+                                    }
+                                })
                         }
                     }
                     Text(MusicExpression.description(if (editable) kind.opcode else original?.command ?: kind.opcode),
