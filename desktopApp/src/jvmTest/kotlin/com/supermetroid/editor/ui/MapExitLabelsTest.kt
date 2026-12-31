@@ -8,11 +8,39 @@ import com.supermetroid.editor.rom.TestRomHelper
 import kotlinx.serialization.json.Json
 import org.junit.jupiter.api.io.TempDir
 import java.awt.Rectangle
+import java.awt.geom.Point2D
 import java.io.File
 import javax.imageio.ImageIO
 import kotlin.test.*
 
 class MapExitLabelsTest {
+    @Test fun `the world connector to Wrecked Ship Entrance uses the reciprocal West Ocean opening`() {
+        val parser = TestRomHelper.requireRomParser()
+        val editor = EditorState().apply { testMode = true }
+        val areas = MinimapData.AREA_NAMES.indices
+        val entrance = Point2D.Float(12f, 14.5f)
+        fun MapExits.westEntranceLinks() = links.filter { it.source.area == 0 && it.targetArea == 3 && it.target == entrance }
+
+        val map = editor.captureMapExits(parser, areas, includeLinks = true)
+        val west = MapExit(0, 46f, 4.5f, 1, "Wrecked Ship", false)
+        assertEquals(listOf(MapLink(west, 3, entrance, exact = true, targetEdge = 0)), map.westEntranceLinks())
+        assertTrue(map.links.any { it.source.area == 3 && it.source.x == entrance.x && it.source.y == entrance.y &&
+            it.targetArea == 0 && it.target == Point2D.Float(west.x, west.y) })
+        val partialRoom = MapExit(0, 44f, 2.5f, 1, "Wrecked Ship", false)
+        assertTrue(map.links.any { it.source == partialRoom && it.target == Point2D.Float(10f, 12.5f) })
+        assertEquals(editor.captureMapExits(parser, areas).exits, map.exits)
+
+        // Make the entrance return lead elsewhere. All West Ocean departures still share its slot,
+        // but the map no longer has a source opening identified by this doorway's return.
+        val eastReturn = assertNotNull(parser.parseDoorEntry(assertNotNull(parser.readRoomHeader(0xCBD5)).doorOut, 0))
+        editor.project.getOrCreateRoom(0xCA08).doorChanges += DoorChange(
+            0, eastReturn.destRoomPtr, eastReturn.bitflag, eastReturn.doorCapCode,
+            eastReturn.screenX, eastReturn.screenY, eastReturn.distFromDoor, eastReturn.entryCode,
+        )
+        val oneWay = editor.captureMapExits(parser, areas, includeLinks = true)
+        assertEquals(setOf(west, partialRoom, partialRoom.copy(x = 43f)), oneWay.westEntranceLinks().map { it.source }.toSet())
+    }
+
     @Test fun `vanilla export identifies actual elevator triggers and every source opening without changing the project`() {
         val parser = TestRomHelper.requireRomParser()
         val editor = EditorState().apply { testMode = true }

@@ -128,8 +128,10 @@ offsets between the same areas.
   visible and nearby artwork in 512 × 512 pixel tiles, with a cache of up
   to 128 MiB. The overview stays visible while tiles load.
 - Turn on connections to see aligned exits in green, other links in yellow
-  and elevators in blue. Red highlights mark screens occupied by several
-  areas. Double-click an area to open its minimap.
+  and elevators in blue. When several strips share a door slot, a return link
+  with a unique doorway at each end identifies the strip to use for the
+  connector. Red highlights mark screens occupied by several areas.
+  Double-click an area to open its minimap.
 - Use **Lock area** to hold the selection in place while arranging its
   neighbors. **Copy Layout** copies the area coordinates and tile edits, and completed
   moves appear in the editor log. Save the project to keep the arrangement.

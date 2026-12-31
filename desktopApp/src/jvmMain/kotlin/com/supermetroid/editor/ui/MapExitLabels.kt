@@ -3,6 +3,7 @@ package com.supermetroid.editor.ui
 import com.supermetroid.editor.data.Room
 import com.supermetroid.editor.rom.MinimapData
 import com.supermetroid.editor.rom.RomParser
+import com.supermetroid.editor.rom.RoomConnection
 import java.awt.BasicStroke
 import java.awt.Color
 import java.awt.Font
@@ -39,6 +40,14 @@ private fun DoorwayOpening.exit(room: Room, destination: String, elevator: Boole
         direction, destination, elevator)
 }
 
+private fun RoomConnection.arrivalEdge(): Int? = when (direction) {
+    "Right" -> 0
+    "Left" -> 1
+    "Down" -> 2
+    "Up" -> 3
+    else -> null
+}
+
 /** A connection's screen fields describe the arrival. Its slot identifies the actual departure
  * triggers, including elevator exits. The graph excludes elevator routing placeholders. */
 internal fun EditorState.captureMapExits(
@@ -68,31 +77,39 @@ internal fun EditorState.captureMapExits(
             val targetRoom = header(link.destinationRoomId) ?: continue
             if (targetRoom.area == room.area) continue
             val destination = names.getOrNull(targetRoom.area) ?: targetRoom.areaName
-            val triggers = openings(room.roomId).orEmpty().filter { it.connectionIndex == link.doorIndex }
-            if (triggers.isEmpty()) incomplete = true
-            for (opening in triggers) {
-                val exit = opening.exit(room, destination, link.elevator)
-                exits += exit
-                if (!includeLinks || targetRoom.area !in areas ||
-                    link.screenX !in 0 until targetRoom.width || link.screenY !in 0 until targetRoom.height) continue
-                val edge = when (link.direction) {
-                    "Right" -> 0
-                    "Left" -> 1
-                    "Down" -> 2
-                    "Up" -> 3
-                    else -> continue
+            val sourceOpenings = openings(room.roomId).orEmpty()
+            val triggers = sourceOpenings.filter { it.connectionIndex == link.doorIndex }
+            if (triggers.isEmpty()) {
+                incomplete = true
+                continue
+            }
+            exits += triggers.map { it.exit(room, destination, link.elevator) }
+            if (!includeLinks || targetRoom.area !in areas ||
+                link.screenX !in 0 until targetRoom.width || link.screenY !in 0 until targetRoom.height) continue
+            val edge = link.arrivalEdge() ?: continue
+            val candidates = openings(targetRoom.roomId).orEmpty().filter {
+                it.direction == edge && it.screenX == link.screenX && it.screenY == link.screenY
+            }
+            val returns = graph.outgoing(targetRoom.roomId).filter { it.destinationRoomId == room.roomId }
+            val singleArrival = candidates.singleOrNull()
+            val arrival = singleArrival ?: candidates.singleOrNull { candidate ->
+                returns.any { it.doorIndex == candidate.connectionIndex }
+            }
+            val point = if (arrival != null) arrival.exit(targetRoom, "", link.elevator).let { Point2D.Float(it.x, it.y) }
+            else Point2D.Float(targetRoom.mapX + link.screenX + .5f, targetRoom.mapY + link.screenY + .5f)
+
+            // A unique doorway at each end lets a return identify which trigger to draw for a shared slot.
+            val returnedOpening = if (triggers.size > 1 && singleArrival != null && !link.elevator) {
+                returns.singleOrNull { it.doorIndex == singleArrival.connectionIndex && !it.elevator }?.let { back ->
+                    val returnEdge = back.arrivalEdge()
+                    sourceOpenings.singleOrNull {
+                        it.direction == returnEdge && it.screenX == back.screenX && it.screenY == back.screenY
+                    }?.takeIf { it.connectionIndex == link.doorIndex }
                 }
-                val candidates = openings(targetRoom.roomId).orEmpty().filter {
-                    it.direction == edge && it.screenX == link.screenX && it.screenY == link.screenY
-                }
-                val arrival = candidates.singleOrNull() ?: candidates.singleOrNull { candidate ->
-                    graph.outgoing(targetRoom.roomId).any {
-                        it.doorIndex == candidate.connectionIndex && it.destinationRoomId == room.roomId
-                    }
-                }
-                val point = if (arrival != null) arrival.exit(targetRoom, "", link.elevator).let { Point2D.Float(it.x, it.y) }
-                else Point2D.Float(targetRoom.mapX + link.screenX + .5f, targetRoom.mapY + link.screenY + .5f)
-                links += MapLink(exit, targetRoom.area, point, arrival != null, arrival?.direction)
+            } else null
+            val departures = if (returnedOpening == null) triggers else listOf(returnedOpening)
+            for (opening in departures) {
+                links += MapLink(opening.exit(room, destination, link.elevator), targetRoom.area, point, arrival != null, arrival?.direction)
             }
         }
     }
