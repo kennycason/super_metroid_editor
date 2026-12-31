@@ -4,6 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.supermetroid.editor.data.WorldMapScreenEdit
 import com.supermetroid.editor.data.WorldMapOffset
 import com.supermetroid.editor.rom.MinimapData
 import java.awt.Color
@@ -27,98 +28,137 @@ internal fun Map<Int, WorldMapOffset>.positionsText(): String = MinimapData.AREA
 }
 
 internal class AreasWorkspaceState {
-    var allAreas by mutableStateOf(false)
-    var showProperties by mutableStateOf(false)
     val world = WorldMapLayoutState()
+    var showProperties by mutableStateOf(false)
+    private var showingWorld by mutableStateOf(false)
+
+    var allAreas: Boolean
+        get() = showingWorld
+        set(value) {
+            if (value && !showingWorld) world.selectedArea = null
+            showingWorld = value
+        }
+}
+
+internal data class WorldMapEdits(
+    val offsets: Map<Int, WorldMapOffset> = emptyMap(),
+    val screens: Map<Int, Map<Int, WorldMapScreenEdit>> = emptyMap(),
+) {
+    fun layoutText(): String = buildString {
+        append(worldMapOffsets(offsets).positionsText())
+        for ((area, tiles) in screens.toSortedMap()) {
+            if (tiles.isEmpty()) continue
+            append("\n\n${MinimapData.AREA_NAMES[area]} tiles")
+            for ((edit, entries) in tiles.toSortedMap().entries.groupBy { it.value }) {
+                val visibility = if (edit.hidden) " · hidden" else ""
+                append("\n  Offset (${edit.offset.x}, ${edit.offset.y})$visibility · ")
+                append(entries.joinToString(" ") { (index, _) ->
+                    "(${index % MinimapData.MAP_WIDTH}, ${index / MinimapData.MAP_WIDTH})"
+                })
+            }
+        }
+    }
+}
+
+internal data class WorldTileSelection(val area: Int, val screens: Set<Int>)
+
+internal operator fun WorldMapOffset.plus(other: WorldMapOffset) = WorldMapOffset(x + other.x, y + other.y)
+
+internal fun Map<Int, Map<Int, WorldMapScreenEdit>>.editScreens(
+    selection: WorldTileSelection, change: (WorldMapScreenEdit) -> WorldMapScreenEdit,
+): Map<Int, Map<Int, WorldMapScreenEdit>> {
+    val original = WorldMapScreenEdit()
+    val screens = get(selection.area).orEmpty().toMutableMap()
+    for (index in selection.screens) {
+        val edit = change(screens[index] ?: original)
+        if (edit == original) screens.remove(index) else screens[index] = edit
+    }
+    return if (screens.isEmpty()) this - selection.area else this + (selection.area to screens)
 }
 
 internal class WorldMapLayoutState {
-    var selectedArea by mutableIntStateOf(0)
+    var selectedArea by mutableStateOf<Int?>(null)
     var lockedAreas by mutableStateOf(emptySet<Int>())
     var artwork by mutableStateOf(false)
     var showLinks by mutableStateOf(true)
 
-    private val undo = ArrayDeque<Map<Int, WorldMapOffset>>()
-    private val redo = ArrayDeque<Map<Int, WorldMapOffset>>()
+    private val undo = ArrayDeque<WorldMapEdits>()
+    private val redo = ArrayDeque<WorldMapEdits>()
     private var revision by mutableIntStateOf(0)
 
     val canUndo get() = revision.let { undo.isNotEmpty() }
     val canRedo get() = revision.let { redo.isNotEmpty() }
 
-    fun current(editor: EditorState): Map<Int, WorldMapOffset> {
+    fun edits(editor: EditorState): WorldMapEdits {
         revision
-        return worldMapOffsets(editor.project.worldMapOffsets)
+        return WorldMapEdits(editor.project.worldMapOffsets.toMap(), editor.project.worldMapScreenEdits.toMap())
     }
+
+    fun current(editor: EditorState): Map<Int, WorldMapOffset> = worldMapOffsets(edits(editor).offsets)
 
     fun move(editor: EditorState, area: Int, offset: WorldMapOffset) {
         if (area in lockedAreas) return
-        val changed = editor.project.worldMapOffsets.toMutableMap()
-        if (offset == vanillaWorldMapOffsets[area]) changed.remove(area)
-        else changed[area] = offset
-        commit(editor, changed)
+        val before = edits(editor)
+        val changed = if (offset == vanillaWorldMapOffsets[area]) before.offsets - area else before.offsets + (area to offset)
+        commit(editor, before.copy(offsets = changed), "Moved ${MinimapData.AREA_NAMES[area]} (${offset.x}, ${offset.y})")
     }
 
-    fun reset(editor: EditorState) = commit(editor, emptyMap())
+    fun moveTiles(editor: EditorState, selection: WorldTileSelection, delta: WorldMapOffset) {
+        if (selection.area in lockedAreas || delta == WorldMapOffset(0, 0)) return
+        val before = edits(editor)
+        val screens = before.screens.editScreens(selection) { it.copy(offset = it.offset + delta) }
+        commit(editor, before.copy(screens = screens), "Moved map tiles (${delta.x}, ${delta.y})")
+    }
 
-    private fun commit(editor: EditorState, offsets: Map<Int, WorldMapOffset>) {
-        if (editor.project.worldMapOffsets == offsets) return
-        undo.addLast(editor.project.worldMapOffsets.toMap())
+    fun setTilesHidden(editor: EditorState, selection: WorldTileSelection, hidden: Boolean) {
+        if (selection.area in lockedAreas) return
+        val before = edits(editor)
+        val screens = before.screens.editScreens(selection) { it.copy(hidden = hidden) }
+        commit(editor, before.copy(screens = screens), if (hidden) "Hid map tiles" else "Restored map tiles")
+    }
+
+    fun resetTiles(editor: EditorState, area: Int) {
+        if (area in lockedAreas) return
+        val before = edits(editor)
+        commit(editor, before.copy(screens = before.screens - area), "Reset tiles for ${MinimapData.AREA_NAMES[area]}")
+    }
+
+    fun reset(editor: EditorState) = commit(editor, WorldMapEdits(), "Reset world layout")
+
+    private fun commit(editor: EditorState, next: WorldMapEdits, message: String) {
+        val before = edits(editor)
+        if (before == next) return
+        undo.addLast(before)
         if (undo.size > 100) undo.removeFirst()
         redo.clear()
-        apply(editor, offsets)
+        apply(editor, next, message)
     }
 
     fun undo(editor: EditorState) {
         val previous = undo.removeLastOrNull() ?: return
-        redo.addLast(editor.project.worldMapOffsets.toMap())
-        apply(editor, previous)
+        redo.addLast(edits(editor))
+        apply(editor, previous, "Undid world layout edit")
     }
 
     fun redo(editor: EditorState) {
         val next = redo.removeLastOrNull() ?: return
-        undo.addLast(editor.project.worldMapOffsets.toMap())
-        apply(editor, next)
+        undo.addLast(edits(editor))
+        apply(editor, next, "Redid world layout edit")
     }
 
-    private fun apply(editor: EditorState, offsets: Map<Int, WorldMapOffset>) {
-        editor.updateWorldMapOffsets(offsets)
+    private fun apply(editor: EditorState, layout: WorldMapEdits, message: String) {
+        val areaOriginsChanged = editor.project.worldMapOffsets != layout.offsets
+        editor.updateWorldMapLayout(layout)
         revision++
-        val positions = current(editor)
-        val selected = positions.getValue(selectedArea)
-        editor.logHistory.log("World layout · " + positions.positionsText().lineSequence().joinToString(" · "))
-        editor.postStatus("World layout · ${MinimapData.AREA_NAMES[selectedArea]} (${selected.x}, ${selected.y})")
+        if (areaOriginsChanged) {
+            editor.logHistory.log("World layout · " + current(editor).positionsText().lineSequence().joinToString(" · "))
+        }
+        editor.postStatus(message)
     }
 }
 
 internal fun Rectangle.inWorld(offset: WorldMapOffset): Rectangle =
     Rectangle(Math.addExact(x, offset.x), Math.addExact(y, offset.y), width, height)
-
-internal fun worldMapBounds(
-    areas: Map<Int, Rectangle>, offsets: Map<Int, WorldMapOffset>, crop: Boolean = true,
-): Rectangle = areas.map { (area, bounds) ->
-    val rect = if (crop) bounds else Rectangle(0, 0, MinimapData.MAP_WIDTH, MinimapData.MAP_HEIGHT)
-    rect.inWorld(offsets.getValue(area))
-}.reduceOrNull(Rectangle::union) ?: Rectangle(0, 0, 1, 1)
-
-/** Coordinates of occupied screens, using distinct areas to avoid counting room-on-room coverage within one area. */
-internal fun overlappingAreaScreens(
-    occupied: Map<Int, List<Rectangle>>, offsets: Map<Int, WorldMapOffset>,
-): Set<WorldMapOffset> {
-    val owners = mutableMapOf<WorldMapOffset, Int>()
-    val overlaps = mutableSetOf<WorldMapOffset>()
-    for ((area, rects) in occupied) {
-        val offset = offsets.getValue(area)
-        for (rect in rects) {
-            val placed = rect.inWorld(offset)
-            for (y in placed.y until placed.y + placed.height) for (x in placed.x until placed.x + placed.width) {
-                val screen = WorldMapOffset(x, y)
-                val previous = owners.put(screen, area)
-                if (previous != null && previous != area) overlaps += screen
-            }
-        }
-    }
-    return overlaps
-}
 
 internal data class WorldMapPrint(
     val offsets: Map<Int, WorldMapOffset>,
@@ -126,11 +166,12 @@ internal data class WorldMapPrint(
     val showLinks: Boolean = false,
     val transparent: Boolean = false,
     val crop: Boolean = true,
+    val screenEdits: Map<Int, Map<Int, WorldMapScreenEdit>> = emptyMap(),
 )
 
-internal fun MapLink.worldLine(offsets: Map<Int, WorldMapOffset>): Line2D.Float {
-    val from = offsets.getValue(source.area)
-    val to = offsets.getValue(targetArea)
+internal fun MapLink.worldLine(map: WorldMapProjection): Line2D.Float? {
+    val from = map.anchorOffset(source.area, source.x, source.y, source.edge) ?: return null
+    val to = map.anchorOffset(targetArea, target.x, target.y, targetEdge) ?: return null
     return Line2D.Float(source.x + from.x, source.y + from.y, target.x + to.x, target.y + to.y)
 }
 

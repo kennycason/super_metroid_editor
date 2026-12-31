@@ -1,5 +1,6 @@
 package com.supermetroid.editor.data
 
+import com.supermetroid.editor.rom.MinimapData
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.intOrNull
@@ -69,6 +70,9 @@ object SmEditProjectFormat {
             project.projectFormatVersion == SmEditProject.CURRENT_PROJECT_FORMAT_VERSION) { "Unsupported project format." }
         require(project.projectId.isNotBlank()) { "Project identity must not be blank." }
         require(project.romPath.isNotBlank()) { "Project base ROM path must not be blank." }
+        require(project.worldMapScreenEdits.all { (area, screens) ->
+            area in MinimapData.AREA_NAMES.indices && screens.keys.all { it in 0 until MinimapData.TILE_COUNT }
+        }) { "World map tile edits must refer to a source screen in an area grid." }
         require(project.introSequence.scenes.size in 1..6) { "Intro sequence must contain 1–6 scenes." }
         require(project.introSequence.scenes.map { it.id }.all { it.isNotBlank() } &&
             project.introSequence.scenes.map { it.id }.distinct().size == project.introSequence.scenes.size) {

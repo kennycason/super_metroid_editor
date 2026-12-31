@@ -52,6 +52,9 @@ internal fun isZoomModifierPressed(nativeEvent: Any?): Boolean {
     return event.isControlDown || event.isMetaDown
 }
 
+internal fun PointerEvent.isCanvasZooming(): Boolean =
+    keyboardModifiers.isCtrlPressed || keyboardModifiers.isMetaPressed || isZoomModifierPressed(nativeEvent)
+
 internal fun zoomAfterScroll(
     currentZoom: Float,
     scrollDeltaY: Float,
@@ -85,6 +88,12 @@ private fun PanScrollDelta.toPixels(wheel: MouseWheelEvent?, viewport: IntSize, 
     return Offset(x * pixelsPerUnit.x, y * pixelsPerUnit.y) * wheel.scrollAmount.toFloat()
 }
 
+internal fun PointerEvent.canvasWheelPan(delta: Offset, viewport: IntSize, macUnitPx: Float): Offset {
+    val wheel = nativeEvent as? MouseWheelEvent
+    val shift = keyboardModifiers.isShiftPressed || wheel?.isShiftDown == true
+    return resolvePanScrollDelta(delta.x, delta.y, shift).toPixels(wheel, viewport, macUnitPx)
+}
+
 /** Handles gestures on the fixed viewport, before the scroll modifiers see the wheel or drag. */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
@@ -96,7 +105,6 @@ internal fun Modifier.roomCanvasNavigation(
     maxZoom: Float = 4f,
 ): Modifier {
     val scope = rememberCoroutineScope()
-    var dragPosition by remember(horizontal, vertical) { mutableStateOf<Offset?>(null) }
     var pendingScroll by remember(horizontal, vertical, zoom) { mutableStateOf<Offset?>(null) }
     var zoomJob by remember(horizontal, vertical, zoom) { mutableStateOf<Job?>(null) }
     fun pan(delta: Offset) {
@@ -113,8 +121,7 @@ internal fun Modifier.roomCanvasNavigation(
         .onPointerEvent(PointerEventType.Scroll, PointerEventPass.Initial) { event ->
             val change = event.changes.firstOrNull()?.takeUnless { it.isConsumed } ?: return@onPointerEvent
             val delta = change.scrollDelta
-            val modifiers = event.keyboardModifiers
-            if (modifiers.isCtrlPressed || modifiers.isMetaPressed || isZoomModifierPressed(event.nativeEvent)) {
+            if (event.isCanvasZooming()) {
                 val previous = zoom.value
                 val next = zoomAfterScroll(previous, delta.y, minZoom, maxZoom)
                 if (next != previous) {
@@ -133,12 +140,19 @@ internal fun Modifier.roomCanvasNavigation(
                     }
                 }
             } else {
-                val shift = modifiers.isShiftPressed || (event.nativeEvent as? MouseEvent)?.isShiftDown == true
-                val deltaToPan = resolvePanScrollDelta(delta.x, delta.y, shift)
-                pan(deltaToPan.toPixels(event.nativeEvent as? MouseWheelEvent, size, 10.dp.toPx()))
+                pan(event.canvasWheelPan(delta, size, 10.dp.toPx()))
             }
             change.consume()
         }
+        .middleCanvasDrag(horizontal, vertical) { pan(-it) }
+}
+
+/** Capture the middle button before the canvas starts a primary-button edit. */
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+internal fun Modifier.middleCanvasDrag(key1: Any?, key2: Any?, onDrag: (Offset) -> Unit): Modifier {
+    var dragPosition by remember(key1, key2) { mutableStateOf<Offset?>(null) }
+    return this
         .onPointerEvent(PointerEventType.Press, PointerEventPass.Initial) { event ->
             if (event.button != PointerButton.Tertiary && !event.isCanvasPanning() &&
                 (event.nativeEvent as? MouseEvent)?.button != MouseEvent.BUTTON2
@@ -155,7 +169,7 @@ internal fun Modifier.roomCanvasNavigation(
             }
             val change = event.changes.first()
             dragPosition = change.position
-            pan(previous - change.position)
+            onDrag(change.position - previous)
             change.consume()
         }
         .onPointerEvent(PointerEventType.Release, PointerEventPass.Initial) { event ->

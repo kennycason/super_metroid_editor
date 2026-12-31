@@ -24,7 +24,7 @@ internal data class MapExit(val area: Int, val x: Float, val y: Float, val edge:
     }
 }
 
-internal data class MapLink(val source: MapExit, val targetArea: Int, val target: Point2D.Float, val exact: Boolean)
+internal data class MapLink(val source: MapExit, val targetArea: Int, val target: Point2D.Float, val exact: Boolean, val targetEdge: Int? = null)
 
 internal data class MapExits(
     val exits: List<MapExit>,
@@ -92,7 +92,7 @@ internal fun EditorState.captureMapExits(
                 }
                 val point = if (arrival != null) arrival.exit(targetRoom, "", link.elevator).let { Point2D.Float(it.x, it.y) }
                 else Point2D.Float(targetRoom.mapX + link.screenX + .5f, targetRoom.mapY + link.screenY + .5f)
-                links += MapLink(exit, targetRoom.area, point, arrival != null)
+                links += MapLink(exit, targetRoom.area, point, arrival != null, arrival?.direction)
             }
         }
     }

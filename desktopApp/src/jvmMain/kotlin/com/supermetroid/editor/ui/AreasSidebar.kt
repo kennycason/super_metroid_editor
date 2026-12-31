@@ -1,6 +1,6 @@
 package com.supermetroid.editor.ui
 
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -47,7 +47,10 @@ internal fun AreasSidebar(
                 val offset = offsets[area]
                 val selected = if (offset != null) area == world.selectedArea else area == minimap.selectedArea
                 AreaRow(names[area], selected,
-                    { if (workspace.allAreas) world.selectedArea = area else onOpenArea(area) },
+                    {
+                        if (workspace.allAreas) world.selectedArea = area.takeUnless { it == world.selectedArea }
+                        else onOpenArea(area)
+                    },
                     Modifier.testTag("area-$area")) {
                     if (offset != null) {
                         val lock = if (area in world.lockedAreas) " · Locked" else ""
@@ -61,7 +64,10 @@ internal fun AreasSidebar(
         Divider()
         if (workspace.allAreas) {
             Column(Modifier.padding(horizontal = 10.dp, vertical = 4.dp)) {
-                TextButton(onClick = { onOpenArea(world.selectedArea) }) { Text("Edit minimap", fontSize = font.body) }
+                TextButton(
+                    onClick = { world.selectedArea?.let(onOpenArea) },
+                    enabled = world.selectedArea != null,
+                ) { Text("Edit minimap", fontSize = font.body) }
                 Text("Drag or use WASD and the arrow keys. Hold Shift to move five screens.",
                     fontSize = font.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -99,7 +105,7 @@ private fun AreaRow(
     title: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier,
     trailing: @Composable RowScope.() -> Unit = {},
 ) {
-    Surface(modifier.fillMaxWidth().clickable(onClick = onClick),
+    Surface(modifier.fillMaxWidth().selectable(selected, onClick = onClick),
         color = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
         shape = RoundedCornerShape(4.dp)) {
         Row(Modifier.padding(horizontal = 7.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {

@@ -762,7 +762,6 @@ fun main() = application {
                 val parser = romParser ?: return
                 navigate {
                     if (minimapEditorState.selectedArea != area) minimapEditorState.loadArea(parser, area, editorState)
-                    areasWorkspace.world.selectedArea = area
                     if (areasWorkspace.allAreas) areasWorkspace.showProperties = false
                     areasWorkspace.allAreas = false
                 }
@@ -1823,12 +1822,7 @@ fun main() = application {
                                         parser = romParser,
                                         editor = editorState,
                                         names = areaNames,
-                                        onShowWorld = {
-                                            navigate {
-                                                if (!areasWorkspace.allAreas) areasWorkspace.world.selectedArea = minimapEditorState.selectedArea
-                                                areasWorkspace.allAreas = true
-                                            }
-                                        },
+                                        onShowWorld = { navigate { areasWorkspace.allAreas = true } },
                                         onOpenArea = ::openArea,
                                         onNavigateToAsm = editorAsmAddressLink,
                                         modifier = Modifier.fillMaxSize(),

@@ -78,25 +78,20 @@ Searching preserves a pending move. Choosing a room cancels that preview.
 
 ## Export a map image
 
-Use **Areas → Export PNG** next to the area name. Choose the current area or
-**All areas** for a labeled sheet of the seven separate area grids. A single-area
-export includes the entire grid regardless of zoom. The combined sheet trims
-empty margins and uses one scale for all areas. Finish pending strokes and room moves first.
+Use **Areas → Export PNG** after finishing any pending stroke or room move.
+The dialog defaults to **All Areas** with full-resolution **Room artwork**.
+Choose an individual area for its entire grid, or **Area sheet** for a labeled
+sheet of the seven separate areas. Click **Export PNG** to choose the destination.
 
-- **Pause map PNG** uses the Areas tab's pixel art, palette and flips. The export
-  leaves out the cursor, grid, station overlay and room highlights.
-- **Room artwork PNG (overview)** places terrain and backgrounds at the rooms' map positions.
+- **Room artwork** draws terrain and backgrounds at the rooms' map positions.
   It uses the active room's selected state and the usual preview state elsewhere.
-  The overview leaves out sprites and editor labels. Where rooms overlap, smaller
-  rectangles draw last. Each screen occupies 64 pixels per side in an area export
-  or 40 pixels in the full sheet.
-- **Full-resolution room artwork PNG** saves the selected area's entire 64 × 32
-  grid at 256 × 256 pixels per screen (16,384 × 8,192 pixels). This uses the
-  same terrain, backgrounds and overlap order as the overview. For a single
-  room at native resolution with the current overlays, use **Rooms → Export
-  room → Export as PNG**. Canvas zoom does not affect either image.
+  Where rooms overlap, smaller rectangles draw last. The slider offers 12.5%,
+  25%, 50%, and 100% at any canvas zoom. Full resolution is 16 × 16 pixels per
+  tile and 256 × 256 pixels per screen. A full single-area grid is 16,384 × 8,192 pixels.
+- **Pause map** uses the Areas tab's pixel art, palette and flips at 32 pixels
+  per map cell. The PNG contains only the map art and the labels you enable.
 
-Turn on **Show area exits** inside **Export PNG** to include destination names
+Turn on **Exit labels** to include destination names
 on pause maps, artwork and sheets. Teal arrows mark doors and gold arrows
 mark elevators. Follow the lines back to their exit triggers. Nearby exits
 facing the same way can share a label. This option starts off and only
@@ -109,6 +104,9 @@ can fit the text, the editor skips the affected labels and flags incomplete
 coverage in the status bar. These images show placement and connections.
 They do not verify that an exit is reachable in the game.
 
+If a PNG export fails, the dialog shows the error and **Log** records the
+destination and details. Adjust the options or destination and retry.
+
 ## Arrange all areas
 
 Choose **Areas → All Areas** to place the seven area maps on a shared grid.
@@ -116,23 +114,49 @@ The default layout uses vanilla connections as a starting point and places
 Ceres alongside the main map. Different connections can imply different
 offsets between the same areas.
 
+- Click an area in the sidebar to show its outline. Click it again to clear
+  the selection.
 - Drag occupied screens to move an area. Use WASD or the arrow keys to move
-  the selected area by one screen, or hold Shift to move it by five. Drag
-  empty space to pan, scroll to zoom and use **Fit** to recenter.
+  the selected area by one screen, or hold Shift to move it by five. The
+  preview follows the cursor and snaps to the screen grid on release.
+- Scroll or middle-drag to pan. Hold Shift while scrolling to pan sideways.
+  Use Ctrl+scroll or Cmd+scroll to zoom around the cursor. **Fit** keeps the
+  map centered while the window resizes. When
+  zoomed in, resizing retains your zoom and keeps the same region in view.
+- **Show room artwork** loads native pixels automatically as you zoom in.
+  Zoom up to 4× native size to inspect individual pixels. The view renders
+  visible and nearby artwork in 512 × 512 pixel tiles, with a cache of up
+  to 128 MiB. The overview stays visible while tiles load.
 - Turn on connections to see aligned exits in green, other links in yellow
   and elevators in blue. Red highlights mark screens occupied by several
   areas. Double-click an area to open its minimap.
 - Use **Lock area** to hold the selection in place while arranging its
-  neighbors. **Copy Layout** copies all seven coordinates, and completed
+  neighbors. **Copy Layout** copies the area coordinates and tile edits, and completed
   moves appear in the editor log. Save the project to keep the arrangement.
   **Reset layout** restores the default and can be undone.
-- Choose **World** in **Export PNG** to use those positions for a pause map
-  or room artwork at 64 or 256 pixels per screen. Area names, exit labels,
-  connections, transparent background and cropping are export options.
-  **All areas (sheet)** exports a labeled sheet of separate panels.
+- **All Areas** in **Export PNG** uses those positions for a pause map or
+  room artwork. Choose whether to include area names, exit labels, connections,
+  a transparent background, or cropped margins. PNG export writes the image in strips.
 
 Positions are project metadata for the editor and image exports. The game
 uses the individual area grids.
+
+### Move or hide tiles in All Areas
+
+Select an area and turn on **Edit tiles**. Click one tile or drag a box around a
+section. Drag the selection and release to snap it to the screen grid, or use
+the arrow keys to move it one screen at a time. Hold Shift with the arrow keys
+to move five screens. Scroll or middle-drag to pan while editing.
+
+Use **Hide tiles** or Delete to remove selected screens from the composition.
+**Show hidden** marks hidden tiles so you can select them and choose
+**Restore tiles**. **Reset area tiles** restores the active area's tile
+positions and visibility. Undo and redo cover both area moves and tile edits.
+
+The pause-map view, room artwork and combined PNG use the same tile placements.
+Connection markers follow their tiles and disappear when an endpoint is hidden.
+Save the project to keep these edits. The individual minimap and the ROM build
+continue to use the source grid.
 
 ## Rename an area
 

@@ -1498,6 +1498,10 @@ data class ProjectSourceImageReference(
 @Serializable
 data class WorldMapOffset(val x: Int, val y: Int)
 
+/** Presentation of one source screen in the combined map. */
+@Serializable
+data class WorldMapScreenEdit(val offset: WorldMapOffset = WorldMapOffset(0, 0), val hidden: Boolean = false)
+
 @Serializable
 data class SmEditProject(
     val romPath: String,
@@ -1548,6 +1552,10 @@ data class SmEditProject(
     @OptIn(ExperimentalSerializationApi::class)
     @EncodeDefault(EncodeDefault.Mode.NEVER)
     val worldMapOffsets: MutableMap<Int, WorldMapOffset> = mutableMapOf(),
+    /** Area ID to source screen index (y × 64 + x). Combined map presentation only. */
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val worldMapScreenEdits: MutableMap<Int, Map<Int, WorldMapScreenEdit>> = mutableMapOf(),
 ) {
     companion object {
         const val PROJECT_FORMAT = "smedit-project"

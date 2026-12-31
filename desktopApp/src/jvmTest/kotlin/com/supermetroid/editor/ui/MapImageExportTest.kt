@@ -5,6 +5,8 @@ import com.supermetroid.editor.data.SmEditProjectFormat
 import com.supermetroid.editor.data.SmEditProject
 import com.supermetroid.editor.rom.MinimapData
 import com.supermetroid.editor.rom.TestRomHelper
+import kotlinx.coroutines.runBlocking
+import java.awt.Color
 import java.awt.Rectangle
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
@@ -19,9 +21,8 @@ class MapImageExportTest {
         val room = requireNotNull(parser.readRoomHeader(0x91F8))
         val editor = EditorState().apply { testMode = true }
         val state = MinimapEditorState().apply { loadArea(parser, room.area, editor) }
-        assertFailsWith<IllegalArgumentException> { state.mapImage(editor, true, true, fullResolution = true) }
         val file = File(temp, "area.png")
-        state.mapImage(editor, false, true, fullResolution = true).write(file)
+        state.mapImage(editor, false, true, resolution = MapArtworkResolution.FULL).write(file)
         val renderer = editor.roomArtworkRenderer(parser, room.tileset)
         val level = parser.decompressLZ2(room.levelDataPtr)
         val terrain = requireNotNull(renderer.renderRoomFromLevelData(room, level, emptyList(), emptyList()))
@@ -41,6 +42,46 @@ class MapImageExportTest {
                 assertContentEquals(pixels, actual.getRGB(0, 0, 256, 128, null, 0, 256))
             } finally { reader.dispose() }
         }
+    }
+
+    @Test fun `area sheet streams native artwork and headings across strips`() {
+        val bounds = linkedMapOf(0 to Rectangle(4, 5, 2, 5), 1 to Rectangle(10, 1, 1, 3))
+        val cell = MapArtworkResolution.FULL.screenPixels
+        val map = MapImage(bounds, cell) { g, area, screen ->
+            val rect = bounds.getValue(area)
+            g.color = if (area == 0) Color.ORANGE else Color.CYAN
+            g.fillRect(rect.x * screen, rect.y * screen, rect.width * screen, rect.height * screen)
+        }
+        val file = File(temp, "sheet.png")
+        map.write(file)
+        val sheet = ImageIO.read(file)
+        val expected = map.render()
+        assertEquals(expected.width, sheet.width)
+        assertEquals(expected.height, sheet.height)
+        assertTrue(sheet.height > 1024)
+        assertEquals(Color.ORANGE.rgb, sheet.getRGB(64, 1024))
+        assertContentEquals(expected.getRGB(0, 0, sheet.width, sheet.height, null, 0, sheet.width),
+            sheet.getRGB(0, 0, sheet.width, sheet.height, null, 0, sheet.width))
+    }
+
+    @Test fun `PNG write failure reaches the editor error log and export can be retried`() = runBlocking<Unit> {
+        val parser = TestRomHelper.requireRomParser()
+        val editor = EditorState().apply { testMode = true }
+        val state = MinimapEditorState().apply { loadArea(parser, 6, editor) }
+        val options = MapPngOptions(scope = MapExportScope.AREA, resolution = MapArtworkResolution.EIGHTH)
+        val badDestination = File(temp, "missing/ceres.png")
+        val error = assertNotNull(exportMapPng(state, editor, options, badDestination))
+        assertTrue(error.contains("writing the PNG"))
+        assertTrue(editor.statusIsError)
+        assertTrue(editor.logHistory.snapshot().any { it.isError && it.message.contains(badDestination.absolutePath) })
+        assertFalse(badDestination.exists())
+
+        val destination = File(temp, options.fileName("Ceres"))
+        assertNull(exportMapPng(state, editor, options, destination))
+        assertFalse(editor.statusIsError)
+        val image = ImageIO.read(destination)
+        assertEquals(MinimapData.MAP_WIDTH * 32, image.width)
+        assertEquals(MinimapData.MAP_HEIGHT * 32, image.height)
     }
 
     @Test fun `PNG preserves editor palette flips and both edges of the entire map`() {

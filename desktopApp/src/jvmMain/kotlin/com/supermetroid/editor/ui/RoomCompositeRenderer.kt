@@ -29,7 +29,9 @@ import javax.imageio.ImageIO
  * Call [setRomParser] when a ROM is loaded to enable native rendering.
  * The cache is keyed by species ID hex string (e.g. "D47F").
  */
-internal data class AnchoredEnemySprite(val image: BufferedImage, val originX: Int, val originY: Int)
+internal data class AnchoredEnemySprite(val image: BufferedImage, val originX: Int, val originY: Int) {
+    fun leftAt(x: Int, flipped: Boolean): Int = x - if (flipped) image.width - originX else originX
+}
 
 internal object EnemySpriteCache {
     /** Cache key: "speciesHex" for default, "speciesHex:initParam" for directional variants. */
@@ -999,7 +1001,7 @@ internal fun buildCompositeImage(
             val sprite = preview?.image
             if (preview != null && sprite != null) {
                 val flipH = shouldFlipEnemySprite(enemy)
-                val sx = ex - if (flipH) sprite.width - preview.originX else preview.originX
+                val sx = preview.leftAt(ex, flipH)
                 val sy = ey - preview.originY
                 if (flipH) {
                     g2.drawImage(sprite, sx + sprite.width, sy, sx, sy + sprite.height,

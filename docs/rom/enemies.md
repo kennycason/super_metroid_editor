@@ -89,16 +89,23 @@ invented transfer entries. See [enemy source authoring](../asm/reference_workspa
 
 ### Editing enemy movement in a room
 
-In **Rooms → Edit Tile Metadata → Runtime Objects**, search by name, alias or header ID.
-**Add Enemy & Objects** shows each enemy's room sprite. Actors without available graphics use the room placement marker.
-Click the pencil to edit one placement. **Advanced** exposes the original population words.
+In **Rooms**, click the Geemer icon or press **N**, then search by name, alias, or header ID.
+Drag a sprite into the room and release it to place the enemy at that pixel. You
+can also choose a result and click the room to place it. With **Select** active,
+click an enemy on the map to open its parameters. Hold Shift to select tiles
+under a sprite.
+
+**Edit Tile Metadata → Runtime Objects → Add Enemy & Objects** also places
+actors at the selected tile. Click the pencil there to edit one placement.
+Actors without available graphics use the room placement marker. **Advanced**
+exposes the original population words.
 Both views edit one draft, and **Save** records one edit in the current room state.
 Each pencil edits its own population slot, including when two enemies share a tile and coordinates.
 
 Of the **150 native catalog headers**, 114 have guided placement profiles.
 Kraid has a separate [encounter inspector](#kraid-encounter). The remaining
 headers cover 12 other bosses or encounters and 23 components counted with
-their parents. The picker groups all eight Kraid headers into one row.
+their parents. The Runtime Objects picker groups all eight Kraid headers into one row.
 
 A room state has **four enemy graphics slots**. More copies of a loaded species share its slot.
 Gripper and regular Ripper use separate slots. When all four are in use, the picker lists their

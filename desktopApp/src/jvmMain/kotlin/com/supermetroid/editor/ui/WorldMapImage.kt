@@ -8,6 +8,7 @@ import java.awt.Graphics2D
 import java.awt.Rectangle
 import java.awt.RenderingHints
 import java.awt.geom.Line2D
+import java.awt.geom.Path2D
 import java.awt.image.BufferedImage
 
 /** Renders each area at its saved world offset. Coordinates stay fixed across PNG strips. */
@@ -21,22 +22,29 @@ internal class WorldMapImage(
     connections: List<MapLink>,
     private val drawArea: (Graphics2D, Int, Int) -> Unit,
 ) {
-    private val artworkBounds = worldMapBounds(areaBounds, options.offsets, options.crop)
+    private val projection = WorldMapProjection(areaBounds, occupied, options.offsets, options.screenEdits)
+    private val artworkBounds = projection.bounds(options.crop)
     private val bounds = Rectangle(artworkBounds).apply {
         if (options.showNames || exits != null || options.showLinks) grow(2, 2)
     }
     val width = Math.multiplyExact(bounds.width, cell)
     val height = Math.multiplyExact(bounds.height, cell)
     val transparent get() = options.transparent
-    private val occupiedWorld = occupied.flatMap { (area, rects) -> rects.map { it.inWorld(options.offsets.getValue(area)) } }
+    private val occupiedWorld = projection.placements.flatMap { piece -> piece.regions.map { it.inWorld(piece.offset) } }
 
-    private val links = if (options.showLinks) connections else emptyList()
-    private val labelBounds = areaBounds.mapValues { (area, rect) -> rect.inWorld(options.offsets.getValue(area)) }
+    private val layers = projection.placements.map { piece ->
+        val mask = if (piece.clipped) Path2D.Double().apply {
+            for (rect in piece.regions) append(Rectangle(rect.x * cell, rect.y * cell, rect.width * cell, rect.height * cell), false)
+        } else null
+        piece to mask
+    }
+    private val links = if (options.showLinks) connections.mapNotNull { link -> link.worldLine(projection)?.let { link to it } } else emptyList()
+    private val labelBounds = projection.areas.mapNotNull { (area, projected) -> projected.bounds?.let { area to it } }.toMap()
     private val headingFont = Font(Font.SANS_SERIF, Font.BOLD, maxOf(16, cell / 3))
     private val headings = if (options.showNames) positionHeadings() else emptyMap()
     val exitLabels = exits?.let { snapshot ->
-        val translated = snapshot.exits.map { exit ->
-            val origin = options.offsets.getValue(exit.area)
+        val translated = snapshot.exits.mapNotNull { exit ->
+            val origin = projection.anchorOffset(exit.area, exit.x, exit.y, exit.edge) ?: return@mapNotNull null
             exit.copy(x = exit.x + origin.x, y = exit.y + origin.y)
         }
         val reserved = occupiedWorld + headings.values.map { rect ->
@@ -87,19 +95,19 @@ internal class WorldMapImage(
             g.fillRect(0, 0, image.width, image.height)
             g.composite = AlphaComposite.SrcOver
             g.translate(-bounds.x * cell, -bounds.y * cell - stripY)
-            for ((area, rect) in labelBounds.toSortedMap()) {
+            for ((piece, mask) in layers) {
+                val rect = piece.bounds
                 if (!g.hitClip(rect.x * cell, rect.y * cell, rect.width * cell, rect.height * cell)) continue
                 val layer = g.create() as Graphics2D
                 try {
-                    val offset = options.offsets.getValue(area)
-                    layer.translate(offset.x * cell, offset.y * cell)
-                    drawArea(layer, area, cell)
+                    layer.translate(piece.offset.x * cell, piece.offset.y * cell)
+                    if (mask != null) layer.clip(mask)
+                    drawArea(layer, piece.area, cell)
                 } finally { layer.dispose() }
             }
             g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
             g.stroke = BasicStroke((cell / 20f).coerceAtLeast(1.5f))
-            for (link in links) {
-                val line = link.worldLine(options.offsets)
+            for ((link, line) in links) {
                 g.color = link.lineColor(line)
                 g.draw(Line2D.Float(line.x1 * cell, line.y1 * cell, line.x2 * cell, line.y2 * cell))
             }

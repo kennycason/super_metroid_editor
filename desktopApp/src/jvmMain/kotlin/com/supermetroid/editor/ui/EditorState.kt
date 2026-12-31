@@ -2751,10 +2751,11 @@ class EditorState(
     }
 
     /** World layout changes affect project saves and image exports only. */
-    internal fun updateWorldMapOffsets(offsets: Map<Int, com.supermetroid.editor.data.WorldMapOffset>) {
-        if (project.worldMapOffsets == offsets) return
+    internal fun updateWorldMapLayout(layout: WorldMapEdits) {
         project.worldMapOffsets.clear()
-        project.worldMapOffsets.putAll(offsets)
+        project.worldMapOffsets.putAll(layout.offsets)
+        project.worldMapScreenEdits.clear()
+        project.worldMapScreenEdits.putAll(layout.screens)
         saves.recordDirty(true, affectsBuild = false)
     }
 

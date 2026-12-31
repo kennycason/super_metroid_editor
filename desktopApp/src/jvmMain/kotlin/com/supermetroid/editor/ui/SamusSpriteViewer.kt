@@ -1057,13 +1057,13 @@ internal fun exportAnimationSheet(animation: SpriteAnimation, file: File) {
     }
 }
 
-internal fun choosePngFile(dialogTitle: String, defaultName: String): File? {
+internal fun choosePngFile(dialogTitle: String, defaultName: String, parent: java.awt.Component? = null): File? {
     val chooser = JFileChooser().apply {
         this.dialogTitle = dialogTitle
         selectedFile = File(currentDirectory, defaultName)
         fileFilter = FileNameExtensionFilter("PNG Images", "png")
     }
-    if (chooser.showSaveDialog(null) != JFileChooser.APPROVE_OPTION) return null
+    if (chooser.showSaveDialog(parent) != JFileChooser.APPROVE_OPTION) return null
     return chooser.selectedFile.let { selected ->
         if (selected.isAbsolute) selected else File(chooser.currentDirectory, selected.path)
     }.let {

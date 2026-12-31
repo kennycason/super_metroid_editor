@@ -207,12 +207,11 @@ class MinimapEditorState {
         editor: EditorState,
         allAreas: Boolean,
         artwork: Boolean,
-        fullResolution: Boolean = false,
+        resolution: MapArtworkResolution? = null,
         showExits: Boolean = false,
         world: WorldMapPrint? = null,
     ): MapImage {
         check(pendingStroke == null && !isMovingRoom) { "Finish the current stroke or room move before exporting." }
-        require(!fullResolution || (artwork && (!allAreas || world != null))) { "Choose an area or a world layout for full-resolution artwork." }
         val parser = requireNotNull(loadedParser) { "Open a map before exporting." }
         val areas = if (allAreas || world != null) MinimapData.AREA_NAMES.indices else selectedArea..selectedArea
         val names = editor.areaDisplayNames(parser)
@@ -220,7 +219,7 @@ class MinimapEditorState {
         val exitSnapshot = if (showExits || includeLinks) editor.captureMapExits(parser, areas, names, includeLinks) else null
         val labels = exitSnapshot.takeIf { showExits }
         val links = exitSnapshot?.links.orEmpty()
-        return if (artwork) roomArtworkMap(editor, parser, areas, fullResolution, labels, names, world, links)
+        return if (artwork) roomArtworkMap(editor, parser, areas, resolution, labels, names, world, links)
         else pauseMapImage(pauseMaps(editor, parser, areas, strict = true), requireNotNull(tileGraphics), labels, names, world, links)
     }
 

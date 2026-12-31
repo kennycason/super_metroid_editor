@@ -16,6 +16,10 @@ The optional `worldMapOffsets` object stores the Areas workspace's world layout.
 Its keys are numeric area IDs and each value contains signed `x` and `y`
 offsets in screens. Areas with no override use the vanilla arrangement.
 These coordinates drive the combined map and image exports.
+The optional `worldMapScreenEdits` object stores tile edits within each area by
+source grid index (`y × 64 + x`). Each entry stores a relative screen offset and
+whether to hide that tile. Combined map views and PNGs read these edits as
+presentation metadata. The ROM builder uses the project's room and minimap data.
 
 The optional `archivedMusicTracks` list stores a song set, play index and any
 saved edit for each removed track. A missing or null `definition` marks a

@@ -97,6 +97,7 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
 import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.isShiftPressed
@@ -105,13 +106,20 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerButton
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.isShiftPressed as isPointerShiftPressed
 import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import java.awt.event.MouseEvent
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
@@ -469,6 +477,8 @@ private fun TileMetaIcon(overlay: TileOverlay, sizeDp: Dp) {
     }
 }
 
+private data class RoomEnemyDrag(val species: Int, val positionInRoot: Offset)
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalComposeUiApi::class, ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun MapCanvas(
@@ -582,6 +592,28 @@ internal fun MapCanvas(
         ?.takeIf { context -> context.roomId == selectedRoomId }
 
     val mapFocusReq = remember { FocusRequester() }
+    var showEnemyPicker by remember(selectedRoomId, editorState?.currentStateId, editorState?.currentStateIndex, romParser, layer2Selected) {
+        mutableStateOf(false)
+    }
+    var armedEnemy by remember(selectedRoomId, editorState?.currentStateId, editorState?.currentStateIndex, romParser, layer2Selected) {
+        mutableStateOf<Int?>(null)
+    }
+    var enemySearch by remember(editorState, romParser) { mutableStateOf("") }
+    val canPickEnemy = editorState != null && !layer2Selected && editorState.currentRoomId == selectedRoomId &&
+        editorState.workingLevelData != null && editorState.floatingSelection == null && editorState.pendingLayoutEditScope == null
+    fun closeEnemyPicker() {
+        showEnemyPicker = false
+        armedEnemy = null
+        mapFocusReq.requestFocus()
+    }
+    fun toggleEnemyPicker() {
+        if (showEnemyPicker) closeEnemyPicker()
+        else if (canPickEnemy) {
+            editorState?.cancelDoorStamp()
+            armedEnemy = null
+            showEnemyPicker = true
+        }
+    }
     var showDoorWizard by remember(selectedRoomId, editorState?.currentStateId, romParser, layer2Selected) { mutableStateOf(false) }
     var doorDrop by remember(selectedRoomId, editorState?.currentStateId, romParser, layer2Selected) { mutableStateOf<DoorDrop?>(null) }
     val pendingDoor = doorDrop
@@ -690,7 +722,17 @@ internal fun MapCanvas(
             .onPreviewKeyEvent { keyEvent ->
                 // The floating inspector is a child of the canvas. Its fields need F, E, minus,
                 // Backspace and clipboard shortcuts before the map can act on them.
-                if (tilePanelHasFocus || pixelsHaveFocus || keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                if (keyEvent.key == Key.Escape && (showEnemyPicker || armedEnemy != null)) {
+                    closeEnemyPicker()
+                    return@onPreviewKeyEvent true
+                }
+                if (tilePanelHasFocus || pixelsHaveFocus || showEnemyPicker) return@onPreviewKeyEvent false
+                if (canPickEnemy && keyEvent.key == Key.N && !keyEvent.isCtrlPressed && !keyEvent.isMetaPressed &&
+                    !keyEvent.isAltPressed && !keyEvent.isShiftPressed) {
+                    toggleEnemyPicker()
+                    return@onPreviewKeyEvent true
+                }
                 when (keyEvent.key) {
                     Key.Equals -> {
                         zoomState.value = (zoomLevel * EditorColors.ZOOM_FACTOR).coerceIn(ROOM_MIN_ZOOM, ROOM_MAX_ZOOM)
@@ -1258,6 +1300,15 @@ internal fun MapCanvas(
                                 })
                             }
                         }
+                        TooltipToolChip("Place enemies (N)", selected = showEnemyPicker || armedEnemy != null,
+                            enabled = canPickEnemy, onClick = ::toggleEnemyPicker,
+                            label = {
+                                val icon = remember { EnemyPlacementRow(0, newEnemyPlacement(0xDC3F, 0, 0, 256)) }
+                                EnemyPlacementThumbnail(icon, "Geemer", thumbnailSize = toolIcon)
+                            },
+                            modifier = Modifier.height(controlHeight).testTag("room-place-enemy")
+                                .semantics { contentDescription = "Place enemies (N)" },
+                        )
                         TooltipToolChip("Fill connected tiles (F or G)",
                             selected = editorState.activeTool == EditorTool.FILL,
                             enabled = !viewingLibraryLayer2,
@@ -1698,6 +1749,13 @@ internal fun MapCanvas(
                             var propsBtsMixed by remember { mutableStateOf(false) }
                             var propsMetatile by remember { mutableStateOf(0) }
                             var placementGuide by remember(currentRoomId) { mutableStateOf<EnemyPlacementGuide?>(null) }
+                            var inspectedEnemy by remember(currentRoomId, editorState?.currentStateId, editorState?.currentStateIndex, layer2Selected) {
+                                mutableStateOf<EnemyPlacementRow?>(null)
+                            }
+                            var inspectEnemyOnLeft by remember(currentRoomId) { mutableStateOf(false) }
+                            var enemyDrag by remember(currentRoomId, showEnemyPicker) { mutableStateOf<RoomEnemyDrag?>(null) }
+                            var enemyPointer by remember(currentRoomId, armedEnemy) { mutableStateOf<Offset?>(null) }
+                            var enemyViewport by remember(currentRoomId) { mutableStateOf<LayoutCoordinates?>(null) }
                             var switchGuide by remember { mutableStateOf<ShotSwitchGuide?>(null) }
                             var propsPanelOnLeft by remember { mutableStateOf(false) }
                             var propsPanelDragOffset by remember {
@@ -1714,6 +1772,16 @@ internal fun MapCanvas(
 
                             val displayScale = roomLayoutScale(contentSize, zoomLevel * density)
                             val layoutZoom = zoomLevel / displayScale
+                            val roomPixelScale = zoomLevel * density
+                            val enemyRoomSize = IntSize(effectiveBlocksWide * 16, effectiveBlocksTall * 16)
+                            fun enemyPixel(position: Offset): IntOffset? = roomEnemyPixel(
+                                position, canvasViewport, roomPixelScale, IntOffset(hScrollState.value, vScrollState.value), enemyRoomSize,
+                            )
+                            fun enemyDropPosition(root: Offset): Offset? {
+                                val viewport = enemyViewport?.takeIf { it.isAttached } ?: return null
+                                if (!viewport.boundsInRoot().contains(root)) return null
+                                return root - viewport.positionInRoot()
+                            }
 
                             fun pointerToBlock(posX: Float, posY: Float): Pair<Int, Int> {
                                 // Pointer & scroll are in physical pixels; layout uses dp.
@@ -1734,7 +1802,22 @@ internal fun MapCanvas(
                                 return true
                             }
 
+                            fun placeCanvasEnemy(species: Int, position: Offset): Boolean {
+                                val es = editorState ?: return false
+                                if (!canPickEnemy || es.currentRoomId != currentRoomId || isPainting) return false
+                                val pixel = enemyPixel(position) ?: return false
+                                if (!canOpenProperties()) return false
+                                val count = es.workingEnemies.size
+                                es.addEnemy(species, pixel.x, pixel.y)
+                                if (es.workingEnemies.size <= count) return false
+                                propsExpanded = false
+                                inspectedEnemy = null
+                                if (overlayToggles[TileOverlay.ENEMIES] != true) overlayPreferences.toggle(TileOverlay.ENEMIES)
+                                return true
+                            }
+
                             fun showTileProperties() {
+                                inspectedEnemy = null
                                 // Anchor opposite the first selection. Retain the user's position
                                 // (including a manual drag) until the panel is dismissed.
                                 if (propsExpanded) return
@@ -1855,8 +1938,12 @@ internal fun MapCanvas(
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .onSizeChanged { canvasViewport = it }
+                                    .onGloballyPositioned { enemyViewport = it }
+                                    .testTag("room-editor-viewport")
                                     .then(
-                                        if (editorState != null && !viewingLibraryLayer2)
+                                        if (armedEnemy != null)
+                                            Modifier.pointerHoverIcon(PointerIcon(java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.CROSSHAIR_CURSOR)))
+                                        else if (editorState != null && !viewingLibraryLayer2)
                                             Modifier.pointerHoverIcon(PixelEditorCursors.forEditorTool(editorState.activeTool))
                                         else Modifier
                                     )
@@ -1884,7 +1971,18 @@ internal fun MapCanvas(
                                         }
                                         if (librarySelected) return@onPointerEvent
                                         val ne = event.nativeEvent as? MouseEvent
-                                        if ((event.button == PointerButton.Secondary || ne?.button == MouseEvent.BUTTON3) && editorState != null) {
+                                        val primary = event.button == PointerButton.Primary || ne?.button == MouseEvent.BUTTON1
+                                        val secondary = event.button == PointerButton.Secondary || ne?.button == MouseEvent.BUTTON3
+                                        val pending = armedEnemy
+                                        if ((primary || secondary) && (showEnemyPicker || pending != null)) {
+                                            val change = event.changes.first()
+                                            change.consume()
+                                            if (showEnemyPicker || secondary || (pending != null && placeCanvasEnemy(pending, change.position))) {
+                                                closeEnemyPicker()
+                                            }
+                                            return@onPointerEvent
+                                        }
+                                        if (secondary && editorState != null) {
                                             if (editorState.cancelDoorStamp()) return@onPointerEvent
                                             val pos = event.changes.first().position
                                             val (bx, by) = pointerToBlock(pos.x, pos.y)
@@ -1962,16 +2060,33 @@ internal fun MapCanvas(
                                             val se = editorState?.mapSelEnd
                                             if (ss != null && se != null && editorState != null &&
                                                 editorState.activeRoomLayer == RoomEditLayer.LAYER1) {
-                                                openSelectionProperties()
+                                                val point = event.changes.first().position
+                                                val shifted = event.keyboardModifiers.isPointerShiftPressed ||
+                                                    (event.nativeEvent as? MouseEvent)?.isShiftDown == true
+                                                val actor = if (ss == se && !shifted && TileOverlay.ENEMIES in activeOverlays) {
+                                                    enemyPixel(point)?.let { pixel ->
+                                                        roomEnemyAt(editorState.workingEnemies, currentRoomId, enemyRoomSize.width,
+                                                            enemyRoomSize.height, pixel.x, pixel.y)
+                                                    }
+                                                } else null
+                                                if (actor == null) openSelectionProperties()
+                                                else if (canOpenProperties()) {
+                                                    editorState.mapSelStart = null
+                                                    editorState.mapSelEnd = null
+                                                    propsExpanded = false
+                                                    inspectEnemyOnLeft = point.x >= canvasViewW / 2f
+                                                    inspectedEnemy = actor
+                                                }
                                             }
                                         } else if (isPainting) {
                                             isPainting = false; editorState?.endStroke()
                                         }
                                     }
                                     .onPointerEvent(PointerEventType.Move) { event ->
-                                        if (!tilePanelHasFocus && !pixelsHaveFocus) mapFocusReq.requestFocus()
+                                        if (!tilePanelHasFocus && !pixelsHaveFocus && !showEnemyPicker) mapFocusReq.requestFocus()
                                         if (event.changes.first().isConsumed || event.isCanvasPanning()) return@onPointerEvent
                                         val pos = event.changes.first().position
+                                        if (armedEnemy != null) enemyPointer = pos
                                         if (editorState != null && !librarySelected) {
                                             val (bx, by) = pointerToBlock(pos.x, pos.y)
                                             editorState.updateHover(bx, by)
@@ -1990,9 +2105,10 @@ internal fun MapCanvas(
                                         }
                                     }
                                     .onPointerEvent(PointerEventType.Enter) { event ->
-                                        if (!tilePanelHasFocus && !pixelsHaveFocus) mapFocusReq.requestFocus()
+                                        if (!tilePanelHasFocus && !pixelsHaveFocus && !showEnemyPicker) mapFocusReq.requestFocus()
                                         if (editorState != null && !librarySelected) {
                                             val pos = event.changes.firstOrNull()?.position ?: return@onPointerEvent
+                                            if (armedEnemy != null) enemyPointer = pos
                                             val (bx, by) = pointerToBlock(pos.x, pos.y)
                                             editorState.updateHover(bx, by)
                                             if (!isPainting && editorState.floatingSelection != null) {
@@ -2001,6 +2117,7 @@ internal fun MapCanvas(
                                         }
                                     }
                                     .onPointerEvent(PointerEventType.Exit) {
+                                        enemyPointer = null
                                         if (editorState != null) { editorState.hoverBlockX = -1; editorState.hoverBlockY = -1 }
                                     }
                                     .horizontalScroll(hScrollState)
@@ -2777,6 +2894,55 @@ internal fun MapCanvas(
                                 key(draft) {
                                     RoomTilePixelEditor(draft, editorState, canvasViewport, onFocus = { pixelsHaveFocus = it },
                                         onApplied = onTilePixelsApplied, onClose = ::closePixels, modifier = Modifier.align(Alignment.TopStart))
+                                }
+                            }
+
+                            if (editorState != null) {
+                                val actor = inspectedEnemy?.takeIf { editorState.workingEnemies.getOrNull(it.index) == it.enemy }
+                                if (actor != null) {
+                                    RoomEnemyInspector(actor, editorState, romParser,
+                                        onClose = {
+                                            inspectedEnemy = null
+                                            tilePanelHasFocus = false
+                                            mapFocusReq.requestFocus()
+                                        },
+                                        onPlacementGuide = { placementGuide = it },
+                                        modifier = Modifier
+                                            .align(if (inspectEnemyOnLeft) Alignment.TopStart else Alignment.TopEnd)
+                                            .padding(8.dp)
+                                            .heightIn(max = (canvasViewH / density).dp)
+                                            .onFocusChanged { tilePanelHasFocus = it.hasFocus }
+                                            .focusGroup(),
+                                    )
+                                }
+
+                                val drag = enemyDrag
+                                val ghostSpecies = drag?.species ?: armedEnemy
+                                val point = if (drag != null) enemyDropPosition(drag.positionInRoot) else enemyPointer
+                                val pixel = point?.let(::enemyPixel)
+                                if (ghostSpecies != null && pixel != null) {
+                                    RoomEnemyGhost(ghostSpecies, editorState, pixel, roomPixelScale,
+                                        IntOffset(hScrollState.value, vScrollState.value), Modifier.matchParentSize())
+                                }
+
+                                if (showEnemyPicker && canPickEnemy) {
+                                    RoomEnemyPicker(editorState, enemySearch, { enemySearch = it }, onPick = { id ->
+                                        showEnemyPicker = false
+                                        armedEnemy = id
+                                        editorState.postStatus("Click the room to place ${editorState.enemyDisplayName(id)}. Esc cancels.")
+                                        mapFocusReq.requestFocus()
+                                    }, onClose = ::closeEnemyPicker,
+                                        drag = EnemyPickerDrag(
+                                            move = { id, root -> enemyDrag = RoomEnemyDrag(id, root) },
+                                            drop = { id, root ->
+                                                enemyDrag = null
+                                                if (enemyDropPosition(root)?.let { placeCanvasEnemy(id, it) } == true) closeEnemyPicker()
+                                            },
+                                            cancel = { enemyDrag = null },
+                                        ),
+                                        dragging = drag != null,
+                                        modifier = Modifier.align(Alignment.TopEnd).padding(8.dp).heightIn(max = (canvasViewH / density).dp),
+                                    )
                                 }
                             }
 

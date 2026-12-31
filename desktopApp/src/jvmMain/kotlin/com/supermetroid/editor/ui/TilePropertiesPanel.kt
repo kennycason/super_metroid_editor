@@ -21,7 +21,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSizeIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -52,33 +51,21 @@ import androidx.compose.runtime.referentialEqualityPolicy
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusDirection
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.type
-import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Popup
-import androidx.compose.ui.window.PopupProperties
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import com.supermetroid.editor.data.Room
 import com.supermetroid.editor.data.RoomInfo
 import com.supermetroid.editor.data.ItemStateScope
-import com.supermetroid.editor.rom.EnemyGraphicsSlots
 import com.supermetroid.editor.rom.RomConstants
 import com.supermetroid.editor.rom.RomParser
 import com.supermetroid.editor.rom.ShotSwitch
@@ -1670,77 +1657,6 @@ internal fun TilePropertiesPanel(
 
 }
 
-
-@Composable
-private fun EnemyPlacementMenu(
-    editor: EditorState, slots: EnemyGraphicsSlots?, expanded: Boolean, search: String, changeSearch: (String) -> Unit,
-    onDismiss: () -> Unit, select: (Int) -> Unit,
-) {
-    if (!expanded) return
-    val font = LocalEditorTheme.current.fontSize.value
-    val catalog = remember(editor, editor.asmVisualSourceRevision) { editor.enemyPlacementCatalog() }
-    val rows = remember(catalog, search) {
-        catalog.filter { (id, name) ->
-            when (id) {
-                KraidEncounter.BODY -> "Kraid encounter boss".contains(search.trim(), ignoreCase = true) ||
-                    KraidEncounter.order.any { matchesEnemyPlacement(it, RomParser.enemyName(it), search) }
-                in KraidEncounter.order -> false
-                else -> matchesEnemyPlacement(id, name, search)
-            }
-        }
-    }
-    Popup(PickerMenuPosition, onDismissRequest = onDismiss, properties = PopupProperties(focusable = true)) {
-        Surface(modifier = Modifier.width(440.dp), shape = MaterialTheme.shapes.small, tonalElevation = 3.dp, shadowElevation = 3.dp) {
-            val focusManager = LocalFocusManager.current
-            Column(Modifier.padding(vertical = 4.dp).onPreviewKeyEvent { event ->
-                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                when (event.key) {
-                    Key.DirectionDown -> focusManager.moveFocus(FocusDirection.Next)
-                    Key.DirectionUp -> focusManager.moveFocus(FocusDirection.Previous)
-                    else -> false
-                }
-            }) {
-                val focus = remember { FocusRequester() }
-                AppTextInput(value = search, onValueChange = changeSearch, placeholder = "Search enemies…",
-                    fontSize = font.body, modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp).focusRequester(focus))
-                LaunchedEffect(Unit) { focus.requestFocus() }
-                if (slots != null && slots.occupied.size == EnemyGraphicsSlots.LIMIT) {
-                    val owners = remember(slots.occupied, catalog) { slots.occupied.joinToString(", ", transform = editor::enemyDisplayName) }
-                    Text("4/4 graphics slots · $owners",
-                        fontSize = font.detail, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
-                }
-                if (rows.isEmpty()) {
-                    Text("No matches", fontSize = font.body, modifier = Modifier.padding(8.dp), color = MaterialTheme.colorScheme.outline)
-                } else key(search) {
-                    ScrollablePickerList(Modifier.fillMaxWidth().heightIn(max = 360.dp)) {
-                        items(rows, key = { it.first }) { (id, name) ->
-                            val formation = EnemyFormation.forSpecies(id)
-                            val spaceProblem = editor.enemyPlacementProblem(id, slots)
-                            val encounter = id == KraidEncounter.BODY
-                            val blocked = !encounter && (spaceProblem != null || slots?.blocks(id) == true)
-                            val description = if (encounter) "Review the arena and eight linked parts without placing."
-                                else spaceProblem ?: if (blocked) "Needs another graphics slot" else enemyPlacementProfile(id)?.description
-                            val hex = id.toString(16).uppercase().padStart(4, '0')
-                            DropdownMenuItem(onClick = { select(id) }, enabled = !blocked, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                                text = {
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        val entry = newEnemyPlacement(id, 0, 0, 256, editor.currentRoomId)
-                                        EnemyPlacementThumbnail(EnemyPlacementRow(0, entry, formation), name, blocked)
-                                        Column(Modifier.weight(1f).padding(vertical = 4.dp)) {
-                                            Text(if (encounter) "Kraid encounter" else formation?.label(name) ?: name, fontSize = font.body)
-                                            Text(if (description == null) hex else "$hex · $description", fontSize = font.statusBar,
-                                                color = if (blocked) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
-                                        }
-                                    }
-                                })
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
 
 @Composable
 private fun PlmScopeActions(editor: EditorState, plm: RomParser.PlmEntry, canRemove: Boolean = true) {

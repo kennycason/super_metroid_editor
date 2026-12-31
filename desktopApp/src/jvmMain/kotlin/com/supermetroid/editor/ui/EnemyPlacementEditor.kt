@@ -41,6 +41,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.supermetroid.editor.rom.EnemyGraphicsSlots
 import com.supermetroid.editor.rom.MotherBrainSpritemap
@@ -286,7 +287,7 @@ internal fun rememberEnemyGraphicsSlots(editor: EditorState?, roomId: Int): Enem
     }
 
 @Composable
-internal fun EnemyPlacementThumbnail(placement: EnemyPlacementRow, name: String, blocked: Boolean = false) {
+internal fun EnemyPlacementThumbnail(placement: EnemyPlacementRow, name: String, blocked: Boolean = false, thumbnailSize: Dp = 32.dp) {
     val entry = placement.enemy
     val image = EnemySpriteCache.getPreview(placement)?.image
     val error = MaterialTheme.colorScheme.error
@@ -297,14 +298,14 @@ internal fun EnemyPlacementThumbnail(placement: EnemyPlacementRow, name: String,
         drawLine(error, Offset.Zero, Offset(size.width, size.height), stroke)
         drawLine(error, Offset(size.width, 0f), Offset(0f, size.height), stroke)
     } else Modifier
-    Box(Modifier.size(32.dp).then(frame), contentAlignment = Alignment.Center) {
+    Box(Modifier.size(thumbnailSize).then(frame), contentAlignment = Alignment.Center) {
         if (image == null) {
             Box(Modifier.size(9.dp).rotate(45f).background(MaterialTheme.colorScheme.tertiary)
                 .semantics { contentDescription = "$name placement marker" })
         } else {
             val bitmap = remember(image) { image.toComposeImageBitmap() }
             Image(bitmap, contentDescription = "$name preview",
-                modifier = Modifier.size(32.dp).scale(if (shouldFlipEnemySprite(entry)) -1f else 1f, 1f),
+                modifier = Modifier.size(thumbnailSize).scale(if (shouldFlipEnemySprite(entry)) -1f else 1f, 1f),
                 filterQuality = FilterQuality.None)
         }
     }
