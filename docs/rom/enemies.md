@@ -91,12 +91,16 @@ invented transfer entries. See [enemy source authoring](../asm/reference_workspa
 
 In **Rooms**, click the Geemer icon or press **N**, then search by name, alias, or header ID.
 Drag a sprite into the room and release it to place the enemy at that pixel. You
-can also choose a result and click the room to place it. With **Select** active,
-click an enemy on the map to open its parameters. Hold Shift to select tiles
-under a sprite.
+can also choose a result and click the room to place it. Drag the title bar to
+move the picker. Leave it open for more placements or click **Close** when done.
+Right-click a placed enemy to open its parameters. Click the red **×** in the
+inspector to delete it. In **Select**, left-click the sprite to select the tile
+underneath and open its tile properties.
 
 **Edit Tile Metadata → Runtime Objects → Add Enemy & Objects** also places
 actors at the selected tile. Click the pencil there to edit one placement.
+Both placement pickers and the **Enemies** tab list species from the current
+room state first.
 Actors without available graphics use the room placement marker. **Advanced**
 exposes the original population words.
 Both views edit one draft, and **Save** records one edit in the current room state.

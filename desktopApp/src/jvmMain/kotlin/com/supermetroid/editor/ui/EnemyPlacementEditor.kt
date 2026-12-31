@@ -280,6 +280,12 @@ internal fun EnemyPlacementEditor(
 }
 
 @Composable
+internal fun rememberRoomEnemySpecies(editor: EditorState): Set<Int> =
+    remember(editor, editor.currentRoomId, editor.currentStateId, editor.currentStateIndex, editor.editVersion) {
+        editor.workingEnemies.mapTo(mutableSetOf()) { it.id }
+    }
+
+@Composable
 internal fun rememberEnemyGraphicsSlots(editor: EditorState?, roomId: Int): EnemyGraphicsSlots? =
     remember(editor, roomId, editor?.currentRoomId, editor?.currentStateId, editor?.editVersion, editor?.romVersion,
         editor?.asmNavigationEnabled, editor?.asmVisualSourceRevision, editor?.enemyPreviewProblem) {

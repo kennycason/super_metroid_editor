@@ -3,23 +3,31 @@ package com.supermetroid.editor.ui
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DragIndicator
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -44,20 +52,26 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.isPrimaryPressed
+import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.round
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import com.supermetroid.editor.rom.EnemyGraphicsSlots
 import com.supermetroid.editor.rom.RomParser
 import com.supermetroid.editor.rom.TourianStatueSprites
+import java.awt.Cursor
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -119,16 +133,47 @@ internal fun EnemyPlacementMenu(
 @Composable
 internal fun RoomEnemyPicker(
     editor: EditorState, search: String, onSearch: (String) -> Unit, onPick: (Int) -> Unit, onClose: () -> Unit,
-    drag: EnemyPickerDrag, dragging: Boolean, modifier: Modifier = Modifier,
+    drag: EnemyPickerDrag, dragging: Boolean, viewport: IntSize, position: MutableState<Offset?>,
+    modifier: Modifier = Modifier,
 ) {
     val font = LocalEditorTheme.current.fontSize.value
     val slots = rememberEnemyGraphicsSlots(editor, editor.currentRoomId)
+    val density = LocalDensity.current
+    val margin = with(density) { 8.dp.toPx() }
+    var panelSize by remember { mutableStateOf(IntSize.Zero) }
+    fun fitPosition(preferred: Offset?): Offset {
+        val maxX = (viewport.width - panelSize.width).coerceAtLeast(0).toFloat()
+        val maxY = (viewport.height - panelSize.height).coerceAtLeast(0).toFloat()
+        val point = preferred ?: Offset(maxX - margin, margin)
+        return Offset(point.x.coerceIn(0f, maxX), point.y.coerceIn(0f, maxY))
+    }
+    val move by rememberUpdatedState<(Offset) -> Unit> { delta ->
+        position.value = fitPosition(fitPosition(position.value) + delta)
+    }
     // Keep the row alive for the captured pointer gesture while revealing the drop area.
-    Surface(modifier.width(350.dp).graphicsLayer { alpha = if (dragging) 0f else 1f },
+    Surface(modifier.absoluteOffset { fitPosition(position.value).round() }
+        .width(350.dp).heightIn(max = with(density) { viewport.height.toDp() })
+        .onSizeChanged { panelSize = it }.testTag("room-enemy-picker")
+        .graphicsLayer { alpha = if (dragging) 0f else 1f },
         shape = MaterialTheme.shapes.small, tonalElevation = 3.dp, shadowElevation = 5.dp) {
         Column {
             Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Place enemy", Modifier.weight(1f), fontSize = font.heading)
+                Row(
+                    Modifier.weight(1f).heightIn(min = 36.dp).testTag("move-room-enemy-picker")
+                        .pointerHoverIcon(PointerIcon(Cursor.getPredefinedCursor(Cursor.MOVE_CURSOR)))
+                        .pointerInput(Unit) {
+                            detectDragGestures { change, delta ->
+                                change.consume()
+                                move(delta)
+                            }
+                        },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(Icons.Default.DragIndicator, "Drag to move", Modifier.size(18.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Place enemy", fontSize = font.heading)
+                }
                 TextButton(onClick = onClose) { Text("Close", fontSize = font.detail) }
             }
             Text("Drag a sprite into the room, or choose one and click to place it.",
@@ -145,7 +190,8 @@ private fun EnemyPlacementChoices(
 ) {
     val font = LocalEditorTheme.current.fontSize.value
     val catalog = remember(editor, editor.asmVisualSourceRevision) { editor.enemyPlacementCatalog() }
-    val rows = remember(catalog, search, drag != null) {
+    val roomSpecies = rememberRoomEnemySpecies(editor)
+    val rows = remember(catalog, search, drag != null, roomSpecies) {
         catalog.filter { (id, name) ->
             when (id) {
                 KraidEncounter.BODY -> drag == null && ("Kraid encounter boss".contains(search.trim(), ignoreCase = true) ||
@@ -153,7 +199,7 @@ private fun EnemyPlacementChoices(
                 in KraidEncounter.order -> false
                 else -> matchesEnemyPlacement(id, name, search)
             }
-        }
+        }.sortedBy { (id, _) -> id !in roomSpecies }
     }
     val focusManager = LocalFocusManager.current
     val focus = remember { FocusRequester() }
@@ -175,7 +221,7 @@ private fun EnemyPlacementChoices(
         }
         if (rows.isEmpty()) {
             Text("No matches", Modifier.padding(8.dp), fontSize = font.body, color = MaterialTheme.colorScheme.outline)
-        } else key(search) {
+        } else key(search, editor.currentRoomId, editor.currentStateIndex, roomSpecies) {
             ScrollablePickerList(Modifier.fillMaxWidth().heightIn(max = 360.dp)) {
                 items(rows, key = { it.first }) { (id, name) ->
                     val formation = EnemyFormation.forSpecies(id)
@@ -282,6 +328,13 @@ internal fun RoomEnemyInspector(
         Column {
             Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Enemy parameters", Modifier.weight(1f), fontSize = font.heading)
+                TooltipIconButton("Delete enemy", onClick = {
+                    editor.editEnemyPlacement(placement, null)
+                    onClose()
+                }, modifier = Modifier.size(28.dp)) {
+                    Icon(Icons.Default.Close, contentDescription = "Delete enemy",
+                        modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.error)
+                }
                 TextButton(onClick = onClose) { Text("Close", fontSize = font.detail) }
             }
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 8.dp)) {

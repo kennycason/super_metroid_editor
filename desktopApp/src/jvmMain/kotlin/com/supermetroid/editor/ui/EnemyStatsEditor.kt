@@ -24,6 +24,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -111,6 +112,19 @@ val ENEMY_DEFS = listOf(
 
 private val CATEGORY_ORDER = listOf("Crawler", "Hopper", "Flyer", "Spawner", "Aquatic", "Pirate", "Special")
 
+@Composable
+internal fun rememberEnemyTuningGroups(enemies: List<EnemyDef>, editor: EditorState): Map<String, List<EnemyDef>> {
+    val roomSpecies = rememberRoomEnemySpecies(editor)
+    return remember(enemies, roomSpecies) {
+        val (inRoom, rest) = enemies.partition { it.speciesId in roomSpecies }
+        val categories = rest.groupBy { it.category }
+        buildMap {
+            if (inRoom.isNotEmpty()) put("In this room", inRoom)
+            for (category in CATEGORY_ORDER) categories[category]?.let { put(category, it) }
+        }
+    }
+}
+
 // ─── Main composable ────────────────────────────────────────────
 
 @Composable
@@ -166,11 +180,11 @@ fun EnemyStatsEditor(
             runCatching { tuning.removeAdvancedOverrides() }.onFailure { editorState.postStatus(it.message ?: "Cannot remove these overrides.") }
         }) { Text("Remove ROM-only AI/GFX overrides (undoable)", fontSize = LocalEditorTheme.current.fontSize.value.detail) }
 
-        val grouped = ENEMY_DEFS.groupBy { it.category }
-        for (cat in CATEGORY_ORDER) {
-            val enemies = grouped[cat] ?: continue
-            EnemyCategorySection(cat, enemies, values, ::apply, romParser, editorState, asmLink)
-            Spacer(Modifier.height(12.dp))
+        for ((category, enemies) in rememberEnemyTuningGroups(ENEMY_DEFS, editorState)) {
+            key(category) {
+                EnemyCategorySection(category, enemies, values, ::apply, romParser, editorState, asmLink)
+                Spacer(Modifier.height(12.dp))
+            }
         }
 
         Spacer(Modifier.height(12.dp))
@@ -239,7 +253,7 @@ private fun EnemyCategorySection(
             Divider(modifier = Modifier.padding(vertical = 4.dp))
 
             for (e in enemies) {
-                EnemyRow(e, values, onApply, romParser, editorState, onNavigateToAsm)
+                key(e.speciesId) { EnemyRow(e, values, onApply, romParser, editorState, onNavigateToAsm) }
             }
         }
     }

@@ -125,15 +125,17 @@ fun EnemyDropRateEditor(
     val (selectedId, selectionRevision) = enemyTuningSelection()
     val tableWidth = ENEMY_NAME_WIDTH + NORMAL_WEIGHT_WIDTH * 6 + NORMAL_SUM_WIDTH +
         if (beamAmmo != null) BEAM_DROP_COLUMN_WIDTH * 2 + BEAM_RESULT_WIDTH * 2 else 0.dp
-    val visible = remember(search) {
+    val roomSpecies = rememberRoomEnemySpecies(editorState)
+    val ordered = remember(roomSpecies) { dropSpecies.sortedBy { it.speciesId !in roomSpecies } }
+    val visible = remember(search, ordered) {
         val query = search.trim().removePrefix("$")
-        dropSpecies.filter {
+        ordered.filter {
             it.name.contains(query, ignoreCase = true) || it.speciesHex.contains(query, ignoreCase = true) ||
                 it.source.category.contains(query, ignoreCase = true)
         }
     }
     LaunchedEffect(selectedId, selectionRevision) {
-        val index = dropSpecies.indexOfFirst { it.speciesId == selectedId }
+        val index = ordered.indexOfFirst { it.speciesId == selectedId }
         if (index >= 0) {
             search = ""
             listState.scrollToItem(index)

@@ -232,7 +232,7 @@ private fun articleFor(topic: HelpTopic): HelpArticle = when (topic) {
             HelpStep("$commandKeyLabel+P   ·   Save a pattern", "Select a rectangle, name the pattern and press Enter.", Icons.Default.Save),
             HelpStep("I, F and E   ·   Sample, fill and erase", "Use I to sample one tile, F to fill an area or E to erase. Delete or Backspace clears selected room tiles.", Icons.Default.Colorize),
             HelpStep("X, Y and R   ·   Transform", "Flip horizontally with X, vertically with Y or rotate clockwise with R.", Icons.Default.RotateRight),
-            HelpStep("N   ·   Place enemies", "Search the Geemer picker and drag a sprite into the room. In Select, click a placed sprite to open its parameters. Hold Shift to select tiles underneath."),
+            HelpStep("N   ·   Place enemies", "Search the Geemer picker and drag a sprite into the room. Right-click a placed enemy to edit its parameters. Click the red × in the inspector to delete it."),
             HelpStep("$commandKeyLabel+Z   ·   Undo", "Use $commandKeyLabel+Shift+Z to redo and $commandKeyLabel+S to save the project.", Icons.Default.Undo),
             HelpStep("Mouse side buttons", "Over the Rooms canvas, Back undoes and Forward redoes. Hold Shift to visit the previous or next room in your history. Hold Alt to cycle tools and see the tool name beside the pointer."),
         ),
