@@ -5658,7 +5658,7 @@ class EditorState(
         else RomParser.STATION_PLMS
     }
 
-    private fun refillStationPattern(plmId: Int): TilePattern? {
+    internal fun refillStationPattern(plmId: Int): TilePattern? {
         val (id, upper, center) = when (plmId) {
             0xB6DF -> Triple("builtin_energy_refill", 0x0A4, 0x0C4)
             0xB6EB -> Triple("builtin_missile_refill", 0x0A7, 0x0C7)
@@ -8469,7 +8469,9 @@ class EditorState(
     }
 
     private fun itemFamilyName(plmId: Int): String? =
-        LongBeamPatch.slotForPlm(plmId)?.id ?: (customItemNameForPlm(plmId) ?: RomParser.itemNameForPlm(plmId))?.lowercase()
+        LongBeamPatch.slotForPlm(plmId)?.id
+            ?: customItemPlmDef(plmId)?.item?.id
+            ?: RomParser.itemNameForPlm(plmId)?.substringBeforeLast(" (")?.lowercase()
 
     internal fun applyPlmChanges(
         source: List<RomParser.PlmEntry>,
@@ -8798,9 +8800,11 @@ class EditorState(
         val conflicts = candidates.filter { (_, entry) -> itemFamilyName(entry.id) != family }
         if (conflicts.isEmpty()) return true
         val states = conflicts.map { it.first }.distinct().joinToString()
-        val existing = conflicts.mapNotNull { customItemNameForPlm(it.second.id) ?: itemFamilyName(it.second.id) }.distinct().joinToString()
+        val existing = conflicts.mapNotNull { (_, entry) ->
+            customItemNameForPlm(entry.id) ?: RomParser.itemNameForPlm(entry.id)
+        }.distinct().joinToString()
         postStatus(
-            "Cannot place ${customItemNameForPlm(plmId) ?: family} at ($x,$y) for " +
+            "Cannot place ${customItemNameForPlm(plmId) ?: RomParser.itemNameForPlm(plmId) ?: family} at ($x,$y) for " +
                 "${if (scope == ItemStateScope.ALL_STATES) "all states" else "this state"}: " +
                 "$existing already occupies that item position in $states. Remove it first.",
         )

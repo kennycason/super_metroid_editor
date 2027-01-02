@@ -37,7 +37,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Brush
 import androidx.compose.material.icons.filled.Colorize
 import androidx.compose.material.icons.filled.Flip
@@ -479,6 +478,7 @@ private fun TileMetaIcon(overlay: TileOverlay, sizeDp: Dp) {
 }
 
 private data class RoomEnemyDrag(val species: Int, val positionInRoot: Offset)
+private data class RoomObjectDrag(val placement: RoomObjectPlacement, val positionInRoot: Offset)
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalComposeUiApi::class, ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
@@ -504,6 +504,7 @@ internal fun MapCanvas(
     onTilePixelsApplied: () -> Unit = {},
     roomKeyboardNavigationEnabled: Boolean = true,
     showItemNames: Boolean = true,
+    showItemsInRoomToolbar: Boolean = true,
     showMetaNames: Boolean = true,
     highlightItems: Boolean = true,
     showEnemyNames: Boolean = true,
@@ -518,7 +519,6 @@ internal fun MapCanvas(
     var shortChargeStutters by remember { mutableStateOf(0) }
     var shortChargeTaps by remember { mutableStateOf(0) }
     var tileMetaExpanded by remember { mutableStateOf(false) }
-    var layoutScopeExpanded by remember { mutableStateOf(false) }
     var showMakeUniqueLayoutDialog by remember { mutableStateOf(false) }
     var showCopyLayoutDialog by remember { mutableStateOf(false) }
     var showShareLayoutDialog by remember { mutableStateOf(false) }
@@ -599,10 +599,37 @@ internal fun MapCanvas(
     var armedEnemy by remember(selectedRoomId, editorState?.currentStateId, editorState?.currentStateIndex, romParser, layer2Selected) {
         mutableStateOf<Int?>(null)
     }
+    var itemPlacementForm by remember { mutableStateOf(ItemPlacementForm.VISIBLE) }
+    var armedObject by remember(selectedRoomId, editorState?.currentStateId, editorState?.currentStateIndex, romParser,
+        layer2Selected, showItemsInRoomToolbar) { mutableStateOf<RoomObjectPlacement?>(null) }
+    var objectDrag by remember(selectedRoomId, editorState?.currentStateId, editorState?.currentStateIndex, romParser,
+        layer2Selected, showItemsInRoomToolbar) { mutableStateOf<RoomObjectDrag?>(null) }
+    var roomViewportCoordinates by remember(selectedRoomId, romParser) { mutableStateOf<LayoutCoordinates?>(null) }
     var enemySearch by remember(editorState, romParser) { mutableStateOf("") }
-    val canPickEnemy = editorState != null && !layer2Selected && editorState.currentRoomId == selectedRoomId &&
+    val canPlaceInRoom = editorState != null && !layer2Selected && editorState.currentRoomId == selectedRoomId &&
         editorState.workingLevelData != null && editorState.floatingSelection == null && editorState.pendingLayoutEditScope == null
-    val showEnemyPicker = enemyPickerOpen && canPickEnemy
+    val showEnemyPicker = enemyPickerOpen && canPlaceInRoom
+    val placementPixelScale = zoomLevel * LocalDensity.current.density
+    fun roomPointFromRoot(root: Offset): Offset? {
+        val viewport = roomViewportCoordinates?.takeIf { it.isAttached } ?: return null
+        return if (viewport.boundsInRoot().contains(root)) root - viewport.positionInRoot() else null
+    }
+    fun objectTile(position: Offset): IntOffset? {
+        val es = editorState ?: return null
+        val viewport = roomViewportCoordinates?.takeIf { it.isAttached } ?: return null
+        val pixel = roomCanvasPixel(position, viewport.size, placementPixelScale, IntOffset(hScrollState.value, vScrollState.value),
+            IntSize(es.workingBlocksWide * 16, es.workingBlocksTall * 16)) ?: return null
+        return IntOffset(pixel.x / 16, pixel.y / 16)
+    }
+    fun placeRoomObject(placement: RoomObjectPlacement, position: Offset) {
+        val es = editorState ?: return
+        if (!canPlaceInRoom || !showItemsInRoomToolbar) return
+        val tile = objectTile(position) ?: return
+        es.cancelDoorStamp()
+        placement.place(es, tile.x, tile.y)
+        if (overlayToggles[TileOverlay.ITEMS] != true) overlayPreferences.toggle(TileOverlay.ITEMS)
+        mapFocusReq.requestFocus()
+    }
     fun closeEnemyPicker() {
         enemyPickerOpen = false
         enemyPickerHasFocus = false
@@ -611,8 +638,9 @@ internal fun MapCanvas(
     }
     fun toggleEnemyPicker() {
         if (showEnemyPicker) closeEnemyPicker()
-        else if (canPickEnemy) {
+        else if (canPlaceInRoom) {
             editorState?.cancelDoorStamp()
+            armedObject = null
             armedEnemy = null
             enemyPickerOpen = true
         }
@@ -685,6 +713,7 @@ internal fun MapCanvas(
 
     fun selectRoomTool(tool: EditorTool) {
         val es = editorState ?: return
+        armedObject = null
         es.cancelDoorStamp()
         if (editingLibraryLayer2 && libraryContext != null && libraryBrush != null) {
             selectLibraryTool(tool, libraryBrush, libraryContext, es)
@@ -726,12 +755,16 @@ internal fun MapCanvas(
                 // The floating inspector is a child of the canvas. Its fields need F, E, minus,
                 // Backspace and clipboard shortcuts before the map can act on them.
                 if (keyEvent.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                if (keyEvent.key == Key.Escape && armedObject != null) {
+                    armedObject = null
+                    return@onPreviewKeyEvent true
+                }
                 if (keyEvent.key == Key.Escape && (showEnemyPicker || armedEnemy != null)) {
                     if (armedEnemy != null) armedEnemy = null else closeEnemyPicker()
                     return@onPreviewKeyEvent true
                 }
                 if (tilePanelHasFocus || pixelsHaveFocus || (showEnemyPicker && enemyPickerHasFocus)) return@onPreviewKeyEvent false
-                if (canPickEnemy && keyEvent.key == Key.N && !keyEvent.isCtrlPressed && !keyEvent.isMetaPressed &&
+                if (canPlaceInRoom && keyEvent.key == Key.N && !keyEvent.isCtrlPressed && !keyEvent.isMetaPressed &&
                     !keyEvent.isAltPressed && !keyEvent.isShiftPressed) {
                     toggleEnemyPicker()
                     return@onPreviewKeyEvent true
@@ -781,6 +814,7 @@ internal fun MapCanvas(
                             } else false
                             Key.V -> {
                                 if (commandDown) {
+                                    armedObject = null
                                     es.cancelDoorStamp()
                                     val bx = es.hoverBlockX.takeIf { it >= 0 } ?: es.floatingSelection?.x ?: 0
                                     val by = es.hoverBlockY.takeIf { it >= 0 } ?: es.floatingSelection?.y ?: 0
@@ -1153,107 +1187,40 @@ internal fun MapCanvas(
 
                     if (layoutContext != null) {
                         Text("│", fontSize = toolbarFont.detail, color = MaterialTheme.colorScheme.outlineVariant)
-                        Surface(
-                            modifier = Modifier.height(controlHeight),
-                            shape = MaterialTheme.shapes.small,
-                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.10f),
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    "State: ${layoutContext.stateName}",
-                                    fontSize = toolbarFont.detail,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                            }
-                        }
-                        Box {
-                            val hasLayoutActions = layoutContext.allStateIds.size > 1 || layoutContext.hasResourceEdits
-                            val layoutLabel = if (layoutContext.isShared) {
-                                "Shared layout · ${layoutContext.sharingStateCount} states"
-                            } else {
-                                "Unique layout · ${layoutContext.stateName}"
-                            }
-                            Surface(
-                                modifier = Modifier
-                                    .height(controlHeight)
-                                    .clickable(enabled = hasLayoutActions && !librarySelected) {
-                                        layoutScopeExpanded = true
-                                    },
-                                shape = MaterialTheme.shapes.small,
-                                color = MaterialTheme.colorScheme.surfaceVariant,
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                ) {
-                                    Text(layoutLabel, fontSize = toolbarFont.detail)
-                                    if (hasLayoutActions) Text("▾", fontSize = toolbarFont.statusBar)
-                                }
-                            }
-                            DropdownMenu(
-                                expanded = layoutScopeExpanded && !librarySelected,
-                                onDismissRequest = { layoutScopeExpanded = false },
-                            ) {
-                                if (layoutContext.isShared) {
-                                    DropdownMenuItem(
-                                        text = {
-                                            Column {
-                                                Text("Make layout unique to this state…", fontSize = toolbarFont.detail)
-                                                Text(
-                                                    "Forks the complete layout from ${layoutContext.sharingStateCount} states",
-                                                    fontSize = toolbarFont.statusBar,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                )
-                                            }
-                                        },
-                                        onClick = {
-                                            layoutScopeExpanded = false
-                                            showMakeUniqueLayoutDialog = true
-                                        },
-                                        modifier = Modifier.heightIn(min = 40.dp),
-                                    )
-                                }
-                                Divider()
+                        RoomStateToolbarMenu(layoutContext, editorState, romParser, editorState.activeRoomAreaForEditing(),
+                            onDismiss = { mapFocusReq.requestFocus() },
+                        ) { closeMenu ->
+                            val enabled = !librarySelected && (layoutContext.allStateIds.size > 1 || layoutContext.hasResourceEdits)
+                            if (layoutContext.isShared) {
                                 DropdownMenuItem(
-                                    text = { Text("Copy layout from state…", fontSize = toolbarFont.detail) },
-                                    onClick = {
-                                        layoutScopeExpanded = false
-                                        showCopyLayoutDialog = true
-                                    },
-                                    modifier = Modifier.heightIn(min = controlHeight),
+                                    text = { Text("Make layout unique to this state…", fontSize = toolbarFont.detail) },
+                                    enabled = enabled,
+                                    onClick = { closeMenu(); showMakeUniqueLayoutDialog = true },
                                 )
+                            }
+                            DropdownMenuItem(
+                                text = { Text("Copy layout from state…", fontSize = toolbarFont.detail) },
+                                enabled = enabled && layoutContext.allStateIds.size > 1,
+                                onClick = { closeMenu(); showCopyLayoutDialog = true },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Use another state’s layout…", fontSize = toolbarFont.detail) },
+                                enabled = enabled && layoutContext.allStateIds.size > 1,
+                                onClick = { closeMenu(); showShareLayoutDialog = true },
+                            )
+                            if (layoutContext.hasResourceEdits) {
                                 DropdownMenuItem(
-                                    text = { Text("Use another state’s layout…", fontSize = toolbarFont.detail) },
-                                    onClick = {
-                                        layoutScopeExpanded = false
-                                        showShareLayoutDialog = true
+                                    text = {
+                                        Text(if (layoutContext.isShared) "Revert shared layout edits…" else "Revert unique layout edits…",
+                                            fontSize = toolbarFont.detail)
                                     },
-                                    modifier = Modifier.heightIn(min = controlHeight),
+                                    enabled = enabled,
+                                    onClick = {
+                                        closeMenu()
+                                        pendingLayoutRevert = if (layoutContext.isShared) LayoutEditScope.ALL_SHARING_STATES
+                                            else LayoutEditScope.THIS_STATE
+                                    },
                                 )
-                                if (layoutContext.hasResourceEdits) {
-                                    DropdownMenuItem(
-                                        text = {
-                                            Text(
-                                                if (layoutContext.isShared) "Revert shared layout edits…"
-                                                else "Revert unique layout edits…",
-                                                fontSize = toolbarFont.detail,
-                                            )
-                                        },
-                                        onClick = {
-                                            layoutScopeExpanded = false
-                                            pendingLayoutRevert = if (layoutContext.isShared) {
-                                                LayoutEditScope.ALL_SHARING_STATES
-                                            } else {
-                                                LayoutEditScope.THIS_STATE
-                                            }
-                                        },
-                                        modifier = Modifier.heightIn(min = controlHeight),
-                                    )
-                                }
                             }
                         }
                     }
@@ -1276,43 +1243,6 @@ internal fun MapCanvas(
                             onClick = { selectRoomTool(EditorTool.PAINT) },
                             label = { Icon(Icons.Default.Brush, contentDescription = "Paint (P)", modifier = Modifier.size(toolIcon)) },
                             modifier = Modifier.height(controlHeight)
-                        )
-                        Box {
-                            val enabled = !layer2Selected && editorState.currentRoomId == selectedRoomId &&
-                                editorState.workingLevelData != null && editorState.floatingSelection == null
-                            var menuOpen by remember(selectedRoomId, editorState.currentStateId, romParser, enabled) {
-                                mutableStateOf(false)
-                            }
-                            TooltipToolChip("Choose a door, place it on the map, then link it",
-                                selected = menuOpen || editorState.doorStamp != null,
-                                enabled = enabled,
-                                onClick = { menuOpen = true },
-                                label = {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text("+ Door", fontSize = toolbarFont.tabLabel)
-                                        Icon(Icons.Default.ArrowDropDown, null, Modifier.size(toolIcon))
-                                    }
-                                },
-                                modifier = Modifier.height(controlHeight)
-                            )
-                            val dismiss = { menuOpen = false; mapFocusReq.requestFocus() }
-                            DropdownMenu(expanded = menuOpen, onDismissRequest = dismiss) {
-                                DoorStampPicker(editorState, romParser, onPick = dismiss, onConfigure = {
-                                    menuOpen = false
-                                    showDoorWizard = true
-                                })
-                            }
-                        }
-                        TooltipToolChip("Place enemies (N)", selected = showEnemyPicker || armedEnemy != null,
-                            enabled = canPickEnemy, onClick = ::toggleEnemyPicker,
-                            label = {
-                                val icon = remember { EnemyPlacementRow(0, newEnemyPlacement(0xDC3F, 0, 0, 256)) }
-                                Box(Modifier.size(toolIcon).wrapContentSize(unbounded = true)) {
-                                    EnemyPlacementThumbnail(icon, "Geemer", thumbnailSize = controlHeight - 4.dp)
-                                }
-                            },
-                            modifier = Modifier.height(controlHeight).testTag("room-place-enemy")
-                                .semantics { contentDescription = "Place enemies (N)" },
                         )
                         TooltipToolChip("Fill connected tiles (F or G)",
                             selected = editorState.activeTool == EditorTool.FILL,
@@ -1495,6 +1425,80 @@ internal fun MapCanvas(
                                     )
                                 }
                             }
+                        }
+
+                        Text("│", fontSize = toolbarFont.detail, color = MaterialTheme.colorScheme.outlineVariant)
+                        Box {
+                            val enabled = !layer2Selected && editorState.currentRoomId == selectedRoomId &&
+                                editorState.workingLevelData != null && editorState.floatingSelection == null
+                            var menuOpen by remember(selectedRoomId, editorState.currentStateId, romParser, enabled) {
+                                mutableStateOf(false)
+                            }
+                            TooltipToolChip("Choose a door, place it on the map, then link it",
+                                selected = menuOpen || editorState.doorStamp != null,
+                                enabled = enabled,
+                                onClick = { armedObject = null; armedEnemy = null; menuOpen = true },
+                                label = {
+                                    val brush = remember {
+                                        DoorEdge.LEFT.brush(null, RomParser.DOOR_CAP_PLMS.single { it.color == "Blue" && it.direction == "Right" })
+                                    }
+                                    val roomGraphics = editorState.tileGraphics
+                                    val graphics = remember(roomGraphics, romParser, editorState.paletteVersion, editorState.asmVisualSourceRevision) {
+                                        roomGraphics?.takeIf { it.supportsDoorFrame() } ?: toolbarTileset(editorState, romParser, 0)
+                                    }
+                                    val image = rememberDoorImage(editorState, romParser, brush, graphics)
+                                    Box(Modifier.size(toolIcon).wrapContentSize(unbounded = true)) {
+                                        RoomToolbarArtwork(image, "Door", controlHeight - 6.dp)
+                                    }
+                                },
+                                modifier = Modifier.height(controlHeight).semantics { contentDescription = "Place door" },
+                            )
+                            val dismiss = { menuOpen = false; mapFocusReq.requestFocus() }
+                            DropdownMenu(expanded = menuOpen, onDismissRequest = dismiss) {
+                                DoorStampPicker(editorState, romParser, onPick = dismiss, onConfigure = {
+                                    menuOpen = false
+                                    showDoorWizard = true
+                                })
+                            }
+                        }
+                        TooltipToolChip("Place enemies (N)", selected = showEnemyPicker || armedEnemy != null,
+                            enabled = canPlaceInRoom, onClick = ::toggleEnemyPicker,
+                            label = {
+                                val icon = remember { EnemyPlacementRow(0, newEnemyPlacement(0xDC3F, 0, 0, 256)) }
+                                Box(Modifier.size(toolIcon).wrapContentSize(unbounded = true)) {
+                                    EnemyPlacementThumbnail(icon, "Geemer", thumbnailSize = controlHeight - 6.dp)
+                                }
+                            },
+                            modifier = Modifier.height(controlHeight).testTag("room-place-enemy")
+                                .semantics { contentDescription = "Place enemies (N)" },
+                        )
+                        if (showItemsInRoomToolbar) key(selectedRoomId, editorState.currentStateId, editorState.currentStateIndex, romParser) {
+                            RoomItemToolbar(editorState, romParser, itemPlacementForm, armedObject, enabled = canPlaceInRoom,
+                                onCycleForm = {
+                                    if (armedObject?.station == null) armedObject = null
+                                    itemPlacementForm = itemPlacementForm.next()
+                                },
+                                onPick = { placement ->
+                                    editorState.cancelDoorStamp()
+                                    armedEnemy = null
+                                    armedObject = placement.takeUnless { it.plmId == armedObject?.plmId }
+                                    if (armedObject != null) editorState.postStatus("Click a tile to place ${placement.name}. Esc cancels.")
+                                    mapFocusReq.requestFocus()
+                                },
+                                drag = RoomPlacementDrag(
+                                    move = { placement, root ->
+                                        editorState.cancelDoorStamp()
+                                        armedObject = null
+                                        armedEnemy = null
+                                        objectDrag = RoomObjectDrag(placement, root)
+                                    },
+                                    drop = { placement, root ->
+                                        objectDrag = null
+                                        roomPointFromRoot(root)?.let { placeRoomObject(placement, it) }
+                                    },
+                                    cancel = { objectDrag = null },
+                                ),
+                            )
                         }
                     }
 
@@ -1759,8 +1763,7 @@ internal fun MapCanvas(
                             }
                             var inspectEnemyOnLeft by remember(currentRoomId) { mutableStateOf(false) }
                             var enemyDrag by remember(currentRoomId, showEnemyPicker) { mutableStateOf<RoomEnemyDrag?>(null) }
-                            var enemyPointer by remember(currentRoomId, armedEnemy) { mutableStateOf<Offset?>(null) }
-                            var enemyViewport by remember(currentRoomId) { mutableStateOf<LayoutCoordinates?>(null) }
+                            var placementPointer by remember(currentRoomId, armedEnemy, armedObject) { mutableStateOf<Offset?>(null) }
                             var switchGuide by remember { mutableStateOf<ShotSwitchGuide?>(null) }
                             var propsPanelOnLeft by remember { mutableStateOf(false) }
                             var propsPanelDragOffset by remember {
@@ -1779,15 +1782,9 @@ internal fun MapCanvas(
                             val layoutZoom = zoomLevel / displayScale
                             val roomPixelScale = zoomLevel * density
                             val enemyRoomSize = IntSize(effectiveBlocksWide * 16, effectiveBlocksTall * 16)
-                            fun enemyPixel(position: Offset): IntOffset? = roomEnemyPixel(
+                            fun enemyPixel(position: Offset): IntOffset? = roomCanvasPixel(
                                 position, canvasViewport, roomPixelScale, IntOffset(hScrollState.value, vScrollState.value), enemyRoomSize,
                             )
-                            fun enemyDropPosition(root: Offset): Offset? {
-                                val viewport = enemyViewport?.takeIf { it.isAttached } ?: return null
-                                if (!viewport.boundsInRoot().contains(root)) return null
-                                return root - viewport.positionInRoot()
-                            }
-
                             fun pointerToBlock(posX: Float, posY: Float): Pair<Int, Int> {
                                 // Pointer & scroll are in physical pixels; layout uses dp.
                                 // Tile display size in pointer units = 16 * zoom * density.
@@ -1809,7 +1806,7 @@ internal fun MapCanvas(
 
                             fun placeCanvasEnemy(species: Int, position: Offset): Boolean {
                                 val es = editorState ?: return false
-                                if (!canPickEnemy || es.currentRoomId != currentRoomId || isPainting) return false
+                                if (!canPlaceInRoom || es.currentRoomId != currentRoomId || isPainting) return false
                                 val pixel = enemyPixel(position) ?: return false
                                 if (!canOpenProperties()) return false
                                 val count = es.workingEnemies.size
@@ -1943,10 +1940,10 @@ internal fun MapCanvas(
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .onSizeChanged { canvasViewport = it }
-                                    .onGloballyPositioned { enemyViewport = it }
+                                    .onGloballyPositioned { roomViewportCoordinates = it }
                                     .testTag("room-editor-viewport")
                                     .then(
-                                        if (armedEnemy != null)
+                                        if (armedEnemy != null || armedObject != null)
                                             Modifier.pointerHoverIcon(PointerIcon(java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.CROSSHAIR_CURSOR)))
                                         else if (editorState != null && !viewingLibraryLayer2)
                                             Modifier.pointerHoverIcon(PixelEditorCursors.forEditorTool(editorState.activeTool))
@@ -1978,6 +1975,16 @@ internal fun MapCanvas(
                                         val ne = event.nativeEvent as? MouseEvent
                                         val primary = event.button == PointerButton.Primary || ne?.button == MouseEvent.BUTTON1
                                         val secondary = event.button == PointerButton.Secondary || ne?.button == MouseEvent.BUTTON3
+                                        val pendingObject = armedObject
+                                        if (pendingObject != null && (primary || secondary)) {
+                                            val change = event.changes.first()
+                                            change.consume()
+                                            if (secondary || objectTile(change.position) != null) {
+                                                if (primary && !secondary) placeRoomObject(pendingObject, change.position)
+                                                armedObject = null
+                                            }
+                                            return@onPointerEvent
+                                        }
                                         val pending = armedEnemy
                                         if (pending != null && (primary || secondary)) {
                                             val change = event.changes.first()
@@ -2084,7 +2091,7 @@ internal fun MapCanvas(
                                         if (!tilePanelHasFocus && !pixelsHaveFocus && !showEnemyPicker) mapFocusReq.requestFocus()
                                         if (event.changes.first().isConsumed || event.isCanvasPanning()) return@onPointerEvent
                                         val pos = event.changes.first().position
-                                        if (armedEnemy != null) enemyPointer = pos
+                                        if (armedEnemy != null || armedObject != null) placementPointer = pos
                                         if (editorState != null && !librarySelected) {
                                             val (bx, by) = pointerToBlock(pos.x, pos.y)
                                             editorState.updateHover(bx, by)
@@ -2106,7 +2113,7 @@ internal fun MapCanvas(
                                         if (!tilePanelHasFocus && !pixelsHaveFocus && !showEnemyPicker) mapFocusReq.requestFocus()
                                         if (editorState != null && !librarySelected) {
                                             val pos = event.changes.firstOrNull()?.position ?: return@onPointerEvent
-                                            if (armedEnemy != null) enemyPointer = pos
+                                            if (armedEnemy != null || armedObject != null) placementPointer = pos
                                             val (bx, by) = pointerToBlock(pos.x, pos.y)
                                             editorState.updateHover(bx, by)
                                             if (!isPainting && editorState.floatingSelection != null) {
@@ -2115,7 +2122,7 @@ internal fun MapCanvas(
                                         }
                                     }
                                     .onPointerEvent(PointerEventType.Exit) {
-                                        enemyPointer = null
+                                        placementPointer = null
                                         if (editorState != null) { editorState.hoverBlockX = -1; editorState.hoverBlockY = -1 }
                                     }
                                     .horizontalScroll(hScrollState)
@@ -2917,10 +2924,18 @@ internal fun MapCanvas(
 
                                 val drag = enemyDrag
                                 val ghostSpecies = drag?.species ?: armedEnemy
-                                val point = if (drag != null) enemyDropPosition(drag.positionInRoot) else enemyPointer
+                                val point = if (drag != null) roomPointFromRoot(drag.positionInRoot) else placementPointer
                                 val pixel = point?.let(::enemyPixel)
                                 if (ghostSpecies != null && pixel != null) {
                                     RoomEnemyGhost(ghostSpecies, editorState, pixel, roomPixelScale,
+                                        IntOffset(hScrollState.value, vScrollState.value), Modifier.matchParentSize())
+                                }
+                                val objectPlacement = objectDrag?.placement ?: armedObject
+                                val movingObject = objectDrag
+                                val objectPoint = if (movingObject != null) roomPointFromRoot(movingObject.positionInRoot) else placementPointer
+                                val tile = objectPoint?.let(::objectTile)
+                                if (objectPlacement != null && tile != null) {
+                                    RoomObjectGhost(objectPlacement, tile, roomPixelScale * 16,
                                         IntOffset(hScrollState.value, vScrollState.value), Modifier.matchParentSize())
                                 }
 
@@ -2928,19 +2943,21 @@ internal fun MapCanvas(
                                     RoomEnemyPicker(
                                         editorState, enemySearch, { enemySearch = it },
                                         onPick = { id ->
+                                            armedObject = null
                                             armedEnemy = id
                                             editorState.postStatus("Click the room to place ${editorState.enemyDisplayName(id)}. Esc cancels.")
                                             mapFocusReq.requestFocus()
                                         },
                                         onClose = ::closeEnemyPicker,
-                                        drag = EnemyPickerDrag(
+                                        drag = RoomPlacementDrag(
                                             move = { id, root ->
+                                                armedObject = null
                                                 armedEnemy = null
                                                 enemyDrag = RoomEnemyDrag(id, root)
                                             },
                                             drop = { id, root ->
                                                 enemyDrag = null
-                                                enemyDropPosition(root)?.let { placeCanvasEnemy(id, it) }
+                                                roomPointFromRoot(root)?.let { placeCanvasEnemy(id, it) }
                                             },
                                             cancel = { enemyDrag = null },
                                         ),

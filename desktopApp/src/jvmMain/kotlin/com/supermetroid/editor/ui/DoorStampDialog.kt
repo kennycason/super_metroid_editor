@@ -41,6 +41,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.supermetroid.editor.data.RoomInfo
 import com.supermetroid.editor.rom.MapRenderer
 import com.supermetroid.editor.rom.RomParser
+import com.supermetroid.editor.rom.TileGraphics
 import java.awt.Cursor
 import java.awt.image.BufferedImage
 import kotlin.math.roundToInt
@@ -90,9 +91,10 @@ private fun MovableDoorDialog(title: String, width: Dp, onDismiss: () -> Unit, c
 }
 
 @Composable
-private fun rememberDoorImage(editor: EditorState, parser: RomParser, brush: TileBrush): ImageBitmap? {
-    val graphics = editor.tileGraphics
-    return remember(graphics, parser, brush, editor.paletteVersion) {
+internal fun rememberDoorImage(
+    editor: EditorState, parser: RomParser, brush: TileBrush, graphics: TileGraphics? = editor.tileGraphics,
+): ImageBitmap? {
+    return remember(graphics, parser, brush, editor.paletteVersion, editor.asmVisualSourceRevision) {
         if (graphics?.supportsDoorFrame() != true) return@remember null
         val renderer = MapRenderer(parser, graphics)
         val image = BufferedImage(brush.cols * 16, brush.rows * 16, BufferedImage.TYPE_INT_ARGB)

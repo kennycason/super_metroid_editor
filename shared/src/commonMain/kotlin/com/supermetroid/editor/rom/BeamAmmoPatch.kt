@@ -56,9 +56,9 @@ object BeamAmmoPatch {
         }.toMap()
     }
 
-    internal data class StationPreview(val center: IntArray, val upper: IntArray)
+    data class StationPreview(val center: IntArray, val upper: IntArray)
 
-    internal fun renderStationPreview(graphics: TileGraphics): StationPreview? {
+    fun renderStationPreview(graphics: TileGraphics): StationPreview? {
         val center = graphics.renderMetatileWords(stationMetatiles[0], stationTiles) ?: return null
         val upper = graphics.renderMetatileWords(stationMetatiles[3], stationTiles) ?: return null
         return StationPreview(center, upper)

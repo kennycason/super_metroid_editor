@@ -41,7 +41,7 @@ class RoomEnemyPickerTest {
                     it.config.getOrNull(SemanticsProperties.ContentDescription) == listOf("Geemer preview")
                 }.boundsInRoot
                 assertEquals(FontSize.MEDIUM.roomToolbarHeight.value, chip.height)
-                assertEquals(chip.height - 4f, geemer.height)
+                assertEquals(chip.height - 6f, geemer.height)
                 assertEquals(chip.center, geemer.center)
                 val origin = viewport.boundsInRoot.topLeft
                 val before = editor.workingEnemies.toList()

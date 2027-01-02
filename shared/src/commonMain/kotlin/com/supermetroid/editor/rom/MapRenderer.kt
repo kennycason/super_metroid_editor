@@ -20,6 +20,13 @@ class MapRenderer(private val romParser: RomParser, customTileGraphics: TileGrap
     companion object {
         const val BLOCK_SIZE = 16
         const val BLOCKS_PER_SCREEN = 16
+
+        /** Idle save cabinet ($84:9A3F), listed top to bottom. The PLM sits at the bottom left. */
+        val saveStationIdleRows: List<List<Int>> = buildList {
+            add(listOf(0x8059, 0x8459))
+            repeat(4) { add(listOf(0x005B, 0x045B)) }
+            add(listOf(0xB859, 0x8C59))
+        }
     }
     
     private val tileGraphics = customTileGraphics ?: TileGraphics(romParser)
@@ -245,15 +252,10 @@ class MapRenderer(private val romParser: RomParser, customTileGraphics: TileGrap
                 continue
             }
             if (plm.id == 0xB76F) {
-                // The idle draw list ($84:9A3F) starts at the cabinet's bottom-left block.
-                put(packXY(plm.x, plm.y), 0xB859)
-                put(packXY(plm.x + 1, plm.y), 0x8C59)
-                for (row in 1..4) {
-                    put(packXY(plm.x, plm.y - row), 0x005B)
-                    put(packXY(plm.x + 1, plm.y - row), 0x045B)
+                val top = plm.y - saveStationIdleRows.lastIndex
+                saveStationIdleRows.forEachIndexed { row, words ->
+                    words.forEachIndexed { column, word -> put(packXY(plm.x + column, top + row), word) }
                 }
-                put(packXY(plm.x, plm.y - 5), 0x8059)
-                put(packXY(plm.x + 1, plm.y - 5), 0x8459)
                 continue
             }
             // Initial gate draw instructions in bank $84 ($A517–$A675).

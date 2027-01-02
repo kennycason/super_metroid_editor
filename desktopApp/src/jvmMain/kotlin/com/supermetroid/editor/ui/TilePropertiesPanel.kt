@@ -844,6 +844,7 @@ internal fun TilePropertiesPanel(
 
             val rewards = remember(editorState.project.projectId, editorState.patchVersion) { editorState.switchPickups() }
             val itemPlms = plmsHere.filter { editorState.isEditorItemPlm(it.id) }
+            val itemCatalog = rememberItemPlacementCatalog(editorState)
             val otherPlms = plmsHere.filter { !editorState.isEditorItemPlm(it.id) }
 
             if (itemPlms.isEmpty() && otherPlms.isEmpty()) {
@@ -870,6 +871,19 @@ internal fun TilePropertiesPanel(
                             fontSize = LocalEditorTheme.current.fontSize.value.statusBar,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                        itemCatalog.firstOrNull { it.contains(plm.id) }?.let { item ->
+                            val forms = ItemPlacementForm.entries.mapNotNull { form -> item.id(form)?.let { form to it } }
+                            if (forms.size > 1) {
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    forms.forEach { (form, id) ->
+                                        FilterChip(selected = plm.id == id, enabled = plm.id != id,
+                                            onClick = { editorState.addPlm(id, plm.x, plm.y, 0) },
+                                            label = { Text(form.label, fontSize = uiFont.detail) },
+                                            modifier = Modifier.height(24.dp))
+                                    }
+                                }
+                            }
+                        }
                         PlmScopeActions(editorState, plm)
                         for (button in switches) {
                             Text("Revealed by ${ShotSwitch.trigger(button.id).label.lowercase()} switch at ${oneBasedRoomCoordinate(button.x, button.y)}",

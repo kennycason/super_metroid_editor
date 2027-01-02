@@ -62,6 +62,7 @@ data class AppSettings(
     val roomEditorHighlightItems: Boolean = true,
     val roomEditorShowEnemyNames: Boolean = true,
     val roomEditorShowFlatSlopeSurfaces: Boolean = true,
+    val roomEditorShowItemsInToolbar: Boolean = true,
     /** Enabled overlay names. Null uses defaults. Layer 1 is visible unless HIDE_LAYER1 is present. */
     val roomEditorEnabledTileOverlays: List<String>? = null,
     /** Stable Rooms sidebar tab name; view preference, not project content. */

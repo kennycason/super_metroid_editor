@@ -5,6 +5,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.ComposeScene
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.pointer.PointerButton
@@ -15,10 +16,15 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import com.supermetroid.editor.data.PatchRepository
 import com.supermetroid.editor.data.RoomInfo
+import com.supermetroid.editor.rom.LongBeamPatch
+import com.supermetroid.editor.rom.RomParser
 import com.supermetroid.editor.rom.TestRomHelper
 import com.supermetroid.editor.rom.readEditableLibraryBackground
 import kotlinx.coroutines.runBlocking
@@ -29,11 +35,167 @@ import java.awt.event.KeyEvent as AwtKeyEvent
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 @OptIn(ExperimentalComposeUiApi::class)
 class MapCanvasToolShortcutTest {
+    @Test fun `station icons include artwork across their full height`() {
+        val parser = TestRomHelper.requireRomParser()
+        val editor = EditorState().apply { testMode = true }
+        val common = assertNotNull(toolbarTileset(editor, parser, 0))
+        val map = assertNotNull(toolbarTileset(editor, parser, 0x15))
+        val expectedSizes = mapOf(
+            0xB76F to IntSize(32, 96),
+            0xB6DF to IntSize(48, 48),
+            0xB6EB to IntSize(48, 48),
+            0xB6D3 to IntSize(64, 64),
+            0xB70B to IntSize(64, 32),
+            RomParser.BEAM_REFILL_STATION.plmId to IntSize(48, 48),
+        )
+        val stations = RomParser.STATION_PLMS + RomParser.BEAM_REFILL_STATION
+        for (station in stations) {
+            val image = assertNotNull(stationToolbarImage(editor, station.plmId, common, map), station.name)
+            assertEquals(expectedSizes.getValue(station.plmId), IntSize(image.width, image.height), station.name)
+            val pixels = image.toPixelMap()
+            for (row in 0 until image.height step 16) {
+                assertTrue((row until row + 16).any { y -> (0 until image.width).any { x -> pixels[x, y].alpha > 0f } },
+                    "${station.name} is missing artwork in the row starting at $row")
+            }
+        }
+    }
+
+    @Test fun `room toolbar drops pickups and stations and edits the same pickup in tile metadata`() = runBlocking<Unit> {
+        val parser = TestRomHelper.requireRomParser()
+        val room = RoomInfo("0x92B3", "gauntletEntrance", "Gauntlet Entrance")
+        val showItems = mutableStateOf(true)
+        val editor = EditorState().apply {
+            testMode = true
+            project.patches += PatchRepository.loadBundledPatches().single { it.id == LongBeamPatch.PATCH_ID }.apply {
+                enabled = true
+                configData = mutableMapOf(LongBeamPatch.Slot.LONG.enabledKey to 1)
+            }
+        }
+        withHeadlessComposeScene(Constraints.fixed(1200, 800), content = {
+            MaterialTheme { MapCanvas(room, parser, editor, showItemsInRoomToolbar = showItems.value) }
+        }) { scene, render ->
+            fun viewport() = scene.nodes().singleOrNull { it.config.getOrNull(SemanticsProperties.TestTag) == "room-editor-viewport" }
+            awaitComposeValue(render, "Waiting for the room canvas") { viewport() }
+            assertTrue(scene.described("Place Long Beam (Visible)") != null)
+            assertTrue(scene.described("Place Gravity Suit (Visible)") != null)
+            assertTrue(scene.described("Place Save Point") != null)
+            val formBounds = assertNotNull(scene.described("Item placement form: Visible")).boundsInRoot
+            val firstPickup = assertNotNull(scene.described("Place Energy Tank (Visible)")).boundsInRoot
+            assertEquals(formBounds.top, firstPickup.top)
+            assertTrue(formBounds.right < firstPickup.left)
+            val zoom = requireNotNull(scene.described("Room zoom"))
+            assertTrue(zoom.config[SemanticsActions.SetProgress].action!!.invoke(1f))
+            render()
+            fun tile(x: Int, y: Int) = requireNotNull(viewport()).boundsInRoot.topLeft + Offset(x * 16f + 8f, y * 16f + 8f)
+            suspend fun click(node: SemanticsNode?) {
+                val action = generateSequence(requireNotNull(node)) { it.parent }
+                    .first { it.config.contains(SemanticsActions.OnClick) }
+                assertTrue(action.config[SemanticsActions.OnClick].action!!.invoke())
+                render()
+            }
+            click(scene.described("Item placement form: Visible"))
+            val start = requireNotNull(scene.described("Place Missile (Hidden)")).boundsInRoot.center
+            val target = tile(8, 8)
+            val before = editor.workingPlms.toList()
+            scene.sendPointerEvent(PointerEventType.Move, start)
+            scene.sendPointerEvent(PointerEventType.Press, start, button = PointerButton.Primary)
+            scene.sendPointerEvent(PointerEventType.Move, target)
+            render()
+            assertEquals(before, editor.workingPlms)
+            scene.sendPointerEvent(PointerEventType.Release, target, button = PointerButton.Primary)
+            render()
+            val missile = editor.workingPlms.single { it.id == 0xEF83 && it.x == 8 && it.y == 8 }
+            scene.rightClick(target)
+            render()
+            click(scene.nodes().firstOrNull { it.config.getOrNull(SemanticsProperties.Text).orEmpty().any { text -> text.text == "Chozo" } })
+            assertTrue(missile.copy(id = 0xEF2F) in editor.workingPlms, editor.statusMessage)
+            assertTrue(editor.undo())
+            render()
+            assertTrue(missile in editor.workingPlms)
+            click(scene.described("Close tile properties"))
+
+            editor.setCurrentLayoutEditScope(LayoutEditScope.ALL_SHARING_STATES)
+            click(scene.described("Place Energy Refill"))
+            scene.sendPointerEvent(PointerEventType.Press, tile(4, 6), button = PointerButton.Primary)
+            scene.sendPointerEvent(PointerEventType.Release, tile(4, 6), button = PointerButton.Primary)
+            render()
+            assertTrue(editor.workingPlms.any { it.id == 0xB6DF && it.x == 4 && it.y == 6 }, editor.statusMessage)
+            assertEquals(0xC4, editor.readBlockWord(4, 6) and 0x3FF)
+
+            click(scene.described("Item placement form: Hidden"))
+            assertTrue(scene.described("Place Missile (Chozo)") != null)
+            click(scene.described("Item placement form: Chozo"))
+            assertTrue(scene.described("Place Missile (Visible)") != null)
+            showItems.value = false
+            render()
+            assertNull(scene.described("Place Missile (Visible)"))
+            assertNull(scene.described("Place Energy Refill"))
+            assertTrue(scene.described("Place door") != null)
+            assertTrue(scene.described("Place enemies (N)") != null)
+        }
+    }
+
+    @Test fun `state toolbar previews by identity and creates branches with the shared condition dialog`() = runBlocking<Unit> {
+        val parser = TestRomHelper.requireRomParser()
+        val room = parser.roomCatalog.rooms.single { it.getRoomIdAsInt() == 0x9E9F }
+        val editor = EditorState().apply { testMode = true }
+        withHeadlessComposeScene(Constraints(maxWidth = 1200, maxHeight = 800), content = {
+            MaterialTheme { MapCanvas(room, parser, editor) }
+        }) { scene, render ->
+            fun text(label: String) = scene.nodes().firstOrNull {
+                it.config.getOrNull(SemanticsProperties.Text).orEmpty().any { text -> text.text == label }
+            }
+            fun button(label: String) = generateSequence(requireNotNull(text(label)) { "Missing $label" }) { it.parent }
+                .first { it.config.contains(SemanticsActions.OnClick) }
+            suspend fun click(label: String) {
+                assertTrue(button(label).config[SemanticsActions.OnClick].action!!.invoke())
+                render()
+            }
+            suspend fun eventId(id: String) {
+                val input = requireNotNull(scene.described("Event ID"))
+                assertTrue(input.config[SemanticsActions.SetText].action!!.invoke(AnnotatedString(id)))
+                render()
+            }
+            awaitComposeValue(render, "Waiting for the state toolbar") { text("State: Default") }
+            val edits = editor.project.rooms.getValue(editor.project.roomKey(room.getRoomIdAsInt()))
+            val awake = edits.states.first()
+            val default = edits.states.last()
+            click("State: Default")
+            assertTrue(text("Use another state’s layout…") != null)
+            click("Zebes is awake")
+            assertEquals(awake.id, editor.currentStateId)
+            assertEquals(listOf(awake, default), edits.states)
+
+            click("State: Zebes is awake")
+            click("Duplicate state…")
+            assertTrue(button("Add state").config.contains(SemanticsProperties.Disabled))
+            assertTrue(text("Global flag checked when this room loads.") != null)
+            eventId("\$40")
+            assertTrue(text("This ID reads outside the vanilla event table (\$00–\$3F).") != null)
+            eventId("\$15")
+            click("Add state")
+            val duplicate = edits.states[1]
+            assertEquals(duplicate.id, editor.currentStateId)
+            assertEquals(0x15, duplicate.condition.argument)
+            assertEquals(awake.resources, duplicate.resources)
+            assertEquals(default.id, edits.states.last().id)
+
+            click("State: Event \$15 set")
+            click("Add state…")
+            eventId("\$16")
+            click("Add state")
+            assertEquals(0x16, edits.states[2].condition.argument)
+            assertEquals(edits.states[2].id, editor.currentStateId)
+            assertEquals(default.id, edits.states.last().id)
+        }
+    }
+
     @Test fun `optional return setup targets the exact source and requires a second confirmation`() = runBlocking<Unit> {
         val base = TestRomHelper.requireRomParser()
         val editor = EditorState().apply { testMode = true }
@@ -103,12 +265,15 @@ class MapCanvasToolShortcutTest {
             MaterialTheme { MapCanvas(room.value, parser, editor, parser.roomCatalog.rooms, onRoomSelected = { room.value = it }) }
         }) { scene, render ->
             val source = awaitComposeValue(render, "Expected Crateria Tube") { scene.described(tube.name) }
+            val zoom = requireNotNull(scene.described("Room zoom"))
+            assertTrue(zoom.config[SemanticsActions.SetProgress].action!!.invoke(3f))
             render()
             val screenWidth = source.size.width
             assertEquals(editor.doorEntries.first(), editor.doorForNavigation(0, 6))
             assertEquals(editor.doorEntries.first(), editor.doorForNavigation(1, 9))
             assertNull(editor.doorForNavigation(2, 7))
             val at = source.positionInRoot + Offset(screenWidth / 32f, screenWidth * 7.5f / 16f)
+            assertTrue(source.boundsInRoot.contains(at))
             scene.sendPointerEvent(PointerEventType.Press, at, button = PointerButton.Primary,
                 nativeEvent = MouseEvent(Canvas(), MouseEvent.MOUSE_PRESSED, 0L, InputEvent.CTRL_DOWN_MASK,
                     0, 0, 1, false, MouseEvent.BUTTON1))
@@ -224,7 +389,7 @@ class MapCanvasToolShortcutTest {
                 scene.sendPointerEvent(PointerEventType.Release, at, button = PointerButton.Primary)
                 render()
             }
-            clickAt(requireNotNull(text("+ Door")).boundsInWindow.center)
+            clickAt(requireNotNull(scene.described("Place door")).boundsInWindow.center)
             assertNull(text("Add door"))
             assertNull(text("Choose room…"))
             click("Choose destination first…")
@@ -233,7 +398,7 @@ class MapCanvasToolShortcutTest {
             clickAt(initialTitle)
             assertNull(text("Add door"))
             assertNull(editor.doorStamp)
-            click("+ Door")
+            clickAt(requireNotNull(scene.described("Place door")).boundsInWindow.center)
             clickAt(requireNotNull(scene.described("Red door on the right edge")).boundsInWindow.center)
             assertEquals(frame, editor.doorStamp)
             assertNull(text("Choose destination first…"))
@@ -291,7 +456,7 @@ class MapCanvasToolShortcutTest {
             MaterialTheme { MapCanvas(room, parser, editorState = editor) }
         }) { scene, render ->
             awaitComposeValue(render, "Waiting for room") { scene.described(room.name) }
-            assertTrue(scene.nodes().any { node -> node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == "+ Door" } })
+            assertTrue(scene.described("Place door") != null)
             editor.setCurrentLayoutEditScope(LayoutEditScope.ALL_SHARING_STATES)
             editor.selectMetatile(82)
             val clipboard = editor.brush

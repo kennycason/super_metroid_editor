@@ -106,7 +106,7 @@ private fun articleFor(topic: HelpTopic): HelpArticle = when (topic) {
         listOf(
             HelpStep("Edit shared layout", "Choose this for most platforms, floors and walls. Every state listed in the prompt gets the edit. States with a separate layout keep their own tiles.", Icons.Default.Layers),
             HelpStep("Make unique…", "Choose this when the current state needs a different layout, like a wall that appears only during the escape. This copies the entire layout for that state. Future edits to the shared floor will no longer reach it.", Icons.Default.ContentCopy),
-            HelpStep("Check before painting", "Read the Shared layout or Unique layout label above the room. To split a state later, select it and choose Shared layout → Make layout unique to this state…", Icons.Default.Visibility),
+            HelpStep("Check before painting", "The State button shows whether the current layout is shared. To split it, choose State → Make layout unique to this state…", Icons.Default.Visibility),
             HelpStep("Check other room data separately", "The layout includes terrain, collision and embedded backgrounds. Items, enemies, music and effects have separate settings. Check the item’s state scope when placing a pickup.", Icons.Default.Tune),
         ),
         listOf(HelpTopic.PLATFORM, HelpTopic.BACKGROUNDS, HelpTopic.SWITCHES),
@@ -135,11 +135,11 @@ private fun articleFor(topic: HelpTopic): HelpArticle = when (topic) {
         "Place and link a door",
         "The frame, cap and opening move together. The exit edge determines which side of a screen the door can use.",
         listOf(
-            HelpStep("Choose a door", "In L1 (Terrain), click + Door. Find the cap color on the left and the exit edge across the top. Hover over a door to see what opens it, then click its picture."),
+            HelpStep("Choose a door", "In L1 (Terrain), click the blue door in the toolbar. Find the cap color on the left and the exit edge across the top. Hover over a door to see what opens it, then click its picture."),
             HelpStep("Preview the placement", "Move over the map. The door snaps to the center of the chosen edge on each screen. Click to open the link dialog, or Shift-click to leave the door unlinked."),
             HelpStep("Link the door", "Choose a destination room and entrance, then click Link door. You can drag the title bar to see the preview. Cancel returns to placement. Leave unlinked creates a blocked door you can click with Select to link later."),
             HelpStep("Set up a return trip", "When the destination is an unlinked frame in another room, check Set up the return link. After you link the first door, review the suggested trip back and click Link return door. Cancel keeps the first link one-way."),
-            HelpStep("Follow a link", "$commandKeyLabel-click a doorway tile to see the destination at your current zoom. To choose a destination before placement, use + Door → Choose destination first."),
+            HelpStep("Follow a link", "$commandKeyLabel-click a doorway tile to see the destination at your current zoom. To choose a destination before placement, open the blue door menu and pick Choose destination first."),
         ),
         listOf(HelpTopic.SWITCHES, HelpTopic.STATES, HelpTopic.RUN),
     )

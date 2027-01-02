@@ -75,18 +75,18 @@ import java.awt.Cursor
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-internal data class EnemyPickerDrag(
-    val move: (Int, Offset) -> Unit,
-    val drop: (Int, Offset) -> Unit,
+internal data class RoomPlacementDrag<T>(
+    val move: (T, Offset) -> Unit,
+    val drop: (T, Offset) -> Unit,
     val cancel: () -> Unit,
 )
 
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
-private fun Modifier.dragEnemy(species: Int, drag: EnemyPickerDrag): Modifier {
+internal fun <T> Modifier.dragRoomPlacement(placement: T, drag: RoomPlacementDrag<T>): Modifier {
     var coordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
     val callbacks by rememberUpdatedState(drag)
-    return onGloballyPositioned { coordinates = it }.pointerInput(species) {
+    return onGloballyPositioned { coordinates = it }.pointerInput(placement) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
             if (!currentEvent.buttons.isPrimaryPressed || currentEvent.isCanvasPanning()) return@awaitEachGesture
@@ -104,11 +104,11 @@ private fun Modifier.dragEnemy(species: Int, drag: EnemyPickerDrag): Modifier {
                     change.consume()
                     if (!change.pressed) {
                         dragging = false
-                        callbacks.drop(species, point)
+                        callbacks.drop(placement, point)
                         break
                     }
                     dragging = true
-                    callbacks.move(species, point)
+                    callbacks.move(placement, point)
                 }
             } finally {
                 if (dragging) callbacks.cancel()
@@ -133,7 +133,7 @@ internal fun EnemyPlacementMenu(
 @Composable
 internal fun RoomEnemyPicker(
     editor: EditorState, search: String, onSearch: (String) -> Unit, onPick: (Int) -> Unit, onClose: () -> Unit,
-    drag: EnemyPickerDrag, dragging: Boolean, viewport: IntSize, position: MutableState<Offset?>,
+    drag: RoomPlacementDrag<Int>, dragging: Boolean, viewport: IntSize, position: MutableState<Offset?>,
     modifier: Modifier = Modifier,
 ) {
     val font = LocalEditorTheme.current.fontSize.value
@@ -186,7 +186,7 @@ internal fun RoomEnemyPicker(
 @Composable
 private fun EnemyPlacementChoices(
     editor: EditorState, slots: EnemyGraphicsSlots?, search: String, changeSearch: (String) -> Unit, select: (Int) -> Unit,
-    drag: EnemyPickerDrag? = null,
+    drag: RoomPlacementDrag<Int>? = null,
 ) {
     val font = LocalEditorTheme.current.fontSize.value
     val catalog = remember(editor, editor.asmVisualSourceRevision) { editor.enemyPlacementCatalog() }
@@ -237,7 +237,7 @@ private fun EnemyPlacementChoices(
                         else -> null
                     }
                     val row = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("enemy-picker-$hex")
-                    val draggable = if (drag != null && !blocked) row.dragEnemy(id, drag) else row
+                    val draggable = if (drag != null && !blocked) row.dragRoomPlacement(id, drag) else row
                     DropdownMenuItem(onClick = { select(id) }, enabled = !blocked, modifier = draggable, text = {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             val entry = newEnemyPlacement(id, 0, 0, 256, editor.currentRoomId)
@@ -280,7 +280,7 @@ internal fun roomEnemyAt(
 }
 
 /** The viewport, scroll state, and pointer are in display pixels. Room positions are native pixels. */
-internal fun roomEnemyPixel(
+internal fun roomCanvasPixel(
     point: Offset, viewport: IntSize, pixelScale: Float, scroll: IntOffset, roomSize: IntSize,
 ): IntOffset? {
     if (point.x < 0f || point.y < 0f || point.x >= viewport.width || point.y >= viewport.height) return null

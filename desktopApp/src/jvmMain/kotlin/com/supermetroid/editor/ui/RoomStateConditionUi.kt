@@ -3,12 +3,15 @@ package com.supermetroid.editor.ui
 import androidx.compose.foundation.clickable
 import com.supermetroid.editor.asm.AsmRoomSelectorsSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSizeIn
 import androidx.compose.foundation.layout.size
@@ -16,6 +19,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Divider
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -44,6 +49,7 @@ import com.supermetroid.editor.rom.RoomStateCondition
 import com.supermetroid.editor.rom.RomParser
 import com.supermetroid.editor.rom.RoomStateSimulationContext
 import com.supermetroid.editor.rom.SmEditGreyDoors
+import com.supermetroid.editor.rom.baseSourceStateIndex
 
 import com.supermetroid.editor.rom.displaySummary
 import com.supermetroid.editor.rom.projectRoomStateCondition
@@ -824,6 +830,15 @@ internal fun StateConditionEditor(
                 onChange(projectRoomStateCondition(condition.kind, value, condition.negated))
             },
         )
+        if (!forGreyDoor) {
+            val outsideEvents = (condition.argument ?: 0) >= 0x40
+            Text(
+                if (outsideEvents) "This ID reads outside the vanilla event table (\$00–\$3F)."
+                else "Global flag checked when this room loads.",
+                fontSize = ROOM_INFO_COMPACT_FONT_SIZE,
+                color = if (outsideEvents) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 
     if (condition.argumentKind == ProjectRoomStateConditionArgumentKind.DOOR_BIT_INDEX ||
@@ -1170,32 +1185,119 @@ private fun ConditionExpressionNodeEditor(
 }
 
 @Composable
-internal fun AddRoomStateDialog(
-    title: String,
-    templateName: String,
-    initialCondition: ProjectRoomStateCondition,
+internal fun RoomStateToolbarMenu(
+    context: LayoutEditingContext,
+    editorState: EditorState,
+    romParser: RomParser,
     area: Int,
-    incomingDoors: List<IncomingDoorConditionOption>,
-    itemPickupOptions: List<ItemPickupConditionOption>,
-    existingConditions: List<ProjectRoomStateCondition>,
     onDismiss: () -> Unit,
-    onAdd: (ProjectRoomStateCondition) -> Unit,
-    error: String? = null,
+    layoutActions: @Composable ColumnScope.(closeMenu: () -> Unit) -> Unit,
 ) {
+    val states = editorState.project.rooms[editorState.project.roomKey(context.roomId)]?.effectiveStates.orEmpty()
+    val template = states.firstOrNull { it.id == context.stateId } ?: return
+    val names = context.allStateIds.zip(context.allStateNames).toMap()
+    val font = LocalEditorTheme.current.fontSize.value
+    val selectorsEditable = editorState.selectorEditingAvailable()
+    var expanded by remember(context.roomId, context.stateId) { mutableStateOf(false) }
+    var duplicate by remember(context.roomId, context.stateId, selectorsEditable) { mutableStateOf<Boolean?>(null) }
+    val layoutLabel = if (context.isShared) "Shared layout · ${context.sharingStateCount} states" else "Unique layout"
+    Box {
+        Surface(
+            modifier = Modifier.height(font.roomToolbarHeight).clickable { expanded = true },
+            shape = MaterialTheme.shapes.small,
+            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.10f),
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("State: ${context.stateName}", fontSize = font.detail, fontWeight = FontWeight.SemiBold)
+                Text("· $layoutLabel", fontSize = font.statusBar, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("▾", fontSize = font.statusBar)
+            }
+        }
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false; onDismiss() },
+            modifier = Modifier.heightIn(max = 420.dp),
+        ) {
+            for (state in states) {
+                val selected = state.id == template.id
+                DropdownMenuItem(
+                    text = {
+                        Text(names[state.id] ?: state.id, fontSize = font.detail,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
+                    },
+                    enabled = state.baseSourceStateIndex() != null,
+                    onClick = {
+                        expanded = false
+                        if (!selected && editorState.currentRoomId == context.roomId) editorState.switchRoomState(state.id, romParser)
+                        onDismiss()
+                    },
+                    modifier = Modifier.heightIn(min = font.roomToolbarHeight),
+                )
+            }
+            Divider()
+            DropdownMenuItem(
+                text = { Text("Add state…", fontSize = font.detail) },
+                enabled = selectorsEditable,
+                onClick = { expanded = false; duplicate = false },
+            )
+            DropdownMenuItem(
+                text = { Text("Duplicate state…", fontSize = font.detail) },
+                enabled = selectorsEditable,
+                onClick = { expanded = false; duplicate = true },
+            )
+            Divider()
+            Text(layoutLabel, Modifier.padding(horizontal = 12.dp, vertical = 5.dp), fontSize = font.statusBar,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            layoutActions { expanded = false }
+        }
+    }
+    duplicate?.let { copyCondition ->
+        AddRoomStateDialog(
+            editorState, romParser, context.roomId, area, template.id, template.effectiveCondition,
+            states.map { it.effectiveCondition }, rememberItemPickupConditionOptions(editorState, romParser),
+            duplicate = copyCondition,
+            onDismiss = { duplicate = null; onDismiss() },
+        )
+    }
+}
+
+@Composable
+internal fun AddRoomStateDialog(
+    editorState: EditorState,
+    romParser: RomParser,
+    roomId: Int,
+    area: Int,
+    templateId: String,
+    templateCondition: ProjectRoomStateCondition,
+    existingConditions: List<ProjectRoomStateCondition>,
+    itemPickupOptions: List<ItemPickupConditionOption>,
+    duplicate: Boolean,
+    onDismiss: () -> Unit,
+) {
+    val initialCondition = templateCondition.takeIf { duplicate && it.kind != ProjectRoomStateConditionKind.DEFAULT }
+        ?: projectRoomStateCondition(ProjectRoomStateConditionKind.EVENT_SET, 0)
     var condition by remember(initialCondition) { mutableStateOf(initialCondition) }
     var showBuilder by remember(initialCondition) { mutableStateOf(false) }
+    var error by remember(roomId, templateId) { mutableStateOf<String?>(null) }
     val invalidNumbers = remember { mutableStateMapOf<Any, Unit>() }
     val duplicatesExistingBranch = condition in existingConditions
+    val incomingDoors = remember(editorState, romParser, roomId, editorState.editVersion) {
+        editorState.incomingDoorConditionOptions(roomId, romParser)
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(title) },
+        title = { Text(if (duplicate) "Duplicate state" else "Add condition") },
         text = {
             Column(
                 modifier = Modifier.requiredSizeIn(maxHeight = 520.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
-                    "Content starts as a copy of “$templateName”. Unedited ROM resources remain " +
+                    "Content starts as a copy of “${projectConditionLabel(templateCondition, area)}”. Unedited ROM resources remain " +
                         "linked; existing state-specific changes are copied so the new state looks the same.",
                 )
                 Text(
@@ -1227,7 +1329,16 @@ internal fun AddRoomStateDialog(
         confirmButton = {
             TextButton(
                 enabled = !duplicatesExistingBranch && invalidNumbers.isEmpty(),
-                onClick = { onAdd(condition) },
+                onClick = {
+                    runCatching {
+                        check(editorState.currentRoomId == roomId && editorState.selectorEditingAvailable()) {
+                            "Room state editing is unavailable. Open the state menu again."
+                        }
+                        val newId = editorState.addRoomState(templateId, condition, romParser)
+                        if (editorState.currentStateId != newId) editorState.switchRoomState(newId, romParser)
+                    }.onSuccess { onDismiss() }
+                        .onFailure { error = it.message ?: "No state changes were applied." }
+                },
             ) { Text("Add state") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },

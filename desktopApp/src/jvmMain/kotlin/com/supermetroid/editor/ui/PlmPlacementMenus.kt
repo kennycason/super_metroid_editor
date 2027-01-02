@@ -10,44 +10,51 @@ import androidx.compose.ui.unit.dp
 import com.supermetroid.editor.rom.RomParser
 import com.supermetroid.editor.rom.RomParser.Companion.StationPlmDef
 
-private data class ItemChoice(val id: Int, val shortLabel: String, val name: String)
+internal enum class ItemPlacementForm(val label: String) {
+    VISIBLE("Visible"), HIDDEN("Hidden"), CHOZO("Chozo");
+
+    fun next(): ItemPlacementForm = entries[(ordinal + 1) % entries.size]
+}
+
+internal data class ItemPlacementChoice(
+    val name: String, val shortLabel: String, val visibleId: Int?, val hiddenId: Int?, val chozoId: Int?,
+) {
+    fun id(form: ItemPlacementForm): Int? = when (form) {
+        ItemPlacementForm.VISIBLE -> visibleId
+        ItemPlacementForm.HIDDEN -> hiddenId
+        ItemPlacementForm.CHOZO -> chozoId
+    }
+
+    fun contains(plmId: Int): Boolean = plmId == visibleId || plmId == hiddenId || plmId == chozoId
+}
+
+@Composable
+internal fun rememberItemPlacementCatalog(editor: EditorState): List<ItemPlacementChoice> =
+    remember(editor, editor.project.projectId, editor.patchVersion) {
+        RomParser.ITEM_DEFS.map { ItemPlacementChoice(it.name, it.shortLabel, it.visibleId, it.hiddenId, it.chozoId) } +
+            editor.enabledCustomItems().map { ItemPlacementChoice(it.name, it.shortLabel, it.visiblePlmId, it.hiddenPlmId, it.chozoPlmId) }
+    }
 
 /** Rooms and Patterns offer the same catalog but apply a selection to different models. */
 @Composable
 @OptIn(ExperimentalMaterial3Api::class)
 internal fun ItemPlacementMenu(editor: EditorState, expanded: Boolean, dismiss: () -> Unit, select: (Int) -> Unit) {
-    var style by remember { mutableStateOf(0) }
+    var form by remember { mutableStateOf(ItemPlacementForm.VISIBLE) }
     if (!expanded) return
     val font = LocalEditorTheme.current.fontSize.value
-    val items = remember(style, editor.patchVersion, editor.project.patches) {
-        RomParser.ITEM_DEFS.map { item ->
-            val id = when (style) {
-                1 -> item.chozoId
-                2 -> item.hiddenId
-                else -> item.visibleId
-            }
-            ItemChoice(id, item.shortLabel, item.name)
-        } + editor.enabledCustomItems().mapNotNull { item ->
-            val id = when (style) {
-                1 -> item.chozoPlmId
-                2 -> item.hiddenPlmId
-                else -> item.visiblePlmId
-            } ?: return@mapNotNull null
-            ItemChoice(id, item.shortLabel, item.name)
-        }
-    }
+    val items = rememberItemPlacementCatalog(editor).mapNotNull { item -> item.id(form)?.let { item to it } }
     SearchableMenu(true, dismiss, items,
-        label = { "${it.shortLabel} ${it.name} 0x${it.id.toString(16)}" },
-        placeholder = "Search items or PLM IDs…", onSelect = { select(it.id) },
+        label = { (item, id) -> "${item.shortLabel} ${item.name} 0x${id.toString(16)}" },
+        placeholder = "Search items or PLM IDs…", onSelect = { select(it.second) },
         header = {
             Row(Modifier.padding(horizontal = 8.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                listOf("Visible", "Chozo", "Hidden").forEachIndexed { index, label ->
-                    FilterChip(selected = style == index, onClick = { style = index },
-                        label = { Text(label, fontSize = font.detail) }, modifier = Modifier.height(24.dp))
+                ItemPlacementForm.entries.forEach { option ->
+                    FilterChip(selected = form == option, onClick = { form = option },
+                        label = { Text(option.label, fontSize = font.detail) }, modifier = Modifier.height(24.dp))
                 }
             }
             Divider()
-        }) { item ->
+        }) { (item, _) ->
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(item.shortLabel, fontSize = font.detail, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
             Text(item.name, fontSize = font.body)

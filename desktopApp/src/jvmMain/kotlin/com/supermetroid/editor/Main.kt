@@ -511,6 +511,7 @@ fun main() = application {
     var highlightRoomItems by remember { mutableStateOf(appSettings.roomEditorHighlightItems) }
     var showRoomEnemyNames by remember { mutableStateOf(appSettings.roomEditorShowEnemyNames) }
     var showRoomFlatSlopeSurfaces by remember { mutableStateOf(appSettings.roomEditorShowFlatSlopeSurfaces) }
+    var showItemsInRoomToolbar by remember { mutableStateOf(appSettings.roomEditorShowItemsInToolbar) }
     val windowState = rememberWindowState(
         width = appSettings.window.width.dp,
         height = appSettings.window.height.dp,
@@ -1462,6 +1463,7 @@ fun main() = application {
                                     highlightRoomItems = highlightRoomItems,
                                     showRoomEnemyNames = showRoomEnemyNames,
                                     showRoomFlatSlopeSurfaces = showRoomFlatSlopeSurfaces,
+                                    showItemsInRoomToolbar = showItemsInRoomToolbar,
                                     onShowRoomItemNamesChange = { enabled ->
                                         showRoomItemNames = enabled
                                         AppConfig.update { copy(roomEditorShowItemNames = enabled) }
@@ -1485,6 +1487,10 @@ fun main() = application {
                                     onShowRoomFlatSlopeSurfacesChange = { enabled ->
                                         showRoomFlatSlopeSurfaces = enabled
                                         AppConfig.update { copy(roomEditorShowFlatSlopeSurfaces = enabled) }
+                                    },
+                                    onShowItemsInRoomToolbarChange = { enabled ->
+                                        showItemsInRoomToolbar = enabled
+                                        AppConfig.update { copy(roomEditorShowItemsInToolbar = enabled) }
                                     },
                                     onWindowSizeRequest = { width, height ->
                                         windowState.isMinimized = false
@@ -1945,6 +1951,7 @@ fun main() = application {
                                                 }
                                             },
                                             showItemNames = showRoomItemNames,
+                                            showItemsInRoomToolbar = showItemsInRoomToolbar,
                                             showMetaNames = showRoomMetaNames,
                                             crispMetadata = crispRoomMetadata,
                                             highlightItems = highlightRoomItems,

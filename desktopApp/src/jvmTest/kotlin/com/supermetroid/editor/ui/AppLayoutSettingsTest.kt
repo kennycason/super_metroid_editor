@@ -38,6 +38,7 @@ class AppLayoutSettingsTest {
         assertEquals("ROOM_INFO", settings.roomSidebarTab)
         assertFalse(settings.experimentalEnabled)
         assertTrue(settings.roomEditorCrispMetadata)
+        assertTrue(settings.roomEditorShowItemsInToolbar)
     }
 
     @Test
@@ -57,9 +58,11 @@ class AppLayoutSettingsTest {
 
     @Test fun `bitmap metadata preference round trips without affecting overlay selection`() {
         val settings = AppSettings(roomEditorCrispMetadata = false,
+            roomEditorShowItemsInToolbar = false,
             roomEditorEnabledTileOverlays = listOf("SHOT_SUPER", "SCROLL_PLMS"))
         val restored = json.decodeFromString<AppSettings>(json.encodeToString(settings))
         assertFalse(restored.roomEditorCrispMetadata)
+        assertFalse(restored.roomEditorShowItemsInToolbar)
         assertEquals(settings.roomEditorEnabledTileOverlays, restored.roomEditorEnabledTileOverlays)
     }
 

@@ -25,7 +25,7 @@ editor updates **From**; switching projects clears the old destination.
 
 ## Place a complete door
 
-1. In **Rooms**, select **Layer 1 → + Door** beside Paint. Click a door in
+1. In **Rooms**, select Layer 1 and click the blue door icon after Export. Click a door in
    the row for its cap color and the column for the edge Samus leaves through.
    Hover over a door to see what opens it.
 2. Move over the map. The preview uses the room’s tileset and snaps to the
@@ -39,7 +39,7 @@ editor updates **From**; switching projects clears the old destination.
 Choose **Leave unlinked** to place just the frame and cap. **Shift-click**
 on the map skips the dialog and leaves the door unlinked.
 
-To plan the link before placement, use **+ Door → Choose destination first…**.
+To plan the link before placement, open the blue door menu and choose **Choose destination first…**.
 Pick the edge, cap and destination, click **Apply**, then click the map.
 During placement, **Configure** revises the draft. **Esc** or a right-click
 cancels it. Your ordinary tile clipboard stays available.

@@ -424,6 +424,10 @@ Existing-room selector graphs are now authorable. The UI can add/duplicate/delet
 branches, edit every vanilla condition plus generated equipment/beam, capacity, current health/ammo,
 exact item/door/Chozo-block, escape, and cross-area boss conditions, and keeps the one mandatory
 default branch fixed last. A visual builder creates nested `AND`, `OR`, and `NOT` expressions.
+Use the canvas toolbar's **State** menu to preview a branch, add a state from
+the selected state's resources, or duplicate it with a different condition.
+The layout status on the button shows which kind of layout you would edit.
+The menu's layout section controls copying, sharing, and making a layout unique.
 Size-changing conditions and changed state counts rebuild the selector graph in bank `$8F`. The room
 header remains at its original address and contains a four-byte SMEDIT bridge to the relocated graph,
 so DoorDefs, AreaSave entries, load stations, and hardcoded engine comparisons continue to use the
@@ -511,12 +515,24 @@ Conditions are typed rather than exposed only as routine addresses. The engine-n
 - At least one Power Bomb collected
 - Speed Booster collected
 
+**Zebes is awake** is global event `$00`. Every room can read the same flag
+on entry. Vanilla uses it in both Landing Site and Morph Ball Room. Boss-bit
+conditions can use the room's area or explicitly name another area. Numeric
+event IDs `$40` and above read beyond the vanilla event table at
+`$7E:D820–D827`, so SMEDIT warns when authoring those conditions.
+
 The order is semantic. Validation requires exactly one default, requires it to be last, detects
 duplicate or shadowed predicates where possible, and preserves unknown custom selectors as opaque
 code only when their encoded argument layout is known. It must never guess an unknown selector's
 entry size.
 
 ## GUI
+
+Drag a pickup or station icon from the room toolbar onto a tile, or click the
+icon and then the tile. The eye button cycles Visible, Hidden, and Chozo forms.
+Tile Meta can change a placed pickup's form using its existing pickup ID.
+**Settings → General → Room Editor → Show items in room toolbar** controls
+visibility of the pickup and station shortcuts.
 
 The room view's **Tile Meta** visibility choices are global SMEDIT preferences, not
 project/room edits. Every toggle updates app config immediately and survives view

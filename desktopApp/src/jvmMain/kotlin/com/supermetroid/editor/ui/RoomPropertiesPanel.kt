@@ -571,31 +571,15 @@ internal fun RoomPropertiesPanel(
             )
         }
 
-        if (showAddStateDialog && selectedStateItem != null) {
-            val initialCondition = if (duplicateSelectedCondition &&
-                selectedStateItem.condition.kind != ProjectRoomStateConditionKind.DEFAULT
-            ) {
-                selectedStateItem.condition
-            } else {
-                projectRoomStateCondition(ProjectRoomStateConditionKind.EVENT_SET, 0)
-            }
+        if (showAddStateDialog && selectedStateItem != null && selectorsEditable) {
             AddRoomStateDialog(
-                title = if (duplicateSelectedCondition) "Duplicate state" else "Add condition",
-                templateName = projectConditionLabel(selectedStateItem.condition, room.area),
-                initialCondition = initialCondition,
-                area = room.area,
-                incomingDoors = editorState.incomingDoorConditionOptions(room.roomId, romParser),
+                editorState, romParser, room.roomId, effectiveArea,
+                templateId = selectedStateItem.id,
+                templateCondition = selectedStateItem.condition,
                 itemPickupOptions = itemPickupOptions,
                 existingConditions = states.map { it.condition },
+                duplicate = duplicateSelectedCondition,
                 onDismiss = { showAddStateDialog = false },
-                onAdd = { condition ->
-                    runCatching {
-                        val newId = editorState.addRoomState(selectedStateItem.id, condition, romParser)
-                        if (editorState.currentStateId != newId) editorState.switchRoomState(newId, romParser)
-                        showAddStateDialog = false
-                    }.onFailure { stateOperationError = it.message ?: "No state changes were applied." }
-                },
-                error = stateOperationError,
             )
         }
         if (showDeleteStateDialog && selectedStateItem != null) {
