@@ -57,6 +57,29 @@ class MusicRomInPlaceExportTest {
         repeat(3) { rom[at + it] = (value ushr (it * 8)).toByte() }
     }
 
+    @Test fun `relocating boss music preserves the escape track in the same bank`() {
+        val parser = TestRomHelper.requireRomParser()
+        val songSet = 0x24
+        val project = SmEditProject(romPath = "boss-music.sfc")
+        val boss = requireNotNull(MusicAiSupport.track(parser, project, "24:05"))
+        boss.song.channels.first { it.notes.isNotEmpty() }.notes.first().noteValue += 1
+        project.musicEdits["24:05"] = MusicEditConversion.toProjectEdit(boss.info, boss.song)
+
+        val original = bankRam(parser, songSet)
+        val rom = parser.copyRomData()
+        MusicRomExporter(project, {}).applyMusicEditsToRom(rom)
+        val exported = bankRam(RomParser(rom), songSet)
+        val escapePointer = MusicSequenceBudget.SONG_TABLE_BASE + 7 * 2
+        assertContentEquals(
+            original.copyOfRange(escapePointer, escapePointer + 2),
+            exported.copyOfRange(escapePointer, escapePointer + 2),
+            "The relocated boss arrangement must leave the escape song-table entry intact",
+        )
+        val escape = NativeSoundUsage.inspect(original, listOf(7))
+        assertTrue(escape.complete)
+        assertTrue(escape.sequenceBytes.all { original[it] == exported[it] })
+    }
+
     @Test fun `small authored sequence overflow keeps native upload and reproduces the entire resolved bank`() {
         val parser = TestRomHelper.requireRomParser()
         val project = SmEditProject(romPath = "remix.sfc")

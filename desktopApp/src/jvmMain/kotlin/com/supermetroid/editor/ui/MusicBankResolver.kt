@@ -52,7 +52,7 @@ internal object MusicBankResolver {
         val protected = known - edits.values.map { it.playIndex }.toSet()
         val disabled = MusicCatalog.disabled(project, songSet)
         val created = project.musicTracks.values.filter { it.songSet == songSet }.map { it.playIndex }.toSet()
-        val cells = (created + disabled).map { MusicSequenceBudget.SpcRange(0x581E + it * 2, 0x5820 + it * 2) }
+        val cells = (known + disabled).map(MusicSequenceBudget::songTableCell)
         val occupied = (cells + MusicSequenceBudget.buildProtectedSpcOccupancy(baseBlocks, songBlocks, original, protected) +
             MusicSequenceBudget.buildProtectedSpcOccupancy(baseBlocks, songBlocks, source, protected) +
             MusicSequenceBudget.sampleRanges(source) + sources.map { (at, data) -> MusicSequenceBudget.SpcRange(at, at + data.size) }).toMutableList()

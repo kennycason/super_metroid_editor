@@ -19,6 +19,11 @@ internal object MusicSequenceBudget {
         val size get() = endExclusive - start
     }
 
+    fun songTableCell(playIndex: Int): SpcRange {
+        val start = SONG_TABLE_BASE + playIndex * 2
+        return SpcRange(start, start + 2)
+    }
+
     data class FitResult(
         val song: NspcSequence.Song,
         val originalBytes: Int,
@@ -58,7 +63,8 @@ internal object MusicSequenceBudget {
             val occupied = buildProtectedSpcOccupancy(com.supermetroid.editor.rom.SpcTransferStream.read(romParser, 0xCF8000).blocks,
                 MusicCatalog.blocks(romParser, project, songSet), resolved.ram, protected) + sampleRanges(resolved.ram) +
                 resolved.writes.map { (at, bytes) -> SpcRange(at, at + bytes.size) } +
-                project.musicTracks.values.filter { it.songSet == songSet }.map { SpcRange(0x581E + it.playIndex * 2, 0x5820 + it.playIndex * 2) }
+                project.musicTracks.values.filter { it.songSet == songSet }.map { songTableCell(it.playIndex) } +
+                songTableCell(playIndex)
             val original = MusicCatalog.baseline(project, songSet, playIndex)?.let(NspcSequence::encodedSequenceSize)
                 ?: originalSequenceBytes(resolved.ram, playIndex)
             return TrackBudget(original, largestAvailableRange(occupied)?.size ?: 0)
@@ -73,7 +79,7 @@ internal object MusicSequenceBudget {
             .mapTo(mutableSetOf()) { it.playIndex }
         knownPlayIndexes += playIndex
         val protectedPlayIndexes = knownPlayIndexes - playIndex
-        val occupied = buildProtectedSpcOccupancy(baseBlocks, songBlocks, spcRam, protectedPlayIndexes)
+        val occupied = buildProtectedSpcOccupancy(baseBlocks, songBlocks, spcRam, protectedPlayIndexes) + songTableCell(playIndex)
         val originalSequenceBytes = originalSequenceBytes(spcRam, playIndex)
         return TrackBudget(
             trackBytes = originalSequenceBytes,
@@ -95,6 +101,8 @@ internal object MusicSequenceBudget {
         ranges += SoundEffectPrograms.occupied(spcRam)
         ranges += baseBlocks.flatMap { protectedSongBlockRanges(it) }
         ranges += songBlocks.flatMap { protectedSongBlockRanges(it) }
+        // Banks with three or more local tracks have table entries in allocatable sequence RAM.
+        ranges += protectedPlayIndexes.map(::songTableCell)
         ranges += buildOriginalSequenceOccupancy(spcRam, protectedPlayIndexes)
         return coalesceSpcRanges(ranges)
     }
@@ -157,7 +165,8 @@ internal object MusicSequenceBudget {
         occupiedRanges: List<SpcRange>,
         key: String
     ): RelocatedSequencePatch {
-        val availableRange = largestAvailableRange(occupiedRanges)
+        val occupied = occupiedRanges + songTableCell(playIndex)
+        val availableRange = largestAvailableRange(occupied)
             ?: error("no free SPC sequence RAM for music edit $key")
         val encodedBytes = NspcSequence.encodedSequenceSize(song)
         require(encodedBytes <= availableRange.size) {
@@ -166,7 +175,7 @@ internal object MusicSequenceBudget {
         }
         val fit = FitResult(song, encodedBytes, encodedBytes, availableRange.size, song.totalTicks, 0, 0)
         val allocation = allocateRange(
-            occupiedRanges = occupiedRanges,
+            occupiedRanges = occupied,
             size = fit.encodedBytes,
             key = key
         )
@@ -193,7 +202,7 @@ internal object MusicSequenceBudget {
         writes: Map<Int, ByteArray>,
         key: String
     ) {
-        val songTableEntry = SONG_TABLE_BASE + playIndex * 2
+        val songTableEntry = songTableCell(playIndex).start
         for ((addr, data) in writes) {
             val dest = addr and 0xFFFF
             val endExclusive = dest + data.size
