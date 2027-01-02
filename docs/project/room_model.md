@@ -550,7 +550,7 @@ A Mapping Station needs a map-room tileset (`$15` or `$16`). The right display
 tile anchors the four-by-four cabinet. Placement stamps the graphics, slope BTS
 and station object together. Check the layout sharing scope before stamping.
 
-In Tile Meta, use **More placement tools** for the full placement menus.
+Tile Meta always shows the placement tools above **Runtime Objects**.
 The object's membership menu has **Choose states…** for moving or copying it
 between existing branches. This edits the object and its linked behavior.
 It leaves artwork, layout sharing and the default for future states unchanged.

@@ -2945,7 +2945,7 @@ internal fun MapCanvas(
                                     onPlacementGuide = { placementGuide = it },
                                     onShotSwitchGuide = { switchGuide = it },
                                     onTilePixelsApplied = onTilePixelsApplied,
-                                    compactPlacement = showItemsInRoomToolbar,
+                                    showPlacementScope = !showItemsInRoomToolbar,
                                     onEditTilePixels = { shotSwitch, pressed ->
                                         openPixels(propsBlockX, propsBlockY, propsPanelOnLeft, shotSwitch, pressed)
                                     },

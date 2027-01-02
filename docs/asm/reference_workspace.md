@@ -2573,7 +2573,7 @@ pointers and preservation of a ROM-only patch in a disposable project.
 
 Source-owned existing rooms now support save-station PLMs **and their paired
 load-station records**. Place a Save Point from the room toolbar or use
-**More placement tools → Add Station / Gate** in Tile Meta. Select the station
+**Add Station / Gate** in Tile Meta. Select the station
 for **Apply Spawn**, **Reset/Auto**, or **Spawn ASM**.
 The ordinary **ASM** link still opens its placement. The spawn link adopts an
 unchanged native record on demand, then opens the authoritative authored fields.

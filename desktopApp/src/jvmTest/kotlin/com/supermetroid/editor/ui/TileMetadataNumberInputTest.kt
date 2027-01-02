@@ -4318,6 +4318,31 @@ class TileMetadataNumberInputTest {
         }
     }
 
+    @Test
+    fun `placement actions stay visible together above runtime objects with or without the item toolbar`() = runBlocking<Unit> {
+        val parser = TestRomHelper.requireRomParser()
+        val editor = fixture()
+        for (showScope in listOf(false, true)) {
+            withHeadlessComposeScene(Constraints.fixed(480, 1400), content = {
+                MaterialTheme {
+                    TilePropertiesPanel(4, 4, 0, 0, 0, editorState = editor, romParser = parser,
+                        rooms = emptyList(), roomHeader = null, roomId = editor.currentRoomId,
+                        emulatorConnected = false, onMoveSamusHere = null, onDismiss = {},
+                        showPlacementScope = showScope, onEditTilePixels = { _, _ -> })
+                }
+            }) { scene, _ ->
+                val nodes = scene.nodes()
+                assertEquals(showScope, nodes.any { it.hasText("Add new PLMs to") })
+                assertFalse(nodes.any { it.hasText("More placement tools ▾") || it.hasText("Hide placement tools ▴") })
+                val rows = listOf("+ Add Item", "+ Add Station / Gate", "+ Add Switch", "+ Add Door Cap",
+                    "+ Add Scroll Trigger", "+ Create Scroll Behavior...", "+ Add Enemy & Objects",
+                    "Edit Tile Pixels", "Runtime Objects")
+                val positions = rows.map { label -> nodes.single { it.hasText(label) }.boundsInRoot.top }
+                assertTrue(positions.zipWithNext().all { (a, b) -> a < b }, rows.zip(positions).toString())
+            }
+        }
+    }
+
     private fun fixture() = EditorState().apply { testMode = true; initTestLevel(16, 16) }
 
     @Composable
