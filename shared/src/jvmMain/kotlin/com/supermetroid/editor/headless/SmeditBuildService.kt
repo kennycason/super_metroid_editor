@@ -1,6 +1,7 @@
 package com.supermetroid.editor.headless
 
 import com.supermetroid.editor.rom.BeamAmmoPatch
+import com.supermetroid.editor.rom.NewGameStart
 import com.supermetroid.editor.rom.PatchPickups
 import com.supermetroid.editor.rom.BeamInventoryPatch
 import com.supermetroid.editor.rom.AutoChargePatch
@@ -355,6 +356,22 @@ class SmeditBuildService(
                     source = "request",
                 )
             )
+        }
+        for ((patch, _) in patchEntries.filter { it.patch.enabled && it.patch.startStation != null }) {
+            val parser = RomParser(requireNotNull(context.outputRom) { "A new game station requires the project ROM." })
+            val operands = NewGameStart.operands(patch, parser, context.projectRoomIds)
+            context.withOwner("patch:${patch.id}") {
+                for (write in operands) {
+                    if (writeBytes(context, write.offset.toInt(), write.bytes, "New game station", kind = RomWriteKind.FIXED_PATCH)) {
+                        context.appliedWriteCount++
+                    }
+                }
+            }
+            val index = applied.indexOfFirst { it.identifier == SmeditPatchCatalog.publicPatchId(patch) }
+            if (index >= 0) {
+                val report = applied[index]
+                applied[index] = report.copy(writes = report.writes + operands.size, bytes = report.bytes + operands.sumOf { it.bytes.size })
+            }
         }
         roomNamePatchEntry?.let {
             applied.addAll(applyRoomNamePauseMapPatch(it, project, context))
@@ -1004,6 +1021,7 @@ class SmeditBuildService(
             MapExplorationSave.install(RomParser(beforeRooms), project.rooms.values.map { it.roomId },
                 roomExportResult.newRoomIds.values, context.writePlan, rootAllocator)
             context.newRoomIds.addAll(roomExportResult.newRoomIds.values)
+            context.projectRoomIds.putAll(roomExportResult.newRoomIds)
             roomsPatched.addAll(roomExportResult.roomsPatched)
         } catch (e: ProjectRoomExportException) {
             throw IllegalStateException("Project room edits could not be written safely: ${e.message}", e)
@@ -2241,7 +2259,11 @@ class SmeditBuildService(
     ): Int {
         if (patch.id == INFINITE_BLUE_SUIT_PATCH_ID) return 0
         var writes = 0
-        val effectiveWrites = if (patch.id == GtCodePatch.PATCH_ID) GtCodePatch.writes(patch) else PatchPickups.writes(patch)
+        val effectiveWrites = when {
+            patch.startStation != null -> NewGameStart.fixedWrites(patch)
+            patch.id == GtCodePatch.PATCH_ID -> GtCodePatch.writes(patch)
+            else -> PatchPickups.writes(patch)
+        }
         for (write in effectiveWrites) {
             val offset = write.offset.toInt()
             if (writeBytes(
@@ -2389,6 +2411,7 @@ class SmeditBuildService(
         val writePlan: RomWritePlan,
         val inputRomHash: String?,
         val newRoomIds: MutableSet<Int> = mutableSetOf(),
+        val projectRoomIds: MutableMap<String, Int> = mutableMapOf(),
         val bank84FreeRange: RomVerifiedFreeRange? = null,
         val patchWrites: MutableList<PatchWrite> = mutableListOf(),
         var appliedWriteCount: Int = 0,
@@ -2707,4 +2730,5 @@ private fun SmPatch.deepCopy(): SmPatch =
         temperatureDefaultPreset = temperatureDefaultPreset,
         longBeamNames = longBeamNames.toMap(),
         pickupAppearance = pickupAppearance.toMap(),
+        startStation = startStation,
     )

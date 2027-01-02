@@ -40,6 +40,30 @@ class AsmPlmSourceBridgeTest {
         loadRoom(0x91F8, bridge.catalog.parser, bridge.catalog.parser.readRoomHeader(0x91F8)!!)
     }
 
+    @Test fun `named scroll behavior moves between states without losing its last reference`() = runBlocking<Unit> {
+        val (_, bridge, project) = fixture(withLevelData = true)
+        bridge.migrateRoom(0x91F8, "Landing Site")
+        val editor = scopeEditor(bridge, project)
+        val commands = listOf(com.supermetroid.editor.data.ScrollCommand(0, 2))
+        val before = bridge.sourceText()
+        assertTrue(editor.addScrollTriggerWithCommands(6, 6, commands, ItemStateScope.THIS_STATE, endX = 8), editor.statusMessage)
+        assertEquals(2, editor.workingPlms.count { it.id == 0xB63B && it.y == 6 })
+        assertTrue(editor.undo())
+        assertEquals(before, bridge.sourceText())
+
+        assertTrue(editor.addScrollTriggerWithCommands(6, 6, commands, ItemStateScope.THIS_STATE), editor.statusMessage)
+        val trigger = editor.workingPlms.single { it.id == 0xB703 && it.x == 6 && it.y == 6 }
+        val rows = editor.plmStateChoices(trigger)
+        val other = rows.first { !it.present }.id
+        val original = bridge.sourceText()
+        assertTrue(editor.changePlmStates(trigger, rows, setOf(other)), editor.statusMessage)
+        assertFalse(trigger in editor.workingPlms)
+        assertEquals(commands, bridge.scrollCommands(0x91F8, other, trigger))
+        assertTrue(editor.undo())
+        assertEquals(original, bridge.sourceText())
+        assertEquals(commands, editor.scrollCommandsFor(trigger))
+    }
+
     private fun stampBrush(id: Int, parameter: Int = 0, tile: Int = 42) = TileBrush(
         listOf(listOf(tile, tile + 1)), plmOverrides = mapOf(0L to (id to parameter)))
 

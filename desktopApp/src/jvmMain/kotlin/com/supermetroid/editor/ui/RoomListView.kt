@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -218,6 +219,8 @@ fun RoomListView(
     }
     val listModifier = Modifier
         .fillMaxSize()
+        .padding(end = 12.dp)
+        .middleCanvasDrag(listState, filteredSortedRooms) { listState.dispatchRawDelta(-it.y) }
         .verticalSelectionKeyNavigation(
             focusRequester = roomListFocusRequester,
             itemCount = filteredSortedRooms.size,
@@ -428,36 +431,41 @@ fun RoomListView(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-            } else if (showAreaHeaders) {
-                LazyColumn(modifier = listModifier, state = listState) {
-                    groupedRooms.forEach { (area, areaRooms) ->
-                        if (area >= 0) {
-                            item(key = "header_$area") {
-                                AreaHeader(area, areaNames.getOrNull(area))
+            } else {
+                Box(Modifier.fillMaxSize()) {
+                    LazyColumn(modifier = listModifier, state = listState) {
+                        if (showAreaHeaders) {
+                            groupedRooms.forEach { (area, areaRooms) ->
+                                if (area >= 0) {
+                                    item(key = "header_$area") {
+                                        AreaHeader(area, areaNames.getOrNull(area))
+                                    }
+                                }
+                                items(areaRooms, key = { it.handle }) { room ->
+                                    RoomListItem(
+                                        room = room,
+                                        area = roomAreas[room.handle] ?: -1,
+                                        isSelected = selectedRoomId == room.getRoomIdAsInt(),
+                                        isEdited = room.getRoomIdAsInt() in editedRoomIds,
+                                        onClick = { onRoomSelected(room) }
+                                    )
+                                }
+                            }
+                        } else {
+                            items(filteredSortedRooms, key = { it.handle }) { room ->
+                                RoomListItem(
+                                    room = room,
+                                    area = roomAreas[room.handle] ?: -1,
+                                    isSelected = selectedRoomId == room.getRoomIdAsInt(),
+                                    isEdited = room.getRoomIdAsInt() in editedRoomIds,
+                                    matchingItems = matchingItems[room.handle].orEmpty(),
+                                    onClick = { onRoomSelected(room) }
+                                )
                             }
                         }
-                        items(areaRooms, key = { it.handle }) { room ->
-                            RoomListItem(
-                                room = room,
-                                area = roomAreas[room.handle] ?: -1,
-                                isSelected = selectedRoomId == room.getRoomIdAsInt(),
-                                isEdited = room.getRoomIdAsInt() in editedRoomIds,
-                                onClick = { onRoomSelected(room) }
-                            )
-                        }
                     }
-                }
-            } else {
-                LazyColumn(modifier = listModifier, state = listState) {
-                    items(filteredSortedRooms, key = { it.handle }) { room ->
-                        RoomListItem(
-                            room = room,
-                            area = roomAreas[room.handle] ?: -1,
-                            isSelected = selectedRoomId == room.getRoomIdAsInt(),
-                            isEdited = room.getRoomIdAsInt() in editedRoomIds,
-                            matchingItems = matchingItems[room.handle].orEmpty(),
-                            onClick = { onRoomSelected(room) }
-                        )
+                    if (listState.canScrollBackward || listState.canScrollForward) {
+                        PickerScrollbar(rememberScrollbarAdapter(listState))
                     }
                 }
             }

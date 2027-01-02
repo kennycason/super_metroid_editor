@@ -44,6 +44,7 @@ internal fun GreyDoorUnlockControls(
     }
     val isAsm = oldRule?.asmPredicate != null
     val summary = oldRule?.condition?.displaySummary(area) ?: when (nativeMode) {
+        3 -> "Enemy quota met · sets Zebes awake"
         5 -> "Tourian entrance statue finished"
         else -> nativeCondition.displaySummary(area)
     }
@@ -87,6 +88,16 @@ internal fun GreyDoorUnlockControls(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(checked = automatic, onCheckedChange = { automatic = it })
                 Text("Open automatically")
+            }
+            if (cap.id != com.supermetroid.editor.rom.SmEditGreyDoors.BOMB_TORIZO_CAP) {
+                if (nativeMode == 3 && oldRule == null) TextButton(onClick = {
+                    if (editorState.updateGreyDoorUnlock(cap, GreyDoorUnlock(nativeCondition, automatic))) editing = false
+                }) { Text("Use quota without waking Zebes") }
+                TextButton(onClick = {
+                    if (editorState.updateGreyDoorUnlock(cap, null, wakeZebesAtQuota = true)) editing = false
+                }) { Text("Set Zebes awake at enemy quota") }
+                Text("Applies the vanilla shoot-to-open rule immediately. A zero quota wakes Zebes on entry.",
+                    fontSize = LocalEditorTheme.current.fontSize.value.detail)
             }
             if (oldRule != null) {
                 TextButton(onClick = { if (editorState.updateGreyDoorUnlock(cap, null)) editing = false }) {

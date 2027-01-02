@@ -534,6 +534,44 @@ Tile Meta can change a placed pickup's form using its existing pickup ID.
 **Settings → General → Room Editor → Show items in room toolbar** controls
 visibility of the pickup and station shortcuts.
 
+The toolbar fills each row from the left and wraps as the window narrows.
+**Gate** shows the head and colored shot block in the menu. The extended
+gate follows the cursor, anchored at the head. **Switch** opens the target
+and artwork settings as soon as you choose an activation type. Select
+**Choose location** to preview the switch under the cursor with its target
+outlined. Click a clear tile to place it, or press Esc to cancel. Right-click
+a placed switch to edit it in Tile Meta. **Scroll** accepts
+a click for one trigger or a straight drag for a trigger with extensions.
+Choose screen colors and apply to commit the whole zone in one undo step.
+**Pixels** opens the tile graphics editor at the next click. The door picker
+offers **Cap only** for an existing entrance.
+
+A Mapping Station needs a map-room tileset (`$15` or `$16`). The right display
+tile anchors the four-by-four cabinet. Placement stamps the graphics, slope BTS
+and station object together. Check the layout sharing scope before stamping.
+
+In Tile Meta, use **More placement tools** for the full placement menus.
+The object's membership menu has **Choose states…** for moving or copying it
+between existing branches. This edits the object and its linked behavior.
+It leaves artwork, layout sharing and the default for future states unchanged.
+Use **Apply to all states** for a room-wide placement.
+
+**Where is this set?** in the event condition editor explains known vanilla
+triggers. Zebes awake is global event `$00`. To set it, select a grey cap and
+use **Unlock when… → Set Zebes awake at enemy quota**. Reaching the quota
+sets the flag, then shooting opens the door. A zero quota fires immediately.
+Room state conditions are checked on entry.
+
+To start new files at a save station, right-click anywhere on its cabinet
+in Layer 1 and choose **Items / PLMs → Start new game here** in Tile Meta.
+This enables **Skip Ceres + Intro**. Set the spawn
+and camera on the station and test the result using a fresh file. An automatic
+ROM spawn in an isolated room gets a private load entrance during the build.
+Authored ASM stations require an incoming connection. The target
+uses the room identity and tile coordinates. If the station moves or disappears,
+choose it again or reset the start in the patch settings. Resetting restores
+the patch's Landing Site start. Disable the patch to restore the intro.
+
 The room view's **Tile Meta** visibility choices are global SMEDIT preferences, not
 project/room edits. Every toggle updates app config immediately and survives view
 changes and restarts. Stable overlay names are stored rather than labels/ordinals;
@@ -571,7 +609,7 @@ while always-present collectible items use the room-wide `All states` scope.
 Deferred extensions:
 
 - Explicit duplicate-as-linked/independent choices and link/unlink controls for non-layout resources.
-- Visual authoring for actions that set events or otherwise mutate persistent state.
+- General-purpose authoring of event setters beyond the native grey-door quota trigger.
 
 The door/world graph is related but separate. Door edges connect rooms; a room's state list is an
 ordered decision tree that determines the content loaded at a node. The graph can eventually

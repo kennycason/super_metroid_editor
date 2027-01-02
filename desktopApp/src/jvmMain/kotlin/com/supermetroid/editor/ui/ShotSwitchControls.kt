@@ -25,6 +25,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.supermetroid.editor.data.ItemStateScope
 import com.supermetroid.editor.data.SwitchOptions
@@ -38,7 +39,7 @@ import com.supermetroid.editor.rom.TileGraphics
 import java.awt.image.BufferedImage
 import kotlinx.coroutines.delay
 
-private val presetNames = listOf("Blue", "Pink", "Green", "Yellow")
+private val presetNames = listOf("Blue", "Red", "Green", "Yellow")
 private const val REWARD_HELP = "For a reward, place a Visible item at its spawn tile with + Add Item, then select it here."
 
 private fun targetName(entry: PlmEntry, toggle: Boolean, rewards: Map<Int, String>): String {
@@ -56,6 +57,43 @@ private class TileChoice(val pressed: Boolean, initial: Int) {
     var tile by mutableStateOf(initial)
 }
 
+/** A toolbar choice has no room position until the user clicks. Keep template writes deferred too. */
+internal class ConfiguredSwitch(
+    private val button: PlmEntry,
+    private val target: PlmEntry,
+    private val plan: SwitchPlacement?,
+    private val scope: ItemStateScope,
+) {
+    val trigger = ShotSwitch.trigger(button.id)
+
+    fun guideAt(tile: IntOffset?) = ShotSwitchGuide(
+        if (tile == null) button else button.copy(x = tile.x, y = tile.y), target, previewArt = true,
+        previewPixels = plan?.previews?.first(), showButton = tile != null,
+    )
+
+    fun place(editor: EditorState, x: Int, y: Int, onTilePixelsApplied: () -> Unit): String? {
+        if (editor.itemEditScope != scope || target !in editor.workingPlms ||
+            !ShotSwitch.pointsTo(button, target, editor.switchPickups())) {
+            return "Switch target or placement scope changed. Choose the switch again."
+        }
+        // addPlm also edits existing switches. A new toolbar placement must never replace one.
+        if (editor.workingPlms.any { ShotSwitch.covers(it, x, y) }) return "Choose a clear tile for the switch."
+        return applySwitch(editor, button.copy(x = x, y = y), plan, onTilePixelsApplied)
+    }
+}
+
+private fun applySwitch(editor: EditorState, button: PlmEntry, plan: SwitchPlacement?, onTilePixelsApplied: () -> Unit): String? {
+    try {
+        if (plan != null) editor.placeTemplateSwitch(button, plan)
+        else editor.addPlm(button.id, button.x, button.y, button.param, switchOptions = button.switchOptions)
+    } catch (failure: Exception) {
+        return failure.message ?: "Could not place the switch."
+    }
+    if (button !in editor.workingPlms) return editor.statusMessage.ifBlank { "Could not place the switch." }
+    if (plan != null && !plan.reuse) onTilePixelsApplied()
+    return null
+}
+
 /** Keep the draft local until both the art and the current room target are chosen. */
 @Composable
 internal fun ShotSwitchControls(
@@ -63,6 +101,8 @@ internal fun ShotSwitchControls(
     expanded: Boolean, onExpandedChange: (Boolean) -> Unit,
     onEditPixels: ((PlmEntry, Boolean) -> Unit)? = null,
     onTilePixelsApplied: () -> Unit = {},
+    initialTrigger: Trigger = Trigger.SHOT,
+    onConfigured: ((ConfiguredSwitch) -> Unit)? = null,
 ) {
     val entries = remember(editor.currentRoomId, editor.currentStateId, editor.editVersion, existing) {
         editor.workingPlms.toList()
@@ -70,7 +110,7 @@ internal fun ShotSwitchControls(
     val rewards = remember(editor.project.projectId, editor.patchVersion) { editor.switchPickups() }
     // Dismiss the picker and discard its preview when the selection or population changes.
     key(editor.currentRoomId, editor.currentStateId, x, y, existing, expanded, entries, rewards) {
-        SwitchPanel(editor, entries, rewards, x, y, existing, onGuide, expanded, onExpandedChange, onEditPixels, onTilePixelsApplied)
+        SwitchPanel(editor, entries, rewards, x, y, existing, onGuide, expanded, onExpandedChange, onEditPixels, onTilePixelsApplied, initialTrigger, onConfigured)
     }
 }
 
@@ -81,6 +121,8 @@ private fun SwitchPanel(
     onGuide: (ShotSwitchGuide?) -> Unit, expanded: Boolean, onExpandedChange: (Boolean) -> Unit,
     onEditPixels: ((PlmEntry, Boolean) -> Unit)?,
     onTilePixelsApplied: () -> Unit,
+    initialTrigger: Trigger,
+    onConfigured: ((ConfiguredSwitch) -> Unit)?,
 ) {
     val font = LocalEditorTheme.current.fontSize.value
     val targets = entries.filter { ShotSwitch.isTarget(it, rewards) }.sortedBy {
@@ -93,18 +135,29 @@ private fun SwitchPanel(
     val current = existing?.let { button -> targets.singleOrNull { ShotSwitch.pointsTo(button, it, rewards) } }
     var target by remember { mutableStateOf(if (existing == null) targets.firstOrNull() else current) }
     var unpressed by remember { mutableStateOf(existing?.let { ShotSwitch.art(it.id) } ?: ShotSwitch.DEFAULT_ART) }
-    var trigger by remember { mutableStateOf(existing?.let { ShotSwitch.trigger(it.id) } ?: Trigger.SHOT) }
-    var settings by remember { mutableStateOf(existing?.switchOptions ?: SwitchOptions.DEFAULT) }
+    var trigger by remember { mutableStateOf(existing?.let { ShotSwitch.trigger(it.id) } ?: initialTrigger) }
+    // A layout-only preview has no source graphics to inspect or install.
+    val canStageArt = editor.roomSourceParser != null
+    var settings by remember {
+        mutableStateOf(existing?.switchOptions ?: SwitchOptions(halfHeight = canStageArt && initialTrigger == Trigger.PRESSURE))
+    }
     var picker by remember { mutableStateOf<TileChoice?>(null) }
     var library by remember { mutableStateOf(false) }
     var staged by remember { mutableStateOf<SwitchPlacement?>(null) }
     var beforeTemplate by remember { mutableStateOf(trigger to settings.halfHeight) }
-    val placement = staged
+    var useDefaultArt by remember { mutableStateOf(existing == null && canStageArt) }
+    val automatic = if (expanded && targets.isNotEmpty() && useDefaultArt && trigger != Trigger.SHOT) {
+        remember(editor, trigger, editor.itemEditScope, editor.currentTilesetId, editor.editVersion, editor.patchVersion) {
+            runCatching { editor.defaultSwitchPlacement(trigger) }
+        }
+    } else null
+    val artworkProblem = automatic?.exceptionOrNull()
+    val placement = staged ?: automatic?.getOrNull()
     val rest = placement?.destinations?.first() ?: unpressed
     val options = if (placement == null) settings else settings.copy(pressedArt = placement.artIds.getOrNull(1))
     val pressed = options.pressedArt ?: ShotSwitch.pressedArt(rest)
     val chosen = if (expanded) target else current
-    val draft = chosen?.let { ShotSwitch.create(x, y, it, rest, trigger, options, rewards) }
+    val draft = chosen?.takeIf { artworkProblem == null }?.let { ShotSwitch.create(x, y, it, rest, trigger, options, rewards) }
     var preview by remember(draft) { mutableStateOf(false) }
     // Custom artwork can return to the same image. Show the brief blank frame
     // from the switch script so the feedback is visible in the room, too.
@@ -120,7 +173,7 @@ private fun SwitchPanel(
     }
     val guide = when {
         draft != null -> ShotSwitchGuide(draft, chosen, existing == null || art != ShotSwitch.art(existing.id), previewTile = art,
-            previewPixels = placement?.previews?.getOrNull(placement.artIds.indexOf(art)))
+            previewPixels = placement?.previews?.getOrNull(placement.artIds.indexOf(art)), showButton = onConfigured == null)
         !expanded && existing == null -> linkedSwitchGuide(entries, editor.plmsForTileInspection(x, y), x, y, rewards)
         else -> null
     }
@@ -165,7 +218,7 @@ private fun SwitchPanel(
         return
     }
     var placementError by remember(draft, placement, entries, editor.itemEditScope) { mutableStateOf<String?>(null) }
-    val tileProblem = ShotSwitch.tileProblem(editor.currentTilesetId, editor.readBlockWord(x, y) ushr 12, editor.readBts(x, y))
+    val tileProblem = if (onConfigured != null) null else ShotSwitch.tileProblem(editor.currentTilesetId, editor.readBlockWord(x, y) ushr 12, editor.readBts(x, y))
     val pickup = chosen?.takeIf { ShotSwitch.isPickup(it.id, rewards) }
     val pickupProblem = pickup?.let {
         ShotSwitch.pickupTileProblem(it.x, it.y, editor.readBlockWord(it.x, it.y) ushr 12, editor.readBts(it.x, it.y))
@@ -175,7 +228,9 @@ private fun SwitchPanel(
         tileProblem != null -> tileProblem
         pickupProblem != null -> pickupProblem
         targets.isEmpty() -> "Add a closed gate or compatible door cap in this state first. $REWARD_HELP"
+        button == null && artworkProblem != null -> artworkProblem.message ?: "Choose switch artwork."
         button == null -> "Choose a new target."
+        onConfigured != null -> null // Validate the actual tile at the canvas click.
         else -> runCatching {
             ShotSwitch.validate(entries.filterNot { it == existing } + button,
                 editor.workingBlocksWide, editor.workingBlocksTall, "This state", rewards)
@@ -187,14 +242,11 @@ private fun SwitchPanel(
         if (entries != editor.workingPlms) return "Room objects changed. Select the switch again."
         if (button == existing) return "This switch already uses these settings."
         problemFor(button)?.let { return it }
-        try {
-            if (plan != null) editor.placeTemplateSwitch(button, plan)
-            else editor.addPlm(button.id, x, y, button.param, switchOptions = button.switchOptions)
-        } catch (failure: Exception) {
-            return failure.message ?: "Could not place the switch."
+        if (onConfigured != null) {
+            onConfigured(ConfiguredSwitch(button, requireNotNull(chosen), plan, editor.itemEditScope))
+            return null
         }
-        if (button !in editor.workingPlms) return editor.statusMessage.ifBlank { "Could not place the switch." }
-        if (plan != null && !plan.reuse) onTilePixelsApplied()
+        applySwitch(editor, button, plan, onTilePixelsApplied)?.let { return it }
         library = false
         onExpandedChange(false)
         return null
@@ -204,7 +256,7 @@ private fun SwitchPanel(
         val action = chosen?.let { link ->
             val states = if (scope == ItemStateScope.ALL_STATES) "All states" else "This state"
             SwitchPlacementAction(
-                if (existing == null) "Place switch" else "Apply switch",
+                if (onConfigured != null) "Choose location" else if (existing == null) "Place switch" else "Apply switch",
                 "${targetName(link, settings.toggle, rewards)} · $states",
             ) { plan ->
                 val button = ShotSwitch.create(x, y, link, plan.artIds.first(), plan.template.trigger,
@@ -214,7 +266,8 @@ private fun SwitchPanel(
         }
         SwitchTemplateDialog(editor, trigger, placement, scope = scope, action = action,
             onDismiss = { library = false }) {
-            if (placement == null) beforeTemplate = trigger to settings.halfHeight
+            if (staged == null) beforeTemplate = trigger to (settings.halfHeight && !useDefaultArt)
+            useDefaultArt = false
             staged = it
             trigger = it.template.trigger
             settings = settings.copy(halfHeight = it.template.sink)
@@ -228,8 +281,16 @@ private fun SwitchPanel(
     Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = MaterialTheme.shapes.small) {
         Column(Modifier.fillMaxWidth().padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             SwitchTriggerRow(trigger) { kind ->
-                trigger = kind
-                if (kind != Trigger.PRESSURE) settings = settings.copy(halfHeight = false)
+                if (kind != trigger) {
+                    trigger = kind
+                    preview = false
+                    if (existing == null && canStageArt) {
+                        staged = null
+                        useDefaultArt = true
+                        unpressed = ShotSwitch.DEFAULT_ART
+                        settings = settings.copy(pressedArt = null, halfHeight = kind == Trigger.PRESSURE)
+                    } else if (kind != Trigger.PRESSURE) settings = settings.copy(halfHeight = false)
+                }
             }
             if (targets.isNotEmpty()) {
                 SwitchTargetMenu(targets, chosen, settings.toggle, rewards) { option ->
@@ -257,7 +318,17 @@ private fun SwitchPanel(
                 }
                 Divider()
                 val custom = options.pressedArt != null
-                Box {
+                if (artworkProblem != null) {
+                    Text("Choose artwork from the library or assign tiles already in the room.", fontSize = font.detail)
+                    Row {
+                        TextButton(onClick = { library = true }) { Text("Library…") }
+                        TextButton(onClick = {
+                            useDefaultArt = false
+                            settings = settings.copy(halfHeight = false)
+                            picker = TileChoice(false, unpressed)
+                        }) { Text("Use existing tiles") }
+                    }
+                } else Box {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         SwitchTileRow(editor, if (custom) "Unpressed tile" else "Switch tile", rest,
                             previewTile = art.takeIf { preview && !custom },
@@ -273,8 +344,9 @@ private fun SwitchPanel(
                             horizontalArrangement = Arrangement.SpaceBetween) {
                             if (placement != null) {
                                 TextButton(onClick = {
-                                    trigger = beforeTemplate.first
-                                    settings = settings.copy(halfHeight = beforeTemplate.second)
+                                    if (staged != null) trigger = beforeTemplate.first
+                                    settings = settings.copy(halfHeight = staged != null && beforeTemplate.second)
+                                    useDefaultArt = false
                                     staged = null
                                     preview = false
                                 }, contentPadding = PaddingValues(2.dp)) {
@@ -293,7 +365,7 @@ private fun SwitchPanel(
                         }
                         if (placement != null) {
                             val packing = placement.packedTile?.let { " · Packs #$it" }.orEmpty()
-                            Text(placement.scope + packing, fontSize = font.detail)
+                            Text("${placement.template.name} · ${placement.scope}$packing", fontSize = font.detail)
                         }
                     }
                     picker?.let { choice ->
@@ -323,10 +395,13 @@ private fun SwitchPanel(
                 }
             }
             Column(Modifier.fillMaxWidth().bringIntoViewRequester(actions)) {
-                val label = if (existing == null) "Place switch" else "Apply"
+                val label = if (onConfigured != null) "Choose location" else if (existing == null) "Place switch" else "Apply"
                 val error = problem ?: placementError
                 if (error != null) Text(error, color = MaterialTheme.colorScheme.error, fontSize = font.detail)
-                else if (placement != null) {
+                else if (onConfigured != null) {
+                    Text("Next, click a clear tile in the room. Esc cancels.",
+                        fontSize = font.detail)
+                } else if (placement != null) {
                     Text(if (draft == existing) "This switch already uses these settings."
                         else "Preview only · Click $label to keep the switch.",
                         color = MaterialTheme.colorScheme.primary, fontSize = font.detail)

@@ -962,18 +962,20 @@ object RomValidator {
                     ))
                 }
 
-                val targetRoom = rooms[spawn.roomId] ?: parser.readRoomHeader(spawn.roomId)
-                if (targetRoom == null) {
+                // A new room has only a preview identity until ProjectRoomExporter resolves its physical header.
+                val targetArea = project.newRoomForPreviewId(spawn.roomId)?.header?.area
+                    ?: rooms[spawn.roomId]?.area ?: parser.readRoomHeader(spawn.roomId)?.area
+                if (targetArea == null) {
                     issues.add(Issue(
                         Severity.ERROR, "AreaSave", sourceRoomId, sourceRoomName,
                         "Save station override points to missing room 0x${spawn.roomId.toString(16).uppercase()}."
                     ))
                 } else {
-                    val targetArea = project.rooms[project.roomKey(spawn.roomId)]?.effectiveHeaderChange?.area ?: targetRoom.area
-                    if (spawn.area != targetArea) {
+                    val assignedArea = project.rooms[project.roomKey(spawn.roomId)]?.effectiveHeaderChange?.area ?: targetArea
+                    if (spawn.area != assignedArea) {
                         issues.add(Issue(
                             Severity.ERROR, "AreaSave", sourceRoomId, sourceRoomName,
-                            "Save station override uses area ${spawn.area}, but room 0x${spawn.roomId.toString(16).uppercase()} is assigned to area $targetArea."
+                            "Save station override uses area ${spawn.area}, but room 0x${spawn.roomId.toString(16).uppercase()} is assigned to area $assignedArea."
                         ))
                     }
                 }

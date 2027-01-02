@@ -127,7 +127,7 @@ fun PatternListPanel(
         Divider()
 
         Column(
-            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+            modifier = Modifier.fillMaxSize().roomListScroll(rememberScrollState())
         ) {
             if (patterns.isEmpty()) {
                 Text(
@@ -682,7 +682,7 @@ fun PatternEditorCanvas(
                     modifier = Modifier.align(Alignment.TopEnd).padding(8.dp).width(240.dp),
                     elevation = CardDefaults.cardElevation(defaultElevation = 8.dp)
                 ) {
-                    Column(modifier = Modifier.padding(10.dp).verticalScroll(rememberScrollState())) {
+                    Column(modifier = Modifier.padding(10.dp).roomListScroll(rememberScrollState())) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -1072,7 +1072,7 @@ fun PatternThumbnailList(
         }
 
         Column(
-            modifier = Modifier.fillMaxSize().verticalScroll(scrollState),
+            modifier = Modifier.fillMaxSize().roomListScroll(scrollState),
             verticalArrangement = Arrangement.spacedBy(1.dp)
         ) {
             for (pat in patterns) {

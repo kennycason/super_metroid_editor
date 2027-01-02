@@ -5,9 +5,13 @@ import androidx.compose.foundation.TooltipArea
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.FlowRowScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -19,8 +23,8 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonColors
@@ -30,9 +34,19 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.semantics.contentDescription
@@ -42,6 +56,9 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
+import kotlinx.coroutines.delay
 
 private val ProjectToolbarActionGap = 8.dp
 internal val ProjectToolbarActionPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
@@ -135,15 +152,49 @@ internal fun ProjectRunControls(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
+private val LocalRoomHintOwner = staticCompositionLocalOf<MutableState<Any?>?> { null }
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun RoomToolbarRow(content: @Composable FlowRowScope.() -> Unit) {
+    CompositionLocalProvider(LocalRoomHintOwner provides remember { mutableStateOf<Any?>(null) }) {
+        FlowRow(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp), horizontalArrangement = Arrangement.spacedBy(6.dp),
+            content = content)
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class, ExperimentalComposeUiApi::class)
 @Composable
 internal fun ProjectActionTooltip(text: String?, content: @Composable () -> Unit) {
     if (text == null) return content()
-    TooltipArea(tooltip = {
+    val hint: @Composable () -> Unit = {
         Surface(shape = RoundedCornerShape(4.dp), shadowElevation = 4.dp) {
             Text(text, modifier = Modifier.padding(8.dp), fontSize = LocalEditorTheme.current.fontSize.value.body)
         }
-    }, content = content)
+    }
+    val active = LocalRoomHintOwner.current
+    if (active == null) return TooltipArea(tooltip = hint, content = content)
+
+    // Only the hovered control owns the hint. The popup itself cannot keep a previous hint alive.
+    val owner = remember { Any() }
+    fun dismiss() {
+        if (active.value === owner) active.value = null
+    }
+    Box(Modifier.onPointerEvent(PointerEventType.Enter) { active.value = owner }
+        .onPointerEvent(PointerEventType.Exit) { dismiss() }
+        .onPointerEvent(PointerEventType.Press, PointerEventPass.Initial) { dismiss() }) {
+        content()
+        if (active.value === owner) {
+            val visible = remember { mutableStateOf(false) }
+            LaunchedEffect(Unit) {
+                delay(500)
+                visible.value = true
+            }
+            if (visible.value) Popup(PickerMenuPosition, onDismissRequest = ::dismiss,
+                properties = PopupProperties(focusable = false), content = hint)
+        }
+    }
 }
 
 internal val commandKeyLabel = if (System.getProperty("os.name", "").contains("mac", ignoreCase = true)) "Cmd" else "Ctrl"

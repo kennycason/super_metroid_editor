@@ -6,6 +6,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.PointerButton
+import androidx.compose.ui.input.pointer.PointerButtons
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -25,6 +29,33 @@ import kotlin.test.assertTrue
 
 @OptIn(ExperimentalComposeUiApi::class)
 class RoomListViewTest {
+    @Test fun `room scrollbar appears for overflow and middle drag scrolls without selecting`() = runBlocking<Unit> {
+        val rooms = List(60) { RoomInfo("0x${(0x9100 + it).toString(16)}", "room$it", "Room $it") }
+        var selected: RoomInfo? = null
+        withHeadlessComposeScene(Constraints.fixed(400, 500), content = {
+            MaterialTheme { RoomListView(rooms, null, null, null, onRoomSelected = { selected = it }) }
+        }) { scene, render ->
+            fun SemanticsNode.tree(): List<SemanticsNode> = listOf(this) + children.flatMap { it.tree() }
+            fun nodes() = scene.roots.flatMap { it.semanticsOwner.unmergedRootSemanticsNode.tree() }
+            fun visibleRooms() = nodes().filter { it.layoutInfo.isPlaced }.flatMap {
+                it.config.getOrNull(SemanticsProperties.Text).orEmpty().map { value -> value.text }
+            }.filter { it.startsWith("Room ") }
+            awaitComposeValue(render, "Missing room scrollbar") {
+                nodes().firstOrNull { it.config.getOrNull(SemanticsProperties.TestTag) == "picker-scrollbar" }
+            }
+            val before = visibleRooms()
+            scene.sendPointerEvent(PointerEventType.Move, Offset(120f, 390f))
+            scene.sendPointerEvent(PointerEventType.Press, Offset(120f, 390f), buttons = PointerButtons(isTertiaryPressed = true),
+                button = PointerButton.Tertiary)
+            scene.sendPointerEvent(PointerEventType.Move, Offset(120f, 165f), buttons = PointerButtons(isTertiaryPressed = true))
+            scene.sendPointerEvent(PointerEventType.Release, Offset(120f, 165f), button = PointerButton.Tertiary)
+            render()
+            val after = visibleRooms()
+            assertTrue(before.isNotEmpty() && after.isNotEmpty() && before.first() != after.first(), "$before → $after")
+            assertEquals(null, selected)
+        }
+    }
+
     @Test fun `search keeps focus after backspacing matching and unmatched queries to empty`() = runBlocking<Unit> {
         val availableRooms = listOf(
             RoomInfo("0x91F8", "landingSite", "Landing Site"),

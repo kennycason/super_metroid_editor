@@ -39,7 +39,7 @@ internal object PickerMenuPosition : PopupPositionProvider {
 
 /** Keep the thumb visible on both light and dark surfaces, without forcing short lists to fill the popup. */
 @Composable
-private fun BoxScope.PickerScrollbar(adapter: androidx.compose.foundation.v2.ScrollbarAdapter) {
+internal fun BoxScope.PickerScrollbar(adapter: androidx.compose.foundation.v2.ScrollbarAdapter) {
     Box(Modifier.matchParentSize()) {
         val ink = MaterialTheme.colorScheme.onSurface
         VerticalScrollbar(adapter, Modifier.align(Alignment.CenterEnd).fillMaxHeight().testTag("picker-scrollbar"),
@@ -51,7 +51,8 @@ private fun BoxScope.PickerScrollbar(adapter: androidx.compose.foundation.v2.Scr
 internal fun ScrollablePickerList(modifier: Modifier, content: LazyListScope.() -> Unit) {
     val state = rememberLazyListState()
     Box(modifier) {
-        LazyColumn(Modifier.fillMaxWidth().padding(end = 12.dp), state = state, content = content)
+        LazyColumn(Modifier.fillMaxWidth().padding(end = 12.dp)
+            .middleCanvasDrag(state, Unit) { state.dispatchRawDelta(-it.y) }, state = state, content = content)
         if (state.canScrollBackward || state.canScrollForward) PickerScrollbar(rememberScrollbarAdapter(state))
     }
 }
@@ -134,7 +135,8 @@ internal fun <T> SearchableMenu(
                     // Measure the highlighted row itself so wrapped names and secondary lines scroll correctly.
                     var target by remember(query, active) { mutableStateOf<IntRange?>(null) }
                     var viewport by remember { mutableStateOf(0) }
-                    Column(Modifier.fillMaxWidth().onSizeChanged { viewport = it.height }.verticalScroll(scroll).padding(end = 12.dp)) {
+                    Column(Modifier.fillMaxWidth().onSizeChanged { viewport = it.height }
+                        .roomListScroll(scroll, query).padding(end = 12.dp)) {
                         matches.forEachIndexed { index, option ->
                             val heading = group(option)
                             if (heading != null && (index == 0 || group(matches[index - 1]) != heading)) {

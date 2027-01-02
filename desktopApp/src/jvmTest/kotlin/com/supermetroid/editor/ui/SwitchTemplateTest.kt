@@ -181,6 +181,47 @@ class SwitchTemplateTest {
     }
 
     @Test
+    fun `new contact switches preview paired sprites and switching back restores shot art without installing tiles`() = runBlocking<Unit> {
+        val editor = editor(TestRomHelper.requireRomParser())
+        editor.addPlm(0xC82A, 29, 71, 0x8000)
+        val before = editor.workingPlms.toList()
+        val expanded = mutableStateOf(true)
+        var guide: ShotSwitchGuide? = null
+        withHeadlessComposeScene(Constraints(maxWidth = 960, maxHeight = 720), content = {
+            MaterialTheme {
+                ShotSwitchControls(editor, 47, 76, null, { guide = it }, expanded.value, { expanded.value = it },
+                    initialTrigger = ShotSwitch.Trigger.COLLISION)
+            }
+        }) { scene, render ->
+            for (trigger in listOf(ShotSwitch.Trigger.COLLISION, ShotSwitch.Trigger.PRESSURE)) {
+                if (trigger == ShotSwitch.Trigger.PRESSURE) {
+                    scene.click("Pressure")
+                    render()
+                }
+                val button = assertNotNull(guide).button
+                assertEquals(trigger, ShotSwitch.trigger(button.id))
+                assertEquals(trigger == ShotSwitch.Trigger.PRESSURE, button.switchOptions.halfHeight)
+                assertNotNull(button.switchOptions.pressedArt)
+                val rest = assertNotNull(guide?.previewPixels)
+                scene.click("Preview")
+                render()
+                assertFalse(rest.contentEquals(assertNotNull(guide?.previewPixels)))
+            }
+            scene.click("Shot")
+            render()
+            val shot = assertNotNull(guide).button
+            assertEquals(ShotSwitch.DEFAULT_ART, ShotSwitch.art(shot.id))
+            assertEquals(SwitchOptions.DEFAULT, shot.switchOptions)
+            scene.click("Cancel")
+            render()
+            assertFalse(expanded.value)
+            assertEquals(before, editor.workingPlms)
+            assertTrue(editor.project.customGfx.varGfx.isEmpty())
+            assertNull(editor.project.customGfx.creGfx)
+        }
+    }
+
+    @Test
     fun `room switch stages a template then cancels without writing artwork`() = runBlocking<Unit> {
         val editor = editor(TestRomHelper.requireRomParser())
         editor.addPlm(0xC82A, 29, 71, 0x8000)

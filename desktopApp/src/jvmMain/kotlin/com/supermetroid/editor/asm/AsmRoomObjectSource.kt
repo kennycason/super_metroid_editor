@@ -408,7 +408,8 @@ internal class AsmRoomObjectSource(val text: String, private val symbols: Map<St
     /** One source transaction: allocate a named resource and repoint only this state's trigger.
      * Shared command/list resources are detached rather than changed behind another consumer's back. */
     fun editScroll(room: RoomEdits, stateId: String, x: Int, y: Int, commands: List<ScrollCommand>, width: Int, height: Int,
-                   externalReferences: Set<String> = emptySet(), allStates: Boolean = false): String {
+                   externalReferences: Set<String> = emptySet(), allStates: Boolean = false,
+                   extensions: List<RomParser.PlmEntry> = emptyList()): String {
         resources(room, width * height)
         require(table(room.roomId, stateId).document.entries.count { it.id == 0xB703 && it.x == x && it.y == y } <= 1) {
             "Multiple scroll triggers occupy this tile; resolve them in ASM before visual editing."
@@ -416,7 +417,7 @@ internal class AsmRoomObjectSource(val text: String, private val symbols: Map<St
         val name = uniqueName(prefix(room.roomId) + "Scroll_")
         val staged = text + "\n" + AsmScrollCommandSource.render(name, commands, width, height)
         val result = AsmRoomObjectSource(staged, symbols, projectRoomIds).edit(room, stateId, allStates,
-            { it.id == 0xB703 && it.x == x && it.y == y }, RomParser.PlmEntry(0xB703, x, y, 0), externalReferences, name)
+            { it.id == 0xB703 && it.x == x && it.y == y }, RomParser.PlmEntry(0xB703, x, y, 0), externalReferences, name, companions = extensions)
         AsmRoomObjectSource(result, symbols, projectRoomIds).resources(room, width * height)
         return result
     }

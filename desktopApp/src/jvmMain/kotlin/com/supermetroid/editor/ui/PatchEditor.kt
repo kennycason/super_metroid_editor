@@ -1000,6 +1000,13 @@ private fun PatchToolbar(patch: SmPatch, editorState: EditorState) {
                     .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(4.dp))
                     .padding(8.dp)
             )
+        } else if (patch.startStation != null) {
+            val target = requireNotNull(patch.startStation)
+            val roomName = editorState.project.newRooms.firstOrNull { editorState.project.newRoomDestination(it.id) == target.roomKey }?.name
+                ?: if (target.roomKey.startsWith("project:")) "a missing room" else "room $${target.roomKey}"
+            Text("New files skip the intro and start in $roomName at ${oneBasedRoomCoordinate(target.x, target.y)}.",
+                fontSize = LocalEditorTheme.current.fontSize.value.body)
+            TextButton(onClick = { editorState.selectNewGameStation(null) }) { Text("Reset start to Landing Site") }
         } else if (patch.description.isNotEmpty()) {
             Text(
                 patch.description,

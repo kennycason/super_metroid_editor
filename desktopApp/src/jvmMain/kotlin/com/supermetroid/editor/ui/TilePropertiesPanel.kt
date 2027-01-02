@@ -23,7 +23,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
@@ -113,6 +112,7 @@ internal fun TilePropertiesPanel(
     onDrag: (Offset) -> Unit = {},
     onPlacementGuide: (EnemyPlacementGuide?) -> Unit = {},
     onShotSwitchGuide: (ShotSwitchGuide?) -> Unit = {},
+    compactPlacement: Boolean = false,
     onEditTilePixels: ((RomParser.PlmEntry?, Boolean) -> Unit)? = null,
     onTilePixelsApplied: () -> Unit = {},
     modifier: Modifier = Modifier,
@@ -280,7 +280,7 @@ internal fun TilePropertiesPanel(
         Column(
             modifier = Modifier
                 .padding(start = 12.dp, end = 12.dp, bottom = 12.dp)
-                .verticalScroll(panelScroll)
+                .roomListScroll(panelScroll, roomId)
         ) {
             Spacer(modifier = Modifier.height(8.dp))
 
@@ -813,34 +813,37 @@ internal fun TilePropertiesPanel(
             Spacer(modifier = Modifier.height(4.dp))
             Text("Items / PLMs", fontSize = LocalEditorTheme.current.fontSize.value.body, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
-            Text("Add new PLMs to", fontSize = uiFont.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                FilterChip(
-                    selected = editorState.itemEditScope == ItemStateScope.ALL_STATES,
-                    onClick = { editorState.selectItemEditScope(ItemStateScope.ALL_STATES) },
-                    label = { Text("All states", fontSize = uiFont.detail) },
-                    modifier = Modifier.heightIn(min = 30.dp),
+            if (!compactPlacement) {
+                Text("Add new PLMs to", fontSize = uiFont.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    FilterChip(
+                        selected = editorState.itemEditScope == ItemStateScope.ALL_STATES,
+                        onClick = { editorState.selectItemEditScope(ItemStateScope.ALL_STATES) },
+                        label = { Text("All states", fontSize = uiFont.detail) },
+                        modifier = Modifier.heightIn(min = 30.dp),
+                    )
+                    FilterChip(
+                        selected = editorState.itemEditScope == ItemStateScope.THIS_STATE,
+                        onClick = { editorState.selectItemEditScope(ItemStateScope.THIS_STATE) },
+                        label = { Text("This state", fontSize = LocalEditorTheme.current.fontSize.value.detail) },
+                        modifier = Modifier.heightIn(min = 30.dp),
+                    )
+                }
+                Text(
+                    if (editorState.itemEditScope == ItemStateScope.ALL_STATES) {
+                        "New conditions include these PLMs too"
+                    } else {
+                        "Only the selected room-state branch"
+                    },
+                    fontSize = LocalEditorTheme.current.fontSize.value.statusBar,
+                    color = if (editorState.itemEditScope == ItemStateScope.ALL_STATES) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
                 )
-                FilterChip(
-                    selected = editorState.itemEditScope == ItemStateScope.THIS_STATE,
-                    onClick = { editorState.selectItemEditScope(ItemStateScope.THIS_STATE) },
-                    label = { Text("This state", fontSize = LocalEditorTheme.current.fontSize.value.detail) },
-                    modifier = Modifier.heightIn(min = 30.dp),
-                )
+
             }
-            Text(
-                if (editorState.itemEditScope == ItemStateScope.ALL_STATES) {
-                    "New conditions include these PLMs too"
-                } else {
-                    "Only the selected room-state branch"
-                },
-                fontSize = LocalEditorTheme.current.fontSize.value.statusBar,
-                color = if (editorState.itemEditScope == ItemStateScope.ALL_STATES) {
-                    MaterialTheme.colorScheme.primary
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
-            )
 
             val rewards = remember(editorState.project.projectId, editorState.patchVersion) { editorState.switchPickups() }
             val itemPlms = plmsHere.filter { editorState.isEditorItemPlm(it.id) }
@@ -962,6 +965,16 @@ internal fun TilePropertiesPanel(
                                     Text(saveEntry.sourceDoor?.caption ?: "\$${saveEntry.doorPtr.toString(16).uppercase().padStart(4, '0')}", fontSize = LocalEditorTheme.current.fontSize.value.detail,
                                         fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
                                         color = MaterialTheme.colorScheme.onSurface)
+                                }
+                                @Suppress("UNUSED_VARIABLE") val patchRevision = editorState.patchVersion
+                                val skip = editorState.project.patches.firstOrNull { it.id == com.supermetroid.editor.rom.NewGameStart.PATCH_ID }
+                                if (skip != null && area in 0..5 && saveEntry.roomId == roomId) {
+                                    val selected = skip.enabled && skip.startStation ==
+                                        com.supermetroid.editor.rom.NewGameStart.target(editorState.project, roomId, plm)
+                                    TextButton(onClick = { editorState.selectNewGameStation(if (selected) null else plm) }) {
+                                        Text(if (selected) "New game starts here · Reset to ship" else "Start new game here · Skip Ceres + Intro",
+                                            fontSize = uiFont.detail)
+                                    }
                                 }
                                 if (editorState.hasManagedPlms()) {
                                     IncomingDoorPicker("Change entrance", editorState.incomingDoorConditionOptions(editorState.currentRoomId, romParser),
@@ -1100,56 +1113,63 @@ internal fun TilePropertiesPanel(
                 }
             }
 
-            // Add Item button + dropdown
-            Spacer(modifier = Modifier.height(4.dp))
-            var addItemExpanded by remember { mutableStateOf(false) }
-            Box {
-                Surface(
-                    modifier = Modifier.fillMaxWidth().height(28.dp)
-                        .clickable { addItemExpanded = true },
-                    shape = MaterialTheme.shapes.small,
-                    color = MaterialTheme.colorScheme.primaryContainer
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp).fillMaxHeight(),
-                        verticalAlignment = Alignment.CenterVertically,
+            var moreTools by remember(roomId, blockX, blockY) { mutableStateOf(false) }
+            if (compactPlacement) TextButton(onClick = { moreTools = !moreTools }) {
+                Text(if (moreTools) "Hide placement tools ▴" else "More placement tools ▾", fontSize = uiFont.body)
+            }
+            if (!compactPlacement || moreTools) {
+                // Add Item button + dropdown
+                Spacer(modifier = Modifier.height(4.dp))
+                var addItemExpanded by remember { mutableStateOf(false) }
+                Box {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth().height(28.dp)
+                            .clickable { addItemExpanded = true },
+                        shape = MaterialTheme.shapes.small,
+                        color = MaterialTheme.colorScheme.primaryContainer
                     ) {
-                        Text("+ Add Item", fontSize = LocalEditorTheme.current.fontSize.value.body,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer)
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp).fillMaxHeight(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("+ Add Item", fontSize = LocalEditorTheme.current.fontSize.value.body,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer)
+                        }
+                    }
+                    ItemPlacementMenu(editorState, addItemExpanded, { addItemExpanded = false }) { id ->
+                        editorState.addPlm(id, blockX, blockY, 0)
                     }
                 }
-                ItemPlacementMenu(editorState, addItemExpanded, { addItemExpanded = false }) { id ->
-                    editorState.addPlm(id, blockX, blockY, 0)
-                }
-            }
 
-            // Add Station button + dropdown
-            Spacer(modifier = Modifier.height(4.dp))
-            var addStationExpanded by remember { mutableStateOf(false) }
-            Box {
-                Surface(
-                    modifier = Modifier.fillMaxWidth().height(28.dp)
-                        .clickable { addStationExpanded = true },
-                    shape = MaterialTheme.shapes.small,
-                    color = MaterialTheme.colorScheme.secondaryContainer
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp).fillMaxHeight(),
-                        verticalAlignment = Alignment.CenterVertically,
+                // Add Station button + dropdown
+                Spacer(modifier = Modifier.height(4.dp))
+                var addStationExpanded by remember { mutableStateOf(false) }
+                Box {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth().height(28.dp)
+                            .clickable { addStationExpanded = true },
+                        shape = MaterialTheme.shapes.small,
+                        color = MaterialTheme.colorScheme.secondaryContainer
                     ) {
-                        Text("+ Add Station / Gate", fontSize = LocalEditorTheme.current.fontSize.value.body,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer)
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp).fillMaxHeight(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("+ Add Station / Gate", fontSize = LocalEditorTheme.current.fontSize.value.body,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer)
+                        }
                     }
+                    StationGateMenu(editorState, addStationExpanded, { addStationExpanded = false },
+                        placeStation = { editorState.placeStation(it, blockX, blockY) },
+                        placeGate = { editorState.addPlm(it.plmId, blockX, blockY, it.param) })
                 }
-                StationGateMenu(editorState, addStationExpanded, { addStationExpanded = false },
-                    placeStation = { editorState.placeStation(it, blockX, blockY) },
-                    placeGate = { editorState.addPlm(it.plmId, blockX, blockY, it.param) })
-            }
 
-            if (selectionTileCount == 1 && shotSwitch == null) {
-                Spacer(Modifier.height(4.dp))
-                ShotSwitchControls(editorState, blockX, blockY, null, onShotSwitchGuide,
-                    expanded = switchExpanded, onExpandedChange = { switchExpanded = it }, onTilePixelsApplied = onTilePixelsApplied)
+                if (selectionTileCount == 1 && shotSwitch == null) {
+                    Spacer(Modifier.height(4.dp))
+                    ShotSwitchControls(editorState, blockX, blockY, null, onShotSwitchGuide,
+                        expanded = switchExpanded, onExpandedChange = { switchExpanded = it }, onTilePixelsApplied = onTilePixelsApplied)
+                }
+
             }
 
             // Add Door Cap button + dropdown
@@ -1171,14 +1191,9 @@ internal fun TilePropertiesPanel(
                 blockY % 16 == 15 -> "Up"     // bottom edge → opens up
                 else -> null
             }
-            fun placeDoorCap(plmId: Int) {
-                val sameGrey = existingDoorCap?.takeIf { it.id == plmId && SmEditGreyDoors.isGreyCap(it.id) }
-                val defaultParam = if (SmEditGreyDoors.isGreyCap(plmId)) SmEditGreyDoors.NEW_CAP_PARAMETER else 0
-                editorState.addPlm(plmId, blockX, blockY, sameGrey?.param ?: defaultParam, greyDoorUnlock = sameGrey?.greyDoorUnlock)
-            }
             Spacer(modifier = Modifier.height(4.dp))
             var addDoorCapExpanded by remember { mutableStateOf(false) }
-            Box {
+            if (!compactPlacement || moreTools || existingDoorCap != null || doorCapSuggestion?.snappedToDoorway == true) Box {
                 Surface(
                     modifier = Modifier.fillMaxWidth().height(28.dp)
                         .clickable { addDoorCapExpanded = true },
@@ -1204,7 +1219,7 @@ internal fun TilePropertiesPanel(
                         label = { "${it.name} 0x${it.plmId.toString(16)}" },
                         placeholder = "Search color, direction or PLM ID…",
                         group = { if (it.direction == autoDir) suggested else it.color },
-                        onSelect = { placeDoorCap(it.plmId) },
+                        onSelect = { editorState.placeDoorCap(it.plmId, blockX, blockY) },
                         header = {
                             if (existingDoorCap != null && canRestoreDoorCap) {
                                 DropdownMenuItem(text = { Text("Restore ROM Default", fontSize = uiFont.body, fontWeight = FontWeight.Bold) },
@@ -1229,245 +1244,248 @@ internal fun TilePropertiesPanel(
                 GreyDoorUnlockControls(existingDoorCap, editorState, romParser, plmPlacementLink)
             }
 
-            // Add scroll trigger button + dropdown
-            Spacer(modifier = Modifier.height(4.dp))
-            var addScrollExpanded by remember { mutableStateOf(false) }
-            var showScrollEditor by remember { mutableStateOf(false) }
-            val scrollPlacementAssessment = remember(blockX, blockY, editorState.editVersion) {
-                assessScrollPlmPlacement(
-                    plmId = 0xB703,
-                    x = blockX,
-                    y = blockY,
-                    roomBlocksWide = editorState.workingBlocksWide,
-                    roomBlocksTall = editorState.workingBlocksTall,
-                    plms = editorState.workingPlms,
-                )
-            }
-            val canCreateScrollBehavior = scrollPlacementAssessment.error == null
-            Box {
-                Surface(
-                    modifier = Modifier.fillMaxWidth().height(28.dp)
-                        .clickable { addScrollExpanded = true },
-                    shape = MaterialTheme.shapes.small,
-                    color = Color(0xFFFF8040).copy(alpha = 0.2f)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp).fillMaxHeight(),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text("+ Add Scroll Trigger", fontSize = LocalEditorTheme.current.fontSize.value.body,
-                            color = Color(0xFFFF8040))
-                    }
+            if (!compactPlacement || moreTools) {
+                // Add scroll trigger button + dropdown
+                Spacer(modifier = Modifier.height(4.dp))
+                var addScrollExpanded by remember { mutableStateOf(false) }
+                var showScrollEditor by remember { mutableStateOf(false) }
+                val scrollPlacementAssessment = remember(blockX, blockY, editorState.editVersion) {
+                    assessScrollPlmPlacement(
+                        plmId = 0xB703,
+                        x = blockX,
+                        y = blockY,
+                        roomBlocksWide = editorState.workingBlocksWide,
+                        roomBlocksTall = editorState.workingBlocksTall,
+                        plms = editorState.workingPlms,
+                    )
                 }
-                DropdownMenu(
-                    expanded = addScrollExpanded,
-                    onDismissRequest = { addScrollExpanded = false }
-                ) {
-                    val rw = roomHeader?.width ?: 1
-                    val originalScrollTriggers = roomHeader
-                        ?.let { romParser.parsePlmSet(it.plmSetPtr) }
-                        ?: emptyList()
-                    val originalHere = originalScrollTriggersAt(
-                        originalScrollTriggers,
-                        blockX,
-                        blockY,
-                    )
-                    val reusableCommandPtrs = reusableScrollCommandPtrs(
-                        originalScrollTriggers,
-                        editorState.workingPlms,
-                    ).filter { it != 0 } // Named source resources have no allocated pointer until Build.
-                    fun commandLines(cmdPtr: Int): List<String> {
-                        return if (rw > 0 && (cmdPtr and 0xFF00) != 0xCC00) {
-                            RomParser.decodeScrollCommands(romParser, cmdPtr, rw)
-                                .map { (sIdx, _, sv) -> RomParser.formatScrollCommand(sIdx, sv, rw) }
-                        } else if ((cmdPtr and 0xFF00) == 0xCC00) {
-                            val cmds = editorState.getScrollCommand("cmd_${cmdPtr and 0xFF}").orEmpty()
-                            cmds.map { RomParser.formatScrollCommand(it.screenIndex, it.scrollValue, rw) }
-                        } else emptyList()
-                    }
-                    if (originalHere.isNotEmpty()) {
-                        Text("Restore original scroll trigger here:", fontSize = LocalEditorTheme.current.fontSize.value.detail,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                            color = MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.Bold)
-                        for (trigger in originalHere) {
-                            val cmdLines = commandLines(trigger.param)
-                            val itemHeight = (28 + cmdLines.size * 14).coerceAtMost(80)
-                            DropdownMenuItem(
-                                text = {
-                                    Column {
-                                        for (line in cmdLines) {
-                                            Text(line, fontSize = LocalEditorTheme.current.fontSize.value.detail,
-                                                color = Color.White)
-                                        }
-                                        Text("Original ROM scroll behavior \$${trigger.param.toString(16).uppercase().padStart(4, '0')}",
-                                            fontSize = LocalEditorTheme.current.fontSize.value.statusBar,
-                                            color = Color(0xFF99AABB))
-                                    }
-                                },
-                                onClick = {
-                                    addScrollExpanded = false
-                                    editorState.addPlm(0xB703, blockX, blockY, trigger.param)
-                                },
-                                enabled = canCreateScrollBehavior,
-                                modifier = Modifier.heightIn(min = itemHeight.dp)
-                            )
-                        }
-                        Divider()
-                    }
-                    if (reusableCommandPtrs.isNotEmpty()) {
-                        Text("Use an existing scroll behavior:", fontSize = LocalEditorTheme.current.fontSize.value.detail,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                            color = MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.Bold)
-                        for (cmdPtr in reusableCommandPtrs) {
-                            val cmdLines = commandLines(cmdPtr)
-                            val itemHeight = (28 + cmdLines.size * 14).coerceAtMost(80)
-                            DropdownMenuItem(
-                                text = {
-                                    Column {
-                                        for (line in cmdLines) {
-                                            Text(line, fontSize = LocalEditorTheme.current.fontSize.value.detail, color = Color.White)
-                                        }
-                                        val useCount = editorState.workingPlms.count {
-                                            it.id == 0xB703 && it.param == cmdPtr
-                                        }
-                                        val useLabel = when (useCount) {
-                                            0 -> "Not currently used"
-                                            1 -> "Used by 1 trigger"
-                                            else -> "Used by $useCount triggers"
-                                        }
-                                        Text("$useLabel · ROM \$${cmdPtr.toString(16).uppercase().padStart(4, '0')}",
-                                            fontSize = LocalEditorTheme.current.fontSize.value.statusBar,
-                                            color = Color(0xFF99AABB))
-                                    }
-                                },
-                                onClick = {
-                                    addScrollExpanded = false
-                                    editorState.addPlm(0xB703, blockX, blockY, cmdPtr)
-                                },
-                                enabled = canCreateScrollBehavior,
-                                modifier = Modifier.heightIn(min = itemHeight.dp)
-                            )
-                        }
-                        Divider()
-                    }
-                    if (editorState.hasManagedPlms()) {
-                        for (trigger in editorState.workingPlms.filter { it.id == 0xB703 && it.param == 0 }) {
-                            val commands = editorState.scrollCommandsFor(trigger) ?: continue
-                            DropdownMenuItem(
-                                text = { Text("Copy behavior from trigger (${trigger.x + 1}, ${trigger.y + 1})", fontSize = uiFont.detail) },
-                                onClick = {
-                                    addScrollExpanded = false
-                                    editorState.addScrollTriggerWithCommands(blockX, blockY, commands)
-                                },
-                                enabled = canCreateScrollBehavior,
-                            )
+                val canCreateScrollBehavior = scrollPlacementAssessment.error == null
+                Box {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth().height(28.dp)
+                            .clickable { addScrollExpanded = true },
+                        shape = MaterialTheme.shapes.small,
+                        color = Color(0xFFFF8040).copy(alpha = 0.2f)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp).fillMaxHeight(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("+ Add Scroll Trigger", fontSize = LocalEditorTheme.current.fontSize.value.body,
+                                color = Color(0xFFFF8040))
                         }
                     }
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                "+ Create Scroll Behavior...",
-                                fontSize = LocalEditorTheme.current.fontSize.value.body,
-                                color = if (canCreateScrollBehavior) Color.White else Color(0xFF778899),
-                            )
-                        },
-                        enabled = canCreateScrollBehavior,
-                        onClick = {
-                            addScrollExpanded = false
-                            showScrollEditor = true
-                        },
-                        modifier = Modifier.height(28.dp)
-                    )
-                    Divider()
-                    Text("Extend the activation zone:", fontSize = LocalEditorTheme.current.fontSize.value.detail,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                        color = Color(0xFFFF8040),
-                        fontWeight = FontWeight.Bold)
-                    Text("Continue outward from a trigger or extension",
-                        fontSize = LocalEditorTheme.current.fontSize.value.statusBar,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 0.dp),
-                        color = Color(0xFF99AABB))
-                    for ((plmId, label) in listOf(
-                        0xB63B to "→ One Tile Right",
-                        0xB63F to "← One Tile Left",
-                        0xB647 to "↑ One Tile Up",
-                        0xB643 to "↓ One Tile Down"
-                    )) {
-                        val canPlace = canPlaceScrollExtension(
-                            plmId,
+                    DropdownMenu(
+                        expanded = addScrollExpanded,
+                        onDismissRequest = { addScrollExpanded = false }
+                    ) {
+                        val rw = roomHeader?.width ?: 1
+                        val originalScrollTriggers = roomHeader
+                            ?.let { romParser.parsePlmSet(it.plmSetPtr) }
+                            ?: emptyList()
+                        val originalHere = originalScrollTriggersAt(
+                            originalScrollTriggers,
                             blockX,
                             blockY,
-                            editorState.workingPlms,
                         )
+                        val reusableCommandPtrs = reusableScrollCommandPtrs(
+                            originalScrollTriggers,
+                            editorState.workingPlms,
+                        ).filter { it != 0 } // Named source resources have no allocated pointer until Build.
+                        fun commandLines(cmdPtr: Int): List<String> {
+                            return if (rw > 0 && (cmdPtr and 0xFF00) != 0xCC00) {
+                                RomParser.decodeScrollCommands(romParser, cmdPtr, rw)
+                                    .map { (sIdx, _, sv) -> RomParser.formatScrollCommand(sIdx, sv, rw) }
+                            } else if ((cmdPtr and 0xFF00) == 0xCC00) {
+                                val cmds = editorState.getScrollCommand("cmd_${cmdPtr and 0xFF}").orEmpty()
+                                cmds.map { RomParser.formatScrollCommand(it.screenIndex, it.scrollValue, rw) }
+                            } else emptyList()
+                        }
+                        if (originalHere.isNotEmpty()) {
+                            Text("Restore original scroll trigger here:", fontSize = LocalEditorTheme.current.fontSize.value.detail,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.Bold)
+                            for (trigger in originalHere) {
+                                val cmdLines = commandLines(trigger.param)
+                                val itemHeight = (28 + cmdLines.size * 14).coerceAtMost(80)
+                                DropdownMenuItem(
+                                    text = {
+                                        Column {
+                                            for (line in cmdLines) {
+                                                Text(line, fontSize = LocalEditorTheme.current.fontSize.value.detail,
+                                                    color = Color.White)
+                                            }
+                                            Text("Original ROM scroll behavior \$${trigger.param.toString(16).uppercase().padStart(4, '0')}",
+                                                fontSize = LocalEditorTheme.current.fontSize.value.statusBar,
+                                                color = Color(0xFF99AABB))
+                                        }
+                                    },
+                                    onClick = {
+                                        addScrollExpanded = false
+                                        editorState.addPlm(0xB703, blockX, blockY, trigger.param)
+                                    },
+                                    enabled = canCreateScrollBehavior,
+                                    modifier = Modifier.heightIn(min = itemHeight.dp)
+                                )
+                            }
+                            Divider()
+                        }
+                        if (reusableCommandPtrs.isNotEmpty()) {
+                            Text("Use an existing scroll behavior:", fontSize = LocalEditorTheme.current.fontSize.value.detail,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.Bold)
+                            for (cmdPtr in reusableCommandPtrs) {
+                                val cmdLines = commandLines(cmdPtr)
+                                val itemHeight = (28 + cmdLines.size * 14).coerceAtMost(80)
+                                DropdownMenuItem(
+                                    text = {
+                                        Column {
+                                            for (line in cmdLines) {
+                                                Text(line, fontSize = LocalEditorTheme.current.fontSize.value.detail, color = Color.White)
+                                            }
+                                            val useCount = editorState.workingPlms.count {
+                                                it.id == 0xB703 && it.param == cmdPtr
+                                            }
+                                            val useLabel = when (useCount) {
+                                                0 -> "Not currently used"
+                                                1 -> "Used by 1 trigger"
+                                                else -> "Used by $useCount triggers"
+                                            }
+                                            Text("$useLabel · ROM \$${cmdPtr.toString(16).uppercase().padStart(4, '0')}",
+                                                fontSize = LocalEditorTheme.current.fontSize.value.statusBar,
+                                                color = Color(0xFF99AABB))
+                                        }
+                                    },
+                                    onClick = {
+                                        addScrollExpanded = false
+                                        editorState.addPlm(0xB703, blockX, blockY, cmdPtr)
+                                    },
+                                    enabled = canCreateScrollBehavior,
+                                    modifier = Modifier.heightIn(min = itemHeight.dp)
+                                )
+                            }
+                            Divider()
+                        }
+                        if (editorState.hasManagedPlms()) {
+                            for (trigger in editorState.workingPlms.filter { it.id == 0xB703 && it.param == 0 }) {
+                                val commands = editorState.scrollCommandsFor(trigger) ?: continue
+                                DropdownMenuItem(
+                                    text = { Text("Copy behavior from trigger (${trigger.x + 1}, ${trigger.y + 1})", fontSize = uiFont.detail) },
+                                    onClick = {
+                                        addScrollExpanded = false
+                                        editorState.addScrollTriggerWithCommands(blockX, blockY, commands)
+                                    },
+                                    enabled = canCreateScrollBehavior,
+                                )
+                            }
+                        }
                         DropdownMenuItem(
                             text = {
                                 Text(
-                                    label,
+                                    "+ Create Scroll Behavior...",
                                     fontSize = LocalEditorTheme.current.fontSize.value.body,
-                                    color = if (canPlace) Color.White else Color(0xFF778899),
+                                    color = if (canCreateScrollBehavior) Color.White else Color(0xFF778899),
                                 )
                             },
-                            enabled = canPlace,
+                            enabled = canCreateScrollBehavior,
                             onClick = {
                                 addScrollExpanded = false
-                                editorState.addPlm(plmId, blockX, blockY, 0x8000)
+                                showScrollEditor = true
                             },
                             modifier = Modifier.height(28.dp)
                         )
+                        Divider()
+                        Text("Extend the activation zone:", fontSize = LocalEditorTheme.current.fontSize.value.detail,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                            color = Color(0xFFFF8040),
+                            fontWeight = FontWeight.Bold)
+                        Text("Continue outward from a trigger or extension",
+                            fontSize = LocalEditorTheme.current.fontSize.value.statusBar,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 0.dp),
+                            color = Color(0xFF99AABB))
+                        for ((plmId, label) in listOf(
+                            0xB63B to "→ One Tile Right",
+                            0xB63F to "← One Tile Left",
+                            0xB647 to "↑ One Tile Up",
+                            0xB643 to "↓ One Tile Down"
+                        )) {
+                            val canPlace = canPlaceScrollExtension(
+                                plmId,
+                                blockX,
+                                blockY,
+                                editorState.workingPlms,
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        label,
+                                        fontSize = LocalEditorTheme.current.fontSize.value.body,
+                                        color = if (canPlace) Color.White else Color(0xFF778899),
+                                    )
+                                },
+                                enabled = canPlace,
+                                onClick = {
+                                    addScrollExpanded = false
+                                    editorState.addPlm(plmId, blockX, blockY, 0x8000)
+                                },
+                                modifier = Modifier.height(28.dp)
+                            )
+                        }
                     }
                 }
-            }
-            scrollPlacementAssessment.error?.let { problem ->
-                Text(
-                    problem,
-                    fontSize = LocalEditorTheme.current.fontSize.value.statusBar,
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                )
-            }
-            for (warning in scrollPlacementAssessment.warnings) {
-                Text(
-                    warning,
-                    fontSize = LocalEditorTheme.current.fontSize.value.statusBar,
-                    color = Color(0xFFFFA040),
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                )
-            }
+                scrollPlacementAssessment.error?.let { problem ->
+                    Text(
+                        problem,
+                        fontSize = LocalEditorTheme.current.fontSize.value.statusBar,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                    )
+                }
+                for (warning in scrollPlacementAssessment.warnings) {
+                    Text(
+                        warning,
+                        fontSize = LocalEditorTheme.current.fontSize.value.statusBar,
+                        color = Color(0xFFFFA040),
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                    )
+                }
 
-            // ─── New Custom Scroll Trigger (visual editor) ───
-            if (!showScrollEditor) {
-                Spacer(modifier = Modifier.height(2.dp))
-                Surface(
-                    modifier = Modifier.fillMaxWidth().height(28.dp)
-                        .clickable(enabled = canCreateScrollBehavior) { showScrollEditor = true },
-                    shape = MaterialTheme.shapes.small,
-                    color = Color(0xFFFF8040).copy(alpha = if (canCreateScrollBehavior) 0.1f else 0.04f)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp).fillMaxHeight(),
-                        verticalAlignment = Alignment.CenterVertically,
+                // ─── New Custom Scroll Trigger (visual editor) ───
+                if (!showScrollEditor) {
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Surface(
+                        modifier = Modifier.fillMaxWidth().height(28.dp)
+                            .clickable(enabled = canCreateScrollBehavior) { showScrollEditor = true },
+                        shape = MaterialTheme.shapes.small,
+                        color = Color(0xFFFF8040).copy(alpha = if (canCreateScrollBehavior) 0.1f else 0.04f)
                     ) {
-                        Text("+ Create Scroll Behavior...", fontSize = LocalEditorTheme.current.fontSize.value.body,
-                            color = Color(0xFFFF8040).copy(alpha = if (canCreateScrollBehavior) 0.7f else 0.3f))
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp).fillMaxHeight(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("+ Create Scroll Behavior...", fontSize = LocalEditorTheme.current.fontSize.value.body,
+                                color = Color(0xFFFF8040).copy(alpha = if (canCreateScrollBehavior) 0.7f else 0.3f))
+                        }
                     }
+                } else {
+                    val rw = roomHeader?.width ?: 1
+                    val rh = roomHeader?.height ?: 1
+                    ScrollCommandEditor(
+                        roomWidthScreens = rw,
+                        roomHeightScreens = rh,
+                        initialCommands = emptyList(),
+                        onSave = { commands ->
+                            editorState.addScrollTriggerWithCommands(
+                                blockX, blockY, commands
+                            )
+                            showScrollEditor = false
+                        },
+                        onCancel = { showScrollEditor = false }
+                    )
                 }
-            } else {
-                val rw = roomHeader?.width ?: 1
-                val rh = roomHeader?.height ?: 1
-                ScrollCommandEditor(
-                    roomWidthScreens = rw,
-                    roomHeightScreens = rh,
-                    initialCommands = emptyList(),
-                    onSave = { commands ->
-                        editorState.addScrollTriggerWithCommands(
-                            blockX, blockY, commands
-                        )
-                        showScrollEditor = false
-                    },
-                    onCancel = { showScrollEditor = false }
-                )
+
             }
 
             // ─── Enemy-engine runtime objects at/near this tile ───
@@ -1674,6 +1692,35 @@ internal fun TilePropertiesPanel(
 
 @Composable
 private fun PlmScopeActions(editor: EditorState, plm: RomParser.PlmEntry, canRemove: Boolean = true) {
+    var choices by remember(editor.currentRoomId, editor.currentStateId, plm) { mutableStateOf<List<PlmStateChoice>?>(null) }
+    choices?.let { rows ->
+        val initial = rows.filter { it.present }.map { it.id }.toSet()
+        var selected by remember { mutableStateOf(initial) }
+        var error by remember { mutableStateOf<String?>(null) }
+        MovableRoomDialog("Choose object states", 380.dp, { choices = null }) {
+            Text("Changes object placement in existing states. Tile artwork and future states keep their current settings.")
+            val scroll = rememberScrollState()
+            Column(Modifier.weight(1f, fill = false).roomListScroll(scroll)) {
+                for (row in rows) {
+                    val checked = row.id in selected
+                    Row(Modifier.fillMaxWidth().clickable {
+                        selected = if (checked) selected - row.id else selected + row.id
+                        error = null
+                    }, verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked, onCheckedChange = null, modifier = Modifier.padding(8.dp))
+                        Text(row.name + if (row.id == editor.currentPlmStateId()) " (current)" else "")
+                    }
+                }
+            }
+            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            Row {
+                TextButton(onClick = { choices = null }) { Text("Cancel") }
+                TextButton(enabled = selected.isNotEmpty() && selected != initial, onClick = {
+                    if (editor.changePlmStates(plm, rows, selected)) choices = null else error = editor.statusMessage
+                }) { Text("Apply") }
+            }
+        }
+    }
     val membership = editor.plmStateMembership(plm)
     val editingScope = editor.plmEditScope(plm)
     val scopeNote = if (editingScope == membership.editScope) "" else
@@ -1700,6 +1747,14 @@ private fun PlmScopeActions(editor: EditorState, plm: RomParser.PlmEntry, canRem
                 onClick = { expanded = false; editor.selectPlmEditScope(plm, ItemStateScope.ALL_STATES) },
             )
             Divider()
+            if (canRemove && membership.totalStates > 1) DropdownMenuItem(
+                text = { Text("Choose states…", fontSize = font.body) },
+                onClick = {
+                    expanded = false
+                    runCatching { editor.plmStateChoices(plm) }
+                        .onSuccess { choices = it }.onFailure { editor.postStatus(it.message ?: "Review object source.") }
+                },
+            )
             DropdownMenuItem(
                 text = { Text("Apply to all states", fontSize = font.body) },
                 enabled = !membership.allStates,

@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DragIndicator
@@ -337,7 +336,7 @@ internal fun RoomEnemyInspector(
                 }
                 TextButton(onClick = onClose) { Text("Close", fontSize = font.detail) }
             }
-            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 8.dp)) {
+            Column(Modifier.weight(1f, fill = false).roomListScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 8.dp)) {
                 EnemyPlacementEditor(placement, placement.name(editor.enemyDisplayName(enemy.id)), parser, editor,
                     onSave = { updated, eye, babies ->
                         if (updated != enemy || eye != placement.eye || babies != placement.babies) {

@@ -309,6 +309,30 @@ class MapRendererTest {
                 assertTrue(block(open, 7, y).all { it == RomConstants.ROM_BG_COLOR })
                 assertFalse(block(closed, 7, y).contentEquals(block(open, 7, y)), "Missing gate segment at row $y")
             }
+            // The placement ghost must match the saved gate, including all four projectile segments.
+            val preview = requireNotNull(mr.renderGatePreview(RomParser.GATE_PLMS.first()))
+            assertEquals(1, preview.anchorColumn)
+            assertEquals(32, preview.width)
+            assertEquals(80, preview.height)
+            for (row in 0..4) for (column in (if (row == 0) 0 else 1)..1) {
+                val pixels = IntArray(256) { i ->
+                    val argb = preview.pixels[(row * 16 + i / 16) * preview.width + column * 16 + i % 16]
+                    if (argb == 0) RomConstants.ROM_BG_COLOR else argb
+                }
+                assertArrayEquals(block(closed, 6 + column, 20 + row), pixels)
+            }
+            for (gate in RomParser.GATE_PLMS) {
+                val frame = requireNotNull(mr.renderGatePreview(gate))
+                if (gate.plmId == 0xC82A) {
+                    assertEquals(16, frame.width)
+                    continue
+                }
+                val left = gate.param and 2 == 0
+                assertEquals(if (left) 1 else 0, frame.anchorColumn)
+                val art = requireNotNull(graphics.renderMetatile(0xDB - gate.param / 4))
+                val colored = IntArray(256) { i -> frame.pixels[i / 16 * frame.width + (1 - frame.anchorColumn) * 16 + i % 16] }
+                assertArrayEquals(IntArray(256) { art[if (left) it else it xor 15] }, colored, gate.name)
+            }
             assertArrayEquals(withoutGate.blockTypes, closed.blockTypes)
             assertArrayEquals(withoutGate.btsData, closed.btsData)
         }

@@ -17,6 +17,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.ComposeScene
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
@@ -36,6 +40,39 @@ class ProjectToolbarTest {
     private fun nodes(scene: ComposeScene) = scene.roots.flatMap { descendants(it.semanticsOwner.unmergedRootSemanticsNode) }
     private fun tagged(scene: ComposeScene, tag: String) = nodes(scene).single {
         it.config.contains(SemanticsProperties.TestTag) && it.config[SemanticsProperties.TestTag] == tag
+    }
+
+    @OptIn(ExperimentalComposeUiApi::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+    @Test fun `room hints transfer to a neighboring item and dismiss over the popup`() = runBlocking<Unit> {
+        val hints = listOf("Place Missile", "Place Super Missile")
+        withHeadlessComposeScene(Constraints(maxWidth = 480, maxHeight = 240), content = {
+            MaterialTheme {
+                RoomToolbarRow {
+                    hints.forEach { hint ->
+                        TooltipIconButton(hint, {}, Modifier.size(40.dp).testTag(hint)) {}
+                    }
+                }
+            }
+        }) { scene, render ->
+            fun visibleHints() = nodes(scene).filter { node ->
+                node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text in hints }
+            }
+            fun moveTo(position: Offset) = scene.sendPointerEvent(PointerEventType.Move, position, type = PointerType.Mouse)
+            for (hint in hints) {
+                moveTo(tagged(scene, hint).boundsInWindow.center)
+                render()
+                assertTrue(visibleHints().isEmpty(), "Previous hint was left behind")
+                kotlinx.coroutines.delay(550)
+                render()
+                assertEquals(listOf(hint), visibleHints().map { it.config[SemanticsProperties.Text].single().text })
+            }
+            moveTo(visibleHints().single().boundsInWindow.center)
+            render()
+            assertTrue(visibleHints().isEmpty())
+            moveTo(Offset(440f, 210f))
+            render()
+            assertTrue(visibleHints().isEmpty())
+        }
     }
 
     @Test fun `build and run keep their positions through exports and build status changes`() = runBlocking<Unit> {

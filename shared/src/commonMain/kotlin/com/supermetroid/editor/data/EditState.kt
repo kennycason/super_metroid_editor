@@ -875,7 +875,14 @@ data class SmPatch(
     @OptIn(ExperimentalSerializationApi::class)
     @EncodeDefault(EncodeDefault.Mode.NEVER)
     var pickupAppearance: Map<String, PickupAppearance> = emptyMap(),
+    /** Optional target for Skip Ceres + Intro. The load slot is resolved from the built room. */
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    var startStation: NewGameStation? = null,
 )
+
+@Serializable
+data class NewGameStation(val roomKey: String, val x: Int, val y: Int)
 
 @Serializable
 data class TemperaturePresetSetting(

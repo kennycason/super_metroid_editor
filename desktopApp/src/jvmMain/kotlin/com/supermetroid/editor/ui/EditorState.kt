@@ -123,6 +123,7 @@ import com.supermetroid.editor.rom.MinimapData
 import com.supermetroid.editor.rom.MapStationData
 import com.supermetroid.editor.rom.PaletteEffects
 import com.supermetroid.editor.rom.RomConstants
+import com.supermetroid.editor.rom.MapRenderer
 import com.supermetroid.editor.rom.RomParser
 import com.supermetroid.editor.rom.roomSizeProblem
 import com.supermetroid.editor.rom.EnemyGraphicsSlots
@@ -5512,6 +5513,27 @@ class EditorState(
         patchVersion++
     }
 
+    internal fun selectNewGameStation(station: RomParser.PlmEntry?) {
+        val patch = project.patches.singleOrNull { it.id == com.supermetroid.editor.rom.NewGameStart.PATCH_ID }
+            ?: return postStatus("Skip Ceres + Intro is unavailable in this project.")
+        if (station != null) {
+            if (station !in workingPlms || station.id != 0xB76F) return postStatus("Select a current save station.")
+            if (project.patches.any { it.id == "bundled_skip_intro_ceres" && it.enabled }) {
+                return postStatus("Disable Skip Intro (Start at Ceres) before choosing a new game station.")
+            }
+            try {
+                setPatchEnabled(patch, true)
+            } catch (e: IllegalArgumentException) {
+                return postStatus(e.message ?: "Could not enable Skip Ceres + Intro.")
+            }
+        }
+        patch.startStation = station?.let { com.supermetroid.editor.rom.NewGameStart.target(project, currentRoomId, it) }
+        dirty = true
+        patchVersion++
+        postStatus(if (station == null) "Reset the Skip Ceres + Intro destination to Landing Site."
+            else "Skip Ceres + Intro enabled. New files start at this station.")
+    }
+
     fun togglePatch(id: String) {
         val patch = project.patches.find { it.id == id } ?: return
         runCatching {
@@ -5658,7 +5680,20 @@ class EditorState(
         else RomParser.STATION_PLMS
     }
 
-    internal fun refillStationPattern(plmId: Int): TilePattern? {
+    internal fun stationPattern(plmId: Int): TilePattern? {
+        // Crateria Map Room ($9994). The right display tile is the PLM anchor.
+        // $84:B18B installs the access blocks at runtime. Only the top slopes need authored BTS.
+        if (plmId == 0xB6D3) return TilePattern(
+            "builtin_map_station", "Mapping Station", 4, 4, tilesetId = 0x15,
+            cells = mutableListOf(
+                null, PatternCell(0x107, 1, 0x01, hFlip = true), PatternCell(0x107, 1, 0x41), null,
+                PatternCell(0x128, hFlip = true), PatternCell(0x10C, hFlip = true),
+                PatternCell(0x10B, hFlip = true, plmId = plmId, plmParam = 0x8000), PatternCell(0x128),
+                null, PatternCell(0x147, hFlip = true), PatternCell(0x14A, hFlip = true), null,
+                null, PatternCell(0x10D), PatternCell(0x10D, hFlip = true), null,
+            ),
+            builtIn = true, noFlip = true,
+        )
         val (id, upper, center) = when (plmId) {
             0xB6DF -> Triple("builtin_energy_refill", 0x0A4, 0x0C4)
             0xB6EB -> Triple("builtin_missile_refill", 0x0A7, 0x0C7)
@@ -5681,18 +5716,24 @@ class EditorState(
     }
 
     fun placeStation(station: RomParser.Companion.StationPlmDef, x: Int, y: Int) {
-        val pattern = refillStationPattern(station.plmId)
+        val pattern = stationPattern(station.plmId)
         if (pattern == null) {
             addPlm(station.plmId, x, y, station.defaultParam)
             return
         }
-        if (x !in 1 until workingBlocksWide - 1 || y !in 1 until workingBlocksTall - 1) {
-            postStatus("Place the refill station where its three-by-three footprint fits inside the room.")
+        if (station.plmId == 0xB6D3 && currentTilesetId !in 0x15..0x16) {
+            postStatus("Mapping Station requires a map-room tileset (\$15 or \$16) for its cabinet and animation.")
+            return
+        }
+        val left = x - pattern.cols / 2
+        val top = y - 1
+        if (left < 0 || top < 0 || left + pattern.cols > workingBlocksWide || top + pattern.rows > workingBlocksTall) {
+            postStatus("Place ${station.name} where its ${pattern.cols}×${pattern.rows} footprint fits inside the room.")
             return
         }
         if (activeRoomLayer != RoomEditLayer.LAYER1 || !allowOrQueueLayoutEdit { placeStation(station, x, y) }) return
         beginStroke()
-        paintAt(x - 1, y - 1, patternToBrush(pattern))
+        paintAt(left, top, patternToBrush(pattern))
         endStroke("Place ${station.name} ($x,$y)")
     }
 
@@ -6492,7 +6533,7 @@ class EditorState(
             ))
 
             for (plmId in listOf(0xB6DF, 0xB6EB)) {
-                val pattern = requireNotNull(refillStationPattern(plmId))
+                val pattern = requireNotNull(stationPattern(plmId))
                 addBuiltIn(pattern.id, pattern.name, pattern.cols, pattern.rows, pattern.cells)
             }
 
@@ -8515,22 +8556,104 @@ class EditorState(
         }
     }
 
+    private fun gateCompanions(plm: RomParser.PlmEntry, entries: List<RomParser.PlmEntry>): List<RomParser.PlmEntry> {
+        val partners = gatePartnerIds(plm.id)
+        return entries.filter { it.id in partners && it.x == plm.x && it.y == plm.y }
+    }
+
     /** Equal placement AND linked behavior. Named scroll rows use param=0 until Build. */
-    fun plmStateMembership(plm: RomParser.PlmEntry): PlmStateMembership = runCatching {
+    internal fun plmStateChoices(plm: RomParser.PlmEntry): List<PlmStateChoice> {
         val lists = effectiveAuthoredStatePlms()
-        val room = project.rooms[project.roomKey(currentRoomId)]
+        val states = project.rooms[project.roomKey(currentRoomId)]?.states.orEmpty()
+        require(states.isEmpty() || states.size == lists.size) { "Load all room states before editing objects." }
         val currentCommands = if (plm.id == 0xB703) scrollCommandsFor(plm) else null
-        val matching = lists.withIndex().count { (index, list) ->
-            val entry = list.second.singleOrNull { it == plm } ?: return@count false
-            val bodyIds = gatePartnerIds(plm.id)
-            if (bodyIds.isNotEmpty() && list.second.filter { it.x == plm.x && it.y == plm.y && it.id in bodyIds } !=
-                _workingPlms.filter { it.x == plm.x && it.y == plm.y && it.id in bodyIds }) return@count false
-            if (plm.id != 0xB703) return@count true
-            val stateId = room?.states?.getOrNull(index)?.id
-            currentCommands != null && scrollCommandsFor(entry, stateId) == currentCommands
+        val companions = gateCompanions(plm, _workingPlms)
+        return lists.mapIndexed { index, (name, entries) ->
+            val stateId = states.getOrNull(index)?.id
+            val present = entries.count { it == plm } == 1 && gateCompanions(plm, entries) == companions &&
+                (plm.id != 0xB703 || currentCommands != null && scrollCommandsFor(plm, stateId) == currentCommands)
+            PlmStateChoice(stateId.orEmpty(), name, present)
         }
-        PlmStateMembership(matching, lists.size)
+    }
+
+    fun plmStateMembership(plm: RomParser.PlmEntry): PlmStateMembership = runCatching {
+        val rows = plmStateChoices(plm)
+        PlmStateMembership(rows.count { it.present }, rows.size)
     }.getOrElse { PlmStateMembership(0, 0) }
+
+    /** Change only the listed branches. Leave the default for future states and shared layouts untouched. */
+    internal fun changePlmStates(plm: RomParser.PlmEntry, expected: List<PlmStateChoice>, selected: Set<String>): Boolean = runCatching {
+        val room = project.rooms.getValue(project.roomKey(currentRoomId))
+        val current = requireNotNull(currentPlmStateId())
+        require(plm in _workingPlms && expected == plmStateChoices(plm) && expected.any { it.id == current && it.present }) {
+            "Object or room states changed. Reopen the state list."
+        }
+        require(selected.isNotEmpty() && selected.all { room.stateEditsForId(it) != null }) { "Choose at least one room state." }
+        val was = expected.filter { it.present }.map { it.id }.toSet()
+        val addTo = selected - was
+        val removeFrom = was - selected
+        if (addTo.isEmpty() && removeFrom.isEmpty()) return true
+        val companions = gateCompanions(plm, _workingPlms)
+        require(companions.size <= 1) { "Resolve duplicate gate parts before changing states." }
+        val group = companions + plm
+        val commands = if (plm.id == 0xB703) requireNotNull(scrollCommandsFor(plm)) else null
+        val commandKey = if (commands != null && (plm.param and 0xFF00) == 0xCC00) "cmd_${plm.param and 255}" else null
+        val rewards = switchPickups()
+        if (addTo.isNotEmpty()) {
+            validatePlmSharedGeometry(plm.id, plm.x, plm.y, true, null, addTo)
+            if (ShotSwitch.isSwitch(plm.id) && ShotSwitch.revealsItem(plm.id))
+                validatePlmSharedGeometry(plm.id, ShotSwitch.targetX(plm), ShotSwitch.targetY(plm), true, null, addTo)
+        }
+        for ((index, pair) in effectiveAuthoredStatePlms().withIndex()) {
+            val (name, entries) = pair
+            val state = room.states[index]
+            if (state.id !in addTo && state.id !in removeFrom) continue
+            val after = if (state.id in addTo) {
+                require(entries.none { it.x == plm.x && it.y == plm.y && it.id != 0xDB44 }) {
+                    "$name · Another object or different behavior occupies that tile."
+                }
+                if (plm.id in SCROLL_RUNTIME_PLM_IDS) {
+                    val assessment = assessScrollPlmPlacement(plm.id, plm.x, plm.y, workingBlocksWide, workingBlocksTall, entries, commands)
+                    require(assessment.error == null) { "$name · ${assessment.error}" }
+                }
+                if (commandKey != null && !hasManagedPlms()) {
+                    val existing = state.customScrollCommands[commandKey] ?: room.customScrollCommands[commandKey]
+                    require(existing == null || existing == commands) { "$name · Different scroll commands already use this ID." }
+                }
+                if (ShotSwitch.isSwitch(plm.id)) require(entries.any { it in _workingPlms && ShotSwitch.pointsTo(plm, it, rewards) }) {
+                    "$name · Place the same switch target in this state first."
+                }
+                entries + group
+            } else {
+                require(group.all { row -> entries.count { it.x == row.x && it.y == row.y && it.id == row.id } == 1 }) {
+                    "$name · Review duplicate PLMs before changing states."
+                }
+                entries - group.toSet()
+            }
+            if (entries.any { ShotSwitch.isSwitch(it.id) } || ShotSwitch.isSwitch(plm.id))
+                ShotSwitch.validate(after, workingBlocksWide, workingBlocksTall, name, rewards)
+            if (state.id in removeFrom && plm.id in SCROLL_RUNTIME_PLM_IDS) requireConnectedExtensions(name, entries, after)
+        }
+        if (!ensureProjectObjectEdit()) return false
+        if (hasManagedPlms()) return editManagedPlms("Change object states · ASM") { bridge, stateId ->
+            bridge.changeMembership(currentRoomId, stateId, plm, companions, addTo, removeFrom)
+        }
+        if (blockLinkedPlmMutation(true)) return false
+        val before = itemScopeSnapshot()
+        val adds = group.map { it.change("add") }
+        val removes = group.map { it.change("remove") }
+        for (state in room.states) {
+            if (state.id in removeFrom) state.plmChanges.addAll(removes)
+            if (state.id in addTo) {
+                state.plmChanges.addAll(adds)
+                if (commandKey != null && commands != null && commandKey !in room.customScrollCommands)
+                    state.customScrollCommands[commandKey] = commands.toMutableList()
+            }
+        }
+        if (current in removeFrom) _workingPlms.removeAll(group.toSet())
+        recordPlmOperation(EditOperation("Change object states", plmAdds = adds.takeIf { addTo.isNotEmpty() }.orEmpty(),
+            plmRemoves = removes.takeIf { removeFrom.isNotEmpty() }.orEmpty(), itemScope = ItemStateScope.ALL_STATES), before)
+    }.getOrElse { postStatus(it.message ?: "Review the object and state list."); false }
 
     fun configuredItemScope(plm: RomParser.PlmEntry): ItemStateScope? =
         if (isEditorItemPlm(plm.id)) plmStateMembership(plm).editScope else null
@@ -8736,21 +8859,26 @@ class EditorState(
         }
         for ((stateName, statePlms) in lists) {
             val after = statePlms.filterNot { it.id == plmId && it.x == x && it.y == y }
-            val newlyDetached = after.filter { candidate ->
-                candidate.id in SCROLL_EXTENSION_DIRECTIONS &&
-                    scrollExtensionConnectsToTrigger(candidate, statePlms) &&
-                    !scrollExtensionConnectsToTrigger(candidate, after)
-            }
-            require(newlyDetached.isEmpty()) {
-                val count = newlyDetached.size
-                "Removing this scroll object would detach $count extension${if (count == 1) "" else "s"} in $stateName. Remove the outer extensions first."
-            }
+            requireConnectedExtensions(stateName, statePlms, after)
         }
         true
     }.getOrElse { postStatus(it.message ?: "Scroll topology needs review"); false }
 
+    private fun requireConnectedExtensions(stateName: String, statePlms: List<RomParser.PlmEntry>, after: List<RomParser.PlmEntry>) {
+        val newlyDetached = after.filter { candidate ->
+            candidate.id in SCROLL_EXTENSION_DIRECTIONS &&
+                scrollExtensionConnectsToTrigger(candidate, statePlms) &&
+                !scrollExtensionConnectsToTrigger(candidate, after)
+        }
+        require(newlyDetached.isEmpty()) {
+            val count = newlyDetached.size
+            "Removing this scroll object would detach $count extension${if (count == 1) "" else "s"} in $stateName. Remove the outer extensions first."
+        }
+    }
+
     /** The same coordinates must not silently target a different doorway/obstruction in another state. */
-    private fun validatePlmSharedGeometry(plmId: Int, x: Int, y: Int, allStates: Boolean, geometryReference: ByteArray?) {
+    private fun validatePlmSharedGeometry(plmId: Int, x: Int, y: Int, allStates: Boolean, geometryReference: ByteArray?,
+                                          stateIds: Set<String>? = null) {
         val offsets = when {
             ShotSwitch.isSwitch(plmId) -> listOf(0 to 0)
             RomParser.isDoorCapPlm(plmId) -> if (RomParser.doorCapIsHorizontal(plmId))
@@ -8771,7 +8899,7 @@ class EditorState(
             levelWordAt(data, point.first, point.second, TILE_EDIT_LAYER_1, workingBlocksWide, workingBlocksTall)?.ushr(12) to
                 levelBtsAt(data, point.first, point.second, workingBlocksWide)
         val selected = geometryReference ?: workingLevelData ?: error("Room layout is unavailable.")
-        for (state in room.states.filter { it.id != currentPlmStateId() }) {
+        for (state in room.states.filter { it.id != currentPlmStateId() && (stateIds == null || it.id in stateIds) }) {
             val preview = if (geometryReference == null && state.resources.level == currentStateEdits()?.resources?.level)
                 pendingEdits.toList() else emptyList()
             val other = effectiveLevelDataForState(room, state, parser, prospectiveLayoutEdits = preview)
@@ -9824,7 +9952,15 @@ class EditorState(
         }
 
     internal fun plmsForTileInspection(x: Int, y: Int): List<RomParser.PlmEntry> {
-        val local = getPlmsAt(x, y)
+        val local = getPlmsAt(x, y) + _workingPlms.filter { plm ->
+            if (x == plm.x && y == plm.y) return@filter false
+            when (plm.id) {
+                0xB76F -> y in plm.y - MapRenderer.saveStationIdleRows.lastIndex..plm.y && x in plm.x..plm.x + 1
+                0xB6D3 -> if (y == plm.y) x in plm.x - 2..plm.x + 1
+                    else x in plm.x - 1..plm.x && y in plm.y - 1..plm.y + 2
+                else -> false
+            }
+        }
         val gates = _workingPlms.filter { ShotGate.coversBeyondAnchor(it, x, y) }
         if (gates.isEmpty()) return local
         val partners = gates.flatMap { gate ->
@@ -9938,6 +10074,13 @@ class EditorState(
             .map { it.first.placement }
             .distinctBy { Triple(it.anchorX, it.anchorY, it.direction) }
         return nearest.singleOrNull() ?: existing
+    }
+
+    internal fun placeDoorCap(plmId: Int, x: Int, y: Int) {
+        val sameGrey = existingDoorCapForPlacement(x, y, suggestedDoorCapPlacement(x, y))
+            ?.takeIf { it.id == plmId && SmEditGreyDoors.isGreyCap(it.id) }
+        val defaultParam = if (SmEditGreyDoors.isGreyCap(plmId)) SmEditGreyDoors.NEW_CAP_PARAMETER else 0
+        addPlm(plmId, x, y, sameGrey?.param ?: defaultParam, greyDoorUnlock = sameGrey?.greyDoorUnlock)
     }
 
     /** Find the cap represented by a click, including a legacy cap shifted a
@@ -10496,18 +10639,24 @@ class EditorState(
         recordPlmOperation(operation, before)
     }
 
-    internal fun updateGreyDoorUnlock(cap: RomParser.PlmEntry, unlock: GreyDoorUnlock?): Boolean {
+    internal fun updateGreyDoorUnlock(
+        cap: RomParser.PlmEntry, unlock: GreyDoorUnlock?, wakeZebesAtQuota: Boolean = false,
+    ): Boolean {
         fun atCap(entry: RomParser.PlmEntry) =
             entry.x == cap.x && entry.y == cap.y && RomParser.isDoorCapPlm(entry.id)
         if (!SmEditGreyDoors.isGreyCap(cap.id) || _workingPlms.singleOrNull(::atCap) != cap) {
             postStatus("Select a single current grey door cap.")
             return false
         }
-        if (cap.greyDoorUnlock == unlock) return true
+        // Native grey-door mode 3 ($84:BE01) also marks global event $00. Preserve the door flag and persistence bit.
+        if (wakeZebesAtQuota && (cap.id == SmEditGreyDoors.BOMB_TORIZO_CAP || unlock != null)) return false
+        val param = if (wakeZebesAtQuota) (cap.param and 0x83FF) or 0x0C00 else cap.param
+        val updated = cap.copy(param = param, greyDoorUnlock = unlock)
+        if (cap == updated) return true
         val scope = plmEditScope(cap)
         val problem = runCatching {
             unlock?.condition?.let(SmEditGreyDoors::validateCondition)
-            if (unlock != null && ShotSwitch.isTarget(cap)) {
+            if ((unlock != null || wakeZebesAtQuota) && ShotSwitch.isTarget(cap)) {
                 val states = if (scope == ItemStateScope.ALL_STATES) effectiveAuthoredStatePlms()
                     else listOf("This state" to _workingPlms.toList())
                 require(states.none { (_, entries) -> entries.any { ShotSwitch.pointsTo(it, cap) } }) {
@@ -10529,7 +10678,6 @@ class EditorState(
             postStatus(problem.message ?: "Review the grey door condition.")
             return false
         }
-        val updated = cap.copy(greyDoorUnlock = unlock)
         if (hasManagedPlms() || usesRoomAsmAuthoring && project.newRoomForPreviewId(currentRoomId) != null) {
             if (!ensureProjectObjectEdit()) return false
             return editManagedPlms("Edit grey door unlock logic · ASM") { bridge, stateId ->
@@ -10539,7 +10687,7 @@ class EditorState(
         if (blockLinkedPlmMutation(scope == ItemStateScope.ALL_STATES)) return false
         val before = itemScopeSnapshot()
         val removed = if (scope == ItemStateScope.ALL_STATES) {
-            addItemToAllStates(cap.id, cap.x, cap.y, cap.param, unlock)
+            addItemToAllStates(cap.id, cap.x, cap.y, updated.param, unlock)
         } else {
             val old = cap.change("remove")
             currentPlmChanges().addAll(listOf(old, updated.change("add")))
@@ -10614,22 +10762,47 @@ class EditorState(
             ?: project.rooms[project.roomKey(currentRoomId)]?.customScrollCommands?.get(cmdId)
     }
 
-    /** Add a B703 scroll trigger with a new custom command set. Returns the PLM param (command ID encoded). */
-    fun addScrollTriggerWithCommands(x: Int, y: Int, entries: List<ScrollCommand>, scopeOverride: ItemStateScope? = null) {
+    fun addScrollTriggerWithCommands(x: Int, y: Int, entries: List<ScrollCommand>, scopeOverride: ItemStateScope? = null,
+                                     endX: Int = x, endY: Int = y): Boolean {
         val scope = plmPlacementScope(0xB703, x, y, scopeOverride)
-        if (!validatePlmPlacement(0xB703, x, y, 0, scope, entries)) return
-        if (!ensureProjectObjectEdit()) return
-        if (hasManagedPlms()) {
-            editManagedPlms("Add scroll trigger · ASM") { bridge, stateId ->
-                bridge.editScroll(currentRoomId, stateId, x, y, entries, scope == ItemStateScope.ALL_STATES)
+        if (!validatePlmPlacement(0xB703, x, y, 0, scope, entries)) return false
+        val extensions = runCatching {
+            require(endX in 0 until workingBlocksWide && endY in 0 until workingBlocksTall && (x == endX || y == endY)) {
+                "Drag a straight line inside the room."
             }
-            return
+            val dx = endX.compareTo(x)
+            val dy = endY.compareTo(y)
+            val steps = maxOf(kotlin.math.abs(endX - x), kotlin.math.abs(endY - y))
+            if (steps == 0) return@runCatching emptyList<RomParser.PlmEntry>()
+            val id = SCROLL_EXTENSION_DIRECTIONS.entries.single { it.value == (dx to dy) }.key
+            val chain = (1..steps).map { RomParser.PlmEntry(id, x + it * dx, y + it * dy, 0x8000) }
+            val states = if (scope == ItemStateScope.ALL_STATES) effectiveAuthoredStatePlms()
+                else listOf("This state" to _workingPlms.toList())
+            for ((name, plms) in states) {
+                val topology = plms.filterNot { it.id == 0xB703 && it.x == x && it.y == y }.toMutableList()
+                topology.add(RomParser.PlmEntry(0xB703, x, y, 0))
+                for (piece in chain) {
+                    require(topology.none { it.x == piece.x && it.y == piece.y }) {
+                        "$name · Another object occupies the scroll zone at ${oneBasedRoomCoordinate(piece.x, piece.y)}."
+                    }
+                    val check = assessScrollPlmPlacement(piece.id, piece.x, piece.y, workingBlocksWide, workingBlocksTall, topology)
+                    require(check.error == null) { "$name · ${check.error}" }
+                    topology.add(piece)
+                }
+            }
+            chain
+        }.getOrElse { postStatus(it.message ?: "Review the scroll zone."); return false }
+        if (!ensureProjectObjectEdit()) return false
+        if (hasManagedPlms()) {
+            return editManagedPlms("Add scroll trigger · ASM") { bridge, stateId ->
+                bridge.editScroll(currentRoomId, stateId, x, y, entries, scope == ItemStateScope.ALL_STATES, extensions)
+            }
         }
-        if (blockLinkedPlmMutation(scope == ItemStateScope.ALL_STATES)) return
+        if (blockLinkedPlmMutation(scope == ItemStateScope.ALL_STATES)) return false
         val room = project.getOrCreateRoom(currentRoomId)
         val used = room.customScrollCommands.keys + room.states.flatMap { it.customScrollCommands.keys }
         val cmdIndex = (0..255).firstOrNull { "cmd_$it" !in used }
-            ?: run { postStatus("No free custom scroll command identifiers"); return }
+            ?: run { postStatus("No free custom scroll command identifiers"); return false }
         val cmdId = "cmd_$cmdIndex"
         val before = itemScopeSnapshot()
         val commands = if (scope == ItemStateScope.ALL_STATES) room.customScrollCommands else currentScrollCommands()
@@ -10646,8 +10819,12 @@ class EditorState(
                 _workingPlms.add(RomParser.PlmEntry(0xB703, x, y, customParam))
                 currentPlmChanges().add(PlmChange("add", 0xB703, x, y, customParam))
             }
-        val operation = EditOperation("Edit scroll trigger", plmAdds = listOf(PlmChange("add", 0xB703, x, y, customParam)), plmRemoves = removed, itemScope = scope)
-        recordPlmOperation(operation, before)
+        val adds = listOf(PlmChange("add", 0xB703, x, y, customParam)) + extensions.map { it.change("add") }
+        val changes = if (scope == ItemStateScope.ALL_STATES) room.plmChanges else currentPlmChanges()
+        changes.addAll(adds.drop(1))
+        _workingPlms.addAll(extensions)
+        val operation = EditOperation("Edit scroll trigger", plmAdds = adds, plmRemoves = removed, itemScope = scope)
+        return recordPlmOperation(operation, before)
     }
 
     fun applyItemToAllStates(plm: RomParser.PlmEntry) {

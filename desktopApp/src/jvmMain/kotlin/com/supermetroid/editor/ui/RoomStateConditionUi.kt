@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.requiredSizeIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -57,6 +56,25 @@ import com.supermetroid.editor.rom.packedBossConditionArgument
 import com.supermetroid.editor.rom.flattened
 import com.supermetroid.editor.rom.matches
 
+private fun vanillaEventSource(id: Int): String = when (id) {
+    0 -> "In Pit Room (\$975C), the grey doors set this global flag as soon as five pirates are defeated. " +
+        "To create the same trigger, select a grey door cap → Unlock when… → Set Zebes awake at enemy quota. " +
+        "The room state is evaluated on entry."
+    1 -> "The giant Metroid encounter in Tourian sets this after draining the Sidehopper."
+    2 -> "The Mother Brain encounter sets this when the tank glass breaks."
+    in 3..5 -> "Mother Brain’s room stores the number of destroyed Zebetites as a three-bit counter. This is bit ${id - 3}."
+    in 6..9 -> "The matching statue’s animation in the Golden Four room sets this after its boss is defeated."
+    0x0A -> "The Golden Four statue sequence opens the path to Tourian."
+    0x0B -> "Breaking the glass tube in Maridia sets this flag."
+    0x0C -> "The Lower Norfair Chozo statue sets this when it lowers the acid."
+    0x0D -> "Shaktool sets this after clearing the passage."
+    0x0E -> "Mother Brain’s escape sequence starts the timer. The first escape room also sets this flag."
+    0x0F -> "The escape sequence in Bomb Torizo’s room sets this when the animals escape."
+    in 0x10..0x13 -> "The enemy quota trigger in Tourian’s Metroid room ${id - 0x0F} records the clear."
+    0x15 -> "The Speed Booster lava chase sets this when Samus outruns the lava."
+    else -> "No verified vanilla trigger. Custom ASM can set this global flag."
+}
+
 /** Generated linkage names are useful in ASM, but too long for state rows and scope prompts. */
 internal fun selectorRoutineCaption(roomId: Int, stateId: String, label: String): String =
     if (label == AsmRoomSelectorsSource.conditionName(roomId, stateId) + "_Predicate") "Custom predicate" else label
@@ -68,7 +86,7 @@ internal fun SelectorConversionDialog(preview: com.supermetroid.editor.asm.AsmSe
         onDismissRequest = onDismiss,
         title = { Text("Convert recognized predicates?") },
         text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.roomListScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("This replaces the marked handwritten predicates with typed selector data. The original code and notes are retained as comments. Other states and resource identities stay unchanged.")
                 Text("The current draft cannot build. After conversion, the build executes the generated condition logic—not the original handwritten routine.")
                 preview.selectors.order.forEachIndexed { index, id ->
@@ -317,7 +335,7 @@ internal fun RoomStateSimulatorDialog(
         title = { Text(destinationName?.let { "Arrival in $it" } ?: "Simulate room load") },
         text = {
             Column(
-                modifier = Modifier.requiredSizeIn(maxHeight = 680.dp).verticalScroll(rememberScrollState()),
+                modifier = Modifier.requiredSizeIn(maxHeight = 680.dp).roomListScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(7.dp),
             ) {
                 Text(
@@ -839,6 +857,14 @@ internal fun StateConditionEditor(
                 color = if (outsideEvents) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+        val eventId = condition.argument ?: 0
+        if (eventId in 0..0x3F) {
+            var explain by remember(eventId) { mutableStateOf(false) }
+            TextButton(onClick = { explain = !explain }, contentPadding = PaddingValues(0.dp)) {
+                Text(if (explain) "Hide vanilla trigger" else "Where is this set?", fontSize = ROOM_INFO_COMPACT_FONT_SIZE)
+            }
+            if (explain) Text(vanillaEventSource(eventId), fontSize = ROOM_INFO_COMPACT_FONT_SIZE)
+        }
     }
 
     if (condition.argumentKind == ProjectRoomStateConditionArgumentKind.DOOR_BIT_INDEX ||
@@ -987,7 +1013,7 @@ internal fun ConditionBuilderDialog(
         title = { Text(if (forGreyDoor) "Grey door unlock logic" else "Condition logic") },
         text = {
             Column(
-                modifier = Modifier.requiredSizeIn(maxHeight = 620.dp).verticalScroll(rememberScrollState()),
+                modifier = Modifier.requiredSizeIn(maxHeight = 620.dp).roomListScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
@@ -1293,7 +1319,7 @@ internal fun AddRoomStateDialog(
         title = { Text(if (duplicate) "Duplicate state" else "Add condition") },
         text = {
             Column(
-                modifier = Modifier.requiredSizeIn(maxHeight = 520.dp).verticalScroll(rememberScrollState()),
+                modifier = Modifier.requiredSizeIn(maxHeight = 520.dp).roomListScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(

@@ -355,6 +355,14 @@ private fun TileGraphics.standardSwitchLayout() = getCreOffset() == TileGraphics
     variableMetatileStart() == 256 && getCachedTilesetId() !in TileGraphics.MODE7_CERES_TILESETS &&
     getCachedTilesetId() != TileGraphics.KRAID_TILESET
 
+/** Stage both frames using the library's normal allocation checks. No edits until Place switch. */
+internal fun EditorState.defaultSwitchPlacement(trigger: ShotSwitch.Trigger): SwitchPlacement {
+    val template = SwitchTemplates.defaults.first { it.trigger == trigger }
+    val space = switchTemplateSpaces().automatic(this, template)
+    val tiles = space.existing(template) ?: space.available.take(template.tileCount)
+    return space.plan(template, tiles).also(::validateSwitchResources)
+}
+
 internal fun EditorState.switchTemplateSpaces(scope: ItemStateScope = itemEditScope): SwitchTemplateSpaces {
     val parser = requireNotNull(roomSourceParser) { "Open a room to choose switch tiles." }
     val graphics = TileGraphics(parser)

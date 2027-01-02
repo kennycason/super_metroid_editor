@@ -52,6 +52,7 @@ import com.supermetroid.editor.rom.RomResourceClaim
 import com.supermetroid.editor.rom.RomValidator
 import com.supermetroid.editor.rom.RoomNamePauseMapPatch
 import com.supermetroid.editor.rom.TextCategory
+import com.supermetroid.editor.rom.NewGameStart
 import com.supermetroid.editor.rom.TextData
 import com.supermetroid.editor.rom.TileGraphics
 import com.supermetroid.editor.rom.readU24
@@ -773,6 +774,14 @@ internal class RomExporter(
             val extraMapGroups = MapExplorationSave.install(buildBaseParser, validationRoomIds, newRoomIds.values,
                 writePlan, freeSpaceAllocator)
             if (extraMapGroups > 0) onLog("[EXPORT] Extended exploration saves for $extraMapGroups additional map bytes")
+            for (patch in project.patches.filter { it.enabled && it.startStation != null }) {
+                for (write in NewGameStart.operands(patch, RomParser(writePlan.romData), newRoomIds)) {
+                    if (!isCompiledAsmPatchWrite("patch:${patch.id}", write)) {
+                        writePlan.add(owner = "patch:${patch.id}", label = "New game station", offset = write.offset.toInt(),
+                            bytes = write.bytes, kind = RomWriteKind.FIXED_PATCH)
+                    }
+                }
+            }
             freeSpaceAllocator.requireTypedReservations()
             writePlan.requirePreassembledWritesConsumed()
         } catch (e: Exception) {
@@ -1174,7 +1183,9 @@ internal class RomExporter(
                             "supported hashes: ${patch.compatibleRomHashes.joinToString()}"
                     )
                 }
-                val writesToApply = if (patch.id == GtCodePatch.PATCH_ID) {
+                val writesToApply = if (patch.startStation != null) {
+                    NewGameStart.fixedWrites(patch)
+                } else if (patch.id == GtCodePatch.PATCH_ID) {
                     GtCodePatch.writes(patch)
                 } else if (communitySamusActive && patch.id.startsWith("bundled_spider_ball")) {
                     PatchPickups.writes(patch)

@@ -605,6 +605,27 @@ class ProjectRoomExporter(
                 placement.snesAddress and 0xFFFF
             }, log = onLog).export()
 
+        // An isolated practice room can lack an incoming door. For an automatic spawn only,
+        // allocate a private load record without adding a playable exit or rewriting authored doors.
+        project.patches.singleOrNull { it.enabled && it.id == NewGameStart.PATCH_ID && it.startStation != null }?.let { patch ->
+            val start = NewGameStart.resolve(patch, finalParser, materialized.roomIdsByProjectId)
+            val save = start.save
+            if (!start.entersStationRoom(finalParser) && effectiveEdits.any { (_, room) ->
+                    room.saveStationSpawns.any { it.autoDerived && it.roomId == save.roomId &&
+                        it.area == start.area && it.saveIndex == start.slot }
+                }) {
+                val record = SourceRoomDoor(0, DoorChange(
+                    doorIndex = 0, destRoomPtr = save.roomId, bitflag = 0, doorCapCode = 0,
+                    screenX = save.scrollX / 256, screenY = save.scrollY / 256, distFromDoor = 0x8000, entryCode = 0,
+                ))
+                val label = "New game station ${start.area}/${start.slot} entrance"
+                val door = roomDataAllocator.allocate(record.bytes(), listOf(0x83), label)
+                    ?: failExport("$label needs a free DoorDef in bank 83.")
+                writeU16(romData, save.pcOffset + 2, door.snesAddress and 0xFFFF)
+                onLog("$label allocated at ${door.snesAddress.toString(16)}")
+            }
+        }
+
         // A room-wide switch may depend on a state-local gate. Check only after
         // all scoped edits, source lists and generated camera objects are final.
         for (roomId in roomsPatched.map { it.toInt(16) }) {

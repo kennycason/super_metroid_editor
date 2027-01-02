@@ -27,6 +27,11 @@ class MapCanvasZoomTest {
         assertEquals((1..16).map { it * 0.25f } + (5..20).map { it.toFloat() }, levels)
         levels.forEachIndexed { i, zoom -> assertEquals(i.toFloat(), roomZoomSliderStep(zoom)) }
         assertEquals(ROOM_MAX_ZOOM, levels.last())
+        for (tick in levels.indices) {
+            assertEquals(levels[tick], roomZoomFromSlider(tick - 0.00001f))
+            assertEquals(levels[tick], roomZoomFromSlider(tick + 0.00001f))
+        }
+        assertEquals(1f, roomZoomFromSlider(2.9999998f))
         assertEquals(4f, defaultRoomZoomForViewport(5120, 4096, 1f, 256, 256))
     }
 

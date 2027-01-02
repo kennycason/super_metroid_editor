@@ -12,6 +12,70 @@ import kotlin.test.*
 class PlmStateScopeTest {
     @TempDir lateinit var directory: File
 
+    @Test fun `state checklist moves a gate and its shot block as one undoable change`() {
+        val (editor, parser) = fixture()
+        editor.addPlm(0xC836, 8, 8, 4, ItemStateScope.THIS_STATE)
+        val gate = editor.workingPlms.single { it.id == 0xC836 && it.x == 8 }
+        val rows = editor.plmStateChoices(gate)
+        val destination = rows.first { !it.present }.id
+        assertTrue(editor.changePlmStates(gate, rows, setOf(destination)), editor.statusMessage)
+        assertTrue(editor.workingPlms.none { it.x == 8 && it.y == 8 })
+        assertFalse(editor.changePlmStates(gate, rows, setOf(destination)))
+        assertTrue(editor.undo())
+        assertEquals(rows, editor.plmStateChoices(gate))
+        assertTrue(editor.redo())
+        editor.switchRoomState(destination, parser)
+        assertEquals(setOf(0xC82A, 0xC836), editor.workingPlms.filter { it.x == 8 && it.y == 8 }.map { it.id }.toSet())
+        assertEquals(listOf(destination), editor.plmStateChoices(gate).filter { it.present }.map { it.id })
+    }
+
+    @Test fun `state checklist rejects conflicting pickups without losing the original`() {
+        val (editor, parser) = fixture()
+        editor.addPlm(0xEEDF, 8, 8, 0, ItemStateScope.THIS_STATE)
+        val item = editor.workingPlms.single { it.x == 8 && it.y == 8 }
+        val rows = editor.plmStateChoices(item)
+        val destination = rows.first { !it.present }.id
+        editor.switchRoomState(destination, parser)
+        editor.addPlm(0xEEDB, 8, 8, 0, ItemStateScope.THIS_STATE)
+        editor.switchRoomState(rows.single { it.present }.id, parser)
+        assertFalse(editor.changePlmStates(item, rows, setOf(destination)))
+        assertContains(editor.workingPlms, item)
+        assertEquals(rows, editor.plmStateChoices(item))
+    }
+
+    @Test fun `extended scroll placement and undo include the full chain and command`() {
+        val (editor, _) = fixture()
+        val commands = listOf(ScrollCommand(0, 2))
+        val original = editor.workingPlms.toList()
+        assertTrue(editor.addScrollTriggerWithCommands(8, 8, commands, endY = 5), editor.statusMessage)
+        val trigger = editor.workingPlms.single { it.id == 0xB703 && it.x == 8 }
+        assertEquals(commands, editor.scrollCommandsFor(trigger))
+        assertEquals(listOf(7, 6, 5), editor.workingPlms.filter { it.id == 0xB647 && it.x == 8 }.map { it.y })
+        val rows = editor.plmStateChoices(trigger)
+        assertFalse(editor.changePlmStates(trigger, rows, setOf(rows.first().id)))
+        assertContains(editor.statusMessage, "detach")
+        assertFalse(editor.addScrollTriggerWithCommands(6, 6, commands, endX = 10))
+        assertTrue(editor.undo())
+        assertEquals(original, editor.workingPlms)
+        assertTrue(editor.project.rooms.getValue("91F8").customScrollCommands.isEmpty())
+        assertTrue(editor.redo())
+        assertEquals(commands, editor.scrollCommandsFor(trigger))
+    }
+
+    @Test fun `native wake quota changes only the grey cap mode bits`() {
+        val (editor, _) = fixture()
+        val id = RomParser.DOOR_CAP_PLMS.first { SmEditGreyDoors.isGreyCap(it.plmId) }.plmId
+        editor.addPlm(id, 8, 8, 0x9012)
+        val cap = editor.workingPlms.single { it.id == id }
+        assertTrue(editor.updateGreyDoorUnlock(cap, null, wakeZebesAtQuota = true), editor.statusMessage)
+        val awake = editor.workingPlms.single { it.id == id }
+        assertEquals(0x0C00, awake.param and 0x7C00)
+        assertEquals(cap.param and 0x83FF, awake.param and 0x83FF)
+        assertNull(awake.greyDoorUnlock)
+        assertTrue(editor.undo())
+        assertContains(editor.workingPlms, cap)
+    }
+
     @Test fun `ROM object fields keep all state scope and form one reversible exportable operation`() {
         val (editor, parser) = fixture()
         editor.addPlm(0xEEDB, 12, 9, 0x60)

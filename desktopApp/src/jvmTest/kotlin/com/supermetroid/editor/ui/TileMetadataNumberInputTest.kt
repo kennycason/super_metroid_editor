@@ -87,7 +87,7 @@ class TileMetadataNumberInputTest {
                     render()
                 }
                 clickAt("+ Add pressed tile")
-                clickAt("Pink")
+                clickAt("Red")
                 assertEquals(0xDA, guide?.previewTile)
                 clickAt("Use tile")
                 assertEquals(0xDA, guide?.button?.switchOptions?.pressedArt)

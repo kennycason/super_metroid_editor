@@ -378,8 +378,8 @@ The **parameter** selects color and direction:
 |-------|-----------|
 | `0x00` | Blue, facing left |
 | `0x02` | Blue, facing right |
-| `0x04` | Pink/Red, facing left |
-| `0x06` | Pink/Red, facing right |
+| `0x04` | Red, facing left |
+| `0x06` | Red, facing right |
 | `0x08` | Green, facing left |
 | `0x0A` | Green, facing right |
 | `0x0C` | Yellow/Orange, facing left |
@@ -396,37 +396,38 @@ five-block BTS column below the anchor. The upwards counterparts are shot block
 body in one scoped transaction, preserving existing open/closed body choices.
 The advanced **Gate Body (closed)** entry authors only that component.
 
-Gate patterns are 1×4 tiles (the gate extends downward from the PLM position).
-
-### Implementation: `EditorState.seedBuiltInPatterns()` — gate pattern definitions
+The gate preview uses the room renderer’s head, colored shot block and
+four visible bar segments. The head anchors placement. The fifth BTS block
+below the anchor still needs space in the room.
 
 ### Shot, pressure and collision switches
 
-1. Place the target first. For a reward, right-click the exact tile where the
-   pickup should appear and choose **+ Add Item → Visible**, then the item name.
+1. Place the target first. For a reward, set the toolbar eye to **Visible**
+   and place the item on the exact tile where it should appear.
    Use a clear air tile with BTS 0. The 21 standard Visible pickups and enabled
    custom Visible pickups such as Hyper Beam and Spider Ball work here.
    Only enabled Long Beam tiers appear, using their project names. Chozo
    orbs and hidden blocks use different setup scripts and cannot be rewards.
-   For a gate, choose **+ Add Station / Gate → Gate Body (closed)** at its anchor.
+   For a gate, choose **Gate → Gate Body (closed)** in the toolbar and click its anchor.
    You can also use an existing compatible door cap.
-2. Right-click a separate tile in the same room and choose **+ Add Switch**.
-   Choose **Shot** for a beam or missile, **Pressure** for a solid plate that
-   activates when Samus stands on top, or **Collision** for a pass-through tile
-   that activates when Samus overlaps it.
+2. Choose **This state** if the link only belongs in the current room state.
+   Pick a trigger from **Switch** to open its settings. **Shot** responds to a beam or missile. **Pressure**
+   activates when Samus stands on the plate. **Collision** activates when
+   Samus overlaps the pass-through tile.
 3. Pick **Reveal** or **Open** with the target's one-based coordinates.
    For example, placing a Visible Hyper Beam adds **Reveal Hyper Beam** in
    each room state that contains that pickup.
    For a gate or door, **Toggle open / closed** lets the next activation
    close it. Leave this off for an opening-only control.
-4. Keep the default **Switch tile** or click **Change**. Choose a gate
-   button, **CRE…** or **Use brush tile** to reference existing art. Use
-   **+ Add pressed tile** for an optional second image. **Use tile** updates
-   the draft. **Library…** on the resting tile opens the template gallery.
-5. Click **Preview** to see the pressed artwork on the map and read what
-   the switch will do. **End preview** returns to the resting tile. Choose
-   **This state** if the link only belongs in the current room state, then
-   **Place switch**.
+4. **Shot** starts with a gate button. **Pressure** and **Collision** start
+   with a plate and a round button, each with resting and pressed artwork.
+   The plate sinks eight pixels by default. **Change** opens the template
+   gallery for a paired design. Use **Remove template** to assign existing
+   tiles individually. If graphics space is tight, use **Library…** to review
+   storage or **Use existing tiles** to choose artwork already in the room.
+5. Click **Choose location**. The switch follows the pointer and the target
+   stays outlined. Click an unoccupied tile in the room to place the switch.
+   Esc or right-click cancels placement without installing artwork.
 
 Right-click a switch and use **Edit** or the pencil beside **✕** in
 **Items / PLMs** to change its activation, target or tile. **Apply** makes

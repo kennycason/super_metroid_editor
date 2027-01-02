@@ -271,11 +271,38 @@ class MapRenderer(private val romParser: RomParser, customTileGraphics: TileGrap
             val switchX = ShotGate.switchOffsetX(plm) ?: continue
             val vFlip = if (plm.id == 0xC83A) 0x0800 else 0
             val hFlip = if (switchX > 0) 0x0400 else 0
-            // Blue, pink, green, yellow (selector order).
+            // Blue, red, green, yellow (selector order).
             val metatile = 0xDB - plm.param / 4
             put(packXY(plm.x, plm.y), 0x80D6 or vFlip)
             put(packXY(plm.x + switchX, plm.y), 0xC000 or metatile or hFlip or vFlip)
         }
+    }
+
+    /** The toolbar's downward gates use the same initial PLM frame and projectile as a placed gate. */
+    data class GatePreview(val pixels: IntArray, val width: Int, val height: Int, val anchorColumn: Int)
+
+    fun renderGatePreview(gate: RomParser.Companion.GatePlmDef): GatePreview? {
+        val shot = RomParser.PlmEntry(gate.plmId, 0, 0, gate.param)
+        val side = ShotGate.switchOffsetX(shot)
+        val anchor = if (side == -1) 1 else 0
+        val width = if (side == null) BLOCK_SIZE else 2 * BLOCK_SIZE
+        val height = (1 + ShotGate.BODY_LENGTH) * BLOCK_SIZE
+        val entries = buildList {
+            add(RomParser.PlmEntry(0xC82A, anchor, 0, 0x8000))
+            if (side != null) add(shot.copy(x = anchor))
+        }
+        val words = plmBlockWords(entries)
+        val pixels = IntArray(width * height)
+        for (column in 0 until width / BLOCK_SIZE) {
+            val word = words[packXY(column, 0)] ?: return null
+            val tile = renderDoorBlock(word, null) ?: return null
+            for (row in 0 until BLOCK_SIZE) {
+                val start = row * BLOCK_SIZE
+                tile.copyInto(pixels, row * width + column * BLOCK_SIZE, start, start + BLOCK_SIZE)
+            }
+        }
+        drawClosedGateBodies(entries, pixels, width, height)
+        return GatePreview(pixels, width, height, anchor)
     }
 
     private fun drawClosedGateBodies(plms: List<RomParser.PlmEntry>, pixels: IntArray, width: Int, height: Int) {

@@ -25,6 +25,7 @@ import com.supermetroid.editor.data.PatchRepository
 import com.supermetroid.editor.data.RoomInfo
 import com.supermetroid.editor.rom.LongBeamPatch
 import com.supermetroid.editor.rom.RomParser
+import com.supermetroid.editor.rom.ShotSwitch
 import com.supermetroid.editor.rom.TestRomHelper
 import com.supermetroid.editor.rom.readEditableLibraryBackground
 import kotlinx.coroutines.runBlocking
@@ -41,6 +42,130 @@ import kotlin.test.assertTrue
 
 @OptIn(ExperimentalComposeUiApi::class)
 class MapCanvasToolShortcutTest {
+    @Test fun `mapping station stamps the cabinet and slopes in one reversible operation`() {
+        val parser = TestRomHelper.requireRomParser()
+        val editor = EditorState().apply { testMode = true }
+        val station = RomParser.STATION_PLMS.single { it.plmId == 0xB6D3 }
+        editor.loadRoom(0x91F8, parser, assertNotNull(parser.readRoomHeader(0x91F8)))
+        editor.placeStation(station, 5, 10)
+        assertTrue(editor.statusMessage.contains("tileset"))
+        editor.loadRoom(0x9994, parser, assertNotNull(parser.readRoomHeader(0x9994)))
+        editor.setCurrentLayoutEditScope(LayoutEditScope.ALL_SHARING_STATES)
+        val before = assertNotNull(editor.workingLevelData).copyOf()
+        val entries = editor.workingPlms.toList()
+        editor.placeStation(station, 5, 10)
+        val entry = assertNotNull(editor.workingPlms.singleOrNull { it.id == station.plmId && it.x == 5 && it.y == 10 }, editor.statusMessage)
+        assertTrue(entry in editor.plmsForTileInspection(4, 11))
+        assertEquals(0x1507, editor.readBlockWord(4, 9))
+        assertEquals(0x1107, editor.readBlockWord(5, 9))
+        assertEquals(1, editor.readBts(4, 9))
+        assertEquals(0x41, editor.readBts(5, 9))
+        assertEquals(0x850B, editor.readBlockWord(5, 10))
+        assertEquals(0x850D, editor.readBlockWord(5, 12))
+        assertTrue(editor.undo())
+        assertTrue(before.contentEquals(editor.workingLevelData))
+        assertEquals(entries, editor.workingPlms)
+    }
+
+    @Test fun `toolbar places a gate and opens scroll configuration only after dragging`() = runBlocking<Unit> {
+        val parser = TestRomHelper.requireRomParser()
+        val editor = EditorState().apply { testMode = true }
+        val room = RoomInfo("0x92B3", "gauntletEntrance", "Gauntlet Entrance")
+        withHeadlessComposeScene(Constraints.fixed(980, 780), content = {
+            MaterialTheme { MapCanvas(room, parser, editor, showItemsInRoomToolbar = false) }
+        }) { scene, render ->
+            fun viewport() = scene.nodes().singleOrNull { it.config.getOrNull(SemanticsProperties.TestTag) == "room-editor-viewport" }
+            fun label(s: String) = scene.nodes().lastOrNull { node ->
+                node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == s }
+            }
+            suspend fun click(s: String) {
+                val node = requireNotNull(scene.described(s) ?: label(s)) { "Missing $s" }
+                val button = generateSequence(node) { it.parent }.first { it.config.contains(SemanticsActions.OnClick) }
+                assertTrue(button.config[SemanticsActions.OnClick].action!!.invoke())
+                render()
+            }
+            awaitComposeValue(render, "Room canvas") { viewport() }
+            assertTrue(requireNotNull(scene.described("Room zoom")).config[SemanticsActions.SetProgress].action!!.invoke(1f))
+            render()
+            fun at(x: Int, y: Int) = requireNotNull(viewport()).boundsInRoot.topLeft + Offset(16f * x + 8, 16f * y + 8)
+            click("Gate ▾")
+            assertNotNull(label("Red (right)"))
+            assertNull(label("Gate: Blue (left)"))
+            click("Blue (left)")
+            scene.sendPointerEvent(PointerEventType.Press, at(12, 5), button = PointerButton.Primary)
+            scene.sendPointerEvent(PointerEventType.Release, at(12, 5), button = PointerButton.Primary)
+            render()
+            assertEquals(2, editor.workingPlms.count { RomParser.isGatePlm(it.id) && it.x == 12 }, editor.statusMessage)
+            val entries = editor.workingPlms.toList()
+            click("Scroll")
+            scene.sendPointerEvent(PointerEventType.Move, at(4, 4))
+            render()
+            scene.sendPointerEvent(PointerEventType.Press, at(4, 4), button = PointerButton.Primary)
+            scene.sendPointerEvent(PointerEventType.Move, at(7, 5), buttons = PointerButtons(isPrimaryPressed = true))
+            render()
+            assertNull(label("Scroll Trigger"))
+            scene.sendPointerEvent(PointerEventType.Release, at(7, 5), button = PointerButton.Primary)
+            render()
+            assertEquals(entries, editor.workingPlms)
+            awaitComposeValue(render, "Waiting for the scroll zone wizard · ${editor.statusMessage}") { scene.described("Scroll screen 1, 1") }
+            click("Scroll screen 1, 1")
+            click("Apply")
+            assertEquals(listOf(5, 6, 7), editor.workingPlms.filter { it.id == 0xB63B && it.y == 4 }.map { it.x }, editor.statusMessage)
+            assertTrue(editor.undo())
+            assertEquals(entries, editor.workingPlms)
+            render()
+            click("Switch ▾")
+            click("Collision switch")
+            click("Choose location")
+            scene.sendPointerEvent(PointerEventType.Move, at(7, 7))
+            render()
+            scene.sendPointerEvent(PointerEventType.Press, at(7, 7), button = PointerButton.Secondary)
+            scene.sendPointerEvent(PointerEventType.Release, at(7, 7), button = PointerButton.Secondary)
+            render()
+            assertEquals(entries, editor.workingPlms)
+            assertTrue(editor.project.customGfx.varGfx.isEmpty())
+            assertNull(editor.project.customGfx.creGfx)
+            click("Switch ▾")
+            click("Pressure switch")
+            assertNotNull(label("Configure switch"))
+            assertNotNull(label("Pressed tile"))
+            click("Choose location")
+            assertNull(label("Configure switch"))
+            assertEquals(entries, editor.workingPlms)
+            // A blocked first click must leave the preview armed and the gate intact.
+            scene.sendPointerEvent(PointerEventType.Move, at(12, 7))
+            scene.sendPointerEvent(PointerEventType.Press, at(12, 7), button = PointerButton.Primary)
+            scene.sendPointerEvent(PointerEventType.Release, at(12, 7), button = PointerButton.Primary)
+            render()
+            assertEquals(entries, editor.workingPlms)
+            scene.sendPointerEvent(PointerEventType.Move, at(6, 7))
+            render()
+            scene.sendPointerEvent(PointerEventType.Press, at(6, 7), button = PointerButton.Primary)
+            scene.sendPointerEvent(PointerEventType.Release, at(6, 7), button = PointerButton.Primary)
+            render()
+            val plate = editor.workingPlms.single { ShotSwitch.isSwitch(it.id) && it.x == 6 && it.y == 7 }
+            assertEquals(ShotSwitch.Trigger.PRESSURE, ShotSwitch.trigger(plate.id))
+            assertTrue(ShotSwitch.pointsTo(plate, entries.single { it.id == 0xC82A && it.x == 12 }))
+            assertTrue(plate.switchOptions.halfHeight)
+            assertNotNull(plate.switchOptions.pressedArt)
+            assertTrue(ShotSwitch.art(plate.id) != ShotSwitch.DEFAULT_ART)
+            click("Switch ▾")
+            click("Shot switch")
+            click("Choose location")
+            scene.sendPointerEvent(PointerEventType.Press, at(8, 7), button = PointerButton.Primary)
+            scene.sendPointerEvent(PointerEventType.Release, at(8, 7), button = PointerButton.Primary)
+            render()
+            val shot = editor.workingPlms.single { ShotSwitch.isSwitch(it.id) && it.x == 8 && it.y == 7 }
+            assertEquals(ShotSwitch.Trigger.SHOT, ShotSwitch.trigger(shot.id))
+            assertEquals(plate.param, shot.param)
+            click("Pixels")
+            scene.sendPointerEvent(PointerEventType.Press, at(6, 6), button = PointerButton.Primary)
+            scene.sendPointerEvent(PointerEventType.Release, at(6, 6), button = PointerButton.Primary)
+            render()
+            click("Close tile pixel editor")
+        }
+    }
+
     @Test fun `station icons include artwork across their full height`() {
         val parser = TestRomHelper.requireRomParser()
         val editor = EditorState().apply { testMode = true }
@@ -85,6 +210,14 @@ class MapCanvasToolShortcutTest {
             assertTrue(scene.described("Place Long Beam (Visible)") != null)
             assertTrue(scene.described("Place Gravity Suit (Visible)") != null)
             assertTrue(scene.described("Place Save Point") != null)
+            val toolbar = scene.nodes().mapNotNull { it.config.getOrNull(SemanticsProperties.ContentDescription)?.firstOrNull() }.toList()
+            val pickups = toolbar.filter { it.startsWith("Place ") && it.endsWith(" (Visible)") }
+            assertEquals(listOf("Energy Tank", "Reserve Tank", "Missile", "Super Missile", "Power Bomb",
+                "Charge Beam", "Ice Beam", "Wave Beam", "Spazer", "Plasma Beam", "Grapple Beam",
+                "Morph Ball", "Bomb", "Spring Ball", "Varia Suit", "Gravity Suit", "Hi-Jump Boots", "Speed Booster",
+                "Space Jump", "Screw Attack", "X-Ray Scope", "Long Beam").map { "Place $it (Visible)" }, pickups)
+            assertTrue(toolbar.indexOf("Place enemies (N)") in 0 until toolbar.indexOf("Place door"))
+            assertTrue(toolbar.indexOf("Place door") in 0 until toolbar.indexOf("Place Save Point"))
             val formBounds = assertNotNull(scene.described("Item placement form: Visible")).boundsInRoot
             val firstPickup = assertNotNull(scene.described("Place Energy Tank (Visible)")).boundsInRoot
             assertEquals(formBounds.top, firstPickup.top)
@@ -176,6 +309,9 @@ class MapCanvasToolShortcutTest {
             click("Duplicate state…")
             assertTrue(button("Add state").config.contains(SemanticsProperties.Disabled))
             assertTrue(text("Global flag checked when this room loads.") != null)
+            click("Where is this set?")
+            assertTrue(scene.nodes().any { node -> node.config.getOrNull(SemanticsProperties.Text).orEmpty()
+                .any { it.text.contains("Pit Room") } })
             eventId("\$40")
             assertTrue(text("This ID reads outside the vanilla event table (\$00–\$3F).") != null)
             eventId("\$15")

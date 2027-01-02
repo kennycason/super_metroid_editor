@@ -1927,8 +1927,8 @@ class RomParser(
         val GATE_PLMS = listOf(
             GatePlmDef("Gate: Blue (left)",    0xC836, 0x00),
             GatePlmDef("Gate: Blue (right)",   0xC836, 0x02),
-            GatePlmDef("Gate: Pink (left)",    0xC836, 0x04),
-            GatePlmDef("Gate: Pink (right)",   0xC836, 0x06),
+            GatePlmDef("Gate: Red (left)",     0xC836, 0x04),
+            GatePlmDef("Gate: Red (right)",    0xC836, 0x06),
             GatePlmDef("Gate: Green (left)",   0xC836, 0x08),
             GatePlmDef("Gate: Green (right)",  0xC836, 0x0A),
             GatePlmDef("Gate: Yellow (left)",  0xC836, 0x0C),

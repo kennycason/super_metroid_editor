@@ -2572,11 +2572,11 @@ pointers and preservation of a ROM-only patch in a disposable project.
 ### Reciprocal save-station spawns
 
 Source-owned existing rooms now support save-station PLMs **and their paired
-load-station records**. In the tile inspector use **Add Station / Gate → Save
-Station**, then **Apply Spawn**, **Reset/Auto**, or **Spawn ASM** on the station.
+load-station records**. Place a Save Point from the room toolbar or use
+**More placement tools → Add Station / Gate** in Tile Meta. Select the station
+for **Apply Spawn**, **Reset/Auto**, or **Spawn ASM**.
 The ordinary **ASM** link still opens its placement. The spawn link adopts an
 unchanged native record on demand, then opens the authoritative authored fields.
-No extra toolbar or second editable generated-data page is introduced.
 
 ```asm
 macro SmeditObjects_91F8_Save_0_2()

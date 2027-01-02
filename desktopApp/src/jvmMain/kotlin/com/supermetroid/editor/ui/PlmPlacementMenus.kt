@@ -70,6 +70,7 @@ internal fun StationGateMenu(
     if (!expanded) return
     val stations = editor.stationPlacementCatalog()
     val gates = RomParser.GATE_PLMS
+    val gateArt = rememberGateArt(editor)
     val font = LocalEditorTheme.current.fontSize.value
     SearchableMenu(true, dismiss, (0 until stations.size + gates.size).toList(),
         placeholder = "Search stations and gates…",
@@ -82,7 +83,7 @@ internal fun StationGateMenu(
             if (index < stations.size) placeStation(stations[index]) else placeGate(gates[index - stations.size])
         }) { index ->
         val station = stations.getOrNull(index)
-        if (station == null) Text(gates[index - stations.size].name, fontSize = font.body)
+        if (station == null) gates[index - stations.size].let { GateMenuRow(it.name, gateArt[it]) }
         else Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(station.shortLabel, fontSize = font.detail, color = MaterialTheme.colorScheme.secondary, fontWeight = FontWeight.Bold)
             Text(station.name, fontSize = font.body)

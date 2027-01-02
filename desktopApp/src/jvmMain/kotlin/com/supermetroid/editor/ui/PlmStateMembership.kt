@@ -13,3 +13,5 @@ data class PlmStateMembership(val matchingStates: Int, val totalStates: Int) {
         else -> "$matchingStates of $totalStates states"
     }
 }
+
+internal data class PlmStateChoice(val id: String, val name: String, val present: Boolean)

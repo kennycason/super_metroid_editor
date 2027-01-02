@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -259,7 +258,7 @@ fun BiomeGeneratorPanel(
     }
 
     Column(
-        modifier = modifier.padding(8.dp).verticalScroll(scrollState),
+        modifier = modifier.padding(8.dp).roomListScroll(scrollState),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         RoomReskinButton(editorState, romParser,

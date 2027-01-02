@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Divider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -110,7 +109,7 @@ internal fun RoomConnectionsPanel(
     val route = remember(graph, source?.roomId, destination?.roomId) {
         if (source == null || destination == null) null else graph.findRoute(source.roomId, destination.roomId)
     }
-    Column(if (compact) modifier.verticalScroll(scrollState) else modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(if (compact) modifier.roomListScroll(scrollState) else modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("${graph.rooms.size} rooms · ${graph.connections.size} connections" + if (compact) "" else " · snapshot of current edits",
             fontSize = fs.detail, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(if (compact) "Door links only; gameplay requirements aren’t checked." else
@@ -159,7 +158,7 @@ internal fun RoomConnectionsPanel(
             TextButton(onClick = { picker = null }) { Text("Cancel search", fontSize = fs.detail) }
         }
         Divider()
-        val detailsModifier = if (compact) Modifier.fillMaxWidth() else Modifier.fillMaxWidth().weight(1f).verticalScroll(scrollState)
+        val detailsModifier = if (compact) Modifier.fillMaxWidth() else Modifier.fillMaxWidth().weight(1f).roomListScroll(scrollState)
         Column(detailsModifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (source == null) Text("No rooms available", fontSize = fs.body)
             else {

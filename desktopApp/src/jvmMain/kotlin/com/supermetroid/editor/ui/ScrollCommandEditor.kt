@@ -29,6 +29,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -112,6 +114,7 @@ fun ScrollCommandEditor(
                     Box(
                         modifier = Modifier
                             .size(cellSize)
+                            .semantics { contentDescription = "Scroll screen ${col + 1}, ${row + 1}" }
                             .background(bgColor, RoundedCornerShape(2.dp))
                             .border(1.dp,
                                 if (value != null) Color.White.copy(alpha = 0.5f)

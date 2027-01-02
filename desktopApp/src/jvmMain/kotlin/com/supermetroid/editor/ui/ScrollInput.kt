@@ -1,6 +1,7 @@
 package com.supermetroid.editor.ui
 
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
@@ -146,6 +147,11 @@ internal fun Modifier.roomCanvasNavigation(
         }
         .middleCanvasDrag(horizontal, vertical) { pan(-it) }
 }
+
+/** Keep primary-button selection and editing available while dragging a list with the middle button. */
+@Composable
+internal fun Modifier.roomListScroll(state: ScrollState, key: Any? = Unit): Modifier =
+    middleCanvasDrag(state, key) { state.dispatchRawDelta(-it.y) }.verticalScroll(state)
 
 /** Capture the middle button before the canvas starts a primary-button edit. */
 @OptIn(ExperimentalComposeUiApi::class)

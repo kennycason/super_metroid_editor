@@ -47,7 +47,7 @@ import java.awt.image.BufferedImage
 import kotlin.math.roundToInt
 
 @Composable
-private fun MovableDoorDialog(title: String, width: Dp, onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+internal fun MovableRoomDialog(title: String, width: Dp, onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val bounds = constraints
@@ -160,17 +160,23 @@ private fun DoorFrameOption(editor: EditorState, parser: RomParser, frame: DoorF
 }
 
 @Composable
-internal fun DoorStampPicker(editor: EditorState, parser: RomParser, onPick: () -> Unit, onConfigure: () -> Unit) {
+internal fun DoorStampPicker(editor: EditorState, parser: RomParser, onPick: () -> Unit, onConfigure: () -> Unit,
+                             onCapOnly: ((RoomObjectPlacement) -> Unit)? = null) {
     val font = LocalEditorTheme.current.fontSize.value
     val colors = MaterialTheme.colorScheme
     val blocked = editor.doorPlacementProblem(editor.tileGraphics?.supportsDoorFrame() == true)
     var error by remember { mutableStateOf<String?>(null) }
+    var capOnly by remember { mutableStateOf(false) }
     Column(Modifier.width(344.dp).padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        if (blocked != null) {
+        if (onCapOnly != null) Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            DoorChoice("Place and link", !capOnly) { capOnly = false }
+            DoorChoice("Cap only", capOnly) { capOnly = true }
+        }
+        if (!capOnly && blocked != null) {
             Text(blocked, fontSize = font.body, color = colors.error)
             return@Column
         }
-        Text("Pick a door to place and link", fontSize = font.body, fontWeight = FontWeight.SemiBold)
+        Text(if (capOnly) "Choose a standalone cap" else "Pick a door to place and link", fontSize = font.body, fontWeight = FontWeight.SemiBold)
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             Text("Cap", Modifier.width(64.dp), fontSize = font.body, color = colors.onSurfaceVariant)
             for (edge in DoorEdge.entries) {
@@ -189,7 +195,9 @@ internal fun DoorStampPicker(editor: EditorState, parser: RomParser, onPick: () 
                     val frame = remember(roomId, stateId, edge, cap) { DoorFrame(roomId, stateId, edge, cap) }
                     Box(Modifier.weight(1f)) {
                         DoorFrameOption(editor, parser, frame) {
-                            runCatching { editor.armDoorStamp(frame) }
+                            if (capOnly) onCapOnly?.invoke(RoomObjectPlacement(cap.plmId, "$color cap · ${cap.direction}",
+                                action = PlacementAction.CAP))
+                            else runCatching { editor.armDoorStamp(frame) }
                                 .onSuccess { onPick() }.onFailure { error = it.message }
                         }
                     }
@@ -197,7 +205,7 @@ internal fun DoorStampPicker(editor: EditorState, parser: RomParser, onPick: () 
             }
         }
         error?.let { Text(it, fontSize = font.body, color = colors.error) }
-        TextButton(onClick = onConfigure, modifier = Modifier.align(Alignment.End)) { Text("Choose destination first…") }
+        if (!capOnly) TextButton(onClick = onConfigure, modifier = Modifier.align(Alignment.End)) { Text("Choose destination first…") }
     }
 }
 
@@ -219,7 +227,7 @@ internal fun DoorStampDialog(editor: EditorState, parser: RomParser, rooms: List
     }
     var error by remember(edge, cap, opening) { mutableStateOf<String?>(null) }
     val blocked = editor.doorPlacementProblem(image != null)
-    MovableDoorDialog("Add door", 600.dp, onDismiss) {
+    MovableRoomDialog("Add door", 600.dp, onDismiss) {
         Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(18.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -320,7 +328,7 @@ internal fun DoorLinkDialog(
         if (editor.placeDoorStamp(paint, drop.x, drop.y, drop.existing, after) || editor.pendingLayoutEditScope != null) onDismiss()
         else error = editor.statusMessage
     }
-    MovableDoorDialog("Link ${frame.edge.label.lowercase()} door", 540.dp, onDismiss) {
+    MovableRoomDialog("Link ${frame.edge.label.lowercase()} door", 540.dp, onDismiss) {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(if (drop.returnTo != null) "Review the return trip. Cancel keeps the first link one-way."
                 else "Choose a destination on the ${incomingDoorEdgeName(frame.edge.travel)} edge.")

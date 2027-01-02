@@ -282,11 +282,12 @@ internal class AsmPlmSourceBridge(
             ?: AsmScrollCommandSource.original(sourceText(), catalog.symbols, entry.param, context.parser, width * height, catalog.originalText)
     }
 
-    fun editScroll(roomId: Int, stateId: String, x: Int, y: Int, commands: List<ScrollCommand>, allStates: Boolean = false) {
+    fun editScroll(roomId: Int, stateId: String, x: Int, y: Int, commands: List<ScrollCommand>, allStates: Boolean = false,
+                   extensions: List<RomParser.PlmEntry> = emptyList()) {
         val room = project().rooms.getValue(project().roomKey(roomId))
         val (width, height) = dimensions(roomId)
         val source = managedSource()
-        val result = source.editScroll(room, stateId, x, y, commands, width, height, externalObjectReferences(), allStates)
+        val result = source.editScroll(room, stateId, x, y, commands, width, height, externalObjectReferences(), allStates, extensions)
         workspace.replaceProjectSource(PLM_SOURCE_FILE, source.text, AsmRoomObjectSource(result, catalog.symbols, context.identities()).withComments(roomId, describePlm))
     }
 
@@ -521,6 +522,23 @@ internal class AsmPlmSourceBridge(
     }
 
     /** Build the exact source replacement for an approval plan without publishing it. */
+    internal fun changeMembership(roomId: Int, stateId: String, entry: RomParser.PlmEntry,
+                                  companions: List<RomParser.PlmEntry>, addTo: Set<String>, removeFrom: Set<String>) {
+        val room = project().rooms.getValue(project().roomKey(roomId))
+        val original = managedSource()
+        val reference = original.table(roomId, stateId).document.records.single { it.entry == entry }.scrollResource
+        val external = externalObjectReferences()
+        // Copy first so a named command cannot be pruned while moving its last reference.
+        fun parse(text: String) = AsmRoomObjectSource(text, catalog.symbols, context.identities())
+        var next = original
+        if (addTo.isNotEmpty()) next = parse(next.edit(room, stateId, false, { false }, entry,
+            external, reference, companions, addTo))
+        if (removeFrom.isNotEmpty()) next = parse(next.edit(room, stateId, false,
+            { it == entry || it in companions }, null, external, stateIds = removeFrom))
+        next.checkedObjects(room)
+        workspace.replaceProjectSource(PLM_SOURCE_FILE, original.text, next.withComments(roomId, describePlm))
+    }
+
     fun planManagedEdit(
         roomId: Int,
         stateId: String,

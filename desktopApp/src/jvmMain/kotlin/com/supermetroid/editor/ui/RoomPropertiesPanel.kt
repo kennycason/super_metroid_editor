@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.ScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -355,7 +354,7 @@ internal fun RoomPropertiesPanel(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .verticalScroll(scrollState)
+            .roomListScroll(scrollState)
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
@@ -1442,7 +1441,7 @@ private fun DoorFxEditorDialog(
         },
         text = {
             Column(
-                modifier = Modifier.requiredSizeIn(maxHeight = 540.dp).verticalScroll(rememberScrollState()),
+                modifier = Modifier.requiredSizeIn(maxHeight = 540.dp).roomListScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
                 Text(
